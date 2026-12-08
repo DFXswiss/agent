@@ -1,7 +1,8 @@
 """U-RUN-model (KOR-50, ADR-081 sections 4 and 5): running sessions on a used-up access - moved in place to another
 operator file, paused and resumed at once on another kind of access with the switch sentence, or suspended with
 `model_quota_exhausted`, `wait_until` and `dfx_choice` until an access is allowed again, then continued by themselves;
-subagents end; credit first; the reconcile step and the daemon task `model_fallback`.
+a turn the provider's rate limit ended is continued, also a subagent's (no longer ended); credit first; the reconcile
+step and the daemon task `model_fallback`.
 
 Real session starts and resumes against the fake guest over the credential hub and a real store; the deliverer of the
 prompt area holds the session locks."""
@@ -169,7 +170,8 @@ async def retry_due(found: FKit, sid: str) -> datetime | None:
 @pytest.mark.parametrize("api", [True, False])
 def test_a_subagent_on_a_used_up_access_is_not_stopped_and_continued_at_the_release(store_dsn: str, api: bool) -> None:
     """A subagent's turn the provider's rate limit ended is no longer stopped (`model_quota_exhausted` made reviewers
-    fail and be started again): its continuation waits for the release of its access."""
+    fail and be started again): its continuation waits while its access is used up, follows a release that moves, and
+    is due at once when the access is free again earlier (review 2: a release time stored once kept it waiting)."""
 
     async def body(found: FKit) -> None:
         parent = await running(found)
@@ -184,9 +186,20 @@ def test_a_subagent_on_a_used_up_access_is_not_stopped_and_continued_at_the_rele
         assert [t for t in await transitions(found, child) if t["state"] in ("stopping", "stopped", "failed")] == []
         assert "model_subagent_stopped" not in found.log()
         assert await retry_due(found, child) == datetime.fromtimestamp(AT + HOUR, UTC)
-        await fallback.run_once(found.deliverer)  # carried on: the same release
-        assert await retry_due(found, child) == datetime.fromtimestamp(AT + HOUR, UTC)
+        await mark(found, OWN, AT + 600)  # an earlier release becomes known: the continuation follows it
+        await fallback.run_once(found.deliverer)
+        assert await retry_due(found, child) == datetime.fromtimestamp(AT + 600, UTC)
         assert controls(found, child) == []
+        # the access is free again before that release: due at its own backoff time, continued by the next run
+        await limits.release(found.context, [OWN])
+        found.wall.now = T0 + 300
+        await fallback.run_once(found.deliverer)
+        assert await retry_due(found, child) == datetime.fromtimestamp(T0 + retry.BACKOFF_S[0], UTC)
+        await retry.run_once(found.deliverer)
+        sent = [value[2] for name, value in found.guest.calls if name == "register_prompt" and value[0] == child]
+        assert sent == [retry.CONTINUATION]
+        await fallback.run_once(found.deliverer)  # handed over: nothing to align
+        assert await retry_due(found, child) == datetime.fromtimestamp(T0 + retry.BACKOFF_S[0], UTC)
 
     run(store_dsn, None, body)
 

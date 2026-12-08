@@ -51,7 +51,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         if known and instructions.awaits(await instructions.get(conn, str(prompt_id)), session.id):
             # its messages are those of this turn (`instructions`, KONZEPT E-56)
             await instructions.accepted(conn, session.id, str(prompt_id), at, turn)
-    elif state == "idle" and body.get("stop_error") not in retry.RETRYABLE:
+    elif state == "idle" and not retry.retryable(body.get("stop_error")):
         # a turn a retryable model error ended is continued by the platform (`model.retry`), which ends it itself
         # when it gives up
         await instructions.turn_ended(conn, session.id, at)

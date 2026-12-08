@@ -309,29 +309,41 @@ def test_a_suspended_subagent_is_left_to_its_own_area(store_dsn: str, monkeypatc
     run(store_dsn, body)
 
 
-def test_the_continuation_defer_and_waiting_helpers(store_dsn: str) -> None:
+def test_the_continuation_align_and_waiting_helpers(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         sid = await started(found)
         async with found.env.pool.connection() as conn:
             assert not await retry.waiting(conn, sid)
             assert not await retry.is_continuation(conn, sid, retry.prompt_id(sid, at(T0)))
+            await retry.align(conn, sid, T0 + 3600)  # no row: nothing
         await failed(found, sid)
         async with found.env.pool.connection() as conn:
             assert await retry.waiting(conn, sid)
             assert await retry.is_continuation(conn, sid, retry.prompt_id(sid, at(T0)))
             assert not await retry.is_continuation(conn, sid, "01a21df5-0000-7000-8000-000000000001")
             assert not await retry.is_continuation(conn, sid, None)
-            await retry.defer(conn, sid, at(T0 + 3600))
-            await retry.defer(conn, sid, at(T0 + 120))  # never earlier
+            await retry.align(conn, sid, T0 + 3600)
         assert (await row(found, sid) or ())[2] == at(T0 + 3600)
-        found.wall.now = T0 + 3600
+        async with found.env.pool.connection() as conn:
+            await retry.align(conn, sid, T0 + 30)  # a release before the backoff: the backoff
+        assert (await row(found, sid) or ())[2] == at(T0 + 60)
+        async with found.env.pool.connection() as conn:
+            await retry.align(conn, sid, T0 + 3600)
+            await retry.align(conn, sid, None)  # the access is free again: back to the backoff
+        assert (await row(found, sid) or ())[2] == at(T0 + 60)
+        found.wall.now = T0 + 60
         await retry.run_once(found.deliverer)
         async with found.env.pool.connection() as conn:
             assert not await retry.waiting(conn, sid)  # continued
-            await retry.defer(conn, sid, at(T0 + 7200))  # a continued row is not moved
-        assert (await row(found, sid) or ())[2] == at(T0 + 3600)
+            await retry.align(conn, sid, T0 + 7200)  # a continued row is not moved
+        assert (await row(found, sid) or ())[2] == at(T0 + 60)
 
     run(store_dsn, body)
+
+
+def test_which_errors_are_retried() -> None:
+    assert [retry.retryable(error) for error in ("rate_limit", "overloaded", "server_error")] == [True] * 3
+    assert [retry.retryable(error) for error in ("unknown", None, 429, ["rate_limit"])] == [False] * 4
 
 
 @pytest.mark.parametrize("case", ["working", "stopped", "person"])

@@ -2351,8 +2351,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   own credential the owner is no longer `own`), moved the same way instead of failing (a `switch` pause without
   `until`; "The platform switched this session's model access from <from> to <to> because <from> was removed. Continue
   the interrupted work."; audit cause `unusable`; ADR-081 §4 point 9). A subagent session is moved in
-  place but never paused; without another file its turn ends on the provider's refusal and is continued at the
-  release (model rate limit, below). A running session is never moved back; a credit pause comes
+  place but never paused; without another file its turn ends on the provider's refusal and is continued once its
+  access is free again (model rate limit, below). A running session is never moved back; a credit pause comes
   first. Every switch writes the outbox audit `session.model_switched` `{from_access, to_access, from_model, to_model,
   cause: exhausted|unusable|released|renewed, until}`; the access values are `subscription`, `operator` (an operator
   subscription), `api_key` and `platform`. The hub tells the task's owner with the notification `model.switched`
@@ -2369,9 +2369,10 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   renewal sentence); after a credit pause the retry continues the session itself. The wait shows in the task list
   through the model pause's `session_wait` (its release time); the retry itself reports nothing to the hub, because
   there a `wait_until` means the session holds its prompts. A subagent's turn ended this way stays its instruction's
-  turn (no `agent_exited`, no ping; the continuation bounds nothing), its continuation waits for the release of its
-  used-up access instead of the subagent being stopped, and when the platform gives up the turn ends and the subagent
-  fails as before. The
+  turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent being stopped, its
+  continuation waits while its access is used up - until the release, following a release that moves, and due at once
+  when the access is free again earlier (an earlier release, another file of the pool; `retry.align` at every run of
+  the model fallback) -, and when the platform gives up the turn ends and the subagent fails as before. The
   continuation acts for the person of the turn it continues like the other continuations below: it takes the
   session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`) and is stored with that person
   (`runner.platform_prompt`, cause `retry`), so that turn keeps its person; its GitHub steps still act only with

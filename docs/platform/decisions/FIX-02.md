@@ -115,8 +115,10 @@ continues it after a credit pause itself; a `rate_limit` is tried again every 30
 continuations, for up to 8 days; the task list shows the wait through the model pause's `session_wait` with its release
 time (the retry reports no wait of its own: at the hub a `wait_until` means the session holds its prompts, which a
 retry does not); subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed
-(`agent_exited`) - their turn stays their instruction's turn, the continued turn's answer is its result, and the
-parent's next instruction waits for that turn as behind any running turn (`subagent.stop` ends the wait).
+(`agent_exited`) - their continuation waits while their access is used up and is due at once when it is free again
+(`retry.align`, every run of the model fallback), their turn stays their instruction's turn, the continued turn's
+answer is its result, and the parent's next instruction waits for that turn as behind any running turn
+(`subagent.stop` ends the wait).
 
 ## 6. Measurement
 

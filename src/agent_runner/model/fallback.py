@@ -12,9 +12,10 @@ ADR-641 section 6 - the pause's `until` is then that week's release):
 1. **Same kind** - a session on a used-up operator file whose pool has another selectable file is left to its renewal
    (`model.gateways`, in place, the model stays);
 2. a **subagent session** is never paused and no longer stopped: its turn ends on the provider's refusal and the
-   platform continues it (`model.retry`, the same as a main session's turn); without such a file its continuation
-   waits until the access's release (`retry.defer`), so the instruction goes on when capacity is back instead of
-   failing and having to be started again;
+   platform continues it (`model.retry`, the same as a main session's turn); every run aligns its continuation with
+   its access (`retry.align`): while the access is used up it waits until the release, and once the access is free
+   again - released earlier, or the session moved to another file of the pool - it is due at once, so the
+   instruction goes on when capacity is back instead of failing and having to be started again;
 3. **other kind** - another access is allowed now (`model.access.decide`): the session is paused like a credit pause
    (guest `interrupt` when a turn runs, `suspend`; reason `model_switched`) and resumed at once; the resume resolves
    the access anew and, when a turn was interrupted, the session gets the switch sentence (`SWITCHED`);
@@ -246,15 +247,14 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
     """A running session without a pause (steps 1-4 of the module docstring); True when it now holds its prompts."""
     env: SessionEnv = deliverer.env
     found = await _used_up(env, session)
+    if session.depth > 0:
+        # step 2: the turn ends on the provider's refusal and is continued once its access is free (`model.retry`)
+        async with env.transaction() as conn:
+            await retry.align(conn, session.id, None if found is None else found[1].until)
+        return False
     if found is None:
         return False
     label, limit = found
-    if session.depth > 0:
-        # step 2: the turn ends on the provider's refusal and is continued at the release (`model.retry`)
-        assert limit.until is not None  # a used-up access always has its release time (`limits.Limits.used_up`)
-        async with env.transaction() as conn:
-            await retry.defer(conn, session.id, datetime.fromtimestamp(limit.until, UTC))
-        return False
     outcome = await access.decide(env, desired_of(env, session))
     if outcome is None:
         return False

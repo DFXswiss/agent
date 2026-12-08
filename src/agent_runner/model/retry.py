@@ -36,8 +36,10 @@ idle until a person wrote again, although the instruction was not done.
   `handed_over`, so the turn is not continued twice); a credit pause records an idle session as not interrupted and
   leaves it suspended, so this row continues it once the credit allows it. A guest that cannot be reached leaves the
   row due for the next run.
-- `defer(conn, session_id, until)`: a row that is due before `until` (the release time of the session's used-up
-  access, `model.fallback`) waits until then.
+- `align(conn, session_id, until)` (`model.fallback`, every run, for a subagent, which is never paused): while the
+  session's access is used up its continuation waits until the release `until`, and it follows a release that moves;
+  once the access is free again (released earlier, or the operator pool moved the session to another file) it is due
+  at its own backoff time again.
 """
 
 from __future__ import annotations
@@ -46,7 +48,7 @@ import hashlib
 import math
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, TypeGuard
 
 from psycopg import AsyncConnection
 
@@ -85,6 +87,11 @@ def prompt_id(session_id: str, failed_at: datetime) -> str:
     """The stable ID of the continuation of one failed turn."""
     seed = hashlib.sha256(f"retry:{session_id}:{failed_at.timestamp()}".encode()).digest()[:10]
     return uuid7(int(failed_at.timestamp() * 1000), seed)
+
+
+def retryable(error: object) -> TypeGuard[str]:
+    """`error` (a `stop_error` of the guest) is one the platform continues after."""
+    return isinstance(error, str) and error in RETRYABLE
 
 
 def backoff(error: str, attempts: int) -> float | None:
@@ -134,12 +141,24 @@ async def handed_over(conn: AsyncConnection[Any], session_id: str, at: datetime)
     )
 
 
-async def defer(conn: AsyncConnection[Any], session_id: str, until: datetime) -> None:
-    """A due continuation waits until `until` (module docstring)."""
-    await conn.execute(
-        "UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s AND continued_at IS NULL AND due_at < %s",
-        (until, session_id, until),
+async def align(conn: AsyncConnection[Any], session_id: str, until: float | None) -> None:
+    """The time of a waiting continuation follows the session's access (module docstring): its own backoff time, or
+    `until` (Unix time of the release of the used-up access) when that is later; with `until` None it is back at its
+    backoff time, so an access that is free again earlier continues the turn at once."""
+    cursor = await conn.execute(
+        "SELECT stop_error, attempts, failed_at FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL"
+        " FOR UPDATE",
+        (session_id,),
     )
+    found = await cursor.fetchone()
+    if found is None:
+        return
+    delay = backoff(found[0], int(found[1]))
+    assert delay is not None  # a waiting row was recorded with a backoff (`observe`)
+    due = found[2] + timedelta(seconds=delay)
+    if until is not None and until > due.timestamp():
+        due = datetime.fromtimestamp(until, UTC)
+    await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
 
 
 async def _drop(conn: AsyncConnection[Any], session_id: str) -> None:
@@ -158,7 +177,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     if state != "idle":
         return
     error = body.get("stop_error")
-    if not isinstance(error, str) or error not in RETRYABLE:
+    if not retryable(error):
         await _drop(conn, session.id)
         return
     found = await _row(conn, session.id)

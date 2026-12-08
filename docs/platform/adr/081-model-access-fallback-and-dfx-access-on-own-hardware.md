@@ -146,7 +146,8 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    counts as interrupted and gets the continuation sentence too - its work was not done.
 4. A **subagent session** is moved in place (point 1) but never paused. (Amended 2026-12-08, FIX-02 later change; it
    ended with `model_quota_exhausted` before:) with no allowed access of its kind its turn ends on the provider's
-   refusal and the platform continues it at the access's release (`model.retry`), so the parent's instruction goes on
+   refusal and the platform continues it once the access is free again - at its release, or earlier when it is
+   released earlier or another file of its kind can be used (`model.retry`) -, so the parent's instruction goes on
    instead of failing.
 5. **No flapping**: a running session is never moved back. When its former access is released, the next resume or
    start resolves anew and may return to it (one more switch sentence). An access is marked again only by a new
