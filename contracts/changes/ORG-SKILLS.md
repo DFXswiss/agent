@@ -49,6 +49,9 @@ rule E-67). This record replaces the placeholder that #422 left on `develop`.
   `skills.failed` row.
 - `enums/attention.json`: reason `skills_unavailable` in the category `blocked`.
 - `vectors/log-events.json`: the kind matrix includes `settings.skills`.
+- `enums/ui-views.json`: the pattern `/o/:org/skills` (the page "Organization skills", ADR-642) of the view type
+  `settings`, so the UI health report names the page instead of counting it as `other`; the list of view types does
+  not change, so the hub's copy (`agent_hub.telemetry.views`) stays as it is.
 
 Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
 migration `0076_skill_settings`), writes the `skills` status and the audit row, and fails a start with
