@@ -21,9 +21,9 @@ claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another u
 the state, the claim or the reporting device is audited as `telegram.status` (state, counters and the claim afterwards;
 a stored mismatch with result `rejected`); a change of the counters alone is stored without a row of its own (a stranger
 who writes to the bot raises `refused` on every pass), so the pipeline's windowed `request.write` is its trace
-(`agent_hub.audit.generic_routes`); an unchanged report - also a repeated mismatch - writes nothing. `GET /v1/me/telegram` answers
-`{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at, refused, blocked}}` (read audit
-`read.me.telegram`). The routes add no write of the hosted orchestrator's agent
+(`agent_hub.audit.generic_routes`); an unchanged report - also a repeated mismatch - writes nothing.
+`GET /v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at,
+refused, blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
 """
 
