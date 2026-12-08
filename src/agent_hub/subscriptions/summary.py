@@ -23,7 +23,7 @@ owner can open a record, so the query brings what only the owner knows, as the c
 
 Beside them every subscription of another owner the caller's sessions may use (ADR-703: the operator's pool, an
 organization's share; `agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET /v1/me/subscriptions`,
-at most `MAX_SHARED`): source `shared`, by its ID, category `workspace`, its newest reading and the hub's states by the
+every one, ADR-788): source `shared`, by its ID, category `workspace`, its newest reading and the hub's states by the
 rule of a further subscription - figures only, never its owner, its name or the measuring device.
 
 A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
@@ -1207,7 +1207,7 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     nothing computed yet (`compute` runs outside the transaction, and builds the samples there too: at 200
     subscriptions over 90 days they are 72 000)."""
     orgs = _granted(connection, user, platform)
-    usable = usable_by(connection, user, platform).found
+    usable = usable_by(connection, user, platform)
     rows = subscription_rows(
         _records(connection, user, query, now), _files(connection, orgs, now), _shared(connection, usable, now)
     )

@@ -142,8 +142,13 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    itself when its `until` is reached, when an access becomes available earlier (a quota poll releases it, a file is
    renewed) or when the owner's setting or the task's consent allows a `dfx` access; the session is resumed and gets
    the continuation sentence; a session that was idle stays suspended until its next prompt, which is then delivered.
-4. A **subagent session** (one turn) is moved in place (point 1) but never paused: with no allowed access of its kind
-   it ends with `model_quota_exhausted`; its operation fails and the parent learns it like any ended subagent.
+   (Amended 2026-12-08, FIX-02 later change:) a session that is idle because the provider's rate limit ended its turn
+   counts as interrupted and gets the continuation sentence too - its work was not done.
+4. A **subagent session** is moved in place (point 1) but never paused. (Amended 2026-12-08, FIX-02 later change; it
+   ended with `model_quota_exhausted` before:) with no allowed access of its kind its turn ends on the provider's
+   refusal and the platform continues it once the access is free again - at its release, or earlier when it is
+   released earlier or another file of its kind can be used (`model.retry`) -, so the parent's instruction goes on
+   instead of failing.
 5. **No flapping**: a running session is never moved back. When its former access is released, the next resume or
    start resolves anew and may return to it (one more switch sentence). An access is marked again only by a new
    confirmation (§2).
@@ -284,8 +289,9 @@ operator needs one of an organization account.)
   1000) keys in total, those being revoked included until they are deleted, by the issuer or at the provider
   (further requests are refused), and at
   most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) of room granted to all its keys together per UTC day (a new
-  key's limit and every raise above the highest limit counted for the key count, kept in the runner's store across
-  restarts; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
+  key's limit and every raise above the highest limit counted for the key count, a lowered key raised back counts
+  nothing; the day's sum is kept in the runner's store across restarts, the highest limit of a key per daemon, so after
+  a restart a raise counts above the key's limit at the provider; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
   organization gets `disabled: true` (switched off at the provider); a device that leaves the organization or is
   removed gets `revoke: true` (the key is deleted, the hub drops the envelope).
 - **Controlled stop on own hardware**: the credit pause of ADR-062 §6 now also acts on an org device for every
@@ -304,7 +310,10 @@ still. The hub never sees a token, so whoever holds one names its account:
   address. `hub.subscription_account` keeps the newest naming per record (`upload` or `measured`; NULL when a write
   named none, so a late reading of a replaced token cannot name the old account again).
 - **Duplicate**: an own subscription (the primary record) whose account is named by a further subscription record whose
-  mirrored use lists an organization the owner is an active member of. The operator's pool (`pool`) does not count.
+  mirrored use lists an organization the owner is an active member of (amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): and the further record's owner as well - the one
+  rule of list and placement; a record that rule does not release never serves the owner's sessions, so it makes
+  nothing a duplicate). The operator's pool (`pool`) does not count.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
   the hub answers `409 subscription_duplicate_account` and stores nothing. The agent tool reads the profile before every
   write (`claude connect`, `sync`, `watch`, `setup-token`); a token the endpoint refuses (`401`/`403`, every setup token)

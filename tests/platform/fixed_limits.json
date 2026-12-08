@@ -263,6 +263,7 @@
   },
   "src/agent_hub/config.py": {
    "DEFAULT_CONTEXT_MAX_OBJECT_BYTES": "size",
+   "DEFAULT_LOG_MAX_OBJECT_BYTES": "size",
    "DEFAULT_SUBAGENT_LIMITS": "time",
    "DEFAULT_SUBAGENT_MAX_DEPTH": "time",
    "DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS": "time",
@@ -283,6 +284,7 @@
    "MAX_SUBAGENT_SETTING": "time",
    "MAX_TOKENS": "size",
    "context_max_object_bytes": "size",
+   "log_max_object_bytes": "size",
    "max_depth": "setting",
    "max_runtime_seconds": "setting",
    "max_total": "setting",
@@ -303,6 +305,7 @@
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
+   "log_max_object_bytes": "size",
    "max_object_bytes": "size"
   },
   "src/agent_hub/contexts/watch.py": {
@@ -572,7 +575,7 @@
    "SERVED_MAX": "answer"
   },
   "src/agent_hub/subscriptions/shared.py": {
-   "MAX_SHARED": "open"
+   "SHARED_ANSWER": "answer"
   },
   "src/agent_hub/subscriptions/summary.py": {
    "MAX_AHEAD_S": "time"
@@ -922,6 +925,9 @@
    "MAX_PULLS": "page",
    "TITLE_MAX": "size"
   },
+  "src/agent_runner/github/pullbatch.py": {
+   "MAX_PULLS": "answer"
+  },
   "src/agent_runner/github/pulls.py": {
    "MAX_COMMENTS": "page",
    "MAX_FILES": "page",
@@ -1118,6 +1124,8 @@
    "MAX_KEY_BYTES": "size"
   },
   "src/agent_runner/model/retry.py": {
+   "LIMIT_ATTEMPTS": "retry",
+   "LIMIT_WAIT_S": "time",
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_runner/model/revocation.py": {
@@ -1724,6 +1732,7 @@
   },
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/assigned/maxItems": "answer",
+   "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
    "/oneOf/1/properties/ci_handovers/maxItems": "answer",
    "/oneOf/1/properties/ci_handovers_out/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",
@@ -2060,7 +2069,7 @@
    "/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/api/subscriptions-list.response.json": {
-   "/properties/shared/maxItems": "open",
+   "/properties/shared/maxItems": "answer",
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-summary.response.json": {

@@ -1,31 +1,32 @@
 // One row of a task list (06-web.md sections 5.1, 12.4): the decrypted title (or the neutral "unverifiable" label
 // with its code) with the name and handle of the task's main agent below it (section 4.0a), the workgroup in lists of
-// several workgroups (KOR-32), the state badge in the words of the start page (`core/attention/agent-state.ts`:
-// "Result ready – waiting for you", never "Ready"), the owner's display name (the signed author of the task's first
-// user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04) and the last activity as absolute local time with
+// several workgroups (KOR-32), the hub situation's status mark, the owner's display name (the signed author of the
+// task's first user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04), and the last activity as absolute
+// local time with
 // a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). A task the hub
 // names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time, with the time as
 // tooltip: ten minutes after its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md).
 // The working modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098
-// section 3) – in the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each with its name:
+// section 3) – in the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each
+// with its name:
 // "Ticket: Begun" (the status, a person's bookkeeping, never a state of the agent), urgency, the person and the topic
 // when set (their names come in the item).
 //
 // The row is the content of a `WindowedList` row (ADR-086 section 1): everything it shows comes in its item (the list
-// reads titles and owners with one selector), it is memoized with `sameTaskItem`, and the time formats are created
-// once per locale (module level), never per row; only the agent label reads the task's name itself (`AgentName`) and
-// the state badge the hub's state word of the task's attention record (one selector each). The
-// situation view (KOR-39) extends the row: its entry (`TaskEntry`) reads the one task's title and owner and passes
-// `children` (the attention line, the actions, the agent tree); the row is then not one link but the same columns
-// followed by them, without the ticket status and the state badge (the card shows its one state in the attention line,
-// 06-web.md section 4.0).
-import type { ReactNode } from 'react';
+// reads titles, owners and the attention map once), it and the board card are memoized with `sameTaskItem`, and the
+// time formats are created once per locale (module level), never per row; only the agent label reads the task's name
+// itself (`AgentName`). The situation view (KOR-39) extends the row: its entry (`TaskEntry`) reads the one task's
+// title and owner and passes `children` (the attention line, the actions, the agent tree); the row is then not one link
+// but the same columns
+// followed by them, without the ticket status and the status mark (the card shows its one state in the attention
+// line, 06-web.md section 4.0).
+import { memo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { AgentState } from '../../../core/attention/agent-state';
 import { rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
 import { formatBytes, formatDuration } from '../../../core/monitoring/units';
+import type { AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
@@ -38,16 +39,8 @@ import { ModeChips } from '../../modes/ModeChips';
 import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
+import { StatusMark } from './StatusMark';
 import '../../../core/i18n/lazy/tasks';
-
-/** The colour of the state badge per state of the agent (`core/attention/agent-state.ts`). */
-const BADGE: Readonly<Partial<Record<AgentState, string>>> = {
-  question: 'bg-amber-100 text-amber-900',
-  assigned: 'bg-amber-100 text-amber-900',
-  starting: 'bg-blue-100 text-blue-900',
-  working: 'bg-green-100 text-green-900',
-  failed: 'bg-red-100 text-red-900',
-};
 
 const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ['day', 86_400_000],
@@ -85,6 +78,8 @@ export function durationLabel(locale: string, ms: number): string {
 }
 
 const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
+const OVERVIEW_CELL =
+  'flex min-h-11 min-w-0 items-center gap-2 text-right before:mr-auto before:shrink-0 before:text-left before:text-xs before:font-normal before:text-gray-600 before:content-[attr(data-label)] md:block md:min-h-0 md:text-left md:before:content-none';
 
 /**
  * The consumption figures of a row of a list ordered by one of them (ADR-477 sections 4 and 7): the USD equivalent at
@@ -112,6 +107,24 @@ function RowFigures({ row }: { readonly row: TaskRow }) {
   );
 }
 
+/** The sealed title states shared by list rows and board cards. */
+function TaskTitle({ title, overview }: { readonly title: Title; readonly overview: boolean }) {
+  const { t } = useI18n();
+  return (
+    <span
+      className={`${overview ? 'text-blue-800' : ''} min-w-0 font-medium [overflow-wrap:anywhere]`}
+      data-testid="tasks.row.title"
+      data-status={title.status}
+    >
+      {title.status === 'verified' && title.text}
+      {title.status === 'missing' && <span className="text-gray-500">{t('tasks.title.loading')}</span>}
+      {title.status === 'unverifiable' && (
+        <span className="text-gray-500">{t('tasks.title.unverifiable', { code: title.code })}</span>
+      )}
+    </span>
+  );
+}
+
 /** Everything one row shows. */
 export interface TaskItemData {
   readonly org: string;
@@ -122,6 +135,8 @@ export interface TaskItemData {
   /** The name of the row's workgroup, shown in lists of several workgroups. */
   readonly workgroup: string | null;
   readonly now: number;
+  /** This row's attention record, selected once by the containing list. */
+  readonly attention: AttentionRow | undefined;
   /** The shown name of the task's person (ADR-107), null or absent: nobody. */
   readonly assignee?: string | null;
   /** The name of the task's topic (ADR-107), null or absent: none. */
@@ -129,6 +144,8 @@ export interface TaskItemData {
   /** The list is ordered by a consumption figure (ADR-477 section 4): only then the row shows the figures, which the
    * store keeps from such a list (they are not refreshed in another order). */
   readonly figures?: boolean;
+  /** The table/card presentation of the organization overview. */
+  readonly overview?: boolean;
 }
 
 export const taskKey = (item: TaskItemData): string => item.row.task_id;
@@ -139,14 +156,16 @@ export const sameTaskItem = (a: TaskItemData, b: TaskItemData): boolean =>
   a.org === b.org &&
   a.owner === b.owner &&
   a.workgroup === b.workgroup &&
+  a.attention === b.attention &&
   a.now === b.now &&
   a.assignee === b.assignee &&
   a.topic === b.topic &&
   a.figures === b.figures &&
+  a.overview === b.overview &&
   sameTitle(a.title, b.title);
 
 export const taskRowAttributes = (item: TaskItemData): RowAttributes => ({
-  className: 'border-b border-gray-100',
+  className: item.overview === true ? 'md:border-b md:border-gray-100' : 'border-b border-gray-100',
   'data-testid': 'tasks.row',
   'data-task': item.row.task_id,
 });
@@ -160,7 +179,7 @@ export const ROW_AGENT: AgentNameIds = {
 
 /**
  * The columns of a row (`agentIds`: the test IDs of the agent label). A card of the start page (`card`) leaves out the
- * ticket status and the state badge: it shows its one state itself (`AgentStateLine`, 06-web.md section 4.0).
+ * ticket status and the status mark: it shows its one state itself (`AgentStateLine`, 06-web.md section 4.0).
  */
 function Columns({
   item,
@@ -174,74 +193,105 @@ function Columns({
   const { t, locale } = useI18n();
   const { row, title, owner, workgroup, now, assignee = null, topic = null, figures = false } = item;
   const activity = parseTime(row.last_activity_at);
-  // the words of the start page: the hub's state word of the task's record (every row of a task list brings it; the
-  // same word as the card, 06-web.md section 4.0); no badge while the hub has no record of the task
-  const { app } = useAppEnv();
-  const agent = useStore((store) => store.attention.rows[row.task_id]?.agent_state ?? null, app.store);
+  // The hub situation and its status mark from the task's attention record; loading while the hub has no record.
+  const attention = item.attention;
+  const titleFacts = (
+    <span className="flex min-w-0 flex-col gap-1">
+      <TaskTitle title={title} overview={item.overview === true} />
+      <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
+      <ModeChips row={row} testId="tasks.row.modes" />
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
+        {!card && <StatusBadge row={row} testId="tasks.row.status" />}
+        <UrgencyBadge row={row} testId="tasks.row.urgency" />
+        {assignee !== null && (
+          <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
+            {t('tickets.row.person', { name: assignee })}
+          </span>
+        )}
+        {topic !== null && (
+          <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
+            {t('tickets.row.topic', { name: topic })}
+          </span>
+        )}
+      </span>
+      <span className="flex flex-wrap items-center gap-2">
+        <AnalysisBadge row={row} testId="tasks.row.analysis" />
+        {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (
+          <span
+            className="self-start rounded bg-red-100 px-2 text-xs text-red-900"
+            data-testid="tasks.row.no_pr"
+            title={t('tasks.no-pr.title', {
+              time: formatEventTime(parseTime(row.no_pr_at), { locale, timeZone: localTimeZone(), now }),
+            })}
+          >
+            {t('tasks.no-pr')}
+          </span>
+        )}
+      </span>
+      {figures && <RowFigures row={row} />}
+    </span>
+  );
+  const activityText = formatEventTime(activity, { locale, timeZone: localTimeZone(), now });
+  const relativeActivity = relativeLabel(locale, now - activity);
+  const activityCell = (
+    <span
+      className={`${item.overview === true ? OVERVIEW_CELL : ''} text-xs text-gray-600`}
+      data-label={item.overview === true ? t('tasks.column.activity') : undefined}
+      aria-label={
+        item.overview === true ? `${t('tasks.column.activity')}: ${activityText} (${relativeActivity})` : undefined
+      }
+    >
+      <time dateTime={row.last_activity_at} data-testid="tasks.row.activity">
+        {activityText}
+      </time>{' '}
+      ({relativeActivity})
+    </span>
+  );
+  if (item.overview === true) {
+    const workgroupLabel = t('tasks.column.workgroup');
+    const ownerLabel = t('tasks.column.owner');
+    return (
+      <>
+        <span className="min-w-0 border-b border-gray-100 pb-3 md:border-0 md:pb-0">{titleFacts}</span>
+        <span
+          className={`${OVERVIEW_CELL} text-sm text-gray-700 [overflow-wrap:anywhere]`}
+          data-label={workgroupLabel}
+          data-testid={workgroup === null ? undefined : 'tasks.row.wg'}
+          data-wg={workgroup === null ? undefined : row.wg_id}
+          aria-label={`${workgroupLabel}: ${workgroup ?? ''}`}
+        >
+          {workgroup}
+        </span>
+        <StatusMark row={row} attention={attention} testId="tasks.row.state" label={t('tasks.column.status')} />
+        <span
+          className={`${OVERVIEW_CELL} text-sm text-gray-700 [overflow-wrap:anywhere]`}
+          data-label={ownerLabel}
+          data-testid="tasks.row.owner"
+          aria-label={`${ownerLabel}: ${owner ?? t('tasks.owner.unknown')}`}
+        >
+          {owner ?? t('tasks.owner.unknown')}
+        </span>
+        {activityCell}
+      </>
+    );
+  }
   return (
     <>
-      <span className="flex flex-1 flex-col">
-        <span className="font-medium" data-testid="tasks.row.title" data-status={title.status}>
-          {title.status === 'verified' && title.text}
-          {title.status === 'missing' && <span className="text-gray-500">{t('tasks.title.loading')}</span>}
-          {title.status === 'unverifiable' && (
-            <span className="text-gray-500">{t('tasks.title.unverifiable', { code: title.code })}</span>
-          )}
-        </span>
-        <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
-        <ModeChips row={row} testId="tasks.row.modes" />
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
-          {!card && <StatusBadge row={row} testId="tasks.row.status" />}
-          <UrgencyBadge row={row} testId="tasks.row.urgency" />
-          {assignee !== null && (
-            <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
-              {t('tickets.row.person', { name: assignee })}
-            </span>
-          )}
-          {topic !== null && (
-            <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
-              {t('tickets.row.topic', { name: topic })}
-            </span>
-          )}
-        </span>
-        {figures && <RowFigures row={row} />}
-      </span>
-      <AnalysisBadge row={row} testId="tasks.row.analysis" />
-      {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (
-        <span
-          className="self-start rounded bg-red-100 px-2 text-xs text-red-900"
-          data-testid="tasks.row.no_pr"
-          title={t('tasks.no-pr.title', {
-            time: formatEventTime(parseTime(row.no_pr_at), { locale, timeZone: localTimeZone(), now }),
-          })}
-        >
-          {t('tasks.no-pr')}
-        </span>
-      )}
+      <span className="flex min-w-0 flex-1 flex-col">{titleFacts}</span>
       {workgroup !== null && (
-        <span className="text-sm text-gray-700" data-testid="tasks.row.wg" data-wg={row.wg_id}>
+        <span
+          className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]"
+          data-testid="tasks.row.wg"
+          data-wg={row.wg_id}
+        >
           {workgroup}
         </span>
       )}
-      {!card && agent !== null && (
-        <span
-          className={`self-start rounded px-2 text-xs ${BADGE[agent] ?? 'bg-gray-100 text-gray-800'}`}
-          data-testid="tasks.row.state"
-          data-state={row.state}
-          data-agent={agent}
-        >
-          {t(`attention.state.${agent}`)}
-        </span>
-      )}
-      <span className="text-sm text-gray-700" data-testid="tasks.row.owner">
+      {!card && <StatusMark row={row} attention={attention} testId="tasks.row.state" />}
+      <span className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="tasks.row.owner">
         {owner ?? t('tasks.owner.unknown')}
       </span>
-      <span className="text-xs text-gray-600">
-        <time dateTime={row.last_activity_at} data-testid="tasks.row.activity">
-          {formatEventTime(activity, { locale, timeZone: localTimeZone(), now })}
-        </time>{' '}
-        <span>({relativeLabel(locale, now - activity)})</span>
-      </span>
+      {activityCell}
     </>
   );
 }
@@ -250,13 +300,61 @@ function Columns({
 export function TaskItem({ item }: RowProps<TaskItemData>) {
   return (
     <Link
-      className={ROW}
+      className={
+        item.overview === true
+          ? 'grid min-h-11 grid-cols-1 gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)] md:items-center md:gap-4 md:rounded-none md:border-0'
+          : ROW
+      }
       to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
     >
       <Columns item={item} />
     </Link>
   );
 }
+
+interface BoardCardProps {
+  readonly item: TaskItemData;
+  readonly position: number;
+  readonly setsize: number;
+}
+
+/** One board card: the same loaded row, reduced to the facts the board needs. */
+function BoardCard({ item, position, setsize }: BoardCardProps) {
+  const { t, locale } = useI18n();
+  const activity = parseTime(item.row.last_activity_at);
+  return (
+    <div
+      className="min-w-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+      data-key={item.row.task_id}
+      role="listitem"
+      tabIndex={-1}
+      aria-setsize={setsize}
+      aria-posinset={position}
+    >
+      <Link
+        className="flex min-h-11 min-w-0 flex-col gap-2 rounded-lg border border-gray-200 bg-white p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+        to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
+        data-testid="tasks.board.card"
+        data-task={item.row.task_id}
+      >
+        <TaskTitle title={item.title} overview />
+        <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">{item.workgroup}</span>
+        <StatusMark row={item.row} attention={item.attention} />
+        <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-gray-600">
+          <span className="min-w-0 [overflow-wrap:anywhere]">{item.owner ?? t('tasks.owner.unknown')}</span>
+          <time className="ml-auto shrink-0" dateTime={item.row.last_activity_at}>
+            {formatEventTime(activity, { locale, timeZone: localTimeZone(), now: item.now })}
+          </time>
+        </span>
+      </Link>
+    </div>
+  );
+}
+
+export const TaskBoardCard = memo(
+  BoardCard,
+  (a, b) => a.position === b.position && a.setsize === b.setsize && sameTaskItem(a.item, b.item),
+);
 
 /**
  * One task outside a task list (the situation view's entry): reads its title and owner itself; the columns are
@@ -288,6 +386,8 @@ export function TaskEntry({
   const { t } = useI18n();
   const title = useTitle(row);
   const owner = useOwner(row);
+  const { app } = useAppEnv();
+  const attention = useStore((store) => store.attention.rows[row.task_id], app.store);
   const item: TaskItemData = {
     org,
     row,
@@ -295,6 +395,7 @@ export function TaskEntry({
     owner: knownPersonName(t, directory, owner) ?? null,
     workgroup,
     now,
+    attention,
   };
   return (
     <li className="border-b border-gray-100" data-testid={testId} data-task={row.task_id}>

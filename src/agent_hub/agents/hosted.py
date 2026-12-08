@@ -9,15 +9,17 @@ makes by hand; what is new here:
   with `orchestrator: true` creates the user's hosted orchestrator only while the user has none (`check_new` under the
   user's lock before the insert, `mark` in the same transaction); a second one is `409 orchestrator_unavailable` with
   reason `exists`, whatever the state of the first one's task, also under concurrent requests (the lock serialises the
-  creations of one user). A repetition of the creating request answers it again (`replayed`). The user's other
-  orchestrators (local agents, ADR-432) are not touched. The table of 0053 (`hub.hosted_orchestrator`, one row per
-  user) keeps naming it for the hub code of the previous release during a rollout. Only in the user's private
-  organization (private, founded by the user, the user its only active user member; else `409
-  orchestrator_unavailable` with reason `not_private`), never together with an analysis or as a captured task (`400
-  request_invalid` `/orchestrator`). Closing it is closing its task: its session ends, its agent is revoked
-  (`session_ended`); the task stays the user's hosted orchestrator, and the next prompt reopens it with a new main
-  session (`status` `closed` is `resumable`). Users that got several before ADR-763 keep them all (nothing is closed
-  or deleted automatically); `view` names one of them (`THE_ONE_ORDER`).
+  creations of one user; the unique index on `user_id` of migration 0097_hosted_orchestrator_one_per_user holds it in
+  the database as well, and `mark` answers a row it meets with the same refusal). A repetition of the creating request
+  answers it again (`replayed`). The user's other orchestrators (local agents, ADR-432) are not touched. The table of
+  0053 (`hub.hosted_orchestrator`, one row per user) keeps naming it for the hub code of the previous release during a
+  rollout. Only in the user's private organization (private, founded by the user, the user its only active user
+  member; else `409 orchestrator_unavailable` with reason `not_private`), never together with an analysis or as a
+  captured task (`400 request_invalid` `/orchestrator`). Closing it is closing its task: its session ends, its agent is
+  revoked (`session_ended`); the task stays the user's hosted orchestrator, and the next prompt reopens it with a new
+  main session (`status` `closed` is `resumable`). `hub.hosted_orchestrator_task` holds at most one row per user (no
+  user had more when measured on 2026-12-08, ADR-763 section 2a); a user can still have two through a row only
+  the table of 0053 names (`hosted_rows`), and `view` then names one of them (`THE_ONE_ORDER`).
 - **Its fixed profile**: the task's snapshot is the built-in `orchestrator` (`profiles.model`), set at the creation and
   never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent;
   the snapshot comes only with this creation, never by a change of a task's profile, and the task's own snapshot
@@ -68,8 +70,9 @@ _ANY = f"SELECT 1 FROM {ROWS} h WHERE h.user_id = %s LIMIT 1"
 
 THE_ONE_ORDER = "(t.state <> 'closed') DESC, h.created_at DESC, h.task_id DESC"
 """Which hosted orchestrator of a user is the one `view` names: the newest whose task is not closed, else the newest.
-A user created after ADR-763 has exactly one, so the order decides only for users that got several before (ADR-763
-section 4: nothing of theirs is closed or deleted automatically; the owner decides what happens to the others)."""
+`hub.hosted_orchestrator_task` holds at most one row per user (unique index of 0097_hosted_orchestrator_one_per_user),
+so the order decides only for a user whose second one is a row only the table of 0053 names (`hosted_rows`; ADR-763
+section 4: nothing is closed or deleted automatically)."""
 
 
 def _view_sql() -> str:
@@ -110,11 +113,16 @@ def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
 def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> None:
     """Record `task_id` as the user's hosted orchestrator (after `check_new`, in the creating transaction, under the
     user's lock; its number is 1, the default name "Orchestrator"); the table of 0053 names it for the previous hub
-    code."""
-    connection.execute(
-        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
+    code. The unique index of `0097_hosted_orchestrator_one_per_user` holds one row per user in the database itself: a
+    row of the user that is there already, whichever path wrote it, is `409 orchestrator_unavailable` with reason
+    `exists`, as in `check_new`, and nothing is written."""
+    stored = connection.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)"
+        " ON CONFLICT (user_id) DO NOTHING RETURNING task_id",
         (task_id, user, now),
-    )
+    ).fetchone()
+    if stored is None:
+        raise HubError(orchestrator.UNAVAILABLE, detail={"reason": EXISTS})
     connection.execute(
         "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)"
         " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",

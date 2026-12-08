@@ -97,9 +97,11 @@ def test_saved_views_match_the_contract(contracts: Contracts, written: list[tupl
     labelled = taskviews.view_save(_account(), ORG, "By label", by_label)
     by_stage = taskviews.ViewChange(filters={"topic": TOPIC}, group_by="field:stage")
     staged = taskviews.view_save(_account(), ORG, "By stage", by_stage)
+    board = taskviews.view_save(_account(), ORG, "Board", taskviews.ViewChange(mode="board"))
     assert (labelled["group_by"], labelled["collapsed"]) == ("labels", ["none", L1, "todo"])
     assert staged["group_by"] == f"field:{F4}"
     assert "collapsed" not in staged
+    assert board["mode"] == "board"
     for kind, body in written:
         assert kind == "view.profile"
         contracts.validate("events/view.profile.json", body)

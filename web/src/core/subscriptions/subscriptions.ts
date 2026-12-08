@@ -104,9 +104,6 @@ export interface Use {
 /** What only a subscription of another owner carries (ADR-703). The user's own use of it and tasks on it are on
  *  "Who used how much" (rule E-61, ADR-642: one place), not here. */
 export interface SharedUse {
-  /** The hub listed only the most recently changed of them (`shared_truncated`, its bound; ADR-086 section 2): the
-   *  user's sessions may use more than the page counts. */
-  readonly truncated: boolean;
   /** The owner's user ID of one shared with an organization (`owner_id`, ADR-754): the page names the owner as that
    *  organization's member list does; null for one of the operator's pool and from an older hub. */
   readonly owner: string | null;
@@ -239,13 +236,12 @@ function sharedOwner(value: unknown, use: Use): string | null | undefined {
  * sentence with their ID beside it (ADR-073), one shared with an organization by its owner's member name of that
  * organization (`shared.owner`, ADR-754); their use is `via` (the hub counts them in "DFX Workspace", never
  * "view only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –;
- * `shared` whether the hub's bound left some out. The hub's `mine` and `tasks` are not read: the user's own use and
- * tasks are on "Who used how much" (rule E-61). An older hub sends none; a malformed item and a repeated ID are left
- * out.
+ * the hub lists every one, never cut (ADR-788 section 2 l; the page windows them). The hub's `mine` and `tasks` are not
+ * read: the user's own use and tasks are on "Who used how much" (rule E-61). An older hub sends none (and its
+ * `shared_truncated` is not read); a malformed item and a repeated ID are left out.
  */
 export function sharedRows(body: unknown): SubscriptionRow[] {
   if (!isRecord(body) || !Array.isArray(body.shared)) return [];
-  const truncated = body.shared_truncated === true;
   const seen = new Set<string>();
   return body.shared.flatMap((item): SubscriptionRow[] => {
     const use = isRecord(item) ? parseUse(item.via) : null;
@@ -270,7 +266,7 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         changedAt: null,
         need: null,
         mailbox: false,
-        shared: { truncated, owner },
+        shared: { owner },
       },
     ];
   });
