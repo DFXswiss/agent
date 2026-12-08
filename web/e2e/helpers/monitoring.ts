@@ -13,7 +13,7 @@ async function post(path: string, body: unknown): Promise<unknown> {
   return data;
 }
 
-/** A VM of the device in the workgroup of `session` (its open sessions are linked to it). */
+/** A VM of the device in the workgroup of `session` (the named session is linked to it). */
 export async function seedVm(device: string, session: string, state = 'running'): Promise<string> {
   const answer = (await post(`/devices/${device}/vms`, { session_id: session, state })) as { vm_id: string };
   return answer.vm_id;

@@ -242,7 +242,11 @@ const GROW = [
   'button[data-testid="notifications.more"]',
   'button[data-testid="operations.more"]',
   'button[data-testid="audit.more"]',
-].join(', ');
+];
+/** Every usable window control. */
+const ANY_GROW = GROW.map((control) => `${control}:not([disabled])`).join(', ');
+/** The usable window controls outside the task's fields panel (`task.fields`, above every task tab but "Details"). */
+const OWN_GROW = GROW.map((control) => `${control}:not([disabled]):not([data-testid="task.fields"] *)`).join(', ');
 /** The largest window of the shared list (`maxRows` of every `WindowedList`, ADR-086 §1): no list shows more rows. */
 export const MAX_SHOWN = 200;
 /** Upper bound of the steps after "usable" (window moves, quiet windows, heap, scrolling) on an answering page. */
@@ -272,7 +276,10 @@ const GROW_STEPS = 5;
 async function grow(page: Page, waitMs: number, moves: string[] = []): Promise<number> {
   let used = 0;
   for (let step = 0; step < GROW_STEPS; step += 1) {
-    const control = page.locator(`${GROW}:not([disabled])`).first();
+    // the view's own list first: a task tab shows the task's fields panel with its links (ADR-455) above the tab, and
+    // its window controls come first in the page; they count only where they are the view's content (tab "Details")
+    const own = page.locator(OWN_GROW).first();
+    const control = (await own.isVisible().catch(() => false)) ? own : page.locator(ANY_GROW).first();
     if (!(await control.isVisible().catch(() => false))) break;
     const before = await page.evaluate(() => document.body.innerHTML.length);
     // the control may be replaced meanwhile (a page that is still loading re-renders it): every call is bounded, a

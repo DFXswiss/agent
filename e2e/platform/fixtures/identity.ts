@@ -367,7 +367,8 @@ export async function deviceRow(
 ): Promise<{ state: string; online: boolean; kind: string } | undefined> {
   const [row] = await orchestrator.hubQuery<{ state: string; online: boolean; kind: string }>(
     `SELECT d.state, d.kind, p.device_id IS NOT NULL AS online FROM hub.device d
-       LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.id = '${uuid(device)}'`,
+       LEFT JOIN hub.device_presence p ON p.device_id = d.id AND p.disconnected_at IS NULL
+       WHERE d.id = '${uuid(device)}'`,
   );
   return row;
 }
