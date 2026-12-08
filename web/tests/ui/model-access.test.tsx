@@ -13,6 +13,7 @@ import { ModelSection } from '../../src/ui/settings/sections/model';
 import { ModelQuotasSection, section } from '../../src/ui/settings/sections/model-quotas';
 import { ModelSwitchLine } from '../../src/ui/screens/task/ModelSwitchLine';
 import { servedSwitch } from '../core/credentials/switch-rows';
+import { answer as summaryAnswer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -133,6 +134,8 @@ describe('model access and quotas', () => {
     let answer: () => unknown = () => QUOTAS;
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer());
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    // the card's figures are the hub's summary (ADR-091 section 3b)
+    t.client.on(SUMMARY, () => summaryAnswer(Date.parse(AT), variant(Date.parse(AT), [])));
     // without an active organization nothing is read
     mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
     expect(screen.queryByTestId('model-quotas.loading')).toBeNull();

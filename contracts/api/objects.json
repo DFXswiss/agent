@@ -3841,7 +3841,7 @@
     },
     "operator_subscription": {
       "type": "object",
-      "description": "one token file of a platform device (KOR-50, ADR-081 section 6) as GET /v1/orgs/{org}/quotas names it: its label, the device's state, whether its quota is readable, used_percent and resets_at of its fullest window of the whole subscription, the latest observed limit and its end, the time of its read (also the entry of a sample of GET /v1/me/subscriptions/history, ADR-091 section 3c)",
+      "description": "one token file of a platform device (KOR-50, ADR-081 section 6) as GET /v1/orgs/{org}/quotas names it: its label, the device's state, whether its quota is readable, used_percent and resets_at of its fullest window of the whole subscription, the latest observed limit and its end, the time of its read (also the entry of a sample of the course of GET /v1/me/subscriptions/summary and of its token files, ADR-091 sections 3c and 3e)",
       "properties": {
         "label": {
           "type": "string",

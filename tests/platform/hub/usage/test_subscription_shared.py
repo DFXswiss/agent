@@ -1,12 +1,14 @@
-"""U-HUB-usage (ADR-703): `shared` of `GET /v1/me/subscriptions` and of `GET /v1/me/subscriptions/history` - every
-subscription of another owner the caller's sessions may use (its use names an organization of the caller, or the
-operator's pool for a granted organization), with its reading without the measuring device, the hub's states, the
-caller's own use per running window and the caller's tasks on it; nothing about the owner or other people."""
+"""U-HUB-usage (ADR-703): `shared` of `GET /v1/me/subscriptions` and the rows with the source `shared` the figures of
+`GET /v1/me/subscriptions/summary` count - every subscription of another owner the caller's sessions may use (its use
+names an organization of the caller, or the operator's pool for a granted organization), with its reading without the
+measuring device, the hub's states, the caller's own use per running window and the caller's tasks on it; nothing about
+the owner or other people."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -235,7 +237,10 @@ def test_a_shared_subscription_without_use_or_reading(meter: Meter) -> None:
     assert (second["tasks"], first["tasks"]) == ([], [])
 
 
-def test_the_history_carries_the_samples_of_the_shared_subscriptions(meter: Meter) -> None:
+def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
+    """The figures of the page (`GET /v1/me/subscriptions/summary`, ADR-091 section 3e) count a subscription of
+    another owner the caller's sessions may use: listed by its ID with the source `shared` in "DFX Workspace", in the
+    total, the orders and the course - figures only, nothing of its owner or the measuring device."""
     writer, reader = meter.scene.writer, meter.scene.reader
     meter.subscribe(reader)
     shared = _record(meter, reader, primary=False)
@@ -244,56 +249,40 @@ def test_the_history_carries_the_samples_of_the_shared_subscriptions(meter: Mete
     assert _reading(meter, reader, shared, window("five_hour", 30, meter.time(3600))) == ("ok", None)
     assert _reading(meter, reader, hidden, window("five_hour", 50, meter.time(3600))) == ("ok", None)
     query = {"since": meter.time(-3600), "until": meter.time(60), "step": "300"}
-    answer = writer.browser.get("/v1/me/subscriptions/history", params=query).json()
-    [item] = answer["shared"]
-    assert item["id"] == shared
-    [sample] = item["samples"]
-    assert "device_id" not in sample["reading"]
-    assert sample["reading"]["windows"][0]["used_percent"] == 30
-    assert answer["subscriptions"] == []
-    # the newest sample before the span counts as well
-    later = {"since": meter.time(600), "until": meter.time(1200), "step": "300"}
-    [before] = writer.browser.get("/v1/me/subscriptions/history", params=later).json()["shared"]
-    assert len(before["samples"]) == 1
-    # the owner reads the same record among the own ones, with its device
-    owned = reader.browser.get("/v1/me/subscriptions/history", params=query).json()["subscriptions"]
-    [own] = [row for row in owned if row["id"] == shared]
-    assert "device_id" in own["samples"][0]["reading"]
-
-
-def test_the_shared_records_come_in_pages_with_the_own_ones(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The pages of `cursor` (2026-12-04) hold the own records and those of `shared` together by ID: every record once,
-    each page's own ones in `subscriptions` and its shared ones in `shared` (without the device), the cursor growing
-    across both."""
-    monkeypatch.setattr(history, "PAGE_BYTES", 1)  # one record per page
-    writer, reader = meter.scene.writer, meter.scene.reader
-    meter.subscribe(writer)
-    meter.subscribe(reader)
-    own = [_record(meter, writer, primary=False) for _ in range(2)]
-    others = [_record(meter, reader, primary=False) for _ in range(2)]
-    for record in others:
-        _use(meter, record, reader, orgs=[meter.desk.org])
-    for actor, records in ((writer, own), (reader, others)):
-        for record in records:
-            assert _reading(meter, actor, record, window("five_hour", 30, meter.time(3600))) == ("ok", None)
-    query = {"since": meter.time(-3600), "until": meter.time(60), "step": "300"}
-    pages: list[dict[str, Any]] = []
-    cursor: str | None = history.FIRST
-    while cursor is not None:
-        response = writer.browser.get("/v1/me/subscriptions/history", params={**query, "cursor": cursor})
-        assert response.status_code == 200, response.text
-        pages.append(response.json())
-        cursor = pages[-1]["next_cursor"]
-    ordered = sorted(own + others)
-    assert [[entry["id"] for entry in page["subscriptions"] + page["shared"]] for page in pages] == [
-        [record] for record in ordered
-    ]
-    assert [page["next_cursor"] for page in pages] == [*ordered[:3], None]
-    assert sorted(entry["id"] for page in pages for entry in page["shared"]) == sorted(others)
-    assert all("device_id" not in entry["samples"][0]["reading"] for page in pages for entry in page["shared"])
-    # the whole answer without a cursor holds the same
-    whole = writer.browser.get("/v1/me/subscriptions/history", params=query).json()
-    assert ([entry["id"] for entry in whole["subscriptions"]], [entry["id"] for entry in whole["shared"]]) == (
-        sorted(own),
-        sorted(others),
+    response = writer.browser.get("/v1/me/subscriptions/summary", params=query)
+    assert response.status_code == 200, response.text
+    general = response.json()["general"]
+    [item] = general["subscriptions"]
+    assert (item["key"], item["source"], item["category"], item["verdict"]) == (
+        shared,
+        "shared",
+        "workspace",
+        "verified",
     )
+    assert (item["figure"]["free_percent"], item["figure"]["usable"], item["state"]) == (70, True, "usable")
+    [section] = general["sections"]
+    assert (section["category"], section["counted"], section["usable"]) == ("workspace", 1, 1)
+    assert section["headline"]["free_percent"] == 70
+    assert [part["key"] for part in section["subscriptions"]] == [shared]
+    assert [found["key"] for found in general["orders"]["least_free"]] == [shared]
+    # the course counts its samples: the step that holds the reading has the figure
+    [line] = general["history"]["lines"]
+    assert [value for value in line["values"] if value is not None][-1] == 70
+    # figures only: no owner, no device
+    assert reader.id not in response.text
+    assert "device_id" not in response.text
+    # the newest sample before a span counts as well
+    later = history.checked(meter.time(600), meter.time(1200), "300", meter.hub.clock())
+    with meter.hub.pool.connection() as connection:
+        assert len(history.shared_rows(connection, [UUID(shared)], later)) == 1
+        assert history.shared_rows(connection, [UUID(hidden)], later)[0][0] == UUID(hidden)
+    # the owner reads the same record among the own ones
+    owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
+    assert [row["source"] for row in owned if row["key"] == shared] == ["record"]
+    # without a reading it is listed without a figure and counts as not measured
+    unread = _record(meter, reader, primary=False)
+    _use(meter, unread, reader, orgs=[meter.desk.org])
+    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
+    [bare] = [row for row in listed["subscriptions"] if row["key"] == unread]
+    assert (bare["source"], bare["figure"], bare["state"], bare["measured_at"]) == ("shared", None, None, None)
+    assert listed["sections"][0]["counted"] == 2

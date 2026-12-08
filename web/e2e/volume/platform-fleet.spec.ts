@@ -10,7 +10,8 @@ test('route:/platform/fleet', async ({ volume }, info) => {
     id: 'route:/platform/fleet',
     path: '/platform/fleet',
     ready: (page) => page.getByTestId('platform-fleet.devices').or(page.getByTestId('platform-fleet.empty')),
-    primary: (page) => page.getByTestId('shell.platform-fleet'),
+    // the account entry of the header: the category "Platform" (ADR-765) is hidden on the phone project
+    primary: (page) => page.getByTestId('shell.settings'),
     also: ['list:platform.fleet'],
   });
 });
