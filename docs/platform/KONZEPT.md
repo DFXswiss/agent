@@ -1973,6 +1973,83 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Migration `0095_device_presence_kept`); die übrigen Stellen, an denen der Hub löscht, stehen unter
   [Offene Abweichungen](#d-offen).
 
+<a id="e-67"></a>
+
+### E-67 – Telegram ist ein zweiter Kanal des Gesprächs mit dem gehosteten Orchestrator
+
+- **Datum:** 2026-12-07
+- **Regel (vorgeschlagen):** Jeder Nutzer kann seinen persönlichen Telegram-Bot über die offizielle Telegram Bot API mit
+  seinem einen gehosteten Orchestrator verbinden; Telegram ist ein zusätzlicher Kanal desselben Gesprächs wie die
+  Weboberfläche (keine eigene Session), nur ausdrücklich autorisierte Telegram-Accounts erreichen den Orchestrator,
+  Bot-Zugangsdaten sind geschützt gespeichert und erscheinen weder in Gesprächskontexten noch in Logs, die Daten
+  verschiedener Nutzer bleiben getrennt, die Integration gibt dem Orchestrator keine zusätzlichen Arbeitsberechtigungen,
+  und er antwortet immer nur mit Text; Schritt 1 ist reiner Text und für sich vollständig nutzbar, Schritt 2 ergänzt
+  Sprachnachrichten (transkribiert) und Dateiuploads.
+- **Wortlaut:** aus dem Konzept „Agent – Hosted Orchestrator und Telegram-Integration“ des Auftraggebers vom
+  2026-12-07, Abschnitte 2–4 und 6 (die Abschnitte 1, 5 und 7 – Ziel, Schritt 2, offene technische Entscheidungen –
+  fasst [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md) unter „Context“ zusammen):
+
+  > **2. Orchestrator-Architektur**
+  >
+  > - Die Anzahl der Orchestratoren darf technisch nicht begrenzt werden. Nutzer können beliebig viele eigene
+  >   Orchestratoren lokal oder auf eigenen Servern betreiben.
+  > - Die Plattform `agent.dfx.swiss` bietet pro Nutzer genau einen zentralen Hosted Orchestrator an. Es darf nicht
+  >   möglich sein, mehrere zentrale Hosted Orchestratoren für denselben Nutzer anzulegen.
+  > - Diese Beschränkung ist ausschliesslich eine Produktregel des Hosted-Angebots und keine Einschränkung der
+  >   allgemeinen Orchestrator-Architektur.
+  > - Der Hosted Orchestrator ist die zentrale Anlaufstelle des Nutzers und läuft serverseitig, unabhängig davon, ob
+  >   dessen persönliche Geräte eingeschaltet sind.
+  > - Bestehende Orchestrator-Berechtigungen bleiben unverändert: Der Orchestrator überwacht andere Sessions und
+  >   erteilt ihnen Anweisungen. Die Telegram-Integration darf ihm keine zusätzlichen Arbeitsberechtigungen geben.
+  >
+  > **3. Telegram-Anbindung**
+  >
+  > Jeder Nutzer soll seinen persönlichen Telegram-Bot mit seinem zentralen Hosted Orchestrator verbinden können. Die
+  > Kommunikation erfolgt über die offizielle Telegram Bot API.
+  >
+  > - Eingehende Nachrichten werden der bestehenden Hosted-Orchestrator-Session des Nutzers zugeordnet.
+  > - Telegram und die Agent-Weboberfläche verwenden denselben Gesprächskontext. Es wird keine separate
+  >   Orchestrator-Session für Telegram erstellt.
+  > - Der Orchestrator kann auf Nachrichten antworten und selbstständig Rückfragen, Statusberichte und
+  >   Benachrichtigungen senden.
+  > - Nur ausdrücklich autorisierte Telegram-Accounts dürfen mit dem jeweiligen Orchestrator kommunizieren.
+  > - Bot-Zugangsdaten müssen geschützt gespeichert werden und dürfen nicht in Gesprächskontexten oder Logs
+  >   erscheinen.
+  > - Die Zuordnung zwischen Nutzer, Telegram-Bot und Hosted Orchestrator muss eindeutig sein. Eine Trennung der Daten
+  >   verschiedener Nutzer ist zwingend.
+  >
+  > **4. Schritt 1 – Ausschliesslich Textkommunikation**
+  >
+  > Die erste Ausbaustufe muss eigenständig vollständig nutzbar sein.
+  >
+  > - Der Nutzer kann Textnachrichten über Telegram senden.
+  > - Der Hosted Orchestrator verarbeitet diese wie Nachrichten aus der bestehenden Agent-Oberfläche.
+  > - Antworten, Rückfragen und proaktive Nachrichten des Orchestrators erfolgen ausschliesslich als Text.
+  > - Der Gesprächskontext ist zwischen Telegram und der Weboberfläche synchronisiert.
+  > - Sprachnachrichten und Dateiuploads sind nicht Bestandteil dieser Ausbaustufe.
+  >
+  > **6. Abnahmekriterien**
+  >
+  > - Pro Nutzer existiert höchstens ein zentraler Hosted Orchestrator auf `agent.dfx.swiss`; die allgemeine
+  >   Architektur erlaubt weiterhin beliebig viele Orchestratoren.
+  > - Autorisierte Nutzer können über Telegram mit ihrer bestehenden Hosted-Orchestrator-Session kommunizieren; nicht
+  >   autorisierte Nutzer erhalten keinen Zugriff.
+  > - Nachrichten und Antworten stehen im gemeinsamen Gesprächskontext von Weboberfläche und Telegram zur Verfügung.
+  > - Der Orchestrator kann eigenständig Textnachrichten versenden, ohne seine bestehenden Berechtigungen zu
+  >   überschreiten.
+  > - Schritt 1 funktioniert vollständig ohne Schritt 2.
+  > - Nach Umsetzung von Schritt 2 können Sprachnachrichten und Dateien verarbeitet werden; sämtliche Antworten bleiben
+  >   Text.
+- **Bezug:** ergänzt [Idee 34](#k-idee-34) (der Agent des Nutzers) um einen zweiten Kanal; der eine gehostete
+  Orchestrator je Nutzer ist die Präzisierung von [E-63](#e-63) vom selben Tag
+  ([ADR-763](adr/763-one-hosted-orchestrator-per-user.md)); berührt [E-57](#e-57) und
+  [ADR-098](adr/098-working-modes.md) §5 (Nachrichten an Personen ausserhalb der Plattform sind inhaltsfrei, die
+  Tages-E-Mail ist dort die einzige geschriebene Ausnahme) – ob der Telegram-Kanal eine zweite Ausnahme ist, entscheidet
+  der Auftraggeber ([Offene Abweichungen](#d-offen)); wo die Brücke läuft, weicht von [E-62](#e-62) ab
+  ([Offene Abweichungen](#d-offen)).
+- **Umsetzung:** teils – [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md) (Schritt 1); Schritt 2
+  offen.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -2148,7 +2225,7 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Token der lokalen CLI-Brücke | Die Brücke `agent cli-bridge` des Werkzeugs `agent` legt ihr Token beim Start selbst an und hält es nur in `$AGENT_HOME/cli-bridge.token` auf ihrem Gerät ([DESIGN.md](../../DESIGN.md) §17); auf diesem Gerät braucht es keinen Handgriff. Ein Prozess des Besitzers hinter einem Präfix aus `runtime-targets.json` bekommt es nur, wenn ihm `AGENT_CLI_BRIDGE_TOKEN` von Hand gesetzt wird, wie heute schon `AGENT_CLI_BRIDGE` | Entscheid des Owners (Übergabe an solche Prozesse ohne Handgriff oder bleibende Ausnahme), dann Paket |
 | [E-50](#e-50), [E-63](#e-63) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
-| [E-57](#e-57) Inhaltsfreie Nachrichten nach aussen und der Telegram-Kanal | E-57 nennt die Tages-E-Mail des Business-Agenten die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5). Der Telegram-Kanal des gehosteten Orchestrators ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „What this amends“) spiegelt jeden Text des Orchestrators in die Telegram-Chats der Konten, die seine Person ausdrücklich verknüpft hat, und macht deren Texte zu Prompts; Telegram sieht diese Texte. ADR-706 ändert E-57 nicht und nennt die Frage offen: ob das eine zweite Ausnahme neben E-57 ist, entscheidet der Auftraggeber. Die Vorgabe des Auftraggebers zum Telegram-Kanal (Konzept „Hosted Orchestrator und Telegram-Integration“, 2026-12-07) hat noch keinen Eintrag `E-NN` in Teil B ([Teil D](#teil-d--pflege) Punkt 1) | Entscheid des Auftraggebers zu E-57 und ADR-706 und der Eintrag `E-NN` seiner Telegram-Vorgabe mit ihrem Wortlaut |
+| [E-57](#e-57) Inhaltsfreie Nachrichten nach aussen und der Telegram-Kanal | E-57 nennt die Tages-E-Mail des Business-Agenten die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5). Der Telegram-Kanal des gehosteten Orchestrators ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „What this amends“) spiegelt jeden Text des Orchestrators in die Telegram-Chats der Konten, die seine Person ausdrücklich verknüpft hat, und macht deren Texte zu Prompts; Telegram sieht diese Texte. ADR-706 ändert E-57 nicht und nennt die Frage offen: ob das eine zweite Ausnahme neben E-57 ist, entscheidet der Auftraggeber (die Vorgabe selbst: [E-67](#e-67)) | Entscheid des Auftraggebers zu E-57 und ADR-706 |
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e) | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
