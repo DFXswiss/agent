@@ -126,9 +126,10 @@ installation, an App's JWT) before it is sent (`quota.Budget.hold`). Its lane co
 Below 50 % (`FAIR_FROM`), and only while the budget is used faster than its window passes - less of it left than of
 the hour (`Budget.behind`), so that at this pace it would end before the reset - a read of a session that spent more
 than its even part of the window waits too: the limit without the last 5 %, split between the sessions that spent a
-request of their own in it (`Budget.fair`; what the keeper and the outcome reads do for a session is not counted). One
-session cannot use up what the others need, and nobody waits while the budget lasts to the reset (Review 2: with 30
-sessions, six of them working, 2 502 requests spent at minute 38 nobody is held). A held request fails `rate_limited` with the seconds to the reset and writes them into the
+request of their own in it (`Budget.fair`; what the keeper and the outcome reads do for a session is not counted) - and
+only until the window has passed as far as the budget, when it is on pace again (`Budget.left`), not until the reset.
+One session cannot use up what the others need, and nobody waits while the budget lasts to the reset (Review 2: with 30
+sessions, six of them working, 2 502 requests spent at minute 38 nobody is held; at minute 27.8 the six wait 134 s). A held request fails `rate_limited` with the seconds of its wait and writes them into the
 step's note (ADR-370 section 4): a pre-check is held, an executor waits, the keeper skips its round - all go on by
 themselves at the reset, nobody is asked. The central executor runs one daemon (ADR-538), so its gates are the one
 scheduler per quota owner of the platform; a device of an organization keeps its own until D-538-1.
@@ -146,7 +147,9 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   nothing, each caller then asks itself.
 - Kept answers stay keyed by the token's digest (ADR-370 section 2): an answer is only ever given to the token GitHub gave
   it to. Only successful answers are kept, so a refusal is never fresh; access that GitHub withdraws within the 5
-  minutes of a fresh repository answer is met by the executor's own requests, which are refused as before.
+  minutes of a fresh repository answer is met by the executor's own requests, which are refused as before. A
+  repository answer that does not grant push is never fresh (`quota.keeps`): a right a person grants after
+  `repo_read_only` is seen by the next pre-check at once.
 
 ### 5. Never fail for the quota
 

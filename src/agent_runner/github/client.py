@@ -592,7 +592,7 @@ class GitHubClient:
             self.meter.count(endpoint, "cached")
             return _from_cache(cached)
         window = quota.fresh_for(method, relative, quota.CALLER.get()[0]) if self.fresh else 0.0
-        if cached is not None and self.cache.fresh(cached, window, self.wall()):
+        if cached is not None and self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
             self.meter.count(endpoint, "fresh")
             return _from_cache(cached)
         generation = self.cache.generation(repo)

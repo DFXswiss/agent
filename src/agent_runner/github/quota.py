@@ -34,7 +34,8 @@ them at the moment) or `read` (a step a person waits for). Writes always go. Bac
 than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
 last 5 %, split between the sessions that spent a request of their own in it - background work done for a session is
 not counted) waits, so one busy session cannot use up what the others need, and nobody waits while the budget lasts to
-the reset. A held request fails `rate_limited` with the seconds to the reset and writes them into the step's note:
+the reset. A held request fails `rate_limited` with the seconds to the reset (for the fair share: until the budget is
+on pace again) and writes them into the step's note:
 the pipeline holds or waits the step and goes on by itself at the reset, the keeper skips its round.
 
 **Fresh answers** (ADR-798 section 4, `fresh_for`): a kept answer of the repository itself (`GET /repos/{r}`, every
@@ -60,6 +61,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -179,6 +181,19 @@ def fresh_for(method: str, path: str, kind: str) -> float:
     return FRESH_CHECKS_S if _CHECKS_RE.match(path) else 0.0
 
 
+def keeps(path: str, raw: bytes) -> bool:
+    """Whether a kept answer may be fresh at all: the repository's answer only while it grants push - a person may grant
+    the right after `repo_read_only`, and the next pre-check must see it at once (Review 2 of ADR-798)."""
+    if not _REPO_ONLY_RE.match(path):
+        return True
+    try:
+        found = json.loads(raw)
+    except ValueError:
+        return False
+    permissions = found.get("permissions") if isinstance(found, dict) else None
+    return isinstance(permissions, dict) and permissions.get("push") is True
+
+
 @dataclass
 class Budget:
     """GitHub's last word on one resource of one account (module docstring), and the counted requests of each session
@@ -219,11 +234,14 @@ class Budget:
         if session is not None and kind not in BACKGROUND_KINDS:
             self.spent[session] = self.spent.get(session, 0) + 1
 
+    def left(self, now: float) -> float:
+        """The share of the window that is left (`WINDOW_S`; the whole window while GitHub named no reset)."""
+        return 1.0 if self.reset is None else (self.reset - now) / WINDOW_S
+
     def behind(self, share: float, now: float) -> bool:
-        """The budget is used faster than its window passes: less of it is left than of the window (`WINDOW_S`, the
-        whole window while GitHub named no reset), so at this pace it ends before the reset."""
-        left = 1.0 if self.reset is None else (self.reset - now) / WINDOW_S
-        return share < left
+        """The budget is used faster than its window passes: less of it is left than of the window (`left`), so at
+        this pace it ends before the reset."""
+        return share < self.left(now)
 
     def fair(self) -> float:
         """A session's even part of the window: the limit without the last `FLOOR_READ`, split between the sessions
@@ -234,8 +252,9 @@ class Budget:
         """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
         scheduler"): a write never; background work below `RESERVE_SHARE`; a read below `FLOOR_READ`, and below
         `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`).
-        The wait ends at the reset GitHub named. A budget that is used up is the rate gate's (`blocked_until`: it
-        waits a reset up to a minute away)."""
+        The wait ends at the reset GitHub named; the fair share's wait ends earlier, once the window has passed as far
+        as the budget (it is no longer `behind` then, whatever the session spent). A budget that is used up is the
+        rate gate's (`blocked_until`: it waits a reset up to a minute away)."""
         if lane == "write" or self.blocked_until > now:
             return None
         share = self.share(now)
@@ -248,7 +267,7 @@ class Budget:
             return wait
         over = session is not None and self.spent.get(session, 0) > self.fair()
         if share < FAIR_FROM and over and self.behind(share, now):
-            return wait
+            return min(wait, (self.left(now) - share) * WINDOW_S)  # Review 2: on pace again, the session goes on
         return None
 
 

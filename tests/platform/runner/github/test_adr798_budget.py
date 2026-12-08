@@ -75,7 +75,8 @@ def test_below_half_and_behind_its_window_a_session_gets_no_more_than_its_even_p
     spent = {"busy": 2400, "quiet": 10}
     early = 3500.0  # 94 % of the window is left, 50 % of the budget: at this pace it ends before the reset
     assert budget(2499, spent=spent).fair() == LIMIT * 0.95 / 2
-    assert budget(2499, reset=early, spent=spent).hold("read", "busy", now) == 3400.0
+    # held until the window has passed as far as the budget: 3 400 s to the reset less the 49.98 % left
+    assert budget(2499, reset=early, spent=spent).hold("read", "busy", now) == pytest.approx(3400.0 - 0.4998 * 3600)
     assert budget(2499, reset=early, spent=spent).hold("read", "quiet", now) is None
     assert budget(2499, reset=early, spent=spent).hold("read", None, now) is None  # outside a session
     assert budget(2500, reset=early, spent=spent).hold("read", "busy", now) is None  # half is left: nobody is held
@@ -95,6 +96,48 @@ def test_working_sessions_are_not_held_while_the_budget_lasts_to_the_reset() -> 
     found = budget(LIMIT - 2502, reset=reset, spent=spent)
     assert found.fair() < 337
     assert all(found.hold("read", f"busy-{n}", now) is None for n in range(6))
+
+
+def test_a_fair_share_hold_ends_once_the_budget_is_on_pace_again() -> None:
+    """Review 2 of ADR-798: at the pace of 5 400 requests an hour, 2 502 spent at minute 27.8, a working session over
+    its part waits the 134 s until the window has passed as far as the budget, not the 32 minutes to the reset."""
+    spent = {f"idle-{n}": 20 for n in range(24)} | {f"busy-{n}": 337 for n in range(6)}
+    now, reset = 27.8 * 60, quota.WINDOW_S
+    found = budget(LIMIT - 2502, reset=reset, spent=spent)
+    wait = found.hold("read", "busy-0", now)
+    assert wait == pytest.approx((found.left(now) - (LIMIT - 2502) / LIMIT) * quota.WINDOW_S)
+    assert wait is not None
+    assert 130 < wait < 140
+    assert found.hold("read", "busy-0", now + wait + 1) is None  # on pace again: it goes on
+    assert found.hold("read", "idle-0", now) is None
+    far = budget(1000, reset=reset, spent=spent)  # far behind: longer, still not to the reset
+    assert far.hold("read", "busy-0", now) == pytest.approx(reset - now - 0.2 * quota.WINDOW_S)
+
+
+def test_a_repository_answer_is_fresh_only_while_it_grants_push() -> None:
+    """Review 2 of ADR-798: after `repo_read_only` a person grants the right; the next pre-check must see it."""
+    path = f"/repos/{REPO}"
+    assert quota.keeps(f"{path}/pulls/1", b"not even JSON")
+    assert quota.keeps(path, b'{"permissions": {"push": true}}')
+    assert not quota.keeps(path, b'{"permissions": {"push": false}}')
+    assert not quota.keeps(path, b'{"permissions": "push"}')
+    assert not quota.keeps(path, b"[]")
+    assert not quota.keeps(path, b"not JSON")
+
+    async def body() -> None:
+        sent: list[str] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request.method)
+            return httpx.Response(200, json={"permissions": {"push": False}}, headers={"etag": f'"{len(sent)}"'})
+
+        settings = writing_settings(handle)
+        async with settings.client(TOKEN, "a") as client:
+            await client.request("GET", path)
+            await client.request("GET", path)
+        assert sent == ["GET", "GET"]
+
+    run(body)
 
 
 def test_a_new_window_starts_with_nothing_spent() -> None:

@@ -3056,11 +3056,11 @@ Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-hold
 its lane: writes always, background work (keeper, outcome reads) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
 even part of the window (a session's own operation requests; background work for it is not counted); a held request
-is a retryable
-`rate_limited` failure until the reset (held or waited by the pipeline, §12 step 3). The repository and the checks of a
-commit named by its SHA are answered from the kept answer for 5 min and 60 s (never for the gates of `github.merge`),
-any write of the daemon to the repository ends that, and a `GET` already on its way for the same token and URL is
-joined.
+is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
+or waited by the pipeline, §12 step 3). The repository and the checks of a commit named by its SHA are answered from
+the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
+permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same token
+and URL is joined.
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message
