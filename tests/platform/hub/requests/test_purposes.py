@@ -37,10 +37,28 @@ NO_CONTRACT = {"contract": False}
             ["github.ways", "subscriptions", "subscriptions.parallel", "vnc"],
             ["subscription_login", "subscription_parallel", "subscription_screen"],
         ),
+        # its login program is missing: no subscription purpose, whatever else it announced (2026-12-07)
+        (["github.ways", "subscriptions", "subscriptions.parallel", "vnc", "login.cli_missing"], []),
+        (["github.ways", "github.device_flow", "login.cli_missing"], ["github_sign_in"]),
     ],
 )
 def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> None:
     assert purposes.can(features) == expected
+
+
+def test_a_device_without_its_login_program_is_never_preferred_for_a_login() -> None:
+    """The scene of 2026-12-07: two platform devices online, the one without Claude Code first by ID. The hub prefers
+    the other one for every subscription purpose; with only the device without it there is none - also when that
+    device still announces the login features beside `login.cli_missing` (the hub's own guard)."""
+    full = ["github.ways", "subscriptions", "subscriptions.parallel", "vnc"]
+    missing = [*full, "login.cli_missing"]
+    rows = [
+        _row("a", online=True, can=purposes.can(missing)),
+        _row("b", online=True, can=purposes.can(full)),
+    ]
+    for purpose in (purposes.SUBSCRIPTION_LOGIN, purposes.SUBSCRIPTION_PARALLEL, purposes.SUBSCRIPTION_SCREEN):
+        assert _order(rows, purpose) == (["b", "a"], "b")
+    assert _order(rows[:1], purposes.SUBSCRIPTION_LOGIN) == (["a"], None)
 
 
 def _row(device: str, *, online: bool, can: list[str], org: str = "o", wgs: tuple[str, ...] = ("w",)) -> dict[str, Any]:
