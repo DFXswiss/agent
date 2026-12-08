@@ -37,6 +37,7 @@ from .test_operator import token
 
 OWN = limits.own_key(ALICE)
 SUB = "subscription"
+CAUSE = "credential_deleted"
 REMOVED = (
     "The platform switched this session's model access from the own Claude subscription to the organization's"
     " Claude subscription because the own Claude subscription was removed. Continue the interrupted work."
@@ -129,16 +130,16 @@ def test_only_a_running_main_session_on_the_owners_own_access_is_moved(store_dsn
         sid = await running(found, model_access_pref=SUB)
         await remove_own(found)
         stored = await found.stored(sid)
-        assert not await gateways._moved(senv, replace(stored, depth=1))  # a subagent ends with its one turn
-        assert not await gateways._moved(senv, replace(stored, model_access="platform"))
+        assert not await gateways._moved(senv, replace(stored, depth=1), CAUSE)  # a subagent ends with its one turn
+        assert not await gateways._moved(senv, replace(stored, model_access="platform"), CAUSE)
         await operator.bind(found.context, found.pool, sid, "a")
-        assert not await gateways._moved(senv, stored)  # bound to the pool: its access was revoked, not removed
+        assert not await gateways._moved(senv, stored, CAUSE)  # bound to the pool: its access was revoked, not removed
         await operator.unbind(found.context, sid)
         await found.state(sid, "prompt_delivering")
-        assert not await gateways._moved(senv, stored)  # still starting: fails as before
+        assert not await gateways._moved(senv, stored, CAUSE)  # still starting: fails as before
         assert await found.pause_row(sid) is None
         await found.state(sid, "idle")
-        assert await gateways._moved(senv, stored)
+        assert await gateways._moved(senv, stored, CAUSE)
 
     run(store_dsn, tmp_path, body, desired_state=state(entry(1, model_access_pref=SUB)))
 

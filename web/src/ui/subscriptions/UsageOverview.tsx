@@ -389,7 +389,7 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
   const byKey = new Map(rows.map((row) => [row.key, row]));
   // a further subscription of another owner is never named by its owner here (ADR-703 §6; ADR-754 §9: only "My
   // subscriptions" names the owner of an organization share), also one the list does not hold
-  // (cut by its bound, or no longer shared); another person's own one is (ADR-103 section 3)
+  // (no longer shared); another person's own one is (ADR-103 section 3)
   const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
   const title = (usage: SubscriptionUsage) => {
     if (shared(usage)) return sharedName(usage.subscriptionId);

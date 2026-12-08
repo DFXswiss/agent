@@ -442,6 +442,7 @@ def test_a_renewal_on_this_device_reaches_the_bound_sessions_first(store_dsn: st
         monkeypatch.setattr(operator, "refresh_shared", kept)
         pool.shared[SHARED] = Entry((0, 0, 1, 0), token(1), None)
         pool.uses[SHARED] = Use(owner=ALICE, pool=False, orgs=frozenset({desired().org_id}), version=1)
+        pool.released = {SHARED: frozenset({desired().org_id})}  # the hub releases it for the organization
         await operator.bind(found.context, pool, sid, SHARED)
         await gateways.refresh(found.kit.session_env, await found.stored(sid))
         assert held_token(found, sid) == token(1)
