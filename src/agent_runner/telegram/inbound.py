@@ -10,8 +10,9 @@ amendment of ADR-538.
 private chat (`chat.type == "private"`) whose `from.id` is a linked account of the owner's record and whose chat is that
 account's chat is a prompt. A `/start` of a private chat from a person is the link (`telegram.linking`) - also from an
 account that is not linked yet; a `/start@<name>` only when `<name>` is the bot's username of the record
-(`linking.start_argument`), otherwise it is text like any other. An authorized private message of another kind
-(voice, audio, photo, document, sticker, video, an `edited_message`, any message without text, and a forwarded
+(`linking.start_argument`), otherwise it is text like any other. A bare `/start` (no code) of a linked account is
+settled without an answer and counts neither as a wrong code nor `refused`. An authorized private message of another
+kind (voice, audio, photo, document, sticker, video, an `edited_message`, any message without text, and a forwarded
 message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer. Everything
 else - another
 person, a group or supergroup, a `channel_post`, a bot, no `from`, any other update kind - gets no answer and is counted
@@ -247,8 +248,13 @@ def _event_id(answer: object) -> str | None:
 
 
 async def _start(item: _Item, bot: Bot) -> str:
-    """A `/start` (`telegram.linking.on_start`): `LINKED` when it linked an account, else `SETTLED`."""
+    """A `/start` (`telegram.linking.on_start`): `LINKED` when it linked an account, else `SETTLED`. A bare `/start` of
+    a linked account (Telegram's client sends it when the chat with the bot is opened again) is no link attempt: it is
+    settled without an answer, counted neither as a wrong code of the open request nor `refused`."""
     context, owner, verdict = item.context, item.owner, item.verdict
+    if bot.account(verdict.user_id) is not None and not linking.start_argument(verdict.text, bot.username):
+        await _settle(context, owner, item.update_id, store.ANSWERED)
+        return SETTLED
     outcome = await linking.on_start(
         context, owner, verdict.text, verdict.user_id, verdict.chat_id, username=bot.username, bot_id=bot.bot_id
     )

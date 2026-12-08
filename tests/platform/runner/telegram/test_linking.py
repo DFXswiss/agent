@@ -300,6 +300,30 @@ def test_wrong_codes_bar_their_sender_and_never_end_the_request(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_bare_start_of_a_linked_account_is_no_link_attempt(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A linked account's `/start` without a code (Telegram's client sends it when the chat is opened again), also one
+    addressed to this bot, while a link request is open: settled without an answer, no wrong code of that account and
+    not counted `refused`; the request stays open and the account's code still links. A stranger's bare `/start` stays
+    a wrong code (`test_wrong_codes_bar_their_sender_and_never_end_the_request`)."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        rig.bot.updates = [message(1, "/start"), message(2, "/start@fake_test_bot  "), message(3, " /start ")]
+        assert await poll(rig) == 0.0
+        assert await states(rig) == {1: store.ANSWERED, 2: store.ANSWERED, 3: store.ANSWERED}
+        assert (await row(rig)).refused == 0
+        assert linking.links(rig.context)[ALICE].misses == {}
+        assert rig.hub.bodies(request_id) == []  # the request stays open
+        assert rig.bot.sent == []
+        rig.bot.updates = [message(4, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)]
+        assert await poll(rig) == 0.0
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_start_addressed_to_another_bot_is_no_link_attempt(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """`/start@<name>` is a link attempt only when `<name>` is the bot's username of the record (without case): one
     addressed to another bot is never compared, never a miss and gets no answer."""
