@@ -34,6 +34,40 @@
         }
       },
       "tasks": []
+    },
+    {
+      "id": "01930070-0000-7000-8000-000000000070",
+      "owner_id": null,
+      "via": {
+        "pool": true,
+        "orgs": []
+      },
+      "reading": null,
+      "state": null,
+      "fable_state": null,
+      "mine": {
+        "five_hour": {
+          "since": "2026-12-03T04:30:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        },
+        "week": {
+          "since": "2026-11-26T09:30:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        }
+      },
+      "tasks": []
     }
   ]
 }

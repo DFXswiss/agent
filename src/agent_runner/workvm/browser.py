@@ -47,6 +47,7 @@ from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.sessions import moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser_records as rows
@@ -69,10 +70,12 @@ from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     BROWSER_SCOPE,
     SYNC_TIMEOUT,
+    WITHDRAWN,
     CallFailed,
     Identity,
     WorkVms,
     export_directory,
+    for_operation,
     new_workvm_id,
 )
 from agent_runner.workvm.records import WorkVm
@@ -128,6 +131,14 @@ class _Failed(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+class _Moved(Exception):
+    """The task moves (ADR-631, `sessions.moving`): the leaving mark of the session (released or cut here) refused the
+    action before it went to the browser VM."""
+
+    def __init__(self) -> None:
+        super().__init__("moving")
 
 
 def _iso(value: datetime) -> str:
@@ -233,7 +244,13 @@ class Browsers:
     # -- executors ---------------------------------------------------------------------------------------------
 
     async def open(self, ctx: OperationContext) -> dict[str, Any]:
-        """The `browser.open` executor (module docstring)."""
+        """The `browser.open` executor (module docstring). A start it puts into the queue names the operation
+        (`for_operation`: a cut sets it aside only while that start waits), and the navigation to `url` that reached
+        the browser VM counts as an effect of the task (`moving.watch`, ADR-631 section 6 step 2)."""
+        with for_operation(ctx.operation.id):
+            return await self._open(ctx)
+
+    async def _open(self, ctx: OperationContext) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         begun = self.clock()
         idle = int(params.get("idle_seconds", self.settings.idle_seconds))
@@ -252,17 +269,26 @@ class Browsers:
             ready_ms = int((self.clock() - begun) * 1000)
             url, title = row.url, ""
             if "url" in params:
-                answer = await self._act(
-                    ctx.env,
-                    session,
-                    row,
-                    vm,
-                    tool="browser_navigate",
-                    arguments={"url": params["url"], "snapshot": False},
-                    begun=self.clock(),
-                    notices=notices,
-                    restarted=False,
-                )
+                moves = moving.moves_of(ctx.context)
+                with moving.watch() as found:
+                    try:
+                        answer = await self._act(
+                            ctx.env,
+                            session,
+                            row,
+                            vm,
+                            tool="browser_navigate",
+                            arguments={"url": params["url"], "snapshot": False},
+                            begun=self.clock(),
+                            notices=notices,
+                            restarted=False,
+                            moves=moves,
+                        )
+                    except _Moved:  # its session leaves: the navigation never went out (ADR-631 section 6)
+                        raise OperationFailed("device_short", message=WITHDRAWN) from None
+                    finally:  # also a navigation that failed after it reached the browser VM
+                        if moving.effect_of("browser_navigate", bool(found)):
+                            moves.effect(session.task_id)
                 url, title = str(answer["url"]), str(answer["title"])
         return {
             "browser_id": row.browser_id,
@@ -313,9 +339,13 @@ class Browsers:
                     raise CallFailed("unavailable", f"The browser VM could not be started again: {message}") from None
                 if restarted:
                     notices.append(RESTART_NOTICE)
-            return await self._act(
-                env, session, row, vm, tool=tool, arguments=arguments, begun=begun, notices=notices, restarted=restarted
-            )
+            try:
+                return await self._act(
+                    env, session, row, vm, tool=tool, arguments=arguments, begun=begun, notices=notices,
+                    restarted=restarted, moves=moving.moves_of(getattr(env, "context", None)),
+                )  # fmt: skip
+            except _Moved:  # its session leaves: the action never went out (ADR-631 section 6)
+                raise CallFailed("unavailable", moving.MOVING) from None
 
     async def _act(
         self,
@@ -329,16 +359,32 @@ class Browsers:
         begun: float,
         notices: Sequence[str],
         restarted: bool,
+        moves: moving.Moves,
     ) -> dict[str, Any]:
+        """One action in the browser VM. Only a decided move refuses it with `_Moved`: the leaving mark of its session
+        (`moves.leaving`, set by a release or a cut before its stop commits) - checked after the last `await` before
+        the action goes out, with none between the check, the task's count of actions in flight (`moves.act_began`)
+        and `moving.reached`, so an action after a move was decided never reaches the browser VM (ADR-631 section 6).
+        The closed gate alone refuses only new calls and operations (`Calls.spawn`, the operation pipeline), so an
+        action that passed the check goes on; a decision answers `busy` while one is in flight (`moves.acting_of`,
+        read with no `await` before the leaving mark), whatever call or operation it belongs to."""
         seq = await rows.next_seq(self.db, row.browser_id, self.now())
         if seq is None:
             raise CallFailed("unavailable", CLOSED_TEXT)
         try:
-            answer, file = await self._perform(
-                env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
-            )
-        except BaseException:  # the used seq still gets its entry: the record has no gaps
-            broken = _blank(row.url, BROKEN_ERROR)
+            if session.id in moves.leaving:
+                raise _Moved
+            moves.act_began(session.task_id)  # in flight from here: a decision answers `busy` until it ends
+            try:
+                moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
+                answer, file = await self._perform(
+                    env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
+                )
+            finally:
+                moves.act_ended(session.task_id)
+        except BaseException as error:  # the used seq still gets its entry: the record has no gaps
+            # a refused action records the text its caller gets (`moving.MOVING`)
+            broken = _blank(row.url, moving.MOVING if isinstance(error, _Moved) else BROKEN_ERROR)
             await asyncio.shield(
                 asyncio.ensure_future(
                     self._finish(row, seq, tool=tool, arguments=arguments, answer=broken, notices=notices, begun=begun)

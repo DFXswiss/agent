@@ -18,13 +18,18 @@ the window at once still typed that turn); None when nobody or more than one per
 the audit names nobody for the typed turn (`credentials.acting`), as for prompts of two people in one turn. The name
 is attribution only: what the turn may do follows from the task (KONZEPT E-65). The counts live in the daemon like the
 connections themselves: a restart of the daemon ends every connection.
+
+The release decision of a move (`prompts.release`, ADR-631 section 3 step 2) keeps a record of its own: it compares
+the number of attaches of a session (`attaches`, never emptied) with the number when it read the request, so it never
+consumes `SEEN`, which `touched` empties for the idle suspensions. The count of a session goes when the session ended
+(`forget`, called by the prompt delivery's idle round, which reads the live main sessions anyway).
 """
 
 from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
 DELIVERY = "delivery"
@@ -45,12 +50,15 @@ LEFT: dict[str, dict[str, float]] = {}
 GRACE_SECONDS = 120.0
 """How long a writer who left still counts for a typed turn (module docstring)."""
 CLOCK: Callable[[], float] = time.monotonic
+ATTACHES: Counter[str] = Counter()
+"""Every attach per session since the daemon started (`attaches`)."""
 
 
 @contextmanager
 def held(session_id: str) -> Iterator[None]:
     """Count the session as attached while the block runs."""
     COUNTS[session_id] += 1
+    ATTACHES[session_id] += 1
     for seen in SEEN.values():
         seen.add(session_id)
     try:
@@ -103,10 +111,29 @@ def touched(consumer: str) -> frozenset[str]:
     return found
 
 
+def attaches(session_id: str) -> int:
+    """How often a terminal attached to the session since the daemon started (read only: nothing is emptied)."""
+    return ATTACHES[session_id]
+
+
+def counted() -> frozenset[str]:
+    """The sessions with an attach count (`ATTACHES`)."""
+    return frozenset(ATTACHES)
+
+
+def forget(session_ids: Iterable[str]) -> None:
+    """These sessions ended: their attach counts go (`prompts.deliver.Deliverer.suspend_idle`, every round), unless a
+    terminal is still attached (its count goes in a later round)."""
+    for session_id in session_ids:
+        if session_id not in COUNTS:
+            ATTACHES.pop(session_id, None)
+
+
 def clear() -> None:
-    """Forget every connection, every consumer's view and every writer (tests)."""
+    """Forget every connection, every consumer's view, every writer and every attach count (tests)."""
     COUNTS.clear()
     for seen in SEEN.values():
         seen.clear()
     WRITERS.clear()
     LEFT.clear()
+    ATTACHES.clear()

@@ -286,7 +286,8 @@ def _listed(account: Account) -> tuple[list[dict[str, Any]], bool]:
     # a module, not its names: `subscriptions` imports this module for the line of `subscriptions list`
     from agent_platform import subscriptions  # noqa: PLC0415
 
-    found = subscriptions.overview(account)
+    # the own records and the bound only: the names of the shared ones are not read (ADR-754, `named`)
+    found = subscriptions.overview(account, named=False)
     entries: list[dict[str, Any]] = found["subscriptions"]
     return entries, bool(found["shared_truncated"])
 
