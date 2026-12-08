@@ -210,6 +210,10 @@ class Bus:
                     while not self._stop.is_set():
                         for notification in connection.notifies(timeout=POLL_SECONDS):
                             self._dispatch(notification.channel, notification.payload)
+                            # `notifies` waits out its whole timeout, also after a notification: the wake of `stop`
+                            # ends the wait at once instead of after up to POLL_SECONDS
+                            if self._stop.is_set():
+                                break
             except Exception:
                 LOG.error("live bus: the listening connection failed; reconnecting", exc_info=True)
                 self._stop.wait(delay)

@@ -354,7 +354,7 @@ def test_a_repository_the_app_is_not_installed_on_answers_only_its_pull_request(
         async def __aenter__(self) -> Any:
             raise NotInstalled("octo-org/second", "octo-agent")
 
-        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+        async def __aexit__(self, *_exc: object) -> None:  # never entered
             return None
 
     def opening(context: Any, operation: Any, data: Any) -> Any:
