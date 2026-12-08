@@ -113,7 +113,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   Telegram user ID): a sender's fifth wrong code bars that sender from the request, never the request itself, so a
   stranger who writes to the bot cannot end the user's link; the request ends by a match or its expiry. One request
   counts the wrong codes of at most 1000 senders; any further sender is barred at once (bounded memory). An answered
-  request never links again. A code sent by a group, a channel or a bot never links. After a link the runner ends the
+  request never links again. A code sent by a group, a channel or a bot never links. A `/start` without a code from an
+account that is already linked is no link attempt: it is settled without an answer and counts neither as a wrong code
+nor as `refused`. After a link the runner ends the
   batch of updates it is handling: the rest is judged at the next pass with the record that names the new account; the
   runner keeps the version it wrote and polls again only once it holds that version (it fetches the record first and
   waits while the fetch fails). The account is added only to a record of the bot that received the `/start`.
@@ -203,7 +205,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 
 ### 5. Outbound: the mirror, and the end-to-end notice
 - The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`, plain
-  text, split at 4096 UTF-16 code units), in order; a chat gets the messages written from its `linked_at` on. It keeps
+  text, split at 4096 UTF-16 code units), in order; a chat gets the messages written from its `linked_at` on. The
+  mirror sends only with the cached record whose version `getMe` confirmed: a newer token, or the token of a record
+  connected again, sends nothing before the runner checked it. It keeps
   one row per message and chat with the number of parts sent, stored after each part, so each part goes at least once
   (a crash between Telegram's answer and storing the count sends that one part again; Telegram has no idempotency
   key) (runner migration `0076_telegram`, tables
@@ -232,11 +236,14 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   send it again later; some answers could not be delivered and are in the
   web (§5); the link failed - request a new code (to the sender of the right code when the record could not be
   written, §3). A sender who is not linked, a group, a channel or a bot gets no answer at all (counted `refused`).
-- Telegram's answers: `429` pauses the bot for `retry_after`; `401` – state `token_revoked` (no polling, no sending
+- Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: the
+  clients of one bot share one pause (in the runner's memory, per owner and bot), none of them calls Telegram
+  meanwhile, and the poller ends its batch before the next update; `401` – state `token_revoked` (no polling, no sending
   until the record changes); `403` on a chat – that message `blocked` for that chat (counted); `400` on a send – that
   message failed for that chat; `409` (another consumer of the same token) – state `conflict` with backoff; `5xx` and
   timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`
-  answer whose ID is not `bot_id` – state `mismatch`.
+  answer whose ID is not `bot_id` – state `mismatch`. A state the runner learned with a former record's token (a `401`
+  the mirror got with it) is never written to the row of a newer record.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
   /v1/device/telegram/{owner}` `{session_id, state, refused, blocked, record_id, record_version}` (with every state the
   record and version the reported state belongs to: a report of another record or of an older version than the stored

@@ -3564,8 +3564,10 @@ closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `for
 `rate_limited` 429 with `retry_after` - the body's, else the header's, else 30 s, at most 3600 s -, `server` 5xx,
 `invalid`); the token is part of Telegram's URL, so no exception and no log line the client raises or writes carries a
 URL or the token (the records of the `httpx` logger that name the Bot API host or a token are filtered out; `httpcore`
-logs no URL path; no logger's level changes). Hermetic tests use a double of the Bot API with every
-answer form.
+logs no URL path; no logger's level changes). The clients of one bot share one pause (`bot.pause_of`, in the daemon's
+memory per owner and bot, forgotten at a restart): a `429` to any of them holds it for `retry_after`, and meanwhile
+every call raises `rate_limited` with the remaining wait before any request. Hermetic tests use a double of the Bot API
+with every answer form.
 
 **Bridge** (`agent_runner.telegram`, runner migration `0076_telegram`, tables `runner.telegram_poll`,
 `runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, 02-data-model.md §4), aligned by the
@@ -3597,7 +3599,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    long poll `getUpdates(offset, 25 s)`.
 3. Updates are handled in order, each recorded in `telegram_update`, and its offset is confirmed (`update_offset`; the
    next `getUpdates` confirms it at Telegram) only after it is settled (`accepted`, `uncertain`, `refused` or
-   `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s. A link (below)
+   `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s, and a pause of
+   the bot (item 5) ends the batch before its next update. A link (below)
    ends the batch as well: the rest is judged at the next pass with the record that names the new account. The
    version and ID of the record the link wrote are kept (`telegram_poll.linked_version`, `linked_record`); while the
    cached record is that record at an older version (its re-read after the write failed, and the hub sends the writing
@@ -3629,6 +3632,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      account (`telegram_notice`). An answered request never links again; without an open request nothing is linked.
      A request for an owner without a `telegram_bot` record (none cached and the hub answers `404`) is answered
      `failed` `credential_missing` at once; an unreachable hub or another refusal proves no absence and keeps it open.
+     A `/start` without a code from an account that is already linked is no link attempt: it is settled `answered`
+     without an answer, never a wrong code and never `refused` (a stranger's bare `/start` still counts as a wrong
+     code of an open request).
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
      or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
      bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing
@@ -3670,7 +3676,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well. A chat
-   gets the messages written from its `linked_at` on. The text is read at send time from the session's local event
+   gets the messages written from its `linked_at` on. The mirror sends only with the cached record whose version
+   `getMe` confirmed (`telegram_poll.confirmed_version` and `record_id`), and a pass during the bot's pause (item 5)
+   returns the remaining wait before it reads or sends anything. The text is read at send time from the session's local event
    drafts (`sync.outbox`). `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
    one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged.
    `telegram_out` holds only the message ID, the chat, the state and how many parts went out (stored after each
@@ -3682,16 +3690,20 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    conversation is the only record: messages written while the bot was stopped (`token_revoked`, `mismatch`) and no
    row was created, and messages not yet sent when the main session moved to another device or was replaced by a
    newer one.
-5. Telegram's answers: `429` pauses the whole bot for `retry_after`; `401` → state `token_revoked`; `403` on a chat →
+5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
+   of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
+   `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
+   `store.set_state` with `record`); `403` on a chat →
    that message `blocked` for that chat (counted `blocked`); `400` on a send → that message `failed` for that chat;
    `409` on a poll (another consumer of the token) → state `conflict` with backoff; `5xx`, timeouts, an unreachable
    Telegram and answers of the wrong form → backoff (`unreachable` on a poll). A send that fails with `429`, `5xx`, a
    timeout or an unreachable Telegram stays `pending` and is retried with backoff until its draft is gone (item 4: then
    `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. A fixed text is
    sent once, best effort.
-6. Status: `PUT /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}`, with `ok` also the `bot_id`
-   `getMe` confirmed and the record it checked (`record_id`, `record_version` = `telegram_poll.confirmed_version`;
-   `03-api.md` §6.1), when it
+6. Status: `PUT /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}`, with every state the record it
+   belongs to (`record_id`, `record_version`: the row's, which for `ok` is `telegram_poll.confirmed_version`) and with
+   `ok` also the `bot_id` `getMe` confirmed (`03-api.md` §6.1; the hub refuses a status of another record or an older
+   version with `409 version_conflict` whatever its state), when it
    changed since the last report, once after every start of the daemon and before every poll (item 1; an unchanged
    status writes nothing at the hub), never while `unchecked` (the hub's own state until a device reports, and again
    after a new record version of the same bot); for a
