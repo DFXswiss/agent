@@ -133,6 +133,14 @@ describe('prepareTask', () => {
     expect(automatic.body).not.toHaveProperty('github_identity');
   });
 
+  it("sends the chosen model with the task, none for the person's default (ADR-641)", async () => {
+    const t = await taskWorld();
+    const chosen = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x', modelId: 'claude-opus-5-5' });
+    expect(chosen.body.model_id).toBe('claude-opus-5-5');
+    const fallback = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x' });
+    expect(fallback.body).not.toHaveProperty('model_id');
+  });
+
   it('refuses without write access, without text, above the size limit and in a blocked org', async () => {
     const t = await taskWorld();
     const input = { org: t.org, wg: t.wg, prompt: 'x' };
