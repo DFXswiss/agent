@@ -198,6 +198,34 @@ def test_a_connect_after_an_ended_connection_announces_the_device_online(hub: Hu
     assert _listed(scene, device)["org"] == (True, format_time(again))
 
 
+def test_a_connect_of_the_previous_hub_code_makes_an_ended_row_online(hub: HubHarness, scene: Scene) -> None:
+    """During a rollout the previous hub code connects with its own upsert, which does not name `disconnected_at`
+    (migration 0091_device_presence_kept, trigger `device_presence_reconnect`): its connection counts as online."""
+    device = UUID(scene.device.id)
+    first, _ = _connect(hub, device, ONE)
+    assert _do(hub, presence.disconnect, device, ONE, first, hub.clock.advance(1)) is True
+    again = hub.clock.advance(1)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(  # the connect of the previous release (before 0091_device_presence_kept)
+            "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+            " VALUES (%s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
+            " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at,"
+            " inbox_drained = NULL",
+            (device, TWO, again, again),
+        )
+    assert _row(hub, device) == (TWO, again, None)
+    with hub.pool.connection() as connection:
+        assert presence.is_online(connection, device, hub.clock(), _window(hub))
+    # a write that keeps the connection (a heartbeat) leaves an ended row ended
+    ended = hub.clock.advance(1)
+    assert _do(hub, presence.disconnect, device, TWO, again, ended) is True
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.device_presence SET last_heartbeat_at = %s WHERE device_id = %s", (hub.clock(), device)
+        )
+    assert _row(hub, device)[2] == ended
+
+
 def test_a_device_that_never_connected_has_no_last_contact(scene: Scene) -> None:
     device = UUID(scene.other_device.id)
     assert _listed(scene, device) == {
