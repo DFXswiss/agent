@@ -584,7 +584,7 @@ covers that.
 | MQ-05 | low | removed | threshold, measure-decide | `src/agent_runner/ci/bounds.py` (6); `src/agent_runner/ci/controller.py` `Controller._link_may_come` (676) | a pull request without owner is asked again for 1800 s after GitHub's `created_at`, then refused. | WP-20 |
 | MQ-39 | low | removed | retry-policy, threshold | `src/agent_runner/model/gateways.py` `credential_missing` (456), `reprovision` (477) | a gateway that lost its credential gets it again at once, at most every 10 s. | WP-21 |
 | RV-06 | low | removed | threshold, schedule | `src/agent_runner/github/snapshot.py` `sweep` (105), `SCRATCH_MAX_AGE_S` (46) | that a scratch directory older than 2 h is removed, before every new snapshot, checkout, bundle or merge preparation. | WP-27 |
-| RV-09 | low | removed | schedule, local-state | `src/agent_runner/subagents/turns.py` `TASK_LOCK` (80), used in `Turns._hand_over` (226) and the wake of a child (528) | that resumes and wakes of the children of one task run one after another on this device. | WP-07 |
+| RV-09 | low | removed | schedule, local-state | `src/agent_runner/subagents/turns.py` `TASK_LOCK` (82), used in `Turns._hand_over` (226) and the wake of a child (528) | that resumes and wakes of the children of one task run one after another on this device. | WP-07 |
 | SE-21 | low | removed | fallback | `src/agent_runner/sessions/journal.py` `guest_error` (379-391) | that on the guest error `credential_missing` the session's credential is put into the VM again without asking anyone. | WP-06 |
 | SE-61 | low | removed | choose, schedule, retry-policy, local-state | `src/agent_runner/catchup/plan.py` `plan`, `Memory`; `src/agent_runner/catchup/reconcile.py` `catch_up`, `upload` | for which recipients and epochs this device wraps the keys it holds (at most 200 per run), and when a slot the hub refused is offered again (15 minutes or a new log head). | WP-32 |
 | VM-29 | low | removed | estimate, local-state | `src/agent_runner/vm/lifecycle.py` `VmManager._slot` (1344-1355), `ensure_vm` (520-526) | that every start in flight counts as one busy core and one VM of RAM for the next admission. | WP-LOAD |
@@ -913,7 +913,7 @@ covers that.
 | `src/agent_runner/crypto/context.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/contexts/__init__.py` | none - empty package marker |
 | `src/agent_runner/crypto/contexts/vectors.py` | none - test vectors only |
-| `src/agent_runner/crypto/credential.py` | none - format (`KINDS` list |
+| `src/agent_runner/crypto/credential.py` | none - format (`KINDS` list) |
 | `src/agent_runner/crypto/dedupe.py` | CR-58 |
 | `src/agent_runner/crypto/encoding.py` | none - encodings only |
 | `src/agent_runner/crypto/enroll.py` | none - signed text only |
@@ -971,7 +971,7 @@ covers that.
 | `src/agent_runner/enroll/org.py` | CR-54 |
 | `src/agent_runner/enroll/platform.py` | CR-54 |
 | `src/agent_runner/errors.py` | none - error type only |
-| `src/agent_runner/failplace.py` | none - log and alarm formatting (`PassAlarm.CLEAN_PASSES` only debounces a log alarm |
+| `src/agent_runner/failplace.py` | none - log and alarm formatting (`PassAlarm.CLEAN_PASSES` only debounces a log alarm) |
 | `src/agent_runner/files.py` | MI-15 |
 | `src/agent_runner/github/__init__.py` | none - empty file |
 | `src/agent_runner/github/a38.py` | GA-01 |
@@ -990,7 +990,7 @@ covers that.
 | `src/agent_runner/github/connect_store.py` | GA-23 |
 | `src/agent_runner/github/connection.py` | GA-24 |
 | `src/agent_runner/github/device_flow.py` | GA-25, GA-26, GA-27, GA-28 |
-| `src/agent_runner/github/executors.py` | none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4 |
+| `src/agent_runner/github/executors.py` | none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4) |
 | `src/agent_runner/github/fork.py` | GA-29 |
 | `src/agent_runner/github/gitobj.py` | none - hashing and parsing |
 | `src/agent_runner/github/gitwire.py` | none - wire parsing only |
@@ -1044,7 +1044,7 @@ covers that.
 | `src/agent_runner/guestlink/reader.py` | none - transport loop only |
 | `src/agent_runner/hardware.py` | none - reports name proposal |
 | `src/agent_runner/host.py` | none - host injection seams |
-| `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound |
+| `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound) |
 | `src/agent_runner/identity.py` | CR-54 |
 | `src/agent_runner/inbox/__init__.py` | none - empty file |
 | `src/agent_runner/inbox/connect.py` | none - connect hook only |
@@ -1054,18 +1054,18 @@ covers that.
 | `src/agent_runner/inbox/tasks.py` | none - starts pull loop |
 | `src/agent_runner/install/__init__.py` | none - docstring only |
 | `src/agent_runner/install/admin.py` | none - fixed administrator script |
-| `src/agent_runner/install/build.py` | none - release build tool (runs at the release operator, not in the daemon |
+| `src/agent_runner/install/build.py` | none - release build tool (runs at the release operator, not in the daemon) |
 | `src/agent_runner/install/daemons.py` | MI-36 |
 | `src/agent_runner/install/hosttools.py` | MI-39 |
 | `src/agent_runner/install/layout.py` | none - path constants only |
 | `src/agent_runner/install/owner.py` | MI-38 |
 | `src/agent_runner/install/preflight.py` | MI-37 |
-| `src/agent_runner/install/release.py` | none - signature and manifest checks (`FEED_MAX_DAYS` is part of the signed-feed check, zero trust |
-| `src/agent_runner/install/release_keys.py` | none - trust anchor list (zero trust, stays |
+| `src/agent_runner/install/release.py` | none - signature and manifest checks (`FEED_MAX_DAYS` is part of the signed-feed check, zero trust) |
+| `src/agent_runner/install/release_keys.py` | none - trust anchor list (zero trust, stays) |
 | `src/agent_runner/install/root.py` | MI-36, MI-38 |
 | `src/agent_runner/install/runnerctl.py` | MI-35, MI-38 |
 | `src/agent_runner/install/state.py` | MI-35 |
-| `src/agent_runner/install/system.py` | none - host calls (`RUN_TIMEOUT_S`, `FETCH_TIMEOUT_S` are transport |
+| `src/agent_runner/install/system.py` | none - host calls (`RUN_TIMEOUT_S`, `FETCH_TIMEOUT_S` are transport) |
 | `src/agent_runner/install/update.py` | MI-35 |
 | `src/agent_runner/lifecycle.py` | none - own process lifecycle |
 | `src/agent_runner/login/__init__.py` | none - empty package marker |
@@ -1082,7 +1082,7 @@ covers that.
 | `src/agent_runner/login/screen.py` | none - terminal emulation only |
 | `src/agent_runner/login/setup_token.py` | none - screen parsing only |
 | `src/agent_runner/login/unattended.py` | CR-23 |
-| `src/agent_runner/logstamp.py` | none - log transport (`MAX_PENDING`, `CLOSE_S` only protect memory and exit |
+| `src/agent_runner/logstamp.py` | none - log transport (`MAX_PENDING`, `CLOSE_S` only protect memory and exit) |
 | `src/agent_runner/mac/__init__.py` | none - docstring only |
 | `src/agent_runner/mac/billing_vms.py` | VM-53 |
 | `src/agent_runner/mac/box.py` | none - SSH transport, parsing |
@@ -1147,7 +1147,7 @@ covers that.
 | `src/agent_runner/model/usage.py` | MQ-31, MQ-46 |
 | `src/agent_runner/modes/__init__.py` | none - docstring only |
 | `src/agent_runner/modes/drivers.py` | MI-25, MI-26, MI-27 |
-| `src/agent_runner/modes/executors.py` | none - forwards outcome to hub (maps the hub's refusals |
+| `src/agent_runner/modes/executors.py` | none - forwards outcome to hub (maps the hub's refusals) |
 | `src/agent_runner/modes/op_prechecks.py` | MI-28 |
 | `src/agent_runner/modes/quote.py` | MI-28 |
 | `src/agent_runner/modes/reconcile.py` | MI-25, MI-29 |
@@ -1171,7 +1171,7 @@ covers that.
 | `src/agent_runner/operations/stored.py` | none - crypto only |
 | `src/agent_runner/operations/tasks.py` | none - listener wiring only |
 | `src/agent_runner/orchestrator/__init__.py` | none - docstring only |
-| `src/agent_runner/orchestrator/env.py` | none - collaborators (`RELAY_TIMEOUT_S` is a transport timeout |
+| `src/agent_runner/orchestrator/env.py` | none - collaborators (`RELAY_TIMEOUT_S` is a transport timeout) |
 | `src/agent_runner/orchestrator/hints.py` | none - wakes reconcile only |
 | `src/agent_runner/orchestrator/journal.py` | MI-21, MI-23 |
 | `src/agent_runner/orchestrator/moves.py` | MI-22 |
@@ -1189,7 +1189,7 @@ covers that.
 | `src/agent_runner/pings/hints.py` | none - wakes reconcile only |
 | `src/agent_runner/pings/journal.py` | none - records delivery, audits |
 | `src/agent_runner/pings/op_finished.py` | MI-17 |
-| `src/agent_runner/pings/reconcile.py` | none - stores hub's pings (the scope filter to own live sessions is carrying out |
+| `src/agent_runner/pings/reconcile.py` | none - stores hub's pings (the scope filter to own live sessions is carrying out) |
 | `src/agent_runner/pings/send.py` | MI-17 |
 | `src/agent_runner/pings/subagent_finished.py` | MI-17 |
 | `src/agent_runner/platformjoin/__init__.py` | none - docstring only |
@@ -1205,8 +1205,8 @@ covers that.
 | `src/agent_runner/profiles/session_request.py` | MI-34 |
 | `src/agent_runner/profiles/state.py` | MI-31 |
 | `src/agent_runner/profiling/__init__.py` | none - docstring only |
-| `src/agent_runner/profiling/host.py` | none - runs fixed wrapper (`STOP_SECONDS` is process mechanics |
-| `src/agent_runner/profiling/install.py` | none - installs pinned py-spy (the pin `VERSION`/`WHEEL_SHA256` is release content |
+| `src/agent_runner/profiling/host.py` | none - runs fixed wrapper (`STOP_SECONDS` is process mechanics) |
+| `src/agent_runner/profiling/install.py` | none - installs pinned py-spy (the pin `VERSION`/`WHEEL_SHA256` is release content) |
 | `src/agent_runner/profiling/requests.py` | MI-18 |
 | `src/agent_runner/prompts/__init__.py` | none - empty |
 | `src/agent_runner/prompts/attachments.py` | none - crypto and transport |
@@ -1269,7 +1269,7 @@ covers that.
 | `src/agent_runner/reconcile/tasks.py` | none - task wiring only |
 | `src/agent_runner/reconcile/wire.py` | none - parsing hub answers |
 | `src/agent_runner/reconcile/wraps.py` | SE-62 |
-| `src/agent_runner/registry.py` | none - extension discovery only (the reconcile step order is a code constant, the same on every device of one release |
+| `src/agent_runner/registry.py` | none - extension discovery only (the reconcile step order is a code constant, the same on every device of one release) |
 | `src/agent_runner/requests/__init__.py` | none - empty |
 | `src/agent_runner/requests/hints.py` | none - parsing hub hint |
 | `src/agent_runner/requests/reconcile.py` | none - step wiring only |

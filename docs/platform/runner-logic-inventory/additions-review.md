@@ -127,7 +127,7 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - risk: low
 
 ### RV-09  Only one child of a task resumes at a time
-- where: `src/agent_runner/subagents/turns.py` `TASK_LOCK` (80), used in `Turns._hand_over` (226) and the wake of a child (528)
+- where: `src/agent_runner/subagents/turns.py` `TASK_LOCK` (82), used in `Turns._hand_over` (226) and the wake of a child (528)
 - names: `agent_runner.subagents.turns:TASK_LOCK`
 - kind: schedule, local-state
 - decides: that resumes and wakes of the children of one task run one after another on this device.
