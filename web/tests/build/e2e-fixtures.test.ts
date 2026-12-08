@@ -16,6 +16,7 @@ import {
   laneOrigin,
   lanePort,
   LANES,
+  isAfterSuite,
   lanesOf,
   PORT,
   PROJECT_LANES,
@@ -145,6 +146,17 @@ describe('e2e environment', () => {
       'volume',
       'devices',
     ]);
+    // the time to interactive depends on every other project: named alone it brings the whole suite, with
+    // `--no-deps` only itself
+    expect(lanesOf(['--project=performance-mobile'])).toEqual(LANES);
+    expect(lanesOf(['--project', 'Performance', '--no-deps'])).toEqual(['main']);
+    expect(lanesOf(['--project', 'performances'])).toEqual(['main']);
+  });
+
+  it('names exactly the projects that depend on others as running after the suite', async () => {
+    const { default: config } = await import('../../playwright.config.ts');
+    for (const project of config.projects ?? [])
+      expect(isAfterSuite(project.name!), project.name).toBe((project.dependencies ?? []).length > 0);
   });
 
   it('picks the Python of the hub', () => {

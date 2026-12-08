@@ -57,7 +57,8 @@ interface DeviceRow {
 async function platformDevices(orchestrator: Orchestrator): Promise<DeviceRow[]> {
   return orchestrator.hubQuery<DeviceRow>(
     `SELECT d.id, d.state, p.device_id IS NOT NULL AS online FROM hub.device d
-       LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.kind = 'platform' ORDER BY d.enrolled_at`,
+       LEFT JOIN hub.device_presence p ON p.device_id = d.id AND p.disconnected_at IS NULL
+       WHERE d.kind = 'platform' ORDER BY d.enrolled_at`,
   );
 }
 

@@ -74,7 +74,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "request_nonce": ("retention", "request nonces expire with their time window"),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "browser_watch": ("retention", "watch leases end within 30 s"),
-        "device_presence": ("latest", "one row per online device"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": ("retention", "anonymous daily counters of the web clients, removed after their window"),
         # --- one row per key, replaced ---
@@ -84,6 +83,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
+        "device_presence": (
+            "latest",
+            "one row per device with a stored contact (since 0095_device_presence_kept): its newest connection and"
+            " last contact time, never deleted",
+        ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
