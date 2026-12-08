@@ -4,9 +4,10 @@ for `$GITHUB_OUTPUT`.
 A pull request (`EVENT=pull_request`) tests what its change touches: `affected_tests.plan` of the files that differ
 between the merge base with its target branch (`origin/$BASE_REF`) and the checked-out merge. Every other event (a
 push to develop, a manual run) tests everything. `ci_plan.py platform` writes `targets` (space-separated pytest
-targets), `shards` and `shard_list` (the matrix), `cover` (the changed platform modules whose coverage is gated, as
-`--include` patterns; empty: the whole gate; `none`: nothing to gate) and `guest_linux` (`true`/`false`). The web
-client runs by the path filter of `platform-web.yml`.
+targets), `shards` and `shard_list` (the matrix: `affected_tests.SHARDS` for everything, for a selection the fewest
+shards that keep each within `affected_tests.SHARD_SECONDS` of measured seconds), `cover` (the changed platform
+modules whose coverage is gated, as `--include` patterns; empty: the whole gate; `none`: nothing to gate) and
+`guest_linux` (`true`/`false`). The web client runs by the path filter of `platform-web.yml`.
 
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
 coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.

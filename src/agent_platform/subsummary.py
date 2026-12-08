@@ -113,7 +113,9 @@ def token_files(account: Account) -> bool:
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
     found = query(entries, names=bool(entries) and token_files(account))
-    answer: dict[str, Any] = account.call("GET", f"{ROUTE}?{urlencode({**found, **(span or {})})}")
+    params = urlencode({**found, **(span or {})})
+    # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
+    answer: dict[str, Any] = account.call("GET", ROUTE + (f"?{params}" if params else ""))
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer
