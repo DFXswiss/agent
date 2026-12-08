@@ -7,7 +7,7 @@ the orchestrator the platform hosts. ADR-432 §1-§6 and §8-§9 (any number of 
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-63](../KONZEPT.md#e-63)
 - Deviates from DESIGN.md: no
-- Summary: The page `/orchestrator` always leads to the user's one hosted orchestrator and creates it in the background on first use; the hub refuses a second one for the same user (`409 orchestrator_unavailable`, reason `exists`, serialised by the user's lock), the page and the agent tool get it or create it; closing it ends its session while the task stays the user's hosted orchestrator, and the next opening reopens it; users who got several before keep them, the owner decides what happens to the extra ones
+- Summary: The page `/orchestrator` always leads to the user's one hosted orchestrator and creates it in the background on first use; the hub refuses a second one for the same user (`409 orchestrator_unavailable`, reason `exists`, serialised by the user's lock), the page and the agent tool get it or create it; closing it ends its session while the task stays the user's hosted orchestrator, and the next opening reopens it; since migration `0096_hosted_orchestrator_one_per_user` a unique index on `hub.hosted_orchestrator_task (user_id)` holds the rule in the database as well, and that migration stops the deploy instead of choosing rows when a user has several; a second one can only be a row of a rollout that the table of 0053 alone names, and nothing of it is closed or deleted automatically
 
 ## Context
 
@@ -49,11 +49,17 @@ table of 0053 names, and it keeps the refusal ahead of the task's insert.
 
 ### 2a. The unique index (added 2026-12-08)
 The pull request of this decision left the index as a later step for when every user has at most one row (§4).
-Measured read-only on production on 2026-12-08: 4 rows of 4 users, no user with more than one, so no clean-up was
-needed. Migration `0096_hosted_orchestrator_one_per_user` first counts the users with more than one row and raises
-when there is one: the run of `agent-hub migrate` ends with `failed migrate`, its transaction applies nothing and the
-deploy stops, instead of skipping the index or choosing rows itself (KONZEPT E-66; §4 leaves such rows to the owner).
-Only then it creates `hosted_orchestrator_task_one_per_user`. The index of 0088 on `(user_id, created_at DESC)` stays.
+Measured read-only on the hub database `agent_hub` on 2026-12-08: 4 rows of 4 users, no user with more than one, so no
+clean-up was needed. A hub whose schema is still before 0088 (an environment that has not released 0088 yet) gets 0088
+and 0096 in one run, and 0088 copies one row per user, so the check cannot fail there; only an environment that ran
+the hub of ADR-432 §7 before this decision can hold a user with several rows.
+
+Migration `0096_hosted_orchestrator_one_per_user` first counts the users with more than one row and raises its own
+`unique_violation` with that number when there is one (the message reaches only the PostgreSQL server log: `agent-hub
+migrate` prints no database text). The run then ends with `failed migrate` and exit code 1, its transaction applies
+nothing and the deploy stops, instead of skipping the index or choosing rows itself (KONZEPT E-66; §4 leaves such rows
+to the owner). Only without such a user it creates `hosted_orchestrator_task_one_per_user`. The index of 0088 on
+`(user_id, created_at DESC)` stays.
 
 ### 3. `/orchestrator` gets or creates it and opens it
 - **`GET /v1/me/orchestrator`**: `orchestrator` names the user's hosted orchestrator, also when its task is closed
@@ -66,17 +72,16 @@ Only then it creates `hosted_orchestrator_task_one_per_user`. The index of 0088 
   continue it when it is resumable, approve its session in the background (ADR-320 §2) and open its task on "Claude
   Code". The texts in German and English say "your orchestrator" in the singular.
 
-### 4. Users who already have several (the owner decides; none on production, §2a)
+### 4. Users who already have several (the owner decides; none measured, §2a)
 Nothing is closed or deleted automatically. Until the owner decides, the hub names one of them - the newest whose task
 is not closed, else the newest (`hosted.THE_ONE_ORDER`) - on the page and in `GET /v1/me/orchestrator`; the others
 stay ordinary tasks of the user with the fixed profile `orchestrator`, their sessions and agents unchanged and their
 task pages reachable from the task list, and the user can close them there. Proposal (pull request #763): keep the one
 named above, close the task of every other open one with the normal close (its session ends, its agent is revoked,
-`session_ended`), keep all rows, then add a unique index on `hub.hosted_orchestrator_task (user_id)` in a later
-migration once every user has at most one row (which means deleting the rows of the closed extra tasks, or marking the
-one with a flag). The number of affected users is `SELECT count(*) FROM (SELECT user_id FROM
-hub.hosted_orchestrator_task GROUP BY user_id HAVING count(*) > 1) s`; measured on production on 2026-12-08 it was 0,
-and the unique index of §2a now keeps it 0. A user can still have two through a row only the table of 0053 names
+`session_ended`) and keep all rows. The unique index this proposal named as a later step is built (§2a, migration
+`0096_hosted_orchestrator_one_per_user`): the number of affected users, `SELECT count(*) FROM (SELECT user_id FROM
+hub.hosted_orchestrator_task GROUP BY user_id HAVING count(*) > 1) s`, was 0 when measured on 2026-12-08 (§2a), and
+the index keeps it 0; where it is not 0, the migration stops the deploy until the owner decided. A user can still have two through a row only the table of 0053 names
 (`hosted_rows`, written by hub code before 0088 during a rollout); for them the order above still decides.
 
 ### 5. What "close" means for the one

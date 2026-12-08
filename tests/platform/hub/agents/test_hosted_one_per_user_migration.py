@@ -92,6 +92,17 @@ def test_a_user_with_two_rows_fails_the_migration_loudly(hub_db: HubDatabase, tm
     assert _state(hub_db) == (before, False, False)
     assert run_migrate(hub_db.migrate_env()) == ("failed migrate", 1)  # every later run as well, never skipped
     assert _state(hub_db) == (before, False, False)
+    # the refusal is the migration's own, with the number of users, before any index is tried (the run prints no
+    # database text; this message reaches the server log)
+    own = next(item for item in load_migrations() if item.name == NAME)
+    with (
+        hub_db.connect(hub_db.owner_role, autocommit=True) as owner,
+        pytest.raises(psycopg.errors.UniqueViolation) as refused,
+    ):
+        owner.execute(migrate.compose(own, hub_db.name, hub_db.writer_role))
+    message = str(refused.value)
+    assert message.startswith("hub.hosted_orchestrator_task: users with more than one row: 1;"), message
+    assert _state(hub_db) == (before, False, False)
     # the owner decided (ADR-763 section 4); the hub itself never deletes such a row
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         writer.execute("DELETE FROM hub.hosted_orchestrator_task WHERE task_id = %s", (extra,))

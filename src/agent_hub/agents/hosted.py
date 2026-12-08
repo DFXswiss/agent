@@ -18,7 +18,7 @@ makes by hand; what is new here:
   captured task (`400 request_invalid` `/orchestrator`). Closing it is closing its task: its session ends, its agent is
   revoked (`session_ended`); the task stays the user's hosted orchestrator, and the next prompt reopens it with a new
   main session (`status` `closed` is `resumable`). `hub.hosted_orchestrator_task` holds at most one row per user (no
-  user had more on production, so the unique index needed no clean-up); a user can still have two through a row only
+  user had more when measured on 2026-12-08, ADR-763 section 2a); a user can still have two through a row only
   the table of 0053 names (`hosted_rows`), and `view` then names one of them (`THE_ONE_ORDER`).
 - **Its fixed profile**: the task's snapshot is the built-in `orchestrator` (`profiles.model`), set at the creation and
   never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent;
