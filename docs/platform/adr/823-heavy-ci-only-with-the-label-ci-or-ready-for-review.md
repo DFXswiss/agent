@@ -36,7 +36,7 @@ section 1 (c) had rejected "light checks on every push"; the owner decided the o
 | A push to a pull request (`pull_request`: opened, synchronize, reopened) | `platform-static` (where its paths changed), the light jobs `scope` of `test` and `platform-runner`, and the job `review 1` of `test`, `platform-web` (where its paths changed) and `platform-runner`. The heavy jobs start in the same run only when the trigger below is met. |
 | The trigger | The pull request carries the label `CI` (GitHub compares label names without case), or it is ready for review (`draft` false), or the defect-free Review 1 comment of exactly the event's head exists (as in ADR-692 section 2). |
 | The defect-free Review 1 comment | `platform-review-hold` sets the label `CI` and re-runs the held runs of the current head. |
-| The label `CI` set, or the pull request marked ready for review (`pull_request_target`: labeled, ready_for_review) | `platform-review-hold` re-runs the held runs of the current head. |
+| The label `CI` set, or the pull request marked ready for review | The permissionless signal `platform-ci-signal.yml` (`pull_request`: labeled, ready_for_review; its job runs only for `CI` and ready) completes, and its completion (`workflow_run`) starts `platform-review-hold`, which re-runs the held runs of the current head. |
 | The schedule (twice an hour) | `platform-review-hold` re-runs held runs whose trigger is met but whose release was missed. |
 | A push to `develop`, `staging` or `main`, and the release pull requests of ADR-758 | Everything, as before. |
 
@@ -71,11 +71,17 @@ is decided by the old rule until it is merged.
 
 ### 3. The release
 
-`platform-review-hold.yml` now also starts on `pull_request_target` (`labeled`, `ready_for_review`); its job runs only
-for a review comment, the label `CI` or ready for review. It still checks out only the default branch: the event's
-payload gives it the pull request's number and nothing of the pull request's code runs. Its token may re-run workflows
-and, newly, write issues (`issues: write`), which it needs for the label. A label or a ready event caused by a
-workflow's `GITHUB_TOKEN` starts no workflow run, so the release re-runs the held runs itself after it set the label.
+GitHub restricts `pull_request_target` on public repositories (`docs/a38-guard.md`, "Installation without
+pull_request_target"), so the label and ready events reach the release the way pull request events reach the guard:
+the new workflow `platform-ci-signal.yml` runs on `pull_request` (`labeled`, `ready_for_review`) with no permissions,
+checks out nothing, and its job runs only for the label `CI` and for ready for review (any other label skips it).
+`platform-review-hold.yml` now also starts on the completion of that signal (`workflow_run`, only this workflow) and
+its job runs only for a review comment or a signal that succeeded. It takes only the head SHA and head repository of
+the signal's run from the event and finds the open pull request of that head through the API, never through the run's
+own pull request links (empty for a fork). It still checks out only the default branch, and nothing of the pull
+request's code runs. Its token may re-run workflows and, newly, write issues (`issues: write`), which it needs for the
+label. A label or a ready event caused by a workflow's `GITHUB_TOKEN` starts no workflow run, so the release re-runs
+the held runs itself after it set the label.
 
 For a pull request it reads the pull request, finds the held runs of the current head (the newest completed run of
 each held workflow whose step `review 1` did not run, below the third attempt) and:
@@ -107,8 +113,10 @@ only platform Markdown) is not a hold - and Review 2 reports no blocking defect.
    same fork-safe re-run as ADR-692.
 2. **(b) `labeled` and `ready_for_review` in the heavy workflows' event types.** Rejected: every unrelated label starts
    a full run and cancels the one going for the same head.
-3. **(c) Keep failing held runs (ADR-692).** Rejected by the owner: red checks on every push.
-4. **(d) A separate marker job that the lifecycle refuses.** Not needed: the required checks are skipped in a held run,
+3. **(b') `pull_request_target` for the release.** Not possible: GitHub restricts it on public repositories, and an
+   Actions policy that allows it again allows it for every workflow with a write token (`docs/a38-guard.md`).
+4. **(c) Keep failing held runs (ADR-692).** Rejected by the owner: red checks on every push.
+5. **(d) A separate marker job that the lifecycle refuses.** Not needed: the required checks are skipped in a held run,
    and a marker job would take a runner on every held push.
 
 ## Consequences
@@ -119,8 +127,10 @@ only platform Markdown) is not a hold - and Review 2 reports no blocking defect.
   every push runs it at once, and the new head cancels the old head's runs.
 - Pushes of a reviewed pull request no longer wait for a new Review 1 comment once the label is set: the owner's rule.
 - The label `CI` is created by GitHub on its first use if the repository has none.
-- Runs of `platform-review-hold.yml` still carry the default branch's tip; the label and ready events add a check run
-  there per event (skipped for any other label), as the comments do (ADR-692 section 6).
+- Runs of `platform-review-hold.yml` still carry the default branch's tip; every completed signal adds a check run
+  there (skipped when the signal was skipped for another label), as the comments do (ADR-692 section 6). Every label
+  set on a pull request starts one signal run of a few seconds on the pull request's head (skipped for any other label
+  than `CI`); a fork's signal waits for the repository's approval like its other runs, and the schedule covers it.
 - `platform-static` no longer reads the pull request or its comments and keeps only `contents: read`.
 - The label and ready triggers and the label set by the release act only once this change is on `develop`; until then
   the hold of every pull request, this one included, follows ADR-692's Review 1 rule, now by skipping.

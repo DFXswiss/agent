@@ -21,8 +21,9 @@ only with `defects` 0):
   before ADR-823 (0 starts the run, 1 holds it), for workflow files that still call it that way.
 - **release** (`python3 -P scripts/review_hold.py release`): the release workflow (`platform-review-hold.yml`), which
   runs from the default branch with a token that may re-run workflows and set labels, on every review comment, when the
-  label `CI` is set or a pull request becomes ready for review (`pull_request_target`, default branch code only), and
-  twice an hour (the sweep). On a review comment whose Review 1 the guard counts for the current head it sets the label
+  label `CI` is set or a pull request becomes ready for review (the completion of the permissionless signal workflow
+  `platform-ci-signal.yml`, `workflow_run`: GitHub restricts `pull_request_target` on public repositories), and twice
+  an hour (the sweep). On a review comment whose Review 1 the guard counts for the current head it sets the label
   `CI`; once the pull request carries `CI`, is ready for review or has that comment, it re-runs the newest completed
   run of each held workflow for the current head whose step `review 1` did not run. A re-run keeps the `pull_request`
   event, its head, its read-only token and the privileges of the actor who started it, so a fork's code never runs
@@ -98,6 +99,8 @@ class HoldConfig:
     workflows: tuple[str, ...]
     release_workflow: str
     release_pairs: tuple[tuple[str, str], ...]
+    signal_workflow: str = ".github/workflows/platform-ci-signal.yml"
+    """The permissionless workflow whose completion signals the label `CI` or ready for review (ADR-823)."""
 
 
 CONFIG = HoldConfig(
@@ -430,16 +433,32 @@ def _comment_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], r
     return [number] if "pull_request" in issue and type(number) is int else []
 
 
-def _target_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
-    """`pull_request_target`: the pull request that became ready for review or got the label `CI`."""
-    action = payload.get("action")
-    label = payload.get("label")
-    name = label.get("name") if isinstance(label, Mapping) else None
-    starts = action == "ready_for_review" or (
-        action == "labeled" and isinstance(name, str) and name.casefold() == LABEL.casefold()
-    )
-    number = _object(payload.get("pull_request"), "pull request").get("number")
-    return [number] if starts and type(number) is int else []
+def _signal_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
+    """`workflow_run`: the open pull requests whose head is the head of a successful run of the signal workflow (the
+    label `CI` set or ready for review). Only the run's head SHA and head repository are taken from the event; the pull
+    requests come from the API, never from the run's own pull request links (empty for a fork)."""
+    run = _object(payload.get("workflow_run"), "workflow run")
+    path = str(run.get("path") or "").split("@", 1)[0]
+    if path != config.signal_workflow or run.get("conclusion") != "success" or run.get("event") != "pull_request":
+        return []
+    sha = run.get("head_sha")
+    head_repo = _object(run.get("head_repository"), "run head repository").get("full_name")
+    if not isinstance(sha, str) or _SHA_RE.fullmatch(sha) is None or not isinstance(head_repo, str):
+        return []
+    numbers: list[int] = []
+    for item in api.paginate(f"/repos/{repo}/pulls?state=open"):
+        pull = _object(item, "pull request")
+        head = _object(pull.get("head"), "pull request head")
+        where = head.get("repo")
+        number = pull.get("number")
+        if (
+            head.get("sha") == sha
+            and isinstance(where, Mapping)
+            and where.get("full_name") == head_repo
+            and type(number) is int
+        ):
+            numbers.append(number)
+    return sorted(numbers)
 
 
 def _dispatch_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
@@ -456,7 +475,7 @@ def _schedule_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], 
 
 _EVENTS: dict[str, Callable[[Any, HoldConfig, Mapping[str, Any], str], list[int]]] = {
     "issue_comment": _comment_numbers,
-    "pull_request_target": _target_numbers,
+    "workflow_run": _signal_numbers,
     "workflow_dispatch": _dispatch_numbers,
     "schedule": _schedule_numbers,
 }

@@ -631,6 +631,26 @@ def test_a_pull_request_whose_fork_was_deleted_is_no_error() -> None:
 
 LABELLED_HEAD = "f" * 40
 READY_HEAD = "1" * 40
+SIGNAL = hold.CONFIG.signal_workflow
+
+
+def signal_run(
+    *,
+    path: str = SIGNAL,
+    conclusion: str = "success",
+    event: str = "pull_request",
+    sha: str = LABELLED_HEAD,
+    repo: str = REPO,
+) -> dict[str, Any]:
+    """The `workflow_run` of a completed run of the signal workflow, as GitHub sends it to the release workflow."""
+    return {
+        "path": path,
+        "conclusion": conclusion,
+        "event": event,
+        "head_sha": sha,
+        "head_repository": {"full_name": repo},
+        "pull_requests": [{"number": 99}],  # never read: empty for a fork, and not a trusted read
+    }
 
 
 def sweep_github(
@@ -649,8 +669,18 @@ def sweep_github(
             {"number": 7, "head": {"sha": HEAD}, "user": {"id": AUTHOR}, "draft": True, "labels": []},
             {"number": 8, "head": {"sha": OLD}, "user": {"id": AUTHOR}, "draft": True},
             {"number": 11, "head": {"sha": "c" * 40}, "user": {"id": AUTHOR}, "draft": True},
-            {"number": 13, "head": {"sha": LABELLED_HEAD}, "user": {"id": AUTHOR}, "labels": [{"name": "CI"}]},
-            {"number": 14, "head": {"sha": READY_HEAD}, "user": {"id": AUTHOR}, "draft": False},
+            {
+                "number": 13,
+                "head": {"sha": LABELLED_HEAD, "repo": {"full_name": REPO}},
+                "user": {"id": AUTHOR},
+                "labels": [{"name": "CI"}],
+            },
+            {
+                "number": 14,
+                "head": {"sha": READY_HEAD, "repo": {"full_name": REPO}},
+                "user": {"id": AUTHOR},
+                "draft": False,
+            },
             {"number": "9", "head": {"sha": BASE}, "user": {"id": AUTHOR}},
             {"number": 10, "head": {"sha": None}, "user": {"id": AUTHOR}},
             {"number": 12, "head": {"sha": "d" * 40}, "user": None},
@@ -764,15 +794,16 @@ def test_the_sweep_names_labelled_pull_requests_beyond_its_comment_reads() -> No
         ("workflow_dispatch", {}, []),
         ("schedule", {}, [7]),
         ("push", {}, []),
-        # the label `CI` (GitHub compares without case) and ready for review; any other label or action names nothing
-        ("pull_request_target", {"action": "labeled", "label": {"name": "CI"}, "pull_request": {"number": 7}}, [7]),
-        ("pull_request_target", {"action": "labeled", "label": {"name": "ci"}, "pull_request": {"number": 7}}, [7]),
-        ("pull_request_target", {"action": "ready_for_review", "pull_request": {"number": 7}}, [7]),
-        ("pull_request_target", {"action": "labeled", "label": {"name": "bug"}, "pull_request": {"number": 7}}, []),
-        ("pull_request_target", {"action": "labeled", "label": None, "pull_request": {"number": 7}}, []),
-        ("pull_request_target", {"action": "labeled", "label": {"name": 5}, "pull_request": {"number": 7}}, []),
-        ("pull_request_target", {"action": "synchronize", "pull_request": {"number": 7}}, []),
-        ("pull_request_target", {"action": "ready_for_review", "pull_request": {"number": "7"}}, []),
+        # the signal of the label `CI` or of ready for review: the open pull request of the run's head and head
+        # repository, found through the API (pull request 13: the head `f...` of this repository; 14 has another head)
+        ("workflow_run", {"workflow_run": signal_run()}, [13]),
+        ("workflow_run", {"workflow_run": signal_run(path=SIGNAL + "@refs/heads/develop")}, [13]),
+        ("workflow_run", {"workflow_run": signal_run(conclusion="skipped")}, []),  # another label skipped the signal
+        ("workflow_run", {"workflow_run": signal_run(event="push")}, []),
+        ("workflow_run", {"workflow_run": signal_run(repo=FORK)}, []),  # no open pull request of that fork's head
+        ("workflow_run", {"workflow_run": signal_run(sha="x")}, []),
+        ("workflow_run", {"workflow_run": signal_run() | {"path": None}}, []),
+        ("workflow_run", {"workflow_run": signal_run() | {"head_repository": {"full_name": None}}}, []),
     ],
 )
 def test_each_release_event_names_the_pull_requests_it_may_release(
@@ -790,10 +821,36 @@ def test_a_failure_to_find_the_pull_requests_is_an_error_of_the_result_not_an_ex
     assert result == {"ok": False, "writes": [], "errors": ["schedule: GitHub API HTTP 502 while paginating"]}
     bad = hold.release(github.api(), hold.CONFIG, event_name="issue_comment", payload={"issue": None}, repo=REPO)
     assert bad == {"ok": False, "writes": [], "errors": ["issue_comment: issue is not an object"]}
-    target = hold.release(
-        github.api(), hold.CONFIG, event_name="pull_request_target", payload={"action": "labeled"}, repo=REPO
+    signal = hold.release(github.api(), hold.CONFIG, event_name="workflow_run", payload={}, repo=REPO)
+    assert signal == {"ok": False, "writes": [], "errors": ["workflow_run: workflow run is not an object"]}
+    lost = hold.release(
+        github.api(),
+        hold.CONFIG,
+        event_name="workflow_run",
+        payload={"workflow_run": signal_run() | {"head_repository": None}},
+        repo=REPO,
     )
-    assert target == {"ok": False, "writes": [], "errors": ["pull_request_target: pull request is not an object"]}
+    assert lost == {"ok": False, "writes": [], "errors": ["workflow_run: run head repository is not an object"]}
+
+
+def test_the_signal_matches_only_readable_open_pull_requests_of_its_head() -> None:
+    github = GitHub()
+    github.set(
+        f"/repos/{REPO}/pulls?state=open&per_page=100",
+        200,
+        [
+            {"number": 20, "head": {"sha": LABELLED_HEAD, "repo": {"full_name": REPO}}},
+            {"number": 21, "head": {"sha": LABELLED_HEAD, "repo": None}},  # its fork was deleted
+            {"number": "22", "head": {"sha": LABELLED_HEAD, "repo": {"full_name": REPO}}},
+            {"number": 23, "head": {"sha": LABELLED_HEAD, "repo": {"full_name": FORK}}},
+            {"number": 19, "head": {"sha": LABELLED_HEAD, "repo": {"full_name": REPO}}},  # two pull requests, one head
+        ],
+    )
+    payload = {"workflow_run": signal_run()}
+    assert hold.event_numbers(github.api(), hold.CONFIG, event_name="workflow_run", payload=payload, repo=REPO) == [
+        19,
+        20,
+    ]
 
 
 def test_a_pull_request_whose_comments_the_sweep_cannot_read_is_released_and_names_its_error() -> None:
@@ -1055,12 +1112,13 @@ def test_platform_static_runs_on_every_push_without_a_gate() -> None:
     assert not any("review_hold" in str(step) or step.get("name") == hold.STEP for step in job["steps"])
 
 
-def test_the_release_workflow_starts_on_comments_labels_ready_and_its_schedule_from_the_default_branch() -> None:
+def test_the_release_workflow_starts_on_comments_the_signal_and_its_schedule_from_the_default_branch() -> None:
     release = workflow(hold.CONFIG.release_workflow)
-    # no workflow_run: every run, also a skipped one, leaves a check run on the head of the release pull request, and
-    # the completion of every suite run would add one
-    assert set(release[True]) == {"issue_comment", "pull_request_target", "schedule", "workflow_dispatch"}
-    assert release[True]["pull_request_target"] == {"types": ["labeled", "ready_for_review"]}
+    # workflow_run names only the signal: every run, also a skipped one, leaves a check run on the head of the release
+    # pull request, and the completion of every suite run would add one
+    assert set(release[True]) == {"issue_comment", "workflow_run", "schedule", "workflow_dispatch"}
+    assert release[True]["workflow_run"] == {"workflows": ["platform ci signal"], "types": ["completed"]}
+    assert workflow(SIGNAL)["name"] == "platform ci signal"
     assert release[True]["schedule"] == [{"cron": "7,37 * * * *"}]
     # issues: write sets the label CI; nothing else is writable but re-runs
     assert release["permissions"] == {
@@ -1074,7 +1132,7 @@ def test_the_release_workflow_starts_on_comments_labels_ready_and_its_schedule_f
     assert "concurrency" not in job
     assert "concurrency" not in release
     source, release_step = job["steps"]
-    # pull_request_target included: the default branch only, never the pull request's head
+    # the default branch only, never the pull request's head
     assert source["uses"].startswith("actions/checkout@")
     assert source["with"]["ref"] == "${{ github.event.repository.default_branch }}"
     assert source["with"]["persist-credentials"] is False
@@ -1083,16 +1141,45 @@ def test_the_release_workflow_starts_on_comments_labels_ready_and_its_schedule_f
     assert release_step["working-directory"] == source["with"]["path"]
 
 
+def test_the_signal_runs_without_permissions_or_pull_request_code() -> None:
+    """GitHub restricts pull_request_target on public repositories: the label `CI` and ready for review reach the
+    release through this permissionless signal, as pull request events reach the guard through `a38 pr event`."""
+    signal = workflow(SIGNAL)
+    assert signal[True] == {"pull_request": {"types": ["labeled", "ready_for_review"]}}
+    assert signal["permissions"] == {}
+    (job,) = signal["jobs"].values()
+    assert job["if"] == "github.event.action == 'ready_for_review' || github.event.label.name == 'CI'"
+    (step,) = job["steps"]
+    assert "uses" not in step
+    assert "${{" not in step["run"]  # the event's values reach the step as data only
+    assert not any(
+        "pull_request_target" in str(workflow(path).get(True)) for path in (SIGNAL, hold.CONFIG.release_workflow)
+    )
+
+
+@pytest.mark.parametrize(
+    ("action", "label", "starts"),
+    [("labeled", "CI", True), ("labeled", "ci", True), ("labeled", "bug", False), ("ready_for_review", "", True)],
+)
+def test_the_signal_job_runs_only_for_the_label_ci_and_ready_for_review(action: str, label: str, starts: bool) -> None:
+    (job,) = workflow(SIGNAL)["jobs"].values()
+    text = job["if"]
+    # GitHub compares strings without case
+    text = text.replace("github.event.label.name == 'CI'", repr(label.casefold() == "ci"))
+    text = text.replace("github.event.action", repr(action)).replace("||", " or ")
+    assert re.fullmatch(r"[\sA-Za-z0-9_'=]*", text), text
+    assert eval(text, {"__builtins__": {}}, {}) is starts  # the alphabet above leaves only literals and operators
+
+
 @pytest.mark.parametrize(
     ("event_name", "github_event", "starts"),
     [
         ("issue_comment", {"issue": {"pull_request": {}}, "comment": {"body": review_body()}}, True),
         ("issue_comment", {"issue": {"pull_request": {}}, "comment": {"body": "LGTM"}}, False),
         ("issue_comment", {"issue": {}, "comment": {"body": review_body()}}, False),
-        ("pull_request_target", {"action": "labeled", "label": {"name": "CI"}}, True),
-        ("pull_request_target", {"action": "labeled", "label": {"name": "ci"}}, True),
-        ("pull_request_target", {"action": "labeled", "label": {"name": "bug"}}, False),
-        ("pull_request_target", {"action": "ready_for_review"}, True),
+        ("workflow_run", {"workflow_run": {"conclusion": "success"}}, True),
+        ("workflow_run", {"workflow_run": {"conclusion": "skipped"}}, False),  # the signal of another label
+        ("workflow_run", {"workflow_run": {"conclusion": "failure"}}, False),
         ("schedule", {}, True),
         ("workflow_dispatch", {}, True),
     ],
@@ -1110,10 +1197,9 @@ def test_the_release_job_starts_only_for_what_can_release(
         repr("A38-REVIEW:v1" in str(github_event.get("comment", {}).get("body", ""))),
         text,
     )
-    # GitHub compares strings without case
-    label = str(github_event.get("label", {}).get("name", ""))
-    text = text.replace("github.event.label.name == 'CI'", repr(label.casefold() == "ci"))
-    text = text.replace("github.event.action", repr(github_event.get("action", "")))
+    text = text.replace(
+        "github.event.workflow_run.conclusion", repr(github_event.get("workflow_run", {}).get("conclusion", ""))
+    )
     text = text.replace("github.event_name", repr(event_name))
     text = text.replace(
         "github.event.issue.pull_request", repr(bool(github_event.get("issue", {}).get("pull_request") is not None))
