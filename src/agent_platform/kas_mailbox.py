@@ -92,7 +92,7 @@ def _credential(account: Account) -> Kas:
 
 def _selected(account: Account, args: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Every subscription of `subscriptions list` and the ones the command names (module docstring point 1)."""
-    entries = subscriptions.overview(account)["subscriptions"]
+    entries = subscriptions.overview(account, named=False)["subscriptions"]
     if args.id is None:
         return entries, [entry for entry in entries if not entry["primary"]]
     wanted = uuid_argument(args.id)

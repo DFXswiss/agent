@@ -71,7 +71,7 @@ being a release). A tool is allowed when its class is allowed by the profile's t
 (`workvm_*`) need `workvm.request`, the browser tools (`browser_*`) `browser.open`; the read tools are `read` and
 bounded by the reach. These tools reach the runner as `workvm.call` and `platform.query`, never as an operation, so
 the runner checks them there (review finding: a `read_only` session could otherwise run commands in a work VM).
-`classes.json` also flags the **head-changing** types (`github.commit`, `github.push`) used by §6. Built-in profiles are **derived from the classes**, so a new
+`classes.json` also flags the **head-changing** types (`github.commit`, `github.push`, `github.rebase`) used by §6. Built-in profiles are **derived from the classes**, so a new
 type falls into the roles by its class without a list being edited:
 
 | Profile (role) | Operations | Reads |
@@ -93,8 +93,9 @@ type falls into the roles by its class without a list being edited:
 ### 3. Enforced three times
 - **Hub (binding), check H2b** after H2a: the type is in the session's effective operation list (`denied`
   `rights_denied`, audited like every denial); for `subagent.request` the requested child profile (the registration's
-  plaintext field `child_profile`, a name) resolves in the task's workgroup and is within the parent's effective
-  rights (§1), else `denied` `rights_denied`. The child row stores the resolved snapshot
+  plaintext field `child_profile`, a name) resolves in the task's workgroup, is within the parent's effective rights
+  (§1) and is not the built-in `orchestrator` (only the creation of a hosted orchestrator gives it, ADR-320 §3), else
+  `denied` `rights_denied`. The child row stores the resolved snapshot
   (`hub.session.agent_profile`) and the answer returns it (`child_profile`), so the runner starts the child with it
   without waiting for the next desired state. An older runner that does not send `child_profile` gives children the
   parent's rights – never more. The task's profile is changed under the task row lock that every registration takes,
@@ -104,7 +105,7 @@ type falls into the roles by its class without a list being edited:
   right after the formal checks of its parameters, before any pre-check reaches GitHub (`rights_denied` with the sentence "This session works with the profile <name>, which does
   not allow <type>." and, for a main session, "A person can change the task's profile.", for a child "Ask the session
   that started you."), registered as `rejected` and audited; `subagent.request` checks the child profile as the hub
-  does; `workvm.call` and `platform.query` are refused by class and reach with the same kind of sentence. The runner
+  does, except the refusal of the built-in `orchestrator`, which only the hub's H2b makes; `workvm.call` and `platform.query` are refused by class and reach with the same kind of sentence. The runner
   stores every profile it learned (state and registration answers) and computes a child's effective rights from its
   own snapshot and its parent's; it starts no child before the decision named its snapshot. The `github.merge`
   executor checks the criteria and the separation (§5, §6) again right before the merge call, so a verdict
@@ -130,7 +131,7 @@ type falls into the roles by its class without a list being edited:
 |---|---|---|---|---|---|
 | `github.list_reviews` | read | `{repo, number, github_identity?}` | allow-list, number ≥ 1 | – | `{number, head_sha, reviews:[{id, author, state, commit_id, submitted_at, body}], verdicts:[{verdict_id, session_id, profile, outcome, head_sha, created_at}]}` – GitHub's reviews (newest 100) and the platform verdicts of §5 the device knows for the pull request |
 | `github.get_checks` | read | `{repo, ref, github_identity?}` (`ref` a sha or branch) | allow-list, ref syntax | – | `{sha, state: success|failure|pending|none, check_runs:[{name, status, conclusion}], statuses:[{context, state}]}` – check runs and commit statuses of the commit; `state` `failure` when any finished one failed, `pending` when any is not finished, `success` when all succeeded, `none` without any |
-| `review.verdict` | review | `{repo, number, head_sha, outcome: passed|rejected, summary, evidence?}` | no GitHub request: a verdict names its head and counts only on the head a merge finds; with separation a session that made or pushed `head_sha` is refused (§6) | repo, number, head_sha, session (the requesting session's ID, as `github.checkout`) | 30 days | `{verdict_id, repo, number, head_sha, outcome, profile}` |
+| `review.verdict` | review | `{repo, number, head_sha, outcome: passed|rejected, summary, evidence?}` | no GitHub request: a verdict names its head and counts only on the head a merge finds; with separation a session that made, pushed or rebased `head_sha` is refused (§6) | repo, number, head_sha, session (the requesting session's ID, as `github.checkout`) | 30 days | `{verdict_id, repo, number, head_sha, outcome, profile}` |
 | `security.report` | scan | `{repo, ref, tool, passed, findings:{critical, high, medium, low, info}, run_id?, summary?}` | allow-list; `run_id` a `test.run` of this task | – (idempotency key) | – | `{report_id, repo, ref, tool, passed, findings}` – the structured scan result of a Security session |
 | `github.merge` | merge | `{repo, number, head_sha, method?: merge|squash|rebase, github_identity?}` | allow-list; open, head = `head_sha` (`merge_outdated`); the base branch not protected by the workgroup; the workgroup's merge criteria (§5) and separation (§6) | repo, number, head_sha | 24 h | `{merged, sha, number}` – GitHub's merge with `sha` as precondition, so a head that moved is never merged |
 
@@ -167,12 +168,14 @@ of `github.merge`, deterministically and formally (§10 point 7), never on conte
   the merge call.
 
 ### 6. Separation of work, review and release
-With `separate_duties: true` a session that made or pushed `head_sha` may not give a verdict on it (checked without
-GitHub), and at the merge a session that made or pushed **any commit of the pull request** (the commits GitHub lists
-for it, compared with the session's own `github.commit` results and `github.push` shas – the head-changing types of
-`classes.json`, merge commits of ADR-084 included) may neither give a verdict on its head nor merge it, and its
-verdicts never count for it (`rights_denied`, "This session made the head <sha>; with separate duties another session reviews
-and merges it."). The runner decides from its own operation records (session ID and result sha), the same records
+With `separate_duties: true` a session that made, pushed or rebased `head_sha` may not give a verdict on it (checked
+without GitHub), and at the merge a session that made, pushed or rebased **any commit of the pull request** (the
+commits GitHub lists for it, compared with the session's own `github.commit` results, `github.push` shas and the
+commits its `github.rebase` wrote (result `new_sha` of a rebase that wrote commits and each sha of `written`; a result
+stored before `written` was recorded names only its new head) – the head-changing types of `classes.json`, merge
+commits of ADR-084 included) may neither give a verdict on its head nor merge it, and its verdicts never count for it
+(`rights_denied`, "This session made, pushed or rebased a commit of this pull request; with separate duties another
+session reviews and merges it."). The runner decides from its own operation records (session ID and result sha), the same records
 the hub has as rows; a refusal is registered `rejected` and audited like every refusal. The merging session's own
 verdict never counts (§5), with or without separation.
 

@@ -105,6 +105,8 @@ NAMES = (
     "OPENROUTER_MANAGEMENT_KEY_FILE",
     "DFX_KEY_MAX_HEADROOM_USD",
     "DFX_KEY_MAX_PER_ORG",
+    "DFX_KEY_MAX_KEYS",
+    "DFX_KEY_MAX_USD_PER_DAY",
     # The platform browser (KOR-44, ADR-085; docs/platform/spec/13-work-vm.md section 13)
     "BROWSER_IDLE_SECONDS",
     "BROWSER_LIVE_MAX_KBPS",
@@ -164,6 +166,9 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     "CONTEXT_WAIT_SECONDS": (180, 0, 3600),
     # live DFX keys one issuer creates per organization (ADR-081 section 7): a compromised hub cannot ask for more
     "DFX_KEY_MAX_PER_ORG": (50, 1, 100_000),
+    # ... and in total, and the USD of room it grants all keys together per UTC day (ADR-081 section 7)
+    "DFX_KEY_MAX_KEYS": (1000, 1, 1_000_000),
+    "DFX_KEY_MAX_USD_PER_DAY": (500, 1, 1_000_000),
     # KOR-44 platform browser (ADR-085 sections 2 and 6): idle teardown and the cap of the live picture (kbit/s).
     "BROWSER_IDLE_SECONDS": (600, 60, 3600),
     "BROWSER_LIVE_MAX_KBPS": (3000, 100, 100_000),
@@ -287,6 +292,12 @@ class Config:
     compromised hub cannot raise a limit beyond it (ADR-081 section 7)."""
     dfx_key_max_per_org: int = 50
     """Live keys the issuer keeps per organization at most (`DFX_KEY_MAX_PER_ORG`); further requests are refused."""
+    dfx_key_max_keys: int = 1000
+    """Keys the issuer holds in total at most, those being revoked included (`DFX_KEY_MAX_KEYS`); further requests are
+    refused."""
+    dfx_key_max_usd_per_day: int = 500
+    """USD of room the issuer grants all its keys together per UTC day at most (`DFX_KEY_MAX_USD_PER_DAY`): new limits
+    and raises beyond it wait for the next day (ADR-081 section 7)."""
 
     @property
     def pg_dir(self) -> Path:
@@ -481,6 +492,8 @@ def load_config(
         openrouter_management_key_file=management,
         dfx_key_max_headroom_micro_usd=_usd_micro(raw("DFX_KEY_MAX_HEADROOM_USD"), "DFX_KEY_MAX_HEADROOM_USD"),
         dfx_key_max_per_org=integers["DFX_KEY_MAX_PER_ORG"],
+        dfx_key_max_keys=integers["DFX_KEY_MAX_KEYS"],
+        dfx_key_max_usd_per_day=integers["DFX_KEY_MAX_USD_PER_DAY"],
         **_workvm(raw, require, integers, test_mode),
         context_interval_seconds=integers["CONTEXT_INTERVAL_SECONDS"],
         context_cache_mib=integers["CONTEXT_CACHE_MIB"],

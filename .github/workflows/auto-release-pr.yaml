@@ -1,8 +1,11 @@
 name: Auto Release PR
 
+# The release automation of this repository (ADR-758): it keeps one release pull request open per pair of PAIRS while
+# the head branch has commits its base lacks. Nobody else opens them: platform-release-source.yml fails every pull
+# request into staging or main that has other branches or another author than this workflow's token.
 on:
   push:
-    branches: [develop]
+    branches: [develop, staging]
   workflow_dispatch:
 
 permissions:
@@ -16,11 +19,14 @@ concurrency:
 jobs:
   create-release-pr:
     name: Create Release PR
-    # Release pull request develop -> main of this repository: only here, never in a fork (ADR-061).
+    # Release pull requests develop -> staging -> main: only here, never in a fork (ADR-061).
     if: github.repository == 'DFXswiss/agent'
     runs-on: ubuntu-latest
     # a run may wait for the one before it (cancel-in-progress false): wait and run together stay under ten minutes
     timeout-minutes: 4
+    env:
+      # head:base, in the order of the release path
+      PAIRS: 'develop:staging staging:main'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,50 +34,55 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Fetch main branch
-        run: git fetch origin main
-
-      - name: Check for existing PR
-        id: check-pr
-        run: |
-          PR_COUNT=$(gh pr list --base main --head develop --state open --json number --jq 'length')
-          echo "pr_exists=$([[ $PR_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
+      - name: Open the missing release pull requests
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check for differences
-        id: check-diff
-        if: steps.check-pr.outputs.pr_exists == 'false'
         run: |
-          DIFF_COUNT=$(git rev-list --count origin/main..origin/develop)
-          echo "has_changes=$([[ $DIFF_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
-          echo "commit_count=$DIFF_COUNT" >> $GITHUB_OUTPUT
-
-      - name: Create Release PR
-        if: steps.check-pr.outputs.pr_exists == 'false' && steps.check-diff.outputs.has_changes == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COMMIT_COUNT: ${{ steps.check-diff.outputs.commit_count }}
-        run: |
-          printf '%s\n' \
-            "## Automatic Release PR" \
-            "" \
-            "This PR was automatically created after changes were pushed to develop." \
-            "It is the only path from develop onto main for this repository." \
-            "Merging it publishes the production image tag and is a human decision." \
-            "Do not merge until develop has been checked on the development hub." \
-            "" \
-            "**Commits:** ${COMMIT_COUNT} new commit(s)" \
-            "" \
-            "### Checklist" \
-            "- [ ] Review all changes" \
-            "- [ ] Verify CI passes" \
-            "- [ ] Approve and merge when ready for production" \
-            > /tmp/pr-body.md
-
-          gh pr create \
-            --draft \
-            --base main \
-            --head develop \
-            --title "Release: develop -> main" \
-            --body-file /tmp/pr-body.md
+          set -euo pipefail
+          for pair in $PAIRS; do
+            head="${pair%%:*}"
+            base="${pair##*:}"
+            # a branch that does not exist yet has no release pull request; the other pair goes on
+            if ! git rev-parse --verify --quiet "origin/$head" >/dev/null ||
+              ! git rev-parse --verify --quiet "origin/$base" >/dev/null; then
+              echo "$head -> $base: a branch of the pair is missing"
+              continue
+            fi
+            # a pull request from a fork's branch of the same name is no release pull request. GitHub allows one open
+            # pull request per pair of branches, so one a person or a session opened from this repository's branch
+            # stands in the way until it is closed: platform-release-source fails it and names its author.
+            open=$(gh pr list --base "$base" --head "$head" --state open --json isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)] | length')
+            if [ "$open" -gt 0 ]; then
+              echo "$head -> $base: the release pull request is open"
+              continue
+            fi
+            ahead=$(git rev-list --count "origin/$base..origin/$head")
+            if [ "$ahead" -eq 0 ]; then
+              echo "$head -> $base: nothing to release"
+              continue
+            fi
+            environment="the STG environment"
+            if [ "$base" = main ]; then environment="the production environment"; fi
+            printf '%s\n' \
+              "## Automatic Release PR" \
+              "" \
+              "The release automation opened this pull request after changes were pushed to $head." \
+              "It is the only path from $head onto $base for this repository." \
+              "Merging it releases to $environment, which follows $base by itself." \
+              "Merging is a human decision." \
+              "" \
+              "**Commits:** ${ahead} new commit(s)" \
+              "" \
+              "### Checklist" \
+              "- [ ] Review all changes" \
+              "- [ ] Verify CI passes" \
+              "- [ ] The environment that follows $head runs these commits and is healthy" \
+              > /tmp/pr-body.md
+            gh pr create \
+              --draft \
+              --base "$base" \
+              --head "$head" \
+              --title "Release: $head -> $base" \
+              --body-file /tmp/pr-body.md
+          done

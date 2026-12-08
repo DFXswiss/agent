@@ -455,6 +455,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
         text_argument(args, context),
         args.device,
         args.vm,
+        auto=args.auto,
         github_identity=args.github_identity,
         modes=args.mode,
         model_id=args.model,
@@ -737,7 +738,11 @@ def _task_commands(tree: Tree) -> None:
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument("--text", required=True, help="the prompt, or - to read it from stdin")
-    sub.add_argument("--device", help="run it on this device (a device assigned to the workgroup)")
+    choice = sub.add_mutually_exclusive_group()
+    choice.add_argument("--device", help="run it on this device (a device assigned to the workgroup)")
+    choice.add_argument(
+        "--auto", action="store_true", help="let the platform choose (the workgroup default does not apply)"
+    )
     sub.add_argument("--vm", help="and on this VM of the workgroup on that device (needs --device)")
     sub.add_argument("--github-identity", help="the task's GitHub identity (from `github accounts`; default automatic)")
     sub.add_argument(
