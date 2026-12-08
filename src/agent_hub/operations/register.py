@@ -33,7 +33,8 @@ registration runs in one transaction:
    - H2b the rights profile (ADR-094 section 3; else `denied` with `rights_denied`): the type is allowed by the
      session's effective profile (`agent_hub.profiles.store.effective`: the task's and every snapshot along the chain
      of parents; none = every type); for `subagent.request` a `child_profile` resolves in the task's workgroup and is
-     within the requesting session's effective profile;
+     within the requesting session's effective profile, and is never the built-in `orchestrator` (only the creation
+     of a hosted orchestrator gives that profile, to its task, ADR-320 section 3);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
@@ -355,6 +356,8 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
         return False
     if request.type != SUBAGENT_REQUEST or request.child_profile is None:
         return True
+    if request.child_profile == profile_model.ORCHESTRATOR:  # only the creation of a hosted orchestrator gives it
+        return False
     child = profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
     return child is not None and profile_model.within(child, profile)
 

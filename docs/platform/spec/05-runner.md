@@ -2243,7 +2243,11 @@ record without token that must log in again is reported `unavailable` with its n
 record whose own login just ended is measured again at once. A further subscription whose record version changed (a
 login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading
 without a need withdraws the reported need within seconds. In both cases only the wait after a `429` (§10.6) holds the
-measurement back until it ended. The hub keeps the need until a reading without one,
+measurement back until it ended. When that early reading of a new version fails for a passing reason (a transport
+error or timeout, a status other than 200, 401, 403 and 429, an invalid document or one without windows), it is tried
+again after 30, 60, 120 and 240 s instead of 900 s, until a reading, a `401`/`403` or a `429` settles it; after the
+last try the record waits for its round. A failed reading reports nothing, so it never reports the withdrawn need
+again. The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`). The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
 cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
