@@ -156,7 +156,7 @@ organization the team's skills, the same for everybody, pinned and visible.
    workgroup VM to follow the newest golden, ADR-093, after which a person retries the task: a manual step of the
    roll-out, named in the error's next step and in the consequences below); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
-   `skills:<setting>:<error>`, once while unread; hub migration `0092_skill_sets`). A session never starts silently
+   `skills:<setting>:<error>`, once while unread; hub migration `0096_skill_sets`). A session never starts silently
    without the skills, and an older kept set is never used instead of the pinned commit.
 6. **Settings and tool.** The web page "Organization skills" of the category "Organization" (`/o/:org/skills`,
    ADR-642: its one place; the former `/settings#org-skills` leads there; admins write, members read) shows the
@@ -197,7 +197,7 @@ Added: the event kind `settings.skills`, `contracts/skills/manifest.json`, the g
 `ADR-433-skills`), the runner area `src/agent_runner/skills/` and migration
 `0076_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
 `session.skills`, the notification kind `skills.failed` (`src/agent_hub/notifications/skills.py`, `outbox.py`, hub
-migration `0092_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
+migration `0096_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
 `web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, [E-67](../KONZEPT.md#e-67).
 
 **Not used, with their different job:** `github.checkout` (`src/agent_runner/github/archives.py`) reads a whole
