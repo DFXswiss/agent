@@ -1,8 +1,8 @@
 """U-RUN-taskwipe-guest (ADR-776 section 2): the runner asks the guest of each workgroup VM a closed task's sessions ran
 on to purge them (`taskwipe.guest.purge`): only a running VM whose guest knows the action; a gone VM took the
-directories with its disk; a stopped VM, an older guest or a guest that asks to be asked again (`503`) is counted `left`
-(the wipe waits for it); a session the guest no longer knows counts as purged; any other failure raises, so the wipe
-attempt fails and is retried."""
+directories with its disk; a stopped VM, an older guest, a guest that asks to be asked again (`503`) and a guest that
+does not answer within the control timeout are counted `left` (the wipe waits for them); a session the guest no longer
+knows counts as purged; any other refusal raises, so the wipe attempt fails and is retried."""
 
 from __future__ import annotations
 

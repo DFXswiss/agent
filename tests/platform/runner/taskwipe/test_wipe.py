@@ -35,7 +35,7 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
-from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.queries import projection, refetch
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox
@@ -797,7 +797,8 @@ def test_a_wipe_waits_while_a_precondition_holds_and_fails_loudly_after_the_hold
 def test_a_session_a_guest_still_holds_keeps_the_wipe_open_and_fails_loudly_after_the_hold(
     store_dsn: str, tmp_path: Path
 ) -> None:
-    """A guest that cannot purge yet (a stopped VM, an older guest, unacknowledged journal records) holds the attempt
+    """A guest that cannot purge yet (a stopped VM, an older guest, unacknowledged journal records, a user not removed
+    yet, no answer within the control timeout) holds the attempt
     before anything goes; held beyond `HOLD_MAX_S` it is a loud failure `held_guest`; once the guest purged (or the VM
     was deleted) the wipe ends `ok` with nothing left."""
     home = tmp_path / "home"
@@ -913,7 +914,9 @@ def test_a_task_the_desired_state_still_lists_waits(store_dsn: str, tmp_path: Pa
 def test_a_failed_wipe_is_loud_and_retried_until_it_succeeds(store_dsn: str, tmp_path: Path) -> None:
     home = tmp_path / "home"
     ids = TaskIds()
-    answers: list[BaseException | None] = [GuestUnreachable("control"), GuestUnreachable("control"), None]
+    # a refusal the real purge raises (`taskwipe.guest`): the attempt fails
+    refused = GuestRefused("control", 409, "state_conflict")
+    answers: list[BaseException | None] = [refused, refused, None]
 
     async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
         failure = answers.pop(0)
@@ -927,7 +930,7 @@ def test_a_failed_wipe_is_loud_and_retried_until_it_succeeds(store_dsn: str, tmp
         await wiper(rig).note([ids.task], [])
         assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
         first = await rig.row(ids.task)
-        assert (first.state, first.reason, first.attempts) == ("failed", "guest_unreachable", 1)
+        assert (first.state, first.reason, first.attempts) == ("failed", "guest_refused", 1)
         assert first.next_at == rig.now() + timedelta(seconds=wipe.RETRY_S)
         assert await wiper(rig).due(4) == []  # not before its time
         rig.advance(wipe.RETRY_S)
@@ -935,7 +938,7 @@ def test_a_failed_wipe_is_loud_and_retried_until_it_succeeds(store_dsn: str, tmp
         assert await wiper(rig).attempt(again, frozenset()) == "failed"
         second = await rig.row(ids.task)
         assert (second.attempts, second.next_at) == (2, rig.now() + timedelta(seconds=2 * wipe.RETRY_S))
-        assert [item["detail"]["reason"] for item in await rig.audits()] == ["guest_unreachable"]  # the same reason
+        assert [item["detail"]["reason"] for item in await rig.audits()] == ["guest_refused"]  # the same reason
         rig.advance(2 * wipe.RETRY_S)
         [last] = await wiper(rig).due(4)
         assert await wiper(rig).attempt(last, frozenset()) == "done"
@@ -1398,7 +1401,7 @@ def test_the_audit_of_a_gone_task_names_it_only_as_its_target(store_dsn: str, tm
         "target_id": ids.task,
         "detail": detail,
     }
-    answers: list[BaseException | None] = [GuestUnreachable("control"), None]
+    answers: list[BaseException | None] = [GuestRefused("control", 409, "state_conflict"), None]
 
     async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
         failure = answers.pop(0)
