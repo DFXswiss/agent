@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.sessions import rows as hub_rows
 from agent_platform import sessions, tasks, terminal, window
 from agent_platform.account import Account
 from agent_platform.commands import Context
@@ -482,6 +483,30 @@ def test_new_starts_a_task_without_a_question_and_opens_its_window(
     stored = [item["event"] for item in hub.events[wg] if item["event"]["header"].get("task") == task]
     assert [event["header"]["kind"] for event in stored] == ["task.meta"]
     assert chat(tool, task) == []
+    # E-56: without a model the window sends none (the person's default)
+    created_bodies = [r.raw for r in hub.requests if (r.method, r.path) == ("POST", "/v1/tasks")]
+    assert b'"model_id"' not in created_bodies[-1]
+    assert (created["model_id"], hub.tasks[task]["task"]["model_id"]) == (None, None)
+
+
+def test_new_with_a_model_creates_the_task_on_it(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-641: `window new --model` sends the chosen model with the task; a model the hub does not offer is refused
+    before any window opens, with the next step that names `agent-platform models`."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    created = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg, "claude-opus-5-5")
+    assert created["model_id"] == "claude-opus-5-5"
+    assert hub.tasks[created["task_id"]]["task"]["model_id"] == "claude-opus-5-5"
+    with pytest.raises(PlatformError) as refused:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg, "claude-opus-1")
+    assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "model_unknown")
+    assert "agent-platform models" in window.problem(refused.value)
+    # the feature gate `task.model`: a device that has not announced it refuses the choice, naming the device
+    device = uuid7()
+    hub.model_outdated.append(device)
+    with pytest.raises(PlatformError) as outdated:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg, "claude-opus-5-5")
+    assert (outdated.value.fields["hub_error"], outdated.value.fields["devices"]) == ("peer_outdated", [device])
+    assert window.problem(outdated.value).startswith("agent.dfx.swiss refused it: hub_refused (peer_outdated)")
 
 
 # --- the window ---
@@ -499,7 +524,9 @@ def answer_of(task: str, state: str | None, device: str | None = DEVICE, task_st
     sessions: list[dict[str, Any]] = []
     if state is not None:
         row["main_session_id"] = session
-        sessions = [{"session": {"session_id": session, "state": state, "device_id": device, "vm_id": None}}]
+        # `running` and `controls` as the hub serves them (contracts/changes/TASK-SESSION-FACTS.md)
+        facts = hub_rows.session_facts(state)
+        sessions = [{"session": {"session_id": session, "state": state, "device_id": device, "vm_id": None, **facts}}]
     return {"task": row, "sessions": sessions, "attention": None}
 
 
@@ -716,9 +743,12 @@ def signed_in_stub() -> Any:
 CHILD = "0193a000-0000-7000-8000-0000000000e9"
 
 
-def child_rows(monkeypatch: pytest.MonkeyPatch, task: str, *states: tuple[str, str | None]) -> list[str]:
+def child_rows(
+    monkeypatch: pytest.MonkeyPatch, task: str, *states: tuple[str, str | None], facts: bool = True
+) -> list[str]:
     """`GET /v1/sessions/CHILD` (`sessions.session_row`) answers the subagent session `CHILD` of `task` in these
-    `(state, device)` one after the other; the sessions asked for are recorded."""
+    `(state, device)` one after the other, each with the hub's own facts of that state (`running`; none with `facts`
+    false: an older hub); the sessions asked for are recorded."""
     rows = iter(states)
     asked: list[str] = []
 
@@ -726,7 +756,7 @@ def child_rows(monkeypatch: pytest.MonkeyPatch, task: str, *states: tuple[str, s
         asked.append(session)
         state, device = next(rows)
         found = {"session_id": CHILD, "task_id": task, "state": state, "device_id": device, "vm_id": None, "depth": 1}
-        return {"session": found}
+        return {"session": {**found, **(hub_rows.session_facts(state) if facts else {})}}
 
     monkeypatch.setattr(sessions, "session_row", row)
     return asked
@@ -766,6 +796,33 @@ def test_open_with_a_session_attaches_to_that_subagent_and_closes_when_it_ends(
     assert window.STARTING in text  # it was starting again in between
     assert window.GONE not in text  # no next main session is waited for
     assert window.ENDED_SESSION.format(task=task) in text
+
+
+def test_open_with_a_session_of_an_older_hub_waits_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An older hub serves the session row without `running`: the window cannot tell an ended session (`stopped`) from
+    one that starts (`requested`), so it neither closes nor repeats the task's situation, says once that the hub does
+    not tell and waits, and attaches when the session's pane runs."""
+    task = uuid7()
+    person = Person([answer_of(task, "working")] * 4, [0])
+    person.install(monkeypatch)
+    rows = (("requested", None), ("requested", None), ("stopped", None), ("working", DEVICE))
+    asked = child_rows(monkeypatch, task, *rows, facts=False)  # the first row is the check of `window_open`
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task, CHILD) == {
+        "task_id": task,
+        "opened": "attached",
+        "connections": 1,
+    }
+    assert asked == [CHILD] * 4
+    text = mac.text()
+    assert text.count(window.UNKNOWN_SESSION.format(task=task)) == 1  # said once, not at every look
+    assert window.ENDED_SESSION.format(task=task) not in text  # an unknown state never closes the window
+    assert window.STARTING not in text  # no client state rule
+    assert window.AGAIN not in text
+    assert mac.slept == [window.RETRY_S, window.RETRY_S]
+    assert [session for session, _slot, _target, _ssh in person.attached] == [CHILD]
 
 
 def test_open_with_a_session_that_is_not_the_tasks_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1040,11 +1097,11 @@ def test_a_program_path_with_umlauts_reaches_terminal_as_it_is(tmp_path: Path) -
     """AppleScript string literals know no `\\uXXXX`: the Terminal command keeps non-ASCII characters as they are."""
     mac = Mac(tmp_path, tty=False, present={window.OSASCRIPT})
     local = mac.make()
-    local.program = "/Users/zoë/Programme/agent-platform"
+    local.program = "/opt/zoë/Programme/agent-platform"
     window.window_url(local, LINK)
     script = mac.calls[0][2]
     assert script == (
-        'tell application "Terminal" to do script "\'/Users/zoë/Programme/agent-platform\' window open'
+        'tell application "Terminal" to do script "\'/opt/zoë/Programme/agent-platform\' window open'
         f' {LINK_TASK} --session {CHILD}"'
     )
     assert "\\u" not in script
@@ -1318,6 +1375,14 @@ def test_commands_run_the_window_on_this_computer(
     assert code == 0, made
     task = made["task_id"]
     assert made["opened"] == "none"
+    # ADR-641: the window's task on a chosen model
+    code, chosen = tool.run("window", "new", "--wg", wg, "--model", "claude-sonnet-5-5")
+    assert code == 0, chosen
+    assert hub.tasks[chosen["task_id"]]["task"]["model_id"] == "claude-sonnet-5-5"
+    assert tool.run("window", "new", "--wg", wg, "--model", "bad model")[1]["reason"] == "model_invalid"
+    hub.model_outdated.append(uuid7())
+    assert tool.run("window", "new", "--wg", wg, "--model", "claude-opus-5-5")[1]["hub_error"] == "peer_outdated"
+    hub.model_outdated.clear()
     assert tool.run("window", "open", task)[1]["opened"] == "none"
     assert tool.run("window", "install", "--wg", wg)[1]["done"] == ["icon"]
     assert tool.run("window", "list")[0] != 0  # gone with the two-pane window

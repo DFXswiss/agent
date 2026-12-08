@@ -7,6 +7,7 @@ import pytest
 
 from agent_hub.device import features
 from agent_hub.stream import presence
+from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import HubHarness
 
 
@@ -19,11 +20,21 @@ from tests.platform.hub.conftest import HubHarness
         (" log.admit , beta_1,log.admit ", ("beta_1", "log.admit")),
         ("Log.Admit,-x,.y,a b,é", ()),
         ("a" * 32 + "," + "b" * 33, ("a" * 32,)),
-        (",".join(f"f{i:02d}" for i in range(30)), tuple(f"f{i:02d}" for i in range(features.MAX_FEATURES))),
+        (",".join(f"f{i:02d}" for i in range(40)), tuple(f"f{i:02d}" for i in range(features.MAX_FEATURES))),
     ],
 )
 def test_parse_features(value: str | None, expected: tuple[str, ...]) -> None:
     assert features.parse_features(value) == expected
+
+
+def test_the_full_announcement_of_a_runner_is_kept_whole() -> None:
+    """Every token a fully set up runner announces (its `FEATURES` and the three GitHub ways) survives the parse, with
+    room left: a token cut off would read as a missing feature (`409 peer_outdated`)."""
+    announced = (*runner_ws.FEATURES, runner_ws.DEVICE_FLOW, runner_ws.OAUTH_APP, runner_ws.OPERATOR_GITHUB)
+    assert len(set(announced)) == len(announced)
+    assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
+    assert len(announced) < features.MAX_FEATURES
+    assert features.TASK_MODEL in announced
 
 
 def test_connect_records_the_announced_features(hub: HubHarness) -> None:

@@ -241,6 +241,17 @@
           ],
           "description": "the GitHub identity chosen for the task (ADR-078 section 3)"
         },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the model chosen for the task (ADR-641); null: the owner's default (settings.model_id)"
+        },
         "agent_profile": {
           "anyOf": [
             {
@@ -336,6 +347,32 @@
           "$ref": "../common.json#/$defs/time",
           "description": "the \"no PR\" mark (contracts/changes/DRAFT-PR.md): the earliest first change of a repository the task's sessions reported without a known pull request, plus ten minutes; the task list shows \"No PR\" from this time on; absent while none is reported, for a closed task and while the task has a linked pull request that is open or merged"
         },
+        "last_change_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the task's last change: last_activity_at or state_at, whichever is later (contracts/changes/TASK-SESSION-FACTS.md); absent from an older hub"
+        },
+        "runtime_ms": {
+          "$ref": "#/$defs/runtime_ms"
+        },
+        "runtime_since": {
+          "$ref": "#/$defs/runtime_since"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "close",
+              "rename_agent",
+              "set_identity",
+              "set_profile",
+              "set_modes",
+              "start_agent"
+            ]
+          },
+          "maxItems": 6,
+          "description": "what may be done to the task by its state (contracts/changes/TASK-SESSION-FACTS.md): none when closed; else close, rename_agent, set_identity, set_modes, set_profile unless it is an analysis task or holds the built-in orchestrator profile and start_agent while it has no main session. The client offers an action only to a person with the write right it verified itself. Absent from an older hub"
+        },
         "waiting_action": {
           "type": "string",
           "enum": [
@@ -383,6 +420,113 @@
         "pr_open"
       ],
       "additionalProperties": false
+    },
+    "runtime_ms": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the whole runtime in milliseconds of a task (created_at to closed_at) or session (first_working_at, else created_at, to ended_at) that has its end; null while its clock runs (runtime_since) and when no runtime is shown. The elapsed time of the task page, not the consumption figure runtime (contracts/changes/TASK-SESSION-FACTS.md). Absent from an older hub"
+    },
+    "runtime_since": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the start the runtime counts from while the clock runs (an open task; a session that has not ended and is not suspended): the runtime is now minus this time; null otherwise (contracts/changes/TASK-SESSION-FACTS.md). Absent from an older hub"
+    },
+    "model_switch": {
+      "type": "object",
+      "description": "the newest model switch of a task (ADR-081 section 5): the audit row session.model_switched with its time, its session and its detail (contracts/audit/session.model_switched.json)",
+      "properties": {
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from_access": {
+          "$ref": "#/$defs/switch_access"
+        },
+        "to_access": {
+          "$ref": "#/$defs/switch_access"
+        },
+        "from_model": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to_model": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "exhausted",
+            "unusable",
+            "released",
+            "renewed",
+            "model_unavailable"
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "session_id",
+        "from_access",
+        "to_access",
+        "from_model",
+        "to_model",
+        "cause",
+        "until"
+      ],
+      "additionalProperties": false
+    },
+    "switch_access": {
+      "type": "string",
+      "enum": [
+        "subscription",
+        "api_key",
+        "platform",
+        "operator"
+      ]
     },
     "task_consumption_figures": {
       "type": "object",
@@ -874,7 +1018,7 @@
               "type": "null"
             }
           ],
-          "description": "set while the session's device has failed (ADR-087 section 2); an ended session keeps it. Absent from older hubs."
+          "description": "set while the session's device has failed (ADR-087 section 2); null once the session ended (stopped, failed): an ended session is no longer interrupted (contracts/changes/TASK-SESSION-FACTS.md). Absent from older hubs."
         },
         "failover_of": {
           "anyOf": [
@@ -946,6 +1090,39 @@
             }
           ],
           "description": "a subagent's place below its main agent (ADR-095 section 1): handle #<task number>.<agent_path>; null for a main session"
+        },
+        "running": {
+          "type": "boolean",
+          "description": "the session has not ended (its state is not stopped or failed; contracts/changes/TASK-SESSION-FACTS.md). Absent from older hubs."
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "interrupt",
+              "stop"
+            ]
+          },
+          "maxItems": 2,
+          "description": "the actions of POST /v1/sessions/{session}/control the session takes now: interrupt while it is working (a turn runs), stop until it begins to end (stopping, stopped, failed); contracts/changes/TASK-SESSION-FACTS.md. Absent from older hubs."
+        },
+        "runtime_ms": {
+          "$ref": "#/$defs/runtime_ms"
+        },
+        "runtime_since": {
+          "$ref": "#/$defs/runtime_since"
+        },
+        "effective_profile": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/agent_profile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the rights profile the session works with (ADR-094 section 1): its own, its ancestors' and its task's snapshot intersected, named after the innermost; null without any (every right). Absent from older hubs."
         }
       },
       "required": [
@@ -4461,6 +4638,116 @@
       "type": "string",
       "description": "ordinals joined by dots: the first among the task's depth-1 sessions, each further one among its parent's children (ADR-095 section 1)",
       "pattern": "^[1-9][0-9]{0,8}(\\.[1-9][0-9]{0,8})*$"
+    },
+    "start_session": {
+      "type": "object",
+      "description": "one node of the start tree (ADR-715): a session with its task, the session that started it (null for a main session), its model (null while none is known) and its start time - structure only",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "parent_session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "session_id",
+        "task_id",
+        "parent_session_id",
+        "model_id",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "start_creator": {
+      "type": "object",
+      "description": "who created a task (ADR-715): for a task a session captured with person.request the person it acted for (`user`, the task's owner) with the asking session; else the author of its first task.meta written by a user or an agent - a person (`user`) or an agent account (`agent`) with the session it is bound to as main orchestrator; `session` only when the caller reads it (null otherwise)",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "agent"
+          ]
+        },
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/start_session"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "start_task": {
+      "type": "object",
+      "description": "one task of the start tree (ADR-715): its row, the caller's pin (null without one) and its creator (null when the hub knows none)",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/task_row"
+        },
+        "pinned_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "creator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/start_creator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task",
+        "pinned_at",
+        "creator"
+      ],
+      "additionalProperties": false
     },
     "agent_item": {
       "type": "object",

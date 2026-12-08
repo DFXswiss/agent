@@ -289,6 +289,10 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     keys.online(keys.issuer)
     found = _quotas(keys)
     assert found["platform"] == {"available": True}
+    # a platform device whose connection ended is not available, also within the window of its last heartbeat
+    keys.bill.meter.desk.offline(keys.issuer)
+    assert _quotas(keys)["platform"] == {"available": False}
+    keys.online(keys.issuer)
     assert found["operator"]["granted"] is True
     assert [
         (entry["label"], entry["state"], entry["used_percent"]) for entry in found["operator"]["subscriptions"]

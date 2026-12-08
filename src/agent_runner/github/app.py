@@ -416,7 +416,7 @@ class AppTokens:
         the repository (`forget`) and tries once more with fresh ones; refused again, the repository is `NotInstalled`
         - or GitHub's refusal of the permissions is passed on."""
         again = False
-        while True:  # the second attempt returns or raises
+        while True:  # at most twice: the second attempt returns or raises
             if scope.repo is None:
                 number = installation if installation is not None else await self.first(jwt, app)
                 permissions, repositories = dict(META), None  # `GET /installation/repositories` needs no more

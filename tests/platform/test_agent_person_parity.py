@@ -20,9 +20,10 @@ The scan reads every module of `src/agent_hub` and `src/agent_runner`:
   `runner.prompt_event` (whose `author_id` the runner stores as the acting person).
 
 Every finding must be fixed or listed in `ALLOWED` with the reason why it is no person check: the binding of a signed
-header to its signer (the author must be the key that signed, not its user), and the written exceptions of
+header to its signer (the author must be the key that signed, not its user), the written exceptions of
 11-agent-access.md section 6 (WebAuthn ceremonies, a person's passkey approval of a new main orchestrator, checks for
-humans such as captchas). A new direct comparison therefore fails here until it maps the agent to its user or names
+humans such as captchas) and an action an ADR reserves for the person in writing (ADR-465 section 2: the operator's
+py-spy capture). A new direct comparison therefore fails here until it maps the agent to its user or names
 its reason. `test_the_scan_finds_the_known_defects` keeps the scanner itself honest with the defects it was written
 for.
 """
@@ -82,16 +83,19 @@ ALLOWED: dict[tuple[str, str], str] = {
         "a screen that waits for a human (captcha, second factor) is taken over by the person only - the written"
         " exception for checks for humans"
     ),
-    # ADR-691 section 3: the run of a `ci.check` event belongs to the device that signed its first event
+    # ADR-691 section 3: a run of the platform's own CI belongs to the device that wrote its first `ci.check` event
     (
         "agent_hub/events/store.py",
         "SQL: SELECT 1 FROM hub.event WHERE kind = %s AND ref = %s AND (author_id <> %s OR task_id IS DISTINCT FROM %s)"
         " LIMIT 1",
-    ): SIGNER + " (a CI run stays with the device that wrote its first event)",
-    # ADR-465 decision 2: a py-spy capture of a platform process is the operator's own request
+    ): (
+        SIGNER + " (the author of a stored `ci.check` of the run against the device that signed this one; no person is"
+        " compared)"
+    ),
+    # ADR-465 section 2: a py-spy capture of a platform process starts only on a request the operator signed personally
     ("agent_runner/profiling/requests.py", "flow.requester == flow.user"): (
-        "a profile of a guest's or the runner's process is taken only on a request the operator signed itself, so no"
-        " session and no hosted orchestrator can start a capture (ADR-465 decision 2) - no right of a task is decided"
+        "a profile of a platform process is started by the operator in person only, never by one of the operator's"
+        " agents - the written decision of ADR-465 section 2"
     ),
 }
 """`(path below src, the comparison as `ast.unparse` writes it)` -> why it is no person check."""

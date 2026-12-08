@@ -2,8 +2,9 @@
 
 The runner's sampler (RUN-15) is not part of the web Playwright suite. `scripts/hub_test_director.py` plays it with
 the routes below, signed by the device and pushed through the real outbox (`POST /v1/device/outbox`, HUB-10: the hub
-checks every item as it would the runner's): `vm_state` items (which also link the device's open sessions of the
-workgroup to the VM), `metrics` items and `usage` items. Items continue the device's stream position
+checks every item as it would the runner's): `vm_state` items (with a session: also that session's own state again,
+`resync` with the `vm_id`, which links it to the VM as a runner with `vm.choice` does), `metrics` items and `usage`
+items. Items continue the device's stream position
 (`hub.device_stream.last_origin_seq`, as `scripts/hub_test_operations.py` does, so both can push for the same device)
 and a device pushes at most every `PUSH_INTERVAL` seconds (the hub allows one push per 250 ms and device).
 Rollups older than the raw retention have no ingestion path (the hub builds them from raw samples, HUB-16), so they are
@@ -114,12 +115,14 @@ class MetricsDouble:
     def vm(self, device_id: str, body: Json) -> str:
         vm_id = "vm-" + secrets.token_hex(4)
         wg_id = body.get("wg_id")
+        session: tuple[str, str | None] | None = None
         if "session_id" in body:
             with self.director.pool.connection() as connection:
                 row = connection.execute(
-                    "SELECT wg_id FROM hub.session WHERE id = %s", (body["session_id"],)
+                    "SELECT wg_id, state, state_reason FROM hub.session WHERE id = %s", (body["session_id"],)
                 ).fetchone()
             wg_id = None if row is None else str(row[0])
+            session = None if row is None else (str(row[1]), row[2])
         state = {
             "vm_id": vm_id,
             "wg_id": wg_id,
@@ -130,7 +133,25 @@ class MetricsDouble:
             "disk_gib": 100,
             "at": format_time(now()),
         }
-        self.push(device_id, [("vm_state", state)])
+        items: list[tuple[str, Json]] = [("vm_state", state)]
+        if session is not None:
+            # the double announces `vm.choice` (`hub_test_director.FEATURES`): such a runner names the VM of each
+            # session itself, so the hub links no session on a `vm_state` item; the session's own state again
+            # (`resync`, HOT-44) names its VM, as the runner's full state after a change of its VM would
+            items.append(
+                (
+                    "session_transition",
+                    {
+                        "session_id": str(body["session_id"]),
+                        "state": session[0],
+                        "reason": session[1],
+                        "at": format_time(now()),
+                        "vm_id": vm_id,
+                        "resync": True,
+                    },
+                )
+            )
+        self.push(device_id, items)
         return vm_id
 
     def metrics(self, device_id: str, body: Json) -> None:

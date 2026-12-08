@@ -467,6 +467,78 @@ def test_a_wait_that_finds_no_control_process_is_unavailable(short_tmp: Path) ->
     assert (error.value.code, error.value.detail) == ("unavailable", [apisock.NOT_SENT])
 
 
+def _serving(server: ApiSockServer, poll_interval: float) -> threading.Thread:
+    thread = threading.Thread(target=server.serve_forever, args=(poll_interval,), daemon=True)
+    thread.start()
+    return thread
+
+
+def test_shutdown_ends_the_loop_without_waiting_out_its_poll_interval(short_tmp: Path) -> None:
+    """`PromptShutdown`: the stop wakes the loop at once; the standard loop waited out its poll interval (0.5 s in the
+    guest, here 60 s: a stop that waited for it would take a minute) after it served a request as before."""
+    path = str(short_tmp / "s.sock")
+    server = ApiSockServer(path, OPS, "ctx")
+    thread = _serving(server, 60)
+    try:
+        assert exchange(path, b'{"id": 1, "op": "echo"}\n')[0]["ok"] is True
+        stopping = threading.Thread(target=server.shutdown, daemon=True)
+        stopping.start()
+        stopping.join(5)
+        assert not stopping.is_alive()
+        thread.join(5)
+        assert not thread.is_alive()
+        # the wake of that stop is still unread: a loop that serves again drops it and goes on
+        again = _serving(server, 60)
+        assert exchange(path, b'{"id": 2, "op": "echo"}\n')[0]["id"] == 2
+        server.shutdown()
+        again.join(5)
+        assert not again.is_alive()
+    finally:
+        server.server_close()
+    server.shutdown()  # closed: nothing to wake, nothing to wait for
+
+
+def test_a_loop_whose_waits_pass_without_a_request_stops_at_once(short_tmp: Path) -> None:
+    server = ApiSockServer(str(short_tmp / "p.sock"), OPS, "ctx")
+    try:
+        thread = _serving(server, 0.01)
+        thread.join(0.1)  # several waits pass without a request
+        server.shutdown()
+        thread.join(5)
+        assert not thread.is_alive()
+    finally:
+        server.server_close()
+
+
+def test_a_stop_before_the_loop_ends_the_loop_at_its_start(short_tmp: Path) -> None:
+    server = ApiSockServer(str(short_tmp / "b.sock"), OPS, "ctx")
+    try:
+        server.shutdown()  # no loop yet: returns at once
+        server.serve_forever(60)  # the stop requested before ends it at once
+        thread = _serving(server, 0.01)  # the request was used up: a new loop serves
+        server.shutdown()
+        thread.join(5)
+        assert not thread.is_alive()
+    finally:
+        server.server_close()
+
+
+def test_a_server_that_cannot_bind_closes_its_wake_socket(short_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[socket.socket] = []
+    real = socket.socketpair
+
+    def recording(*args: Any) -> tuple[socket.socket, socket.socket]:
+        pair = real(*args)
+        made.extend(pair)
+        return pair
+
+    monkeypatch.setattr(socket, "socketpair", recording)
+    with pytest.raises(FileNotFoundError):
+        ApiSockServer(str(short_tmp / "missing" / "x.sock"), OPS, "ctx")
+    assert len(made) == 2
+    assert all(item.fileno() == -1 for item in made)
+
+
 def test_token_sha256() -> None:
     assert token_sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 

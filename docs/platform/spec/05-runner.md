@@ -1690,6 +1690,23 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
   newest checkpoint (§6.6) instead of failing `vm_start_failed`.
+- Task's model changed (ADR-641 §3): a main session whose entry requires a model (`model_required`) other than the one
+  it runs on is suspended as above at once, without waiting for `SESSION_IDLE_SECONDS`, with the same exceptions (an
+  open prompt, the main orchestrator's session, an attached terminal); a prompt that reaches it `idle` first suspends
+  and then resumes it. The resume takes the new model (`--resume` with the new `--model`, the same conversation). A
+  `working` session finishes its turn on its model; a suspend the guest refused is not repeated at once for the same
+  model while the session stays idle (the prompt goes to it on its model; the idle rule applies), while one that did not
+  reach the guest (its VM does not run, or the guest did not answer) is tried again by the idle rule's next round or
+  the next prompt. A cleared task
+  model (back to the person's default, not required) applies from the next turn the same way: only when the session's
+  last resolution on this daemon was made with a required model (the task's) and its entry is no longer required, and
+  the session's access kind would resolve the person's default to another model than it runs (the catalog's choice
+  for that kind, the operator pool as `subscription`, Claude Code's default without `--model` included); the resume
+  stores exactly that model, so it never repeats. A changed personal default (`PUT /v1/me/settings`: the entry's
+  preference changes, never required) never switches a running session; it applies at the session's next start or
+  resume. A session whose last resolution this daemon does not know (resolved before a restart) keeps its model until
+  its next resume. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
+  task's model as a required model (ADR-641).
 - Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
   over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
   (60 s); the delivery resumes the session for the instruction and hands it over first. The wake of a working mode's
@@ -2082,9 +2099,10 @@ with `OPERATOR_SUBSCRIPTION_DIR`, a session of an organization granted in the ve
 (`org_operator_subscriptions`, ADR-079; without such an entry: listed in `OPERATOR_SUBSCRIPTION_ORGS`) takes a usable
 token file of the operator's pool (the file with the fewest bound sessions, then the one unused the longest); the
 explicit preference `claude_subscription` takes it too when the owner has no own subscription on this device. The
-shared subscriptions of the pool (`sub-<record ID>`, ADR-090 §3) whose sealed use is `pool` serve exactly the
-organizations the token files serve (the same rule, log or list; before 2026-12-01 only the log, so an organization of
-the list was left with the token files). **No wait while something is usable** (owner, 2026-12-01): a session starts
+shared subscriptions of the pool (`sub-<record ID>`, ADR-090 §3) whose sealed use is `pool` serve only the
+organizations the hub's row names, which are those the verified platform log grants (ADR-788 §2 c, the one rule of the
+list and the placement; it ends the widening of 2026-12-01): an organization `OPERATOR_SUBSCRIPTION_ORGS` alone grants
+gets the token files only. **No wait while something is usable** (owner, 2026-12-01): a session starts
 on a used-up entry and waits (`model_wait`) only while no entry it may use is usable for its model; then the runner
 logs every entry with the reason it is no choice (`operator_pool_empty problem=… skipped=<name>:<reason>,…`, reasons
 `not_allowed`, `exhausted`, `blocked`, `deferred`, `ignored`, `refuses_model`), and the task shows the wait as
@@ -2094,17 +2112,26 @@ pool. Token files: regular files of the runner account, mode 0600, one access to
 with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged once by name and never read).
 **Shared subscriptions** (KOR-69, ADR-090 §3) join the pool as entries `sub-<record ID>`: the further subscriptions
 the desired state lists in `subscriptions.shared`, each fetched and verified like every record of its owner and used
-for a session only when the record's **sealed** `use` allows the session's organization (`orgs` names it, or `pool`
-while the owner holds the platform role `operator` and the verified platform log grants the organization the
-operator's subscriptions); a record without a token or a use is no entry. They follow the rules of the files
+for a session only when its row's `orgs` names the session's organization (the hub's one rule of the list and the
+placement, ADR-788; a row without `orgs` releases nothing for a new session, while a session already on it stays by
+its sealed use) and the record's **sealed** `use` allows it as well (`orgs`
+names it, or `pool` while the owner holds the platform role `operator` and the organization may use the operator's
+pool); a record without a token or a use is no entry. They follow the rules of the files
 (choice, binding, renewal at a new record version, blocks, deferrals, exhaustion; a session whose entry no longer
-allows its organization moves to another one at its renewal). Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
+allows its organization moves to another one at its renewal). A session whose entry is no longer released for its
+organization on this device (also when the device lost the owner's key eligibility, so its row is gone) and that no
+other entry can take never keeps its token: the access is withdrawn at once, and a running
+main session gets a `switch` pause (another access kind is allowed) or a `wait` pause (the accesses it may use are
+used up), anything else fails with `model_access_unavailable` (ADR-788 §4); a list holding a row the runner cannot
+read is no complete projection and neither ends nor revokes an entry it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
 alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the
-hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: owner's `model_id` if allowed for the access kind
-in the catalog, else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription:
-Claude Code default, no `--model`). Chosen kind and model are reported in `session_transition`. Exhausted
+hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: the `model_id_pref`
+of the session's entry (the task's model, else the owner's `model_id`) if allowed for the access kind in the catalog,
+else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
+no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
+default: only the kinds whose catalog allows it are tried. Chosen kind and model are reported in `session_transition`. Exhausted
 subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
 settings and the task's consent (§10.7, ADR-081).
 
@@ -2267,10 +2294,25 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `sessions` – takes the owner's preference, `fallback` and `model_consent` from its parent's entry, else from an entry
   of the same task and owner (HOT-31): a subagent and a resumed session cross to `dfx` exactly when their main session
   does, and never start on an access known to be used up while another allowed one is free.
+- **Required model** (HOT-31, ADR-641 §2). `sessions[].model_required` (optional, default false; anything but a
+  boolean fails the step) marks `model_id_pref` as the model chosen for the task: the session takes only the steps
+  whose catalog allows it, never another model; no step that serves it fails a main session
+  `model_access_unavailable`, a used-up one is a wait. A session not listed yet takes the task's model of the entry
+  it takes its preference from. A subagent's own `model_id` is required the same way.
 - **Exhaustion** (subscriptions only; access key `own:<owner_id>` or `operator:<file name>`). Trigger: a gateway
   `usage` record with status `429`. Readable quota: the runner reads the usage endpoint with the same token at once
   (at most once per access per 60 s); exhausted when `five_hour` or `seven_day` reports `used_percent >= 100` with
-  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count). A read the endpoint
+  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count for the access as a
+  whole). A session with a required model also counts the week of that model's family (ADR-641 §6): an own
+  subscription or operator file whose latest reading shows a `weekly:<name>` window naming the family word
+  (`fable`, `opus`, `sonnet`, `haiku`) that the model ID names too at `used_percent >= 100` with `resets_at` in the
+  future - or without a known `resets_at`: then released at the reading's `fetched_at` plus `PROBE_S` (900 s), the
+  time the runner uses for an unknown release, and a newer reading that still shows it used up blocks again from its
+  own `fetched_at` - is skipped for that model - nothing is marked - and the latest such release is its release time
+  in the wait (a used-up file: the later of both). A running session on such an access (a required model: the task's
+  or a subagent's own) is handled as on a used-up access (Order, Wait and §10.7 steps of `model_fallback`: another
+  operator file with that week left by its renewal, else moved, paused or waiting until that release), because
+  Claude Code would change the model itself. Sessions without a required model count the whole windows only. A read the endpoint
   does not answer (another status, its own `429` too, a malformed document, a transport error) is repeated by the step
   `model_fallback` until it is answered or 900 s passed since the first unanswered read; every read keeps the wait the
   endpoint demands (after its own `429` `max(Retry-After, 300 s)` as in §10.6, else 60 s). Not readable, or
@@ -2874,7 +2916,8 @@ Pipeline for every `request_operation`:
    the ping `operation.finished`). At `until` it is rejected with the original code and the message "…not connected
    within 15 minutes" (audited like every rejection). Flood limits: at most 3 held operations per session at a time
    (more are rejected at once as before) and at most one `waiting` event per session and reason per
-   60 s. The registration expiry (10 min in `received`) counts for a held operation from the end of the hold.
+   60 s. The registration expiry (10 min in `received`) counts for a held operation from the end of the hold, and so
+   do the 29 min after which an `accepted` operation is no longer executed (ADR-798 §5).
    A held operation whose session ended meanwhile (`stopping`, `stopped`, `failed`; closing a task stops its sessions)
    is rejected with `not_found` without running its checks.
    **Held for access (KOR-65, ADR-077).** A repository-level pre-check that GitHub refuses for access (`404`; `403`
@@ -2998,7 +3041,7 @@ Pipeline for every `request_operation`:
 | `github.bundle` | HOT-58. Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only"; still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository; `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`. GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`). No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle |
 | `github.get_pull_request` | `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48), `/files` (paginated), `/issues/{n}/comments` |
 | `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`; with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2) |
-| `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined); a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it; a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2) |
+| `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance UTF-8 texts without NUL inline as `content` (up to 2 MiB, ADR-798), `POST /git/blobs` for every other changed file → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (with inline texts: on a difference or a non-retryable refusal the texts as blobs, each content once, and the tree again; then `tree_mismatch`) → `POST /git/commits` (parent as determined); a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it; a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | name rule (ADR-657; `github.vendor_names`) | pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written: a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection. Backstop: `GitHubClient.request` refuses every `POST`/`PATCH`/`PUT`/`DELETE` whose body carries such a text (`vendor_names.OUTGOING`: pull requests, reviews, review comment replies, issues, labels, milestones, comments, git commits, tags, releases, statuses, check runs, commit comments, file commits and deletions through the contents endpoint, branch merges, the replacement of an issue's labels, the change, dismissal and submission of a review, the repository's description, and the query and the variables of a GraphQL request except its node IDs (`clientMutationId` is a free text and is judged), judged by the path of GraphQL's absolute URL; a path that is not in the list is not judged; tests compare the list with every write request to GitHub whose path is written in the call (below `/repos/` from all of `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`) and with every write request of `agent_runner/github` and `agent_runner/ci` whose path is held in a name) before it is sent - `client.TextRefused` (`unprocessable`, not retryable), which `ops.failure` makes `params_invalid` with the same message; blobs, trees and refs are not judged. The keeper names a pull request by number in its merge message and skips a round whose message the rule refuses (`reason=vendor_names`) before anything is uploaded |
@@ -3018,6 +3061,16 @@ Pipeline for every `request_operation`:
 | `task.set_title` | device-authored `task.meta` event (target of ADR-538 §4a, last steps of P7: note in §6.5) |
 
 Rate limits: honour `Retry-After`, `x-ratelimit-remaining = 0` → wait until reset (≤ 60 s else retryable failure).
+Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-holds-up-work.md) admits every request by
+its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
+not the mint of an App token), background work (keeper, outcome reads) only above 30 % of the quota owner's budget, reads
+only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
+even part of the window (a session's own operation requests; background work for it is not counted); a held request
+is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
+or waited by the pipeline, §12 step 3). The repository and the checks of a commit named by its SHA are answered from
+the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
+permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same token
+and URL is joined.
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message
@@ -3183,10 +3236,13 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   nothing ties it to its parent's VM. New sandbox,
   `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
-  model of the parent. A given `model_id` must be in the catalog of some access kind (`model_not_allowed`) and is then
-  required: the child takes only an access whose catalog allows it (a DeepSeek model: `platform`), under the same
-  class rules; when no allowed access serves it, the operation fails before the start with `model_not_allowed` (or
-  `budget_exceeded`) and a sentence naming the reason. A resumed child keeps its requested model (HOT-31). Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
+  model of the task when it has one (ADR-641 §2: `model_id_pref` of the parent's entry with `model_required`, later
+  the child's own entry; then required as below), else of the parent. A given `model_id` must be in the catalog of
+  some access kind (`model_not_allowed`) and is then required: the child takes only an access whose catalog allows it
+  (a DeepSeek model: `platform`), under the same class rules; when no allowed access serves it, the operation fails
+  before the start with `model_not_allowed` (or `budget_exceeded`) and a sentence naming the reason - the same for
+  the task's model. A resumed child keeps its requested model (HOT-31); one without a requested model takes the task's
+  model of its entry. Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
   <task>; answer each instruction of your main agent with your last message of that turn; you keep running and
   receive further instructions until your main agent stops you; you may request further subagents only via

@@ -1,19 +1,23 @@
-"""The user's hosted orchestrators (ADR-320, ADR-432 section 7; 11-agent-access.md section 11a).
+"""The user's hosted orchestrator (ADR-320, ADR-763; 11-agent-access.md section 11a).
 
 A hosted orchestrator is a task of the user in the user's private organization whose main session is one of the user's
 orchestrators on a platform device (ADR-082 sections 6 and 9.6). It is the same session orchestrator as the one a user
 makes by hand; what is new here:
 
-- **Any number per user** (`hub.hosted_orchestrator_task`, one row per task, ADR-432 section 7; read together with the
-  table of 0053 through `hosted_rows.ROWS`): `POST /v1/tasks` with `orchestrator: true` creates one more (`check_new`
-  before the insert, `mark` in the same transaction); it replaces none of the others. The table of 0053
-  (`hub.hosted_orchestrator`, one row per user) keeps naming the newest one for the hub code of the previous release
-  during a rollout. Each gets a `number`, the smallest that no open one of the user holds, so the
-  web names them "Orchestrator", "Orchestrator 2", ... (the title itself is sealed by the browser, the hub never reads
-  it). Only in the user's private organization (private, founded by the user, the
-  user its only active user member; else `409 orchestrator_unavailable` with reason `not_private`), never together with
-  an analysis or as a captured task (`400 request_invalid` `/orchestrator`). Closing one is closing its task: its
-  session ends, its agent is revoked (`session_ended`), the others stay as they are.
+- **Exactly one per user, always the same one** (ADR-763, the owner's decision of 2026-12-07; the rows in
+  `hub.hosted_orchestrator_task`, read together with the table of 0053 through `hosted_rows.ROWS`): `POST /v1/tasks`
+  with `orchestrator: true` creates the user's hosted orchestrator only while the user has none (`check_new` under the
+  user's lock before the insert, `mark` in the same transaction); a second one is `409 orchestrator_unavailable` with
+  reason `exists`, whatever the state of the first one's task, also under concurrent requests (the lock serialises the
+  creations of one user). A repetition of the creating request answers it again (`replayed`). The user's other
+  orchestrators (local agents, ADR-432) are not touched. The table of 0053 (`hub.hosted_orchestrator`, one row per
+  user) keeps naming it for the hub code of the previous release during a rollout. Only in the user's private
+  organization (private, founded by the user, the user its only active user member; else `409
+  orchestrator_unavailable` with reason `not_private`), never together with an analysis or as a captured task (`400
+  request_invalid` `/orchestrator`). Closing it is closing its task: its session ends, its agent is revoked
+  (`session_ended`); the task stays the user's hosted orchestrator, and the next prompt reopens it with a new main
+  session (`status` `closed` is `resumable`). Users that got several before ADR-763 keep them all (nothing is closed
+  or deleted automatically); `view` names one of them (`THE_ONE_ORDER`).
 - **Its fixed profile**: the task's snapshot is the built-in `orchestrator` (`profiles.model`), set at the creation and
   never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent;
   the snapshot comes only with this creation, never by a change of a task's profile, and the task's own snapshot
@@ -25,12 +29,12 @@ makes by hand; what is new here:
 - **Kept across a pause** (ADR-320 section 4): a suspend of its session does not revoke its orchestrator
   (`keeps_on_suspend`); the keys stay in the VM, which is stopped and kept, or move with the session sealed under the
   user's credential key. Stopped and failed still revoke.
-- **`view`** (`GET /v1/me/orchestrator`): every hosted orchestrator of the user whose task is not closed, newest first
-  (at most `LISTED`; a longer list adds `truncated: true`), each with its number, its task, its newest main session,
-  that session's newest orchestrator agent and its **`status`** (ADR-320 section 1a): the phase the hub computes from
-  these rows - the page and the agent tool show it as it is and derive nothing themselves, so a suspended session is
-  never shown as starting (2026-12-04: the page said "Orchestrator wird gestartet" for two days while the session was
-  paused for model quota). `orchestrator` names the newest of them for clients before ADR-432 section 7.
+- **`view`** (`GET /v1/me/orchestrator`): `orchestrator`, the user's hosted orchestrator (`THE_ONE_ORDER`, also when its
+  task is closed), with its task, its newest main session, that session's newest orchestrator agent and its
+  **`status`** (ADR-320 section 1a): the phase the hub computes from these rows - the page and the agent tool show it
+  as it is and derive nothing themselves, so a suspended session is never shown as starting (2026-12-04: the page said
+  "Orchestrator wird gestartet" for two days while the session was paused for model quota). `orchestrators` names it
+  once more while its task is not closed, for the web client of ADR-432 section 7 during a rollout.
 """
 
 from __future__ import annotations
@@ -51,8 +55,8 @@ from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL
 
 Connection = psycopg.Connection[Any]
 
-LISTED = 100
-"""The most hosted orchestrators `view` names (the newest ones whose task is not closed; more: `truncated`)."""
+EXISTS = "exists"
+"""The reason of `409 orchestrator_unavailable` for a second hosted orchestrator of a user (ADR-763)."""
 
 _PRIVATE = (
     "SELECT o.private AND o.created_by = %(user)s AND NOT EXISTS (SELECT 1 FROM hub.org_member m"
@@ -60,22 +64,17 @@ _PRIVATE = (
     " FROM hub.org o JOIN hub.wg w ON w.org_id = o.id WHERE w.id = %(wg)s"
 )
 
-_OPEN_NUMBERS = (
-    "SELECT h.number FROM hub.hosted_orchestrator_task h JOIN hub.task t ON t.id = h.task_id"
-    " WHERE h.user_id = %s AND t.state <> 'closed'"
-)
+_ANY = f"SELECT 1 FROM {ROWS} h WHERE h.user_id = %s LIMIT 1"
 
-_ROLLOUT = (
-    "SELECT o.task_id, o.created_at FROM hub.hosted_orchestrator o WHERE o.user_id = %s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator_task n WHERE n.task_id = o.task_id)"
-)
-
-_INSERT = "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, %s)"
+THE_ONE_ORDER = "(t.state <> 'closed') DESC, h.created_at DESC, h.task_id DESC"
+"""Which hosted orchestrator of a user is the one `view` names: the newest whose task is not closed, else the newest.
+A user created after ADR-763 has exactly one, so the order decides only for users that got several before (ADR-763
+section 4: nothing of theirs is closed or deleted automatically; the owner decides what happens to the others)."""
 
 
 def _view_sql() -> str:
-    """The rows of `view`: each hosted orchestrator with its task, the task's newest main session (with what `status`
-    judges) and that session's newest orchestrator agent."""
+    """The row of `view`: the user's hosted orchestrator (`THE_ONE_ORDER`) with its task, the task's newest main session
+    (with what `status` judges) and that session's newest orchestrator agent."""
     # the watchdog's "since" imports the session transitions, which import this module
     from agent_hub.failover.watchdog import SINCE_SQL  # noqa: PLC0415
 
@@ -89,37 +88,33 @@ def _view_sql() -> str:
         " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
         " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
         " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
-        " WHERE h.user_id = %s AND t.state <> 'closed'"
-        " ORDER BY h.created_at DESC, h.task_id DESC LIMIT %s"
+        f" WHERE h.user_id = %s ORDER BY {THE_ONE_ORDER} LIMIT 1"
     )
 
 
 def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
-    """A new hosted orchestrator of `user` in the workgroup `wg_id` (module docstring): `409 orchestrator_unavailable`
-    (`not_private`) outside the user's private organization. The user's other hosted orchestrators do not matter; the
-    creations of one user are serialised (the user's pairing lock) like the user's pairings."""
+    """The user's hosted orchestrator may be created in the workgroup `wg_id` (module docstring): `409
+    orchestrator_unavailable` with reason `not_private` outside the user's private organization, with reason `exists`
+    while the user has one already (whatever the state of its task; also a row only the previous hub code wrote). The
+    creations of one user are serialised by the user's lock (the pairing lock, held to the commit), so of two
+    concurrent creations the second one sees the first one's row and is refused."""
     store.lock_user(connection, user)
     # the workgroup exists: the caller checked `wg:write` on it
     private = cast(tuple[bool], connection.execute(_PRIVATE, {"user": user, "wg": wg_id}).fetchone())
     if not private[0]:
         raise HubError(orchestrator.UNAVAILABLE, detail={"reason": "not_private"})
-
-
-def _free(connection: Connection, user: UUID) -> int:
-    """The smallest number that no open hosted orchestrator of the user holds."""
-    taken = {number for (number,) in connection.execute(_OPEN_NUMBERS, (user,)).fetchall()}
-    return next(candidate for candidate in range(1, len(taken) + 2) if candidate not in taken)
+    if connection.execute(_ANY, (user,)).fetchone() is not None:
+        raise HubError(orchestrator.UNAVAILABLE, detail={"reason": EXISTS})
 
 
 def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> None:
-    """Record `task_id` as one more hosted orchestrator of the user (after `check_new`, in the creating transaction,
-    under the user's lock) with the smallest number that no open one of the user holds. A row the previous hub code
-    wrote during the rollout is taken over first, with its own number; then the table of 0053 names the new one, the
-    user's newest, for that code."""
-    rollout = connection.execute(_ROLLOUT, (user,)).fetchone()
-    if rollout is not None:
-        connection.execute(_INSERT, (rollout[0], user, rollout[1], _free(connection, user)))
-    connection.execute(_INSERT, (task_id, user, now, _free(connection, user)))
+    """Record `task_id` as the user's hosted orchestrator (after `check_new`, in the creating transaction, under the
+    user's lock; its number is 1, the default name "Orchestrator"); the table of 0053 names it for the previous hub
+    code."""
+    connection.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
+        (task_id, user, now),
+    )
     connection.execute(
         "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)"
         " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
@@ -226,7 +221,8 @@ class Facts:
 def status(facts: Facts, now: datetime) -> Status:
     """The state of the hosted orchestrator (module docstring, ADR-320 section 1a), computed here and never in a client:
 
-    - `closed`: its task is closed; the page sets up a new one;
+    - `closed`: its task is closed; it stays the user's hosted orchestrator, and a prompt reopens its task and starts
+      a new main session (ADR-763), so it is `resumable`;
     - `ended`: no main session, or it `stopped`/`failed` (`reason`: its failure reason); a prompt starts a new one;
     - `stopping`: the session is being stopped; nothing to do until it ended;
     - `waiting`: the session's device failed (`reason` `device_failed`); the platform continues it by itself;
@@ -247,7 +243,7 @@ def status(facts: Facts, now: datetime) -> Status:
     until its next prompt (`agent_runner.model.fallback`), so that prompt is what continues it."""
     session = facts.session_state
     if facts.task_state == "closed":
-        return Status("closed", facts.task_since)
+        return Status("closed", facts.task_since, resumable=True)
     if session is None:
         return Status("ended", facts.task_since, resumable=True)
     since = facts.session_since or facts.task_since
@@ -300,7 +296,7 @@ def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict
         )
     return {
         "task_id": str(task_id),
-        "number": number,
+        "number": 1 if number is None else number,  # a row of the rollout (`hosted_rows`) has none
         "org_id": str(org_id),
         "wg_id": str(wg_id),
         "task_state": task_state,
@@ -323,28 +319,23 @@ def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict
     }
 
 
-def _waiting(connection: Connection, task_ids: list[UUID]) -> frozenset[str]:
-    """The main sessions of the tasks a prompt waits for undelivered (`sessions.prompts.holders`)."""
-    if not task_ids:
-        return frozenset()
+def _waiting(connection: Connection, task_id: UUID) -> frozenset[str]:
+    """The main sessions of the task a prompt waits for undelivered (`sessions.prompts.holders`)."""
     # the prompt routing imports the session transitions, which import this module
     from agent_hub.sessions import prompts  # noqa: PLC0415
 
-    held = prompts.holders(prompts.routing(connection, task_ids))
+    held = prompts.holders(prompts.routing(connection, [task_id]))
     return frozenset(item.session_id for _prompt, item in held.values())
 
 
 def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
-    """`GET /v1/me/orchestrator`: `orchestrators`, the user's hosted orchestrators whose task is not closed, newest
-    first (at most `LISTED`, `truncated: true` when there are more), each with its number, its task, the task's newest
-    main session, that session's newest orchestrator agent (`state` as the agent list shows it, `last_used_at`) and
-    the computed `status`; `orchestrator` the first of them or null."""
-    rows = connection.execute(_view_sql(), (user, LISTED + 1)).fetchall()
-    if any(row[5] is None for row in rows):
-        # a row of the rollout (`hosted_rows`): the number it gets at the user's next creation
-        rows = [row if row[5] is not None else (*row[:5], _free(connection, user), *row[6:]) for row in rows]
-    listed = rows[:LISTED]
-    waiting = _waiting(connection, [row[0] for row in listed])
-    found = [_entry(row, now, waiting) for row in listed]
-    cut = {"truncated": True} if len(rows) > LISTED else {}
-    return {"orchestrator": found[0] if found else None, "orchestrators": found, **cut}
+    """`GET /v1/me/orchestrator`: `orchestrator`, the user's hosted orchestrator (`THE_ONE_ORDER`, also when its task is
+    closed) with its number, its task, the task's newest main session, that session's newest orchestrator agent
+    (`state` as the agent list shows it, `last_used_at`) and the computed `status`, or null while the user has none;
+    `orchestrators` the same entry while its task is not closed, else empty (the member the web client of ADR-432
+    section 7 reads during a rollout)."""
+    row = connection.execute(_view_sql(), (user,)).fetchone()
+    if row is None:
+        return {"orchestrator": None, "orchestrators": []}
+    found = _entry(row, now, _waiting(connection, row[0]))
+    return {"orchestrator": found, "orchestrators": [] if found["task_state"] == "closed" else [found]}

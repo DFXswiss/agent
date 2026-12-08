@@ -58,7 +58,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - **Trigger**: a gateway `usage` record with status `429` of a session on such an access. **Confirmation**:
   - *readable quota* – the runner reads the usage endpoint with the same token at once (at most once per access per
     `CHECK_S` = 60 s): the access is exhausted when one of the windows of the whole subscription (`five_hour`,
-    `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself) reports
+    `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself –, except
+    for a session on a required model: there the week of its model family counts too, [ADR-641](641-choose-the-model-of-every-task.md) §6) reports
     `used_percent >= 100` with `resets_at` in the future; it is exhausted **until the latest `resets_at` of those full
     windows** (the provider's own release time). A read the endpoint does not answer (another status – its own `429`
     too –, a malformed document, a transport error) is repeated by the step `model_fallback` until it is answered or
@@ -186,7 +187,8 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   request was refused because the former subscription does not cover <model>. Continue the interrupted work."`.
 - **Human**: every switch writes the audit row `session.model_switched` (from/to access and model, cause, until;
   metadata only) and an in-app notification to the task's owner ("Modell gewechselt: … → …"); the task view shows the
-  line. A wait is the attention record of the task (ADR-076): `blocked/quota_wait` "Wartet auf Modellkontingent –
+  line, from the newest such row the hub serves with the task (`model_switch` of `GET /v1/tasks/{task}`; change note
+  of 2026-12-04, contracts/changes/TASK-SESSION-FACTS.md). A wait is the attention record of the task (ADR-076): `blocked/quota_wait` "Wartet auf Modellkontingent –
   weiter um 14:05" when no person is needed (counted under "No agent", never "Running": no agent works while it
   waits; `working/quota_wait` before 2026-12-01), `needs_decision/quota_choice` "Dein Abo ist bis 14:05 erschöpft – mit
   DFX-Zugang weiterarbeiten?" when `dfx_choice` is set. The card offers "Mit DFX-Zugang weiterarbeiten" (`POST
@@ -302,7 +304,10 @@ still. The hub never sees a token, so whoever holds one names its account:
   address. `hub.subscription_account` keeps the newest naming per record (`upload` or `measured`; NULL when a write
   named none, so a late reading of a replaced token cannot name the old account again).
 - **Duplicate**: an own subscription (the primary record) whose account is named by a further subscription record whose
-  mirrored use lists an organization the owner is an active member of. The operator's pool (`pool`) does not count.
+  mirrored use lists an organization the owner is an active member of (amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): and the further record's owner as well - the one
+  rule of list and placement; a record that rule does not release never serves the owner's sessions, so it makes
+  nothing a duplicate). The operator's pool (`pool`) does not count.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
   the hub answers `409 subscription_duplicate_account` and stores nothing. The agent tool reads the profile before every
   write (`claude connect`, `sync`, `watch`, `setup-token`); a token the endpoint refuses (`401`/`403`, every setup token)

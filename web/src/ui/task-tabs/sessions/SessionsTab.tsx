@@ -6,7 +6,10 @@
 // because the device failed" for a session the hub ended when it moved the task to another device (ADR-087
 // section 3); each node links to the session detail `/o/:org/s/:session`
 // (session chat, children, browser). Below each session that has not ended is its button "tmux starten"
-// (`TmuxButton`, KONZEPT E-56 change of 2026-12-04): the Terminal of the person's Mac attached to that session.
+// (`TmuxButton`, KONZEPT E-56 change of 2026-12-04): the Terminal of the person's Mac attached to that session. The tab
+// is the start tree of the task (ADR-715, rule E-61: its one place): every row also shows when the session started and
+// how many subagents it started; above the tree a link leads to "Who started whom" of the organization
+// (`/o/:org/starts`, the same view at the scope of the organization).
 //
 // Many sessions (ADR-086 section 1): the tree is flattened depth first (the depth indents a row) into a
 // `WindowedList` (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`); one selector delivers the task's
@@ -19,9 +22,10 @@ import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
 import { OPERATION_KINDS } from '../../../core/operations/load';
 import { pullOnce } from '../../../core/tasks/pull';
-import { formatMoney, formatNumber } from '../../../core/i18n';
+import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
+import { parseTime } from '../../../core/encoding/time';
 import { formatDuration } from '../../../core/monitoring/units';
-import { runtimeSeconds } from '../../../core/sessions/runtime';
+import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import {
   flatten,
   indentLevel,
@@ -49,6 +53,8 @@ import { RoleBadge } from '../../profiles/RoleBadge';
 import { IdentityName } from '../../settings/sections/github/identities';
 import { Purpose } from '../../screens/session/children/Purpose';
 import '../../../core/i18n/lazy/mainagent';
+// the start times and the link to "Who started whom" (ADR-715): texts of the area `starts`, not of the first load
+import '../../../core/i18n/lazy/starts';
 import { TmuxButton } from './TmuxButton';
 
 /** Rows rendered at first, rows added by a move, the cap. */
@@ -80,19 +86,16 @@ export function SessionState({ state }: { readonly state: string }) {
   );
 }
 
-/** The states after which a session runs no more (its runtime stops at `ended_at`). */
-export const ENDED_STATES: ReadonlySet<string> = new Set(['stopped', 'failed', 'suspended']);
-
 /** "<device> · vm-…" (the VM once the session has one, ADR-075 section 6). */
 export const placementText = (device: string, vm: string | null): string =>
   vm === null ? device : `${device} · ${vm}`;
 
-/** The runtime of a session; a running one is redrawn every `RUNTIME_TICK_MS` (only this element). */
+/** The runtime of a session the hub serves; one whose clock runs is redrawn every `RUNTIME_TICK_MS` (only this
+ * element). */
 function Runtime({ row }: { readonly row: SessionEntry['row'] }) {
   const { t } = useI18n();
-  const running = !ENDED_STATES.has(row.state);
-  const now = useNow(running, RUNTIME_TICK_MS);
-  const seconds = runtimeSeconds(row.first_working_at ?? row.created_at, row.ended_at, running, now);
+  const now = useNow(runtimeRuns(row), RUNTIME_TICK_MS);
+  const seconds = runtimeSeconds(row, now);
   return seconds === null ? null : (
     <span data-testid="session.runtime">{t('task.sessions.runtime', { duration: formatDuration(seconds) })}</span>
   );
@@ -226,6 +229,30 @@ function NodeFacts({ node, taskIdentity }: { readonly node: SessionNode; readonl
   );
 }
 
+/** When the session started and how many subagents it started (who started whom in this task, ADR-715). */
+function StartedAt({ node }: { readonly node: SessionNode }) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  let time: string;
+  try {
+    time = formatEventTime(parseTime(node.entry.row.created_at), {
+      locale,
+      timeZone: localTimeZone(),
+      now: app.tasks.now(),
+    });
+  } catch {
+    time = node.entry.row.created_at;
+  }
+  const count = node.children.length;
+  return (
+    <span className="text-xs text-gray-600" data-testid="sessions.started" data-count={count}>
+      {count === 0
+        ? t('starts.tab.started_at', { time })
+        : t('starts.tab.started_count', { time, count: formatNumber(count, locale) })}
+    </span>
+  );
+}
+
 function Node({ item }: { readonly item: Item }) {
   const { t } = useI18n();
   const { node, org, handle } = item;
@@ -243,7 +270,8 @@ function Node({ item }: { readonly item: Item }) {
             : t('task.chat.subagent', { path: handle ?? node.path.join('.') })}
         </span>
         <SessionState state={node.entry.row.state} />
-        <RoleBadge session={id} task={node.entry.row.task_id} />
+        <StartedAt node={node} />
+        <RoleBadge session={id} />
         {node.entry.row.state === 'stopped' && node.entry.row.state_reason === 'device_failed' && (
           <span className="text-xs text-gray-600" data-testid="sessions.device-failed">
             {t('task.sessions.device_failed')}
@@ -261,6 +289,7 @@ function Node({ item }: { readonly item: Item }) {
 export const sameItem = (a: Item, b: Item): boolean =>
   a.node.entry === b.node.entry &&
   a.node.depth === b.node.depth &&
+  a.node.children.length === b.node.children.length &&
   a.node.path.join('.') === b.node.path.join('.') &&
   a.org === b.org &&
   a.handle === b.handle &&
@@ -328,7 +357,14 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
     [nodes, orgId, number, taskIdentity, name, presence, own.usage],
   );
   return (
-    <section aria-label={t('task.sessions.label')} data-testid="sessions">
+    <section aria-label={t('task.sessions.label')} className="flex flex-col gap-2" data-testid="sessions">
+      <Link
+        className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+        to={`/o/${encodeURIComponent(orgId)}/starts`}
+        data-testid="sessions.starts"
+      >
+        {t('starts.tab.link')}
+      </Link>
       <WindowedList
         listId="task.sessions"
         items={items}

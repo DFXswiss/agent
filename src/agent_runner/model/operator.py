@@ -56,16 +56,30 @@ runner log and the metrics.
   (`choose`/`pick`/`peek`/`used_up` with `model`); a session bound to it moves to another entry that is not known to
   refuse the model, by its renewal (`model.gateways.operator_target`); without one it keeps what it holds and waits
   (`model.fallback.renew`). It still serves other models.
+- **The week of a required model** (ADR-641 section 6): for a session with a required model (`week` of
+  `choose`/`pick`/`peek`/`used_up`) an entry whose latest reading shows the week of that model's family used up
+  (`model.limits.Limits.week_until`, `Pool.week_full`) is no choice and is used up for that session until the week's
+  reset (the release time of its wait; `held` starts a waiting session on it). Sessions without a required model count
+  the whole windows only, as before.
 - **Shared subscriptions** (KOR-69, ADR-090 section 3): further Claude subscriptions of users that the desired state
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`): the record is
   fetched and verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
-  organization its **sealed** `use` allows - `orgs` names it, or `pool` and the owner holds the platform role
-  `operator` while the organization may use the operator's pool by the rule of the token files (`allows`: the verified
-  platform log, without an entry there the environment list; before 2026-12-01 only the log, so an organization of the
-  environment list waited on a used-up token file while the shared subscriptions were free). A record without a
-  token, without a use or that does not open is no entry. The entry's identity is its record version, so a new login
-  ends a block like a renewed file; the choice, binding, blocks, deferrals and exhaustion are those of the files. A
-  pool exists without the directory once the desired state lists a shared subscription (`ensure`); metrics, `doctor`
+  organization that both the hub releases it for - `orgs` of its row, the one rule of the hub's list and of this
+  placement (ADR-788; a row without valid `orgs` releases nothing for a new session, `Pool.former`) - and its
+  **sealed** `use` allows - `orgs` names
+  it, or `pool` and the owner holds the platform role `operator` while the organization may use the operator's pool by
+  the rule of the token files (`allows`). The hub names an organization for the pool only while the verified platform
+  log grants it, so an organization the environment list alone grants gets the token files only (ADR-788 section 2 c,
+  which ends the widening of 2026-12-01). A record without a token, without a use or that does not open is no entry.
+  A session
+  bound to an entry that is no longer released for its organization (`Pool.ended`: the hub's list no longer names the
+  organization for this device - also when the device lost the owner's key eligibility, ADR-788 section 2 h -, or the
+  sealed use no longer allows it) moves to another usable entry at its renewal; without one its
+  access is withdrawn at once and it is paused or fails as a removed access (`model.gateways`, ADR-788 section 4) - it
+  never keeps the token of a subscription the list no longer shows. The entry's identity is its record version, so a
+  new login ends a block like a renewed file; the choice, binding, blocks, deferrals and exhaustion are those of the
+  files. A pool exists without the directory once the desired state lists a shared subscription (`ensure`); metrics,
+  `doctor`
   and `operator_quota` show the token files only; the quota of a shared entry is read like a file's (`quota.operator`)
   for the choice and the exhaustion. A token file named `sub-...` is no part of the pool (the prefix is reserved).
   The device's copy of a record is not trusted beyond its token (HOT-26): when the token's `expires_at` passed or the
@@ -237,6 +251,9 @@ class Pool:
     """The file's access is marked used up (`model.limits`; wired by `pool_for`)."""
     refuses: Callable[[str, str | None], bool] = lambda _name, _model: False
     """The file's current content refused the model ("not in the plan", `model.limits.Limits.refuses`; HOT-26)."""
+    week_full: Callable[[str, str | None], float | None] = lambda _name, _model: None
+    """The reset of the week of the model's family that the entry's latest reading shows used up, else None
+    (`model.limits.Limits.week_until`; ADR-641 section 6, wired by `attach`)."""
     quota: dict[str, float] = field(default_factory=dict)
     """File name -> `used_percent` of its fullest window of the last reading (`model.limits.fullest`)."""
     measured: dict[str, float] = field(default_factory=dict)
@@ -256,6 +273,16 @@ class Pool:
     """Record ID -> time it was last fetched because the token the pool held was stale (HOT-26, `_fetch`)."""
     expires: dict[str, float] = field(default_factory=dict)
     """`sub-<record ID>` -> wall time its access token expires (`expires_at` of a full login, ADR-092)."""
+    released: dict[str, frozenset[str]] | None = None
+    """`sub-<record ID>` -> the organizations the hub releases it for (`orgs` of its row of `subscriptions.shared`,
+    the one rule of list and placement, ADR-788); None while no desired state with that list was read."""
+    unknown: frozenset[str] = frozenset()
+    """`sub-<record ID>` listed in a row without valid `orgs` (a hub before ADR-788): read, but released for no new
+    session; a session already running on it stays by the former rules (`former`) and has no known end (`ended`)."""
+    partial: bool = False
+    """The list held a row the runner cannot read (not an object, a malformed record or owner ID): it is no complete
+    projection, so an entry it does not name has no known end (`ended`, REVIEW.md "An automatic write on uncertain
+    data")."""
 
     def __repr__(self) -> str:
         return f"Pool(files={sorted(self.files)!r}, shared={sorted(self.shared)!r}, problem={self.problem!r})"
@@ -266,19 +293,51 @@ class Pool:
 
     def allowed(self, name: str, org_id: str | None) -> bool:
         """`name` may serve a session of `org_id`: a file when the organization may use the pool (`allows`), a shared
-        subscription when its sealed use allows the organization (module docstring)."""
+        subscription when the hub releases it for the organization and its sealed use allows the organization as well
+        (module docstring)."""
         use = self.uses.get(name)
         if use is None:
             return name in self.files and self.allows(org_id)
-        if org_id is None:
-            return False
+        return self._listed(name, org_id) and self._sealed(use, org_id)
+
+    def former(self, name: str, org_id: str | None) -> bool:
+        """A session of `org_id` already running on `name` may stay on it by the former rules: the list names it in a
+        row without valid `orgs` (`unknown`, a hub before ADR-788) and its sealed use allows the organization. Never a
+        choice for a new session (`allowed`)."""
+        use = self.uses.get(name)
+        return name in self.unknown and use is not None and self._sealed(use, org_id)
+
+    def _listed(self, name: str, org_id: str | None) -> bool:
+        """The hub's list releases the shared entry for the organization (ADR-788)."""
+        return self.released is not None and org_id in self.released.get(name, frozenset())
+
+    def _sealed(self, use: Use, org_id: str | None) -> bool:
+        """The sealed use allows the organization (ADR-090 section 3); never a session without one (`allows`)."""
         if org_id in use.orgs:
             return True
         state = self.platform()
-        # the organizations of the operator's pool are those of the token files (`allows`: the platform log, and
-        # without an entry there the environment list) - never fewer, so an organization the files serve is never
-        # left with the files only while the shared subscriptions of the pool are free (2026-12-01)
+        # the sealed use's pool by the rule of the token files (`allows`); which organizations the pool may serve at
+        # all is the hub's: its row names only organizations the platform log grants (`_listed`, ADR-788 section 2 c)
         return use.pool and state is not None and state.has_role(use.owner, OPERATOR_ROLE) and self.allows(org_id)
+
+    def ended(self, name: str, org_id: str | None) -> bool:
+        """The shared entry `name` is no longer released for a session of `org_id` (ADR-788 section 4): the hub's list,
+        once read, does not release it for the organization, or its sealed use no longer allows it. A token file, an
+        entry that is still released but cannot be opened right now (a failed fetch, an expired token), an entry the
+        list names without valid `orgs` (`unknown`), an entry a list with an unreadable row does not name (`partial`)
+        and a pool that has read no list yet are never ended: their sessions keep the existing rules."""
+        if not name.startswith(SHARED_PREFIX) or self.released is None or name in self.unknown or self.unsettled(name):
+            return False
+        if not self._listed(name, org_id):
+            return True
+        use = self.uses.get(name)
+        return use is not None and not self._sealed(use, org_id)
+
+    def unsettled(self, name: str) -> bool:
+        """The shared entry `name` is not named by a list that held a row the runner cannot read (`partial`): it may be
+        that row, so neither its end nor its revocation is known - its sessions keep what they hold."""
+        listed = self.released is not None and name in self.released
+        return name.startswith(SHARED_PREFIX) and self.partial and not listed
 
     def serves(self, org_id: str | None) -> bool:
         """The organization may use the files or a shared subscription of the pool."""
@@ -388,10 +447,13 @@ class Pool:
         assert entry.identity is not None
         return entry.token, entry.identity
 
-    def choose(self, exclude: Iterable[str] = (), org_id: str | None = None, model: str | None = None) -> str | None:
+    def choose(
+        self, exclude: Iterable[str] = (), org_id: str | None = None, model: str | None = None, week: str | None = None
+    ) -> str | None:
         """The usable entry for a new binding of a session of `org_id` (module docstring), or None; without an
         organization the token files only (their organizations were checked by the caller). With `model` an entry
-        that refused that model is left out (HOT-26)."""
+        that refused that model is left out (HOT-26); with `week` (a required model, ADR-641 section 6) an entry whose
+        week of that model's family is used up (`week_full`)."""
         skipped = set(exclude)
         usable = [
             name
@@ -400,6 +462,7 @@ class Pool:
             and self.state(name) == USABLE
             and (name in self.files if org_id is None else self.allowed(name, org_id))
             and not self.refuses(name, model)
+            and self.week_full(name, week) is None
         ]
         if not usable:
             return None
@@ -411,9 +474,10 @@ class Pool:
 
         return min(usable, key=order)
 
-    def skipped(self, org_id: str | None = None, model: str | None = None) -> dict[str, str]:
+    def skipped(self, org_id: str | None = None, model: str | None = None, week: str | None = None) -> dict[str, str]:
         """Why each entry is no choice of `choose` for a session of `org_id` on `model`: `not_allowed`, its state
-        (`exhausted`, `blocked`, `deferred`, `ignored`) or `refuses_model` (HOT-26); the usable ones are left out."""
+        (`exhausted`, `blocked`, `deferred`, `ignored`), `refuses_model` (HOT-26) or `model_week` (the week of the
+        required model `week` used up, ADR-641 section 6); the usable ones are left out."""
         found: dict[str, str] = {}
         for name in self.entries():
             state = self.state(name)
@@ -423,6 +487,8 @@ class Pool:
                 found[name] = state
             elif self.refuses(name, model):
                 found[name] = "refuses_model"
+            elif self.week_full(name, week) is not None:
+                found[name] = "model_week"
         return found
 
     def base(self, names: Iterable[str]) -> float:
@@ -557,6 +623,7 @@ def attach(context: Any, pool: Pool) -> None:
         return found.refuses(limits.operator_key(name), model, identity)
 
     pool.refuses = refuses
+    pool.week_full = lambda name, model: found.week_until(limits.operator_key(name), model)
 
 
 # -- bindings (`runner.operator_binding`) ------------------------------------------------------------------------------
@@ -690,17 +757,19 @@ async def observed(
     return name, counts
 
 
-async def pick(context: Any, org_id: str, model: str | None = None) -> tuple[str, str, Identity] | None:
+async def pick(
+    context: Any, org_id: str, model: str | None = None, week: str | None = None
+) -> tuple[str, str, Identity] | None:
     """A usable entry for a new session of `org_id` on `model`: `(name, token, identity)`; None when the organization
     may use neither the files nor a shared subscription, or none is usable (an entry that refused the model is
-    none)."""
+    none; with `week`, a required model, neither is one whose week of that model is used up, ADR-641 section 6)."""
     pool = await refreshed(context)
     if pool is None or not pool.serves(org_id):
         return None
-    name = pool.choose(org_id=org_id, model=model)
+    name = pool.choose(org_id=org_id, model=model, week=week)
     if name is None:
         # every entry with the reason it is no choice, so a wait on a used-up entry explains itself in the log
-        why = ",".join(f"{entry}:{reason}" for entry, reason in sorted(pool.skipped(org_id, model).items()))
+        why = ",".join(f"{entry}:{reason}" for entry, reason in sorted(pool.skipped(org_id, model, week).items()))
         pool.log(f"runner.model operator_pool_empty problem={pool.problem or 'none'}{f' skipped={why}' if why else ''}")
         return None
     current = pool.current(name)
@@ -708,37 +777,55 @@ async def pick(context: Any, org_id: str, model: str | None = None) -> tuple[str
     return name, *current
 
 
-async def peek(context: Any, org_id: str, model: str | None = None) -> str | None:
-    """The entry `pick` would take for a session of `org_id` on `model` now, without binding or logging (ADR-081: what
-    a resume would get)."""
+async def peek(context: Any, org_id: str, model: str | None = None, week: str | None = None) -> str | None:
+    """The entry `pick` would take for a session of `org_id` on `model` (with `week`: a required model) now, without
+    binding or logging (ADR-081: what a resume would get)."""
     pool = await refreshed(context)
     if pool is None or not pool.serves(org_id):
         return None
-    return pool.choose(org_id=org_id, model=model)
+    return pool.choose(org_id=org_id, model=model, week=week)
 
 
-def used_up(context: Any, org_id: str, model: str | None = None) -> list[tuple[float, str]]:
+STARTABLE = frozenset({EXHAUSTED, USABLE, DEFERRED})
+"""The states of an entry whose week of a required model counts (`used_up`, `held`): its token is current and not
+blocked."""
+
+
+def used_up(context: Any, org_id: str, model: str | None = None, week: str | None = None) -> list[tuple[float, str]]:
     """`(release time, name)` of the used-up entries of the pool for a session of `org_id` on `model`, earliest first;
     empty when the organization may use none of them (ADR-081 section 3: the pool's step waits for the earliest
-    release; an entry that refused the model is no release, HOT-26)."""
+    release; an entry that refused the model is no release, HOT-26). With `week` (a required model, ADR-641 section 6)
+    an entry whose week of that model's family is used up is used up as well, until that week's reset (an exhausted
+    one until the later of both)."""
     pool = pool_for(context)
     if pool is None:
         return []
     found = limits.limits_for(context)
     released: list[tuple[float, str]] = []
     for name in pool.entries():
+        if not pool.allowed(name, org_id) or pool.refuses(name, model):
+            continue
+        state = pool.state(name)
         limit = found.active(limits.operator_key(name))
-        allowed = pool.allowed(name, org_id) and not pool.refuses(name, model)
-        if allowed and pool.state(name) == EXHAUSTED and limit is not None and limit.until is not None:
-            released.append((limit.until, name))
+        whole = limit.until if state == EXHAUSTED and limit is not None else None
+        weekly = pool.week_full(name, week) if state in STARTABLE else None
+        if state == EXHAUSTED and whole is not None:
+            released.append((max(whole, weekly or whole), name))
+        elif state != EXHAUSTED and weekly is not None:
+            released.append((weekly, name))
     return sorted(released)
 
 
-def held(context: Any, name: str) -> tuple[str, Identity] | None:
-    """The token and identity of a used-up entry a waiting session starts on (ADR-081 section 3), else None."""
+def held(context: Any, name: str, week: str | None = None) -> tuple[str, Identity] | None:
+    """The token and identity of a used-up entry a waiting session starts on (ADR-081 section 3; with `week`, a
+    required model, also a usable or deferred one whose week of that model is used up, ADR-641 section 6), else
+    None."""
     pool = pool_for(context)
     entry = None if pool is None else pool.entries().get(name)
-    if pool is None or entry is None or pool.state(name) != EXHAUSTED:
+    if pool is None or entry is None:
+        return None
+    state = pool.state(name)
+    if state != EXHAUSTED and (state not in STARTABLE or pool.week_full(name, week) is None):
         return None
     assert entry.token is not None
     assert entry.identity is not None
@@ -748,12 +835,27 @@ def held(context: Any, name: str) -> tuple[str, Identity] | None:
 # -- shared subscriptions (KOR-69, ADR-090 section 3) ------------------------------------------------------------
 
 
-def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str]]:
-    """`(record ID, owner)` of `subscriptions.shared` of the desired state (malformed rows are left out)."""
+def _org_ids(value: object) -> frozenset[str] | None:
+    if not isinstance(value, list) or not all(isinstance(org, str) and _UUID_RE.fullmatch(org) for org in value):
+        return None
+    return frozenset(value)
+
+
+def _shared_rows(desired: Mapping[str, Any] | None) -> list[Any] | None:
     section = None if desired is None else desired.get("subscriptions")
     rows = section.get("shared") if isinstance(section, Mapping) else None
-    found: list[tuple[str, str]] = []
-    for row in rows if isinstance(rows, list) else []:
+    return rows if isinstance(rows, list) else None
+
+
+def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str, frozenset[str] | None]] | None:
+    """`(record ID, owner, organizations)` of `subscriptions.shared` of the desired state, None when the desired state
+    has no such list. Malformed rows are left out (`Pool.partial`); a row without valid `orgs` (a hub before ADR-788)
+    has None for them: the runner never widens a release to organizations the hub did not name (`refresh_shared`)."""
+    rows = _shared_rows(desired)
+    if rows is None:
+        return None
+    found: list[tuple[str, str, frozenset[str] | None]] = []
+    for row in rows:
         record = row.get("subscription_id") if isinstance(row, Mapping) else None
         owner = row.get("owner_id") if isinstance(row, Mapping) else None
         if (
@@ -762,7 +864,9 @@ def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str]]:
             and _UUID_RE.fullmatch(record)
             and _UUID_RE.fullmatch(owner)
         ):
-            found.append((record, owner))
+            assert isinstance(row, Mapping)  # a record ID was read from it
+            # an empty `orgs` is no release either (the contract asks for at least one): unknown, never an end
+            found.append((record, owner, _org_ids(row.get("orgs")) or None))
     return found
 
 
@@ -795,10 +899,10 @@ def ensure(context: Any) -> Pool | None:
 def _use(owner: str, version: int, value: object) -> Use | None:
     if not isinstance(value, Mapping) or not isinstance(value.get("pool"), bool):
         return None
-    orgs = value.get("orgs")
-    if not isinstance(orgs, list) or not all(isinstance(org, str) and _UUID_RE.fullmatch(org) for org in orgs):
+    orgs = _org_ids(value.get("orgs"))
+    if orgs is None:
         return None
-    return Use(owner=owner, pool=value["pool"], orgs=frozenset(orgs), version=version)
+    return Use(owner=owner, pool=value["pool"], orgs=orgs, version=version)
 
 
 def _stale(pool: Pool, name: str) -> bool:
@@ -890,10 +994,21 @@ def _expired(pool: Pool, name: str) -> bool:
 
 
 async def refresh_shared(context: Any, pool: Pool) -> None:
-    """The shared subscriptions of the desired state as entries of the pool (module docstring)."""
+    """The shared subscriptions of the desired state as entries of the pool, with the organizations the hub releases
+    each for (`Pool.released`; module docstring)."""
+    desired = _desired(context)
+    found = listed_shared(desired)
+    listed = found or []
+    released = {SHARED_PREFIX + record: orgs for record, _owner, orgs in listed if orgs is not None}
+    pool.released = None if found is None else released
+    # a row left out as unreadable may be the one of a running session: no known end for what the list does not name
+    pool.partial = len(listed) < len(_shared_rows(desired) or [])
+    # a row without `orgs` releases nothing for a new session (`allowed`), but its entry is read, so a session already
+    # running on it keeps the former rules (`former`) and has no known end (`ended`)
+    pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)
     kept = {
         SHARED_PREFIX + record_id
-        for record_id, owner in listed_shared(_desired(context))
+        for record_id, owner, _orgs in listed
         if await _shared_entry(context, pool, record_id, owner)
     }
     for name in [name for name in pool.shared if name not in kept]:

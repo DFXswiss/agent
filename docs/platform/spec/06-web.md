@@ -132,6 +132,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
 | `/o/:org/workgroups` | workgroups (§7.2) | org:member (edit: admin) |
 | `/o/:org/pulls` and `/o/:org/w/:wg/pulls` | pull requests of the default / a workgroup, "Fix conflicts" (§5.6, KOR-48) | wg:read (link, fix: wg:write) |
+| `/o/:org/starts` | who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715) | org:member (only readable workgroups) |
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
 | `/o/:org/monitoring` | monitoring (§9.1) | org:member |
@@ -139,7 +140,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, created; a hint when the hub cut the list at 100; the last use of each one's agent stands only in the settings list "Connected agents", ADR-642) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while that one is created or started, continued and approved in the background, then open its task page (ADR-320 §1a) | user |
+| `/orchestrator` | the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal. It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
@@ -469,9 +470,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   grouped by the organization they are usable through ("Shared with the organization <name>", the first organization
   their use names, by organization ID) and the operator's pool last, without any action that changes them, their
   third level with a link to "Who used how much",
-  the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (at most the
-  100 most recently changed; when the hub's bound left some out, a note under them says
-  so); refreshed every minute. Every account names the source of its
+  the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one, never
+  cut, ADR-788 §2 l: each group a windowed list, `subscriptions.shared`, §12.4); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
   place of its forms (ADR-642). The page has the switch "Fable only (5h, week and week of Fable)" at the top (off by
@@ -734,6 +734,20 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
   itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
   the `409 placement_invalid` of a new choice.
+- **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
+  the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
+  its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
+  §8.2. Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
+  access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
+  counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
+  “Model access”" (only an access the person's access preference does not use would offer it), "not with
+  your settings for DFX access" (only a DFX access the person's fallback settings bar would offer it), "no access" (an
+  access would offer it, the person has none) and "not offered" (no access offers it) are listed but cannot be chosen,
+  because no access of the person could run it (the start would fail `model_access_unavailable`). Below them, as a
+  group "Not offered by the provider" that cannot be chosen, the models the provider withholds with their reason ("only
+  for organizations the provider verified", "retired"). A chosen model goes into `POST /v1/tasks` as `model_id`; a
+  failed send repeats the same request only while the model is unchanged. While the list is not read (or a hub of an
+  older release has none) the field is not shown and the task takes the default.
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
@@ -1029,7 +1043,7 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 
 | Field | Shown (en / de) |
 |---|---|
-| `interrupted_at`, session not `stopped`/`failed` | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
+| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
 | `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
 | `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
@@ -1040,7 +1054,7 @@ error code).
 **A move off a device short of room** (ADR-631 §9; the hub writes it only with `AGENT_HUB_CAPACITY_MOVE=1`).
 No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
-`GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
+`GET /v1/orgs/{org}/audit?action=task.moved&task=`: when the page opens, when the
 task or its main session changes state and after a reconnect; a row outside the contract is left out). The row names
 the released session; the note is shown while that session is the task's current main session (right after its end,
 also when the end created no next session), or the session the current one continues after a cut (`failover_of`), or
@@ -1071,10 +1085,10 @@ error code); it does not claim that a move happened, since a release may end wit
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
 
 Below the resume notice the task page shows the newest switch of the model access of one of its sessions (audit row
-`session.model_switched`, read from `GET /v1/orgs/{org}/audit?action=session.model_switched&task=`): "Model switched:
+`session.model_switched`, served by the hub as `model_switch` of `GET /v1/tasks/{task}`): "Model switched:
 own subscription → DFX access over OpenRouter (model) · used up until 14:05" (cause `exhausted` with or without
 the time, `unusable`, `released`; the owner's own subscription is named "own subscription" / "eigenes Abo", the operator's pool "organization's subscription" / "Abo der Organisation"; no customer text says "operator" / "Betreiber"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (own subscription)" / "Zugang erneuert – weiter (eigenes Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
-after a reconnect; without a switch, or when the audit cannot be read, nothing is shown.
+after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
 
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
@@ -1179,7 +1193,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
   started", …, the hub's `agent_state` of the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the
   `attention` frames; no state is shown until the hub's record arrives), the same line as in the head of the task –, created by (the
-  signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the
+  signed author, KOR-04) and when, the last change (the hub's `last_change_at`: the later of the last activity and the
+  last state change; "–" from an older hub), and the
   total of the task's charges as a link
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
@@ -1193,6 +1208,18 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
+- **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
+  task (`task_row.model_id`; "Default (settings)" when none is chosen), for the task's owner with its reason when no
+  access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
+  of the conversation (rule E-61, ADR-642), not here. Labels come from `GET /v1/orgs/{org}/models`; a
+  model the list does not name shows Claude Code's name of its ID ("Opus 4.8"). Only the task's owner
+  (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
+  `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`): the list describes the caller's own accesses and
+  default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). The form says that
+  a change applies from the agent's next turn, that a running turn ends on its model and that an orchestrator or an
+  agent with an open terminal window gets it when it next starts or resumes (ADR-641 §3). A list that cannot be read is
+  an alert with "Reload"; a refused change is an alert in the words of the error catalog. Everyone but the owner sees
+  the value read-only, without a picker. Nowhere else on the page shows the task's model.
 - **Custom fields and labels** ([ADR-455](../adr/455-jira-like-tickets.md) §2, §3; `TaskCustomFields`, inside the
   fields panel): the fields of the task's topic (sealed `topic.fields`), each with its value and "Edit" for writers – a
   new sealed `task.fields` with the full set of values and labels (`POST /v1/events`); integer (range), single and
@@ -1399,9 +1426,14 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
   reader writes settled events to the store at most once per frame (16 ms), so a burst of thousands of events costs
   a few store updates.
 - Input: only here, only for `task:write`. Send = `prompt` event via `POST /v1/tasks/{task}/prompts`. While the main
-  session is `working`, input stays enabled (prompt is queued by the session) and a **Stop** button (`interrupt`)
-  plus a menu **End session** (`stop`) are shown (`POST /v1/sessions/{id}/control`). "Close task"
-  (`POST /v1/tasks/{task}/close`) in the task menu.
+  session is `working`, input stays enabled (prompt is queued by the session). A **Stop** button (`interrupt`) and a
+  menu **End session** (`stop`) are shown while the main session's row offers them (`session_row.controls` of the hub:
+  `interrupt` while it is `working`, `stop` until it begins to end; `POST /v1/sessions/{id}/control`). "Close task"
+  (`POST /v1/tasks/{task}/close`) in the task menu. The task page offers its actions - "Close task", "Rename" of the
+  agent, the GitHub identity, the profile ("Change"), the working modes and "Start agent" - only where the hub's
+  `task_row.actions` names them (by the task's state; contracts/changes/TASK-SESSION-FACTS.md) and the user is a writer
+  by the verified log (zero trust: both must hold). The runtime of the task and of each session is the hub's
+  (`runtime_ms`, or the clock from `runtime_since` while it runs), the role badge of a session its `effective_profile`.
 - Read-only users see no composer and no control buttons; a notice "You have read access" is shown.
 - **Queue (KOR-46, ADR-083 §3)**, above the composer for every reader: `GET /v1/tasks/{task}/queue`, reloaded when
   the task's prompts, sessions or the task change. "N instructions waiting" (none: nothing shown), the waiting prompts
@@ -1436,7 +1468,9 @@ sessions and their usage, rows are memoized. The reachability of the sessions' d
 (`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
 10 000 is read), not per row. Every row, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
-in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
+in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7). The tab is the start tree of the task (rule
+E-61, ADR-715): every row also shows when the session started and how many subagents it started; above the tree a link
+"Who started whom in the organization" leads to the same view at the scope of the organization (§5.3a).
 
 Below every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as the main
 session, is the button "tmux starten" (KONZEPT E-56, change of 2026-12-04; ADR-544 section "Change of 2026-12-04";
@@ -1447,6 +1481,30 @@ click (no handler took the link), the row says: "Kein Terminal aufgegangen? Einm
 agent-platform window install". The browser asks once whether it may open such a link, and macOS asks once whether
 "DFX Agent Link" may control Terminal; a refused one is said by the handler itself in an alert (ADR-544, "Change of
 2026-12-04" item 5), not by the page.
+
+### 5.3a Who started whom (`/o/:org/starts`, [ADR-715](../adr/715-who-started-whom.md))
+
+A page of the category "Tasks": a tree from the creator of each task over the task's main session down to every
+subagent, at any depth. A line from a node down to a node below it means that the upper one started the lower one. The
+creator is the one the hub names for the task (the session that captured it with `person.request`, else the author of
+its first `task.meta` written by a person or an agent): a creator's session the user reads (the asking session,
+labelled "Session that asked a person", or an orchestrator, labelled "Orchestrator") is itself a node and the tasks it created hang below it; otherwise the agent or the person is a node at
+the top, named as everywhere (§7.1, ADR-073: "Agent of <name>", "Name not known yet", the ID never as the main line), or "Creator not recorded". Each session shows exactly its short ID (the first two groups
+of the ID), its model (the name in a badge whose colour follows the model family – colour and name, never colour
+alone), its start time (§12.4) and how many sessions or tasks it started; a task's main session also its title (a link
+to the task) and the pin. The header names the time of the data and the number of sessions, in total and per model.
+Structure only: no prompt, answer, brief or tool call.
+
+The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
+titles come from the event reader as in the task lists). The order is the hub's: the tasks the user pinned first, then
+the latest activity. A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
+holds in every browser; the top nodes follow the best placed task each holds, also below an orchestrator. Live: the
+`session` frames of the listed tasks join the tree at once (a new session, or a changed model of a shown one); a session of a task the read did not list that reached the
+browser after the read was sent (a task created since) reads the tree again at most once per window of the
+monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also after a read that failed. The rows are a windowed list
+`starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
+level). The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
+to the task. View type of the UI health report: `starts`.
 
 ### 5.4 Operations tab
 
@@ -1516,9 +1574,11 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   chosen offset – at most 2 MiB from a chunk boundary – into an off-screen terminal, then shows it; playback
   1×/4×/16×).
 - An orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6, ADR-432): for the task owner of a
-  running (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this
-  session an orchestrator" / "Diese Session als Orchestrator" only when the hub says `available` (the owner's private
-  organization, a platform device); a session that is an orchestrator already says so. The dialog (loaded when it
+  running main session (the hub's `running` of the session row, TASK-SESSION-FACTS; a row of an older hub without it
+  counts as not running) the header asks `GET /v1/sessions/{id}/orchestrator`, again whenever the session's state
+  changes, and offers "Make this session an orchestrator" / "Diese Session als Orchestrator" only when the hub says
+  `available` (the owner's private organization, a platform device; the hub refuses a `starting` or `suspended`
+  session with `not_running`); a session that is an orchestrator already says so. The dialog (loaded when it
   opens) asks for the session's keys, checks `device_sig` and the fingerprint under the device key of the verified
   platform log (`pairing_mismatch` otherwise), names the session, its device and the full access, says "It becomes one
   of your orchestrators. Your other orchestrators stay connected." (it names no orchestrator to replace, ADR-432), runs
@@ -1988,6 +2048,8 @@ there).
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model
   IDs per access kind come only from `GET /v1/config` (`models`); there is no build-time list. `platform` explains it is available only on DFX devices.
+  This model is the person's default: a task that chooses a model of its own (§4.1 and §5.2b, ADR-641) runs on that
+  one instead; "Default (settings)" there means this setting.
 - **Fallback** (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), saved with the same button: "Use DFX access when my own subscription is used
   up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the organization's
   subscriptions are used up" (`fallback.operator_to_platform`, default on). Not shown for a hub whose settings carry

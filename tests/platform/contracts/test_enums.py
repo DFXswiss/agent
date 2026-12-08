@@ -209,6 +209,7 @@ ADR608_AUDIT = "pr.conflict"
 KOR47_AUDIT = "github.default github.primary task.github_identity runner.operator_github_users"
 # ADR-081 section 5 (contracts/changes/KOR-50.md): a session moved to another model access, a task's consent.
 KOR50_AUDIT = "session.model_switched task.model_consent"
+ADR641_AUDIT = "task.model"
 # ADR-084 section 1 (contracts/changes/KOR-48.md): a person's pull-request link and its removal.
 KOR48_AUDIT = "pr.linked pr.unlinked"
 HOT53_AUDIT = "pr.outcome"
@@ -226,6 +227,8 @@ ADR470_AUDIT = "platform_key.put platform_key.wraps"
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
 TICKETS_AUDIT = "task.link task.unlink"
+# ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
+ADR715_AUDIT = "task.pin task.unpin"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4

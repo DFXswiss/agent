@@ -31,8 +31,10 @@ Interface:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import selectors
 import socket
 import socketserver
 import sys
@@ -86,7 +88,59 @@ def encode(message: Mapping[str, Any]) -> bytes:
     return (json.dumps(message, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
 
 
-class ApiSockServer(socketserver.ThreadingUnixStreamServer):
+class PromptShutdown(socketserver.UnixStreamServer):
+    """A Unix socket server (this class first among the bases) whose `shutdown` ends `serve_forever` at once.
+
+    The standard loop looks at a stop request only between two waits of `poll_interval` (`control.POLL_SECONDS`,
+    0.5 s since HOT-55), so every `shutdown` waited up to that long, one server after the other: a guest's control
+    service stopped in about one second. Here a wake socket waits beside the listening socket; `shutdown` writes to it.
+    Like the standard `shutdown`, it waits until the loop has ended; a stop requested before the loop runs ends the
+    loop at its start."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._wake_read, self._wake_write = socket.socketpair()
+        self._stop_requested = threading.Event()
+        self._loop_ended = threading.Event()
+        self._loop_ended.set()
+        try:
+            super().__init__(*args, **kwargs)
+        except BaseException:
+            self._wake_read.close()
+            self._wake_write.close()
+            raise
+
+    def serve_forever(self, poll_interval: float = 0.5) -> None:
+        self._loop_ended.clear()
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(self, selectors.EVENT_READ)
+                selector.register(self._wake_read, selectors.EVENT_READ)
+                while not self._stop_requested.is_set():
+                    ready = {key.fd for key, _events in selector.select(poll_interval)}
+                    if self._stop_requested.is_set():
+                        break
+                    if self._wake_read.fileno() in ready:
+                        self._wake_read.recv(64)  # a wake of an earlier stop: nothing to do
+                    if self.fileno() in ready:
+                        self.handle_request()  # ready: takes the connection without waiting
+                    self.service_actions()
+        finally:
+            self._stop_requested.clear()
+            self._loop_ended.set()
+
+    def shutdown(self) -> None:
+        self._stop_requested.set()
+        with contextlib.suppress(OSError):  # closed by `server_close` already: no loop to wake
+            self._wake_write.send(b"\0")
+        self._loop_ended.wait()
+
+    def server_close(self) -> None:
+        super().server_close()
+        self._wake_read.close()
+        self._wake_write.close()
+
+
+class ApiSockServer(PromptShutdown, socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     request_queue_size = 128
 

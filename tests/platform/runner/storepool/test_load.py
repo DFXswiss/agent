@@ -9,8 +9,13 @@ the rig's hub, and the sessions' reads (`get_operation` through the real `Subage
 Before HOT-40 every outbox writer waited for the outbox lock with a pooled connection, so under this load almost every
 connection of the eight waited there (measured: 6.8 of 8 on average) and the rest of the daemon waited for a
 connection - with the pool timeout of this test (3 s) that is `PoolTimeout`. The test fails on any `PoolTimeout`, on a
-read that waits longer than `READ_MAX_S`, and on a transaction that holds the outbox lock longer than `HOLD_MAX_S`
-(the server's `pg_locks`, sampled).
+read that waits longer than `READ_MAX_S`, and on a transaction that runs anything but its outbox write while it holds
+the outbox lock (`UNDER_LOCK`; the server's `pg_locks` and `pg_stat_activity`, sampled).
+
+What a holder runs, not how long it holds: the time also counts the holder waiting for the daemon's event loop for its
+next round trip, which the whole process shares. Measured on 2026-12-08 on 4 CPUs: at most 0.17 s, but 0.9 to 1.2 s
+under the coverage tracing of CI, with the holder `idle in transaction` (`ClientRead`) after its own statements and the
+loop busy with the in-process hub double's checks of a pushed page of 500 items (1.0 to 1.7 s per push request).
 """
 
 from __future__ import annotations
@@ -63,8 +68,14 @@ READ_MAX_S = 2.0
 """The longest a session's read may take. Below the pool timeout, so a read that waits for a pooled connection until
 `PoolTimeout` (the failure before HOT-40) still exceeds it; above the scheduling delays of a loaded test machine (one
 read of 120 took 1.42 s and 1.56 s with 12 xdist workers beside the suite's servers, the next ones below 0.1 s)."""
-HOLD_MAX_S = 1.0
-"""The longest a transaction may hold the outbox lock (it writes its items right before its commit)."""
+UNDER_LOCK = (
+    "SELECT pg_advisory_xact_lock(",
+    "SELECT GREATEST(COALESCE(MAX(origin_seq), 0),",
+    "WITH written AS (INSERT INTO runner.outbox ",
+    "COMMIT",
+)
+"""The statements a transaction runs while it holds the outbox lock: the lock and the next number (one pipeline), the
+insert with the notification, the commit (`outbox.write`, `deferred`)."""
 AT = "2026-11-21T12:00:02.000Z"
 
 
@@ -100,19 +111,18 @@ def page_of(rng: random.Random, sids: list[str], seq: int, ops: list[str]) -> li
     return page
 
 
-async def lock_holds(dsn: str, stop: asyncio.Event, found: dict[tuple[int, Any], list[float]]) -> None:
-    """How long each transaction holds the outbox lock: `(pid, transaction start)` -> first and last time it was seen
-    holding it, sampled every 20 ms."""
+async def lock_holds(dsn: str, stop: asyncio.Event, found: dict[tuple[int, Any], set[str]]) -> None:
+    """What each transaction runs while it holds the outbox lock: `(pid, transaction start)` -> the statements it was
+    seen running or having run last (`pg_stat_activity.query`), sampled every 20 ms."""
     async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as watch:
         while not stop.is_set():
             cur = await watch.execute(
-                "SELECT a.pid, a.xact_start FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+                "SELECT a.pid, a.xact_start, a.query FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
                 " WHERE l.locktype = 'advisory' AND l.granted AND l.objid = %s",
                 (LOCK_ID,),
             )
-            now = time.monotonic()
-            for pid, start in await cur.fetchall():
-                found.setdefault((pid, start), [now, now])[1] = now
+            for pid, start, query in await cur.fetchall():
+                found.setdefault((pid, start), set()).add(query)
             await asyncio.sleep(0.02)
 
 
@@ -225,7 +235,7 @@ async def prepared(env: Env, dsn: str, guest: LoadGuest | None = None) -> tuple[
 def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> None:
     async def body(env: Env) -> None:
         load, hub = await prepared(env, rig.dsn)
-        holds: dict[tuple[int, Any], list[float]] = {}
+        holds: dict[tuple[int, Any], set[str]] = {}
         watcher = asyncio.ensure_future(lock_holds(rig.dsn, load.stop, holds))
         pusher = asyncio.ensure_future(load.guarded("push", load.push()))
         work = [load.guarded("journal", load.journal(i)) for i in range(JOURNALS)]
@@ -240,8 +250,8 @@ def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> 
         assert max(load.reads) < READ_MAX_S, sorted(load.reads)[-5:]
         assert len(load.reads) == SESSIONS * READS
         assert not [line for line in load.pk.lines if "query_unanswered" in line or "query_audit_failed" in line]
-        longest = max(last - first for first, last in holds.values())
-        assert longest < HOLD_MAX_S, sorted(last - first for first, last in holds.values())[-5:]
+        assert holds  # the sampling saw the lock held
+        assert {query for queries in holds.values() for query in queries if not query.startswith(UNDER_LOCK)} == set()
         assert {found["manifest"]["session"] for found in hub.committed.values()} == set(load.sids)
         assert all(found.timeouts == 0 for found in stats(load.pool))
 

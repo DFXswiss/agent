@@ -41,6 +41,8 @@ BOUNDS: dict[str, str] = {
     "/v1/device-requests/{id}": "structural: one request and its responses until it ends (15 min)",
     "/v1/device/contexts/{object}": "structural: one manifest",
     "/v1/device/pr-links/{wg}/{epoch}/{tag}": ONE,
+    # ADR-608: at most ASSIGNED_MAX (500) links and NOTICES_MAX (50) notices (agent_hub.contexts.watch)
+    "/v1/device/pr-watch": "capped:500",
     "/v1/device/contexts/{object}/chunks/{index}": "structural: one chunk (at most CHUNK_CT_BYTES)",
     # ATT-01, ADR-109 section 3
     "/v1/device/attachments/{object}/chunks/{index}": "structural: one chunk of an attachment (at most 1 MiB + 28 B)",
@@ -103,10 +105,13 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
-    # `capped` counts its largest list (module docstring): the own subscriptions, at most 200
-    # (agent_hub.credentials.records.MAX_SUBSCRIPTIONS); beside them `shared`, at most 100
-    # (agent_hub.subscriptions.shared.MAX_SHARED; ADR-703), each with at most 100 sessions under `tasks` (MAX_SESSIONS)
-    "/v1/me/subscriptions": "capped:200",
+    "/v1/me/subscriptions": (
+        "structural: the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS) and every"
+        " subscription of another owner the caller's sessions may use - never cut, what a session may be placed on is"
+        " shown (ADR-788 section 2 l) -, complete by design like the membership: it grows only with the releases of"
+        " the members of the caller's organizations, each an explicit act of its owner (the hub logs a caller above"
+        " the 5000 one answer holds, shared.SHARED_ANSWER), each with at most 100 sessions under `tasks` (MAX_SESSIONS)"
+    ),
     "/v1/me/subscriptions/usage": (
         "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
@@ -116,17 +121,20 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/subscriptions/summary": (
         "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
-        " may use (at most 100, ADR-703) and per granted token file its figure, the totals per category and provider,"
+        " may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its figure,"
+        " the totals per category and provider,"
         " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/push/key": ONE,
-    "/v1/me/orchestrator": "capped:100",
+    "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
+    # ADR-641: one entry per model and per withheld model of the platform's model catalog
+    "/v1/orgs/{org}/models": "structural: the models and withheld models of the configured model catalog (closed list)",
     "/v1/orgs/{org}/quotas": "structural: own and operator subscriptions (contract caps)",
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
@@ -137,6 +145,7 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
     "/v1/orgs/{org}/tasks/counts": "structural: seven counters and a total of the org's task dashboard (ADR-108)",
     "/v1/orgs/{org}/main-agents": "paged",
+    "/v1/orgs/{org}/session-starts": "capped:5000",  # agent_hub.sessions.starts: 200 tasks, 5000 sessions (ADR-715)
     "/v1/orgs/{org}/people/agents": "paged",
     "/v1/orgs/{org}/audit": "paged",
     "/v1/orgs/{org}/audit/verify": "structural: a summary of the chain",

@@ -9,7 +9,7 @@ import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -20,7 +20,7 @@ from agent_hub.events.notify import Appended
 from agent_hub.stream import bus as bus_module
 from agent_hub.stream import presence, sse
 from agent_hub.stream import service as service_module
-from agent_hub.stream.bus import Bus
+from agent_hub.stream.bus import Bus, BusMessage
 from agent_hub.stream.publish import Audience, MemoryPublisher, Published, current_publisher, set_publisher
 from agent_hub.stream.service import StreamService, close_streams, service_of
 from agent_hub.stream.sse import BrowserStream, LiveEvent, Opening, StreamQuery
@@ -167,6 +167,46 @@ def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     bus._send_loop()
     assert pool.batches == [100, 50, 1, 1]  # everything queued before the stop is still sent
     assert bus_module.WAKE == ""
+
+
+def test_the_wake_of_stop_ends_the_listeners_wait_at_once() -> None:
+    """`notifies(timeout=...)` waits out its whole timeout, also after a notification arrived: the listener leaves it
+    after the notification that finds the stop set (the wake of `stop`), so a hub stops without waiting out
+    POLL_SECONDS (each hub test's teardown waited about 0.25 s for it)."""
+    received: list[BusMessage] = []
+    waited: list[float] = []
+    frame = bus_module.encode("other", Published(Audience("org", ORG), "task", {}))
+
+    class Connection:
+        info = type("Info", (), {"backend_pid": 7})()
+
+        def __enter__(self) -> Connection:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def execute(self, _statement: str) -> None:
+            return None
+
+        def notifies(self, *, timeout: float) -> Iterator[Any]:
+            yield type("Notify", (), {"channel": bus_module.STREAM_CHANNEL, "payload": frame})()
+            bus._stop.set()
+            yield type("Notify", (), {"channel": bus_module.STREAM_CHANNEL, "payload": bus_module.WAKE})()
+            waited.append(timeout)  # the rest of the timeout: never reached
+
+    bus = Bus(
+        {},
+        cast(Any, None),
+        "me",
+        on_event=print,
+        on_message=received.append,
+        on_gap=print,
+        connect=cast(Any, lambda **_kwargs: Connection()),
+    )
+    bus._listen()
+    assert [message.item.frame for message in received] == ["task"]
+    assert waited == []
 
 
 def test_memory_publisher_clear() -> None:
@@ -343,7 +383,7 @@ def test_a_shutdown_during_the_connect_refuses_the_socket(
 
     def present() -> Any:
         with hub.pool.connection() as connection:
-            query = "SELECT count(*) FROM hub.device_presence WHERE device_id = %s"
+            query = "SELECT count(*) FROM hub.device_presence WHERE device_id = %s AND disconnected_at IS NULL"
             return connection.execute(query, (key.principal.principal_id,)).fetchone()
 
     assert wait_for(lambda: present() == (0,))

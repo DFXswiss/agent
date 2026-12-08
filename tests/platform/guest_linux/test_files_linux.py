@@ -6,6 +6,7 @@ followed, neither by import nor by export; export leaves out files of other owne
 from __future__ import annotations
 
 import grp
+import hashlib
 import io
 import json
 import os
@@ -51,14 +52,16 @@ def session() -> Iterator[Session]:
         subprocess.run(["groupdel", name], check=False, capture_output=True)
 
 
-def tar_of(*members: tuple[str, bytes | None], modes: dict[str, int] | None = None) -> io.BytesIO:
+def tar_of(*members: tuple[str, bytes | None] | tuple[str, bytes | None, int]) -> io.BytesIO:
+    """A tar of the members ``(name, data[, mode])`` (``data`` None: a directory); the default mode carries the
+    set-uid bit, which the import never applies."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as out:
-        for name, data in members:
+        for name, data, *rest in members:
             info = tarfile.TarInfo(name)
             info.type = tarfile.REGTYPE if data is not None else tarfile.DIRTYPE
             info.size = len(data or b"")
-            info.mode = (modes or {}).get(name, 0o4755)  # set-uid bits in the archive are never applied
+            info.mode = rest[0] if rest else 0o4755
             info.uid = 0
             out.addfile(info, io.BytesIO(data) if data is not None else None)
     buffer.seek(0)
@@ -66,7 +69,9 @@ def tar_of(*members: tuple[str, bytes | None], modes: dict[str, int] | None = No
 
 
 def test_import_belongs_to_the_session_user_and_group(session: Session) -> None:
-    archive = tar_of(("src", None), ("src/a.py", b"a"), ("b", b"bb"), modes={"src/a.py": 0o4644})
+    """Owner and group are the session's; an owner execute bit survives as 0700 (HOT-62), every other file is 0600,
+    and set-uid, set-gid and group or other bits of the archive are never applied."""
+    archive = tar_of(("src", None), ("src/a.py", b"a"), ("b", b"bb", 0o6664))
     done = files.import_tar(session, "repos/o/r", archive, replace=True)
     assert done == {"files": 2, "bytes": 3}
     work = Path(session.workspace)
@@ -75,8 +80,8 @@ def test_import_belongs_to_the_session_user_and_group(session: Session) -> None:
         (work / "repos" / "o", 0o700),
         (work / "repos" / "o" / "r", 0o700),
         (work / "repos" / "o" / "r" / "src", 0o700),
-        (work / "repos" / "o" / "r" / "src" / "a.py", files.FILE_MODE),  # no owner execute bit: 0600
-        (work / "repos" / "o" / "r" / "b", files.EXEC_MODE),  # the owner execute bit stays (HOT-62): 0700
+        (work / "repos" / "o" / "r" / "src" / "a.py", 0o700),
+        (work / "repos" / "o" / "r" / "b", 0o600),
     ):
         info = path.lstat()
         assert (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (session.uid, session.uid, mode), path
@@ -109,6 +114,7 @@ def test_export_leaves_out_foreign_and_special_files(session: Session) -> None:
     os.chown(root, session.uid, session.uid)
     (root / "mine").write_text("mine")
     os.chown(root / "mine", session.uid, session.uid)
+    os.chmod(root / "mine", 0o644)  # git's mode in the manifest does not depend on the caller's umask (HOT-62)
     (root / "roots").write_text("root owned")  # e.g. planted through another way: never exported
     os.symlink("/etc/shadow", root / "shadow")
     os.mkfifo(root / "fifo")
@@ -116,9 +122,7 @@ def test_export_leaves_out_foreign_and_special_files(session: Session) -> None:
     exported = files.export_tar(session, "r", None)
     data = b"".join(exported.stream)
     assert exported.manifest == {
-        "files": [
-            {"path": "mine", "size": 4, "sha256": exported.manifest["files"][0]["sha256"], "mode": files.MODE_FILE}
-        ],
+        "files": [{"path": "mine", "size": 4, "sha256": hashlib.sha256(b"mine").hexdigest(), "mode": files.MODE_FILE}],
         "skipped": [
             {"path": "fifo", "reason": "special"},
             {"path": "null", "reason": "special"},

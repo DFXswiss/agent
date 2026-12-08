@@ -51,10 +51,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the outdated VMs of one workgroup (a few), their holds and the sessions a switch continues without the state' +
       ' of the old VM (at most 64 holds each, ADR-093 addendum HOT-24)',
   },
-  'src/ui/screens/orchestrator/OrchestratorScreen.tsx': {
-    count: 1,
-    reason: "the user's hosted orchestrators whose task is not closed (at most 100, ADR-432 section 7)",
-  },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
   'src/ui/composer/ModeChoice.tsx': {
@@ -147,6 +143,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the GitHub accounts the user may use (own ones, each an explicit sign-in at GitHub, and' +
       " company ones, each connected by an admin: the GitHub App of the org, ADR-681, or the operator's account)",
+  },
+  'src/ui/composer/ModelChoice.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the models of the catalog and of the withheld ones (the hub lists at most 256 each, ADR-641)',
   },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
     count: 2,
@@ -473,13 +474,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
+  'src/ui/screens/starts/StartsScreen.tsx': {
+    count: 1,
+    reason: 'the number of sessions per model in the header of "Who started whom" (one entry per model, a handful)',
+  },
   'src/ui/subscriptions/ProviderList.tsx': {
     count: 5,
     reason:
-      "the user's own subscriptions (at most 200, subscriptions-list.response.json) and the ones of other owners the " +
-      "user's sessions may use (the operator's pool and the organizations' shares, at most 100 per answer, " +
-      'MAX_SHARED of the hub; ADR-703), one list per organization they are usable through and the pool (together ' +
-      'at most those 100, ADR-754), by provider (a closed set) within a category of the page, the two categories ' +
+      "the user's own subscriptions (at most 200, subscriptions-list.response.json), the groups of the ones of other " +
+      "owners the user's sessions may use - one per organization of the user they are usable through and the pool " +
+      '(a handful, ADR-754), each group itself a WindowedList, as the hub cuts none (ADR-788) -, by provider (a ' +
+      'closed set) within a category of the page, the two categories ' +
       'of the page (DFX Workspace, View only), and the counted windows of one subscription (5 hours and week, or the ' +
       'week of Fable: at most 3)',
   },

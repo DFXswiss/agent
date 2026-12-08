@@ -7,8 +7,8 @@
 // note ("Moved to <device> because <device> had no room") while that released session is the task's current main
 // session, the session the current main session continues after a cut (`failover_of`), or the main session right
 // before it while the current one runs on the row's target (`movedHere`). The rows come from the organization's audit
-// filtered by the action and the task (`GET /v1/orgs/{org}/audit`), as the model switch line reads its rows
-// (`core/credentials/switches.ts`); a row whose detail does not have the contract's form is left out.
+// filtered by the action and the task (`GET /v1/orgs/{org}/audit`); a row whose detail does not have the contract's
+// form is left out.
 import { type AuditRow, auditTarget, isUuid, NO_FILTERS, parseAuditPage } from '../monitoring/audit';
 import type { RequestsContext } from '../requests/client';
 import type { TasksState } from '../store/slices/tasks';
