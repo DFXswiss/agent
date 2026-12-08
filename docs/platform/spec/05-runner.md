@@ -3547,10 +3547,14 @@ device does not carry the state (the user's next click on "Orchestrator" sets it
 
 The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
 conversation to and from its owner's own Telegram bot. It holds the owner's `telegram_bot` record
-(`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory. Target of ADR-538
-(E-62): the bridge is to move to the central executor of ADR-538 once it exists; ADR-538 does not list it yet, so that
-move needs an amendment of ADR-538 by the owner's decision; until then an open deviation (ADR-706, "Deviation from
-E-62 / ADR-538").
+(`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory. ADR-538 does not
+list the bridge yet, so its move needs an amendment of ADR-538 by the owner's decision (ADR-706, "Deviation from E-62 /
+ADR-538").
+
+Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
+amendment of ADR-538.
 
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
 no inbound port; it asks only for the update kinds `message`, `edited_message` and `channel_post`) and `sendMessage`

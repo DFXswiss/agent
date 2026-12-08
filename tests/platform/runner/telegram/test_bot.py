@@ -94,3 +94,32 @@ def test_the_states_and_the_account_limit_are_defined_once() -> None:
     limit = re.search(r"export const MAX_ACCOUNTS = ([0-9]+);", web)
     assert limit is not None
     assert forms.MAX_ACCOUNTS == record["properties"]["accounts"]["maxItems"] == int(limit.group(1))
+
+
+DEVIATION = (
+    "Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted"
+    " orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the"
+    " Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an"
+    " amendment of ADR-538."
+)
+DEVIATION_PLACES = (
+    "docs/platform/spec/05-runner.md",
+    "src/agent_runner/telegram/bot.py",
+    "src/agent_runner/telegram/bridge.py",
+    "src/agent_runner/telegram/linking.py",
+    "src/agent_runner/telegram/inbound.py",
+    "src/agent_runner/telegram/mirror.py",
+    "src/agent_hub/requests/store.py",
+    "src/agent_hub/credentials/routes.py",
+    "src/agent_hub/db/migrations/0097_telegram_bot.sql",
+)
+
+
+def test_every_place_of_the_deviation_names_it_with_one_sentence() -> None:
+    """Defect 7 of Review 1 at d6264b36: the spec, the runner's Telegram modules and the hub code that lets a runner
+    device write the record name the open deviation D1 with one identical sentence (whitespace and `--` comment marks
+    aside): the token, the record writes and the plaintext chat texts."""
+    root = Path(__file__).resolve().parents[4]
+    for place in DEVIATION_PLACES:
+        text = re.sub(r"\n-- ?", "\n", (root / place).read_text())
+        assert DEVIATION in " ".join(text.split()), place

@@ -1,5 +1,10 @@
 """The mirror of the hosted orchestrator's conversation to the linked Telegram chats (I11, outbound).
 
+Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
+amendment of ADR-538.
+
 Every assistant text message of the served main session (`telegram_poll.session_id`, only while the row is `served`:
 the hub took this device's status with that session, `bridge.serving`) - a `session.output` record of
 the guest: role assistant, text only; tool calls and tool results are other kinds and never mirrored - goes at least

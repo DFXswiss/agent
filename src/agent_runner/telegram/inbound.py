@@ -1,5 +1,10 @@
 """One Telegram update of an owner's bot (I11, inbound): who may write, what reaches the orchestrator, what is answered.
 
+Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
+amendment of ADR-538.
+
 `classify(update, bot)` - only a `message` with a `text` from a person (`from` present, `from.is_bot` false) in a
 private chat (`chat.type == "private"`) whose `from.id` is a linked account of the owner's record and whose chat is that
 account's chat is a prompt. A `/start` of a private chat from a person is the link (`telegram.linking`) - also from an

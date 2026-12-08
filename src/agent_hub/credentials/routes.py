@@ -39,6 +39,11 @@ transaction (`agent_hub.telegram.store`): another user's bot is `409 id_conflict
 writes it only while answering the owner's `telegram.link` and names the stored `bot_id` unchanged (`400
 request_invalid`, pointer `/bot_id`, otherwise).
 
+Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
+amendment of ADR-538.
+
 **Personal rules per workgroup (ADR-478 section 3).** The general `personal_rules` record stays behind
 `/v1/me/credentials/personal_rules`; the routes `/v1/personal-rules/{id}` address the user's records of one workgroup
 (`agent_hub.credentials.personal_rules`): a browser write is signed by the caller or the caller's own-identity agent,
