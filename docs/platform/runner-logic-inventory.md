@@ -2,8 +2,8 @@
 
 Status: working basis, 2026-12-08, read at `develop` c8fe593; the change of the device code up to `develop` d20d3fd
 (#797: a checkpoint leaves out the agent program's file history) was read as well and added (CT-08, GU-35). Line
-numbers in the items refer to c8fe593, except `HISTORY` (67) and `REBUILDABLE` (69) in CT-08 and `_transcript`
-(423) in GU-35, which refer to d20d3fd. The device modules `develop` added up to fc9d22e (the skill sets of
+numbers in the items refer to c8fe593, except CT-08, CT-09 and GU-35, which refer to d20d3fd, and the items of
+`additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request. The device modules `develop` added up to fc9d22e (the skill sets of
 ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
 that existed before were checked by the guard's scan. Owner's decision [E-69](KONZEPT.md#e-69) (2026-12-08):
@@ -549,7 +549,7 @@ covers that.
 | MQ-52 | low | moves | schedule | `src/agent_runner/quota/further.py` `FurtherPoller.tick` (178-181) | before a measurement, re-seals a further subscription under the newest `CK` epoch the device holds, one try per 900 s. | WP-24 |
 | RV-04 | low | moves | policy-check, choose | `src/agent_runner/mac/manager.py` `Macs.mac_of` (794) | that a subagent reaches only the Mac of its own session, and a main session its own, else the task's. | WP-05 |
 | RV-07 | low | moves | local-state, admit | `src/agent_guest/orchestrator.py` `Orchestrator.ended` (489), `Orchestrator.check` (506) | that the tool is stopped and its key deleted when the session is stopped or failed, or when a control process starts and the session does not run; that a claimed one of a paused session is kept. | WP-13 |
-| RV-08 | low | moves | measure-decide, fallback | `src/agent_guest/sessions.py` `SessionManager.reattach` (1181) | that a `sandbox_ready` session whose pending start was lost fails with `agent_start_failed`. | WP-10 |
+| RV-08 | low | moves | measure-decide, fallback | `src/agent_guest/sessions.py` `SessionManager.reattach` (1233) | that a `sandbox_ready` session whose pending start was lost fails with `agent_start_failed`. | WP-10 |
 | RV-10 | low | moves | threshold | `src/agent_runner/workvm/manager.py` `BROWSE_TIMEOUT` (266), used at 3913 | that a `workvm_browse` call is ended after 120 s. | WP-03 |
 | RV-11 | low | moves | fallback | `src/agent_guest/profiler.py` `DEFAULT_SECONDS` (48), `DEFAULT_RATE` (50), applied in `parse_options` (117) | that a record request that names no `seconds` or `rate` runs 30 s at 100 samples per second. | WP-16 |
 | RV-12 | low | moves | threshold, fallback | `src/agent_runner/workvm/browser_helper.py` `STREAM_FPS` (40), `STREAM_QUALITY` (41), `STREAM_WIDTH` (42), `stream_argv` (56); `src/agent_runner/workvm/browser_live.py` `MAX_FPS` (49), `DEFAULT_KBPS` (52) | that the live picture is captured at 5 frames per second, JPEG quality 60 and width 1280, posted at most 5 times per second, and paced at 1000 kbit/s until the hub's first answer names a rate. | WP-04 |

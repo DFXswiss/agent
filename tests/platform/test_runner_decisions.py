@@ -64,8 +64,10 @@ NOT_A_DECISION = {
 """Reasons why a name the scan flags decides nothing (the file `not-decisions.json`)."""
 NOT_DECISIONS_FILE = "not-decisions"
 SETTINGS_OWNERS = ("WP-00", "WP-32")
-"""The work packages that remove runner settings from `config.py` (work-packages.md, first paragraph): a setting of a
-moved or removed item is listed in the file of one of them, or in the file of its own item's package."""
+"""The work packages that edit `config.py` (work-packages.md, first paragraph): a setting of a moved or removed item,
+and a deciding name of `config.py` itself, is listed in the file of one of them, or in the file of its own item's
+package."""
+CONFIG_MODULE = "agent_runner.config"
 STAYS_FILE = "stays"
 
 FUNCTION_WORDS = re.compile(
@@ -318,10 +320,13 @@ def file_problems(
         elif stem == STAYS_FILE:
             problems += [f"{stem}: {value} is no item that stays" for value in values if items.get(value) != "stays"]
         elif stem in packages:
-            names = [value for entries in _names_of(document).values() for value in entries.values()]
+            listed = _names_of(document)
+            names = [
+                value for module, entries in listed.items() if module != CONFIG_MODULE for value in entries.values()
+            ]
             wrong = [value for value in names if value not in packages[stem] or items.get(value) == "stays"]
             problems += [f"{stem}: {value} is no moved or removed item of {stem}" for value in wrong]
-            settings = list(_settings_of(document).values())
+            settings = list(_settings_of(document).values()) + list(listed.get(CONFIG_MODULE, {}).values())
             owner = stem in SETTINGS_OWNERS
             wrong = [
                 value
@@ -329,7 +334,7 @@ def file_problems(
                 if items.get(value) not in {"moves", "removed"} or not (owner or value in packages[stem])
             ]
             problems += [f"{stem}: setting of {value} belongs to no file of {stem}" for value in wrong]
-            if document.get("ceiling") != len(values):
+            if document.get("ceiling") != len(values):  # names, settings and `config.py` names together
                 problems.append(f"{stem}: {len(values)} entries, ceiling {document.get('ceiling')}")
     return problems
 
@@ -550,7 +555,7 @@ def test_the_allow_list_rules_find_every_break(tmp_path: Path) -> None:
         "WP-01": {"ceiling": 3, "names": {"m": {"E_S": "WV-01", "F_S": "WV-04"}}, "settings": {"VM_CPUS": "WV-03"}},
         "WP-09": {"ceiling": 0},
         "WP-00": {"ceiling": 2, "settings": {"VM_DISK_GIB": "WV-04", "VM_IDLE_SECONDS": "WV-02"}},
-        "WP-02": {"ceiling": 1, "settings": {"VM_PREFIX": "WV-01"}},
+        "WP-02": {"ceiling": 2, "settings": {"VM_PREFIX": "WV-01"}, "names": {"agent_runner.config": {"A_S": "WV-04"}}},
     }
     assert file_problems(documents, items, packages) == [
         "WP-09.json: no such work package",

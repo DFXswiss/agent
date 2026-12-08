@@ -1,9 +1,6 @@
 {
-  "ceiling": 5,
+  "ceiling": 4,
   "names": {
-    "agent_runner.config": {
-      "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "CR-28"
-    },
     "agent_runner.dfxkeys.issuer": {
       "POLL_S": "CR-30",
       "SWEEP_AFTER_S": "CR-31",

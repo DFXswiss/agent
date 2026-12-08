@@ -114,7 +114,7 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - risk: low
 
 ### RV-08  A start lost over a restart of the control process is given the reason `agent_start_failed`
-- where: `src/agent_guest/sessions.py` `SessionManager.reattach` (1181)
+- where: `src/agent_guest/sessions.py` `SessionManager.reattach` (1233)
 - names: `agent_guest.sessions:SessionManager.reattach`
 - kind: measure-decide, fallback
 - decides: that a `sandbox_ready` session whose pending start was lost fails with `agent_start_failed`.
