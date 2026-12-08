@@ -333,6 +333,96 @@ def test_a_read_after_a_write_never_joins_one_from_before_it() -> None:
     run(body)
 
 
+def writing_settings(handle: Callable[[httpx.Request], Coroutine[Any, Any, httpx.Response]]) -> GitHubSettings:
+    return GitHubSettings(
+        api_url="https://api.example",
+        web_url="https://example",
+        client_id=None,
+        wall=lambda: 0.0,
+        sleep=asyncio.sleep,
+        transport=httpx.MockTransport(handle),
+    )
+
+
+def test_a_read_begun_while_a_write_is_on_its_way_is_not_fresh_after_it() -> None:
+    """Review 1 of ADR-798: a read that starts after the write was sent but gets GitHub's answer from before it must
+    not be given as fresh once the write ended."""
+
+    async def body() -> None:
+        written = asyncio.Event()
+        released = asyncio.Event()
+        sent: list[str] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request.method)
+            if request.method == "PATCH":
+                await released.wait()
+                written.set()
+                return httpx.Response(200, json={})
+            name = "new" if written.is_set() else "old"
+            return httpx.Response(200, json={"name": name}, headers={"etag": f'"{name}"'})
+
+        settings = writing_settings(handle)
+        writer, reader = settings.client(TOKEN, "a"), settings.client(TOKEN, "a")
+        write = asyncio.create_task(writer.request("PATCH", f"/repos/{REPO}", body={"name": "new"}))
+        await asyncio.sleep(0.01)
+        assert (await reader.request("GET", f"/repos/{REPO}")).data == {"name": "old"}
+        released.set()
+        await write
+        assert (await writer.request("GET", f"/repos/{REPO}")).data == {"name": "new"}
+        assert sent == ["PATCH", "GET", "GET"]
+        await writer.aclose()
+        await reader.aclose()
+
+    run(body)
+
+
+def test_a_read_after_a_write_never_joins_one_begun_while_it_was_on_its_way() -> None:
+    async def body() -> None:
+        released, answered = asyncio.Event(), asyncio.Event()
+        sent: list[str] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request.method)
+            if request.method == "PATCH":
+                await released.wait()
+                return httpx.Response(200, json={})
+            if len(sent) == 2:  # the read begun during the write
+                await answered.wait()
+                return httpx.Response(200, json={"n": "during"}, headers={"etag": '"1"'})
+            return httpx.Response(200, json={"n": "after"}, headers={"etag": '"2"'})
+
+        settings = writing_settings(handle)
+        client = settings.client(TOKEN, "a")
+        write = asyncio.create_task(client.request("PATCH", f"/repos/{REPO}/pulls/1", body={"title": "t"}))
+        await asyncio.sleep(0.01)
+        during = asyncio.create_task(client.request("GET", f"/repos/{REPO}/pulls/1"))
+        await asyncio.sleep(0.01)
+        released.set()
+        await write
+        assert (await client.request("GET", f"/repos/{REPO}/pulls/1")).data == {"n": "after"}
+        answered.set()
+        assert (await during).data == {"n": "during"}
+        assert sent == ["PATCH", "GET", "GET"]
+        await client.aclose()
+
+    run(body)
+
+
+def test_a_read_that_ends_frees_its_key_only_while_the_key_names_it() -> None:
+    async def body() -> None:
+        flights = quota.Flights()
+        first = flights.lead(("t", "u"))
+        second = flights.lead(("t", "u"))  # after a failed read, another caller led the same read again
+        flights.land(("t", "u"), first, None)
+        assert flights.joined(("t", "u")) is second
+        flights.land(("t", "u"), second, None)
+        assert flights.running == {}
+        assert (await first, await second) == (None, None)
+
+    run(body)
+
+
 # -- a burst of tasks waiting for CI against the GitHub double: the load figure of ADR-798 ---------------------------
 
 TASKS = 10

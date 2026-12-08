@@ -356,7 +356,8 @@ class ResponseCache:
         return 0 if repo is None else self.generations.get(repo, 0)
 
     def written(self, repo: str | None) -> None:
-        """A write to `repo` was sent: no answer of the repository kept before it is fresh any more."""
+        """A write to `repo` is sent, or ended: no answer of the repository kept before is fresh any more (the client
+        calls it at both ends, so an answer begun while the write was on its way is stale too)."""
         if repo is not None:
             self.generations[repo] = self.generations.get(repo, 0) + 1
 
@@ -397,6 +398,8 @@ class Flights:
         return future
 
     def land(self, key: tuple[str, str], future: asyncio.Future[Cached | None], answer: Cached | None) -> None:
-        """The read ended: its callers get `answer`, and the next read of the key asks again."""
-        self.running.pop(key, None)
+        """The read ended: its callers get `answer`, and the next read of the key asks again. The key is freed only
+        while it still names this read (after a failed read several callers may each have led one)."""
+        if self.running.get(key) is future:
+            del self.running[key]
         future.set_result(answer)

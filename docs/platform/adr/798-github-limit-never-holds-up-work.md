@@ -140,7 +140,8 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   waits for its answer; a read after a write of the repository never joins one from before it; a failed read gives
   nothing, each caller then asks itself.
 - Kept answers stay keyed by the token's digest (ADR-370 section 2): an answer is only ever given to the token GitHub gave
-  it to.
+  it to. Only successful answers are kept, so a refusal is never fresh; access that GitHub withdraws within the 5
+  minutes of a fresh repository answer is met by the executor's own requests, which are refused as before.
 
 ### 5. Never fail for the quota
 

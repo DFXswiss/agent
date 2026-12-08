@@ -598,7 +598,11 @@ class GitHubClient:
         generation = self.cache.generation(repo)
         ask = _Ask(method, target, body, params, resource, endpoint, key, fixed, cached, repo, generation)
         if key is None:
-            response, _ = await self._ask(ask)
+            try:
+                response, _ = await self._ask(ask)
+            finally:
+                if write:  # again at its end: a read begun while the write was on its way is stale as well
+                    self.cache.written(repo)
             return response
         flight = (key[0], f"{key[1]}#{generation}")  # a read after a write never joins one from before it
         joined = self.flights.joined(flight)
