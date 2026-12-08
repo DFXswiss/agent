@@ -224,7 +224,7 @@ test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, co
           (
             await orchestrator.hubQuery<{ online: boolean }>(
               `SELECT count(*) > 0 AS online FROM hub.device_presence p JOIN hub.session s ON s.device_id = p.device_id` +
-                ` WHERE s.task_id = '${uuid(task)}'`,
+                ` WHERE s.task_id = '${uuid(task)}' AND p.disconnected_at IS NULL`,
             )
           )[0]!.online,
         { timeout: 120_000, intervals: [2000] },
