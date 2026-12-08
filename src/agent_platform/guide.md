@@ -1267,8 +1267,7 @@ session that started it, each with its short ID, model, start time and how many 
 sessions per model. No content of a session is part of it. A pin puts a task first, for you on every device.
 
 ```sh
-agent-platform session starts --org <org_id>                         # the tree of the organization
-agent-platform session starts --org <org_id> --task <task_id>        # the tree of one task
+agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
 agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
 agent-platform task unpin --task <task_id>
 ```
