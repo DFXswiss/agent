@@ -119,24 +119,20 @@ another device for a login, and the clients name the cause (`login_cli_missing`)
 
 
 def login_ready(context: Any) -> bool:
-    """Whether the login programs (`LOGIN_ARGV` and `SUBSCRIPTION_LOGIN_ARGV`, 05-runner.md section 11.2) resolve in
-    the daemon's `PATH` exactly as a login would start them (`login.relay.resolve`, the lookup of the doctor check
-    `login_cli` as well). Production 2026-12-07: a device without Claude Code on its host announced `subscriptions`,
-    the hub chose it, and every login there ended at once with `login_cli_failed`. A context without the login
-    settings (no `config`) has nothing to check."""
-    config = getattr(context, "config", None)
-    wanted = [
-        argv for argv in (getattr(config, "login_argv", None), getattr(config, "subscription_login_argv", None)) if argv
-    ]
-    if not wanted:
+    """Whether the login program (`LOGIN_ARGV`, 05-runner.md section 11.2) resolves in the daemon's `PATH` exactly as a
+    login would start it (`login.relay.resolve`): the program and the lookup of the doctor check `login_cli`, so the
+    announcement and that check never disagree (`SUBSCRIPTION_LOGIN_ARGV` starts the same program by default, `claude`;
+    a test double may replace `LOGIN_ARGV` alone, as the end-to-end tests do). Production 2026-12-07: a device without
+    Claude Code on its host announced `subscriptions`, the hub chose it, and every login there ended at once with
+    `login_cli_failed`. A context without the login settings (no `config`) has nothing to check."""
+    argv = getattr(getattr(context, "config", None), "login_argv", None)
+    if not argv:
         return True
     from agent_runner.login import relay  # noqa: PLC0415 - the login area is loaded only when a check is due
 
     env = getattr(getattr(context, "host", None), "env", None) or {}
-    path = str(env.get("PATH", ""))
     try:
-        for argv in wanted:
-            relay.resolve(tuple(argv), path)
+        relay.resolve(tuple(argv), str(env.get("PATH", "")))
     except relay.LoginFailed:
         return False
     return True
@@ -303,7 +299,7 @@ class WsClient:
         return self._name_headers
 
     async def announcement(self) -> tuple[str, ...]:
-        """`features` of the context, computed in a thread: `login_ready` looks the login programs up in the file
+        """`features` of the context, computed in a thread: `login_ready` looks the login program up in the file
         system, which never runs on the event loop."""
         return await asyncio.to_thread(features, self.context)
 

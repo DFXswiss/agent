@@ -427,27 +427,27 @@ def test_a_device_without_its_login_program_announces_no_logins_until_it_is_inst
     run(body)
 
 
-def test_login_ready_resolves_every_login_program_like_the_login(tmp_path: Path) -> None:
+def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tmp_path: Path) -> None:
     host = SimpleNamespace(env={"PATH": str(tmp_path)})
     assert ws_module.login_ready(SimpleNamespace()) is True  # no login settings: nothing to check
     assert ws_module.login_ready(SimpleNamespace(config=SimpleNamespace(login_argv=None))) is True
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS)) is False  # no host environment: no `PATH`
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
+    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host))[-1] == ws_module.LOGIN_CLI_MISSING
     (tmp_path / "claude").mkdir()  # a directory has the execute bit, but is no program
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     (tmp_path / "claude").rmdir()
     executable(tmp_path / "claude")
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is True
-    other = tmp_path / "other"
-    other.write_text("", encoding="utf-8")  # not executable
-    split = SimpleNamespace(login_argv=("claude", "setup-token"), subscription_login_argv=(str(other), "login"))
-    assert ws_module.login_ready(SimpleNamespace(config=split, host=host)) is False
-    assert ws_module.features(SimpleNamespace(config=split, host=host))[-1] == ws_module.LOGIN_CLI_MISSING
-    other.chmod(0o755)
-    assert ws_module.login_ready(SimpleNamespace(config=split, host=host)) is True
-    assert ws_module.features(SimpleNamespace(config=split, host=host))[: len(ws_module.FEATURES)] == (
-        ws_module.FEATURES
-    )
+    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host)) == ws_module.FEATURES
+    # a double as `LOGIN_ARGV` (absolute, as the end-to-end tests set it) decides alone, as in the doctor check
+    double = tmp_path / "double"
+    double.write_text("", encoding="utf-8")  # not executable
+    (tmp_path / "claude").unlink()
+    replaced = SimpleNamespace(login_argv=(str(double), "setup-token"), subscription_login_argv=("claude", "auth"))
+    assert ws_module.login_ready(SimpleNamespace(config=replaced, host=host)) is False
+    double.chmod(0o755)
+    assert ws_module.login_ready(SimpleNamespace(config=replaced, host=host)) is True
 
 
 def test_default_heartbeat_frame(harness: Harness) -> None:

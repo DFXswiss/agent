@@ -35,8 +35,10 @@ them is left on a device.
   stripped or installed after it has no Claude Code on the host). "Connect Claude subscription"
   ([05 §11.2](../spec/05-runner.md#112-claudelogin--setup-token-relay-default)) runs `AGENT_RUNNER_LOGIN_ARGV`
   (default `claude setup-token`) **on the host**, not in a VM; the runner looks the program up in its own `PATH` (the
-  `PATH` written into the plist at `service install`). Without it every subscription login ends with
-  `login_cli_failed`, and a device without a platform OpenRouter key then has no model access at all. The pin is
+  `PATH` written into the plist at `service install`). Without it the device takes no subscription login (it
+  announces `login.cli_missing`, below), so the logins go to another device or are refused with `login_cli_missing`;
+  `login_cli_failed` remains only for a program that goes missing between the announcement and the login. A device
+  without a platform OpenRouter key then has no model access of its own at all. The pin is
   `claude_code` in `images/versions.json` of the release checkout, the same value `agent-runner image build` uses
   (`agent-runner image list` shows it per golden). Install it from an administrator account into a directory of the
   service `PATH` (Homebrew's Node: `/opt/homebrew/bin`), so the runner account can run but not change it. `node`
