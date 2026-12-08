@@ -13,7 +13,8 @@ below bound the **live** tables, what readers load. What leaves a live table mov
 
 | Data | Bound of the live table | Where | What is kept |
 |---|---|---|---|
-| Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the commit; job `storage.context_retention` (hourly) | `context_object_removed`, `context_chunk_removed` |
+| Context checkpoints | the transcript (without Claude Code's `file-history`), a git reference and only what git does not hold; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly) | `context_object_removed`, `context_chunk_removed` |
+| Logs of test runs and work VM jobs | `AGENT_HUB_LOG_KEEP` (500) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the commit; job `storage.context_retention` (hourly) | `context_object_removed`, `context_chunk_removed` |
 | Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` | nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66 |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing | the events (append-only) |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) | `outbox_receipt_removed` |
