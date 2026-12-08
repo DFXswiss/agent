@@ -390,6 +390,12 @@
       "source": "tests/platform/hub/crypto/test_browserframe.py"
     },
     {
+      "copy": "tests/platform/runner/crypto/test_central.py",
+      "copy_sha256": "94eb4053d7d166a9e93d456ba94fe7902dbac1a475a25dcc01380252a2d69ea2",
+      "sha256": "f9fd14a2b2d22e35a0f6cb711c309c99921c10c33166f46ed72b52db3a75f716",
+      "source": "tests/platform/hub/crypto/test_central.py"
+    },
+    {
       "copy": "tests/platform/runner/crypto/test_formats.py",
       "copy_sha256": "a2e3b8d254e92182b5a4335b7564f32fc379aa3baacea15ed7d9a5c6e23c17a0",
       "sha256": "9b4fae1954ee3f75bff57784cfe56651a9f410d8f4e940bfd42dcc5bcaa19ce5",

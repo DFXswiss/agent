@@ -12,7 +12,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub.central import store
 from agent_hub.crypto import central as crypto
-from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
 from agent_hub.outbox.handlers_operation import _check_reporter
@@ -61,23 +60,6 @@ def two(desk: Desk) -> tuple[Actor, Actor]:
 
 
 # -- the certificate -------------------------------------------------------------------------------------------------
-
-
-def test_the_certificate_verifies_only_under_the_root() -> None:
-    device = "0193002d-0000-7000-8000-000000000042"
-    made = crypto.make_certificate(root_private_key(), device=device, seq=7)
-    assert crypto.verify_certificate(root_public(), made) == {"device": device, "seq": 7, "v": 1}
-    other = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
-    with pytest.raises(CryptoError, match="signature_invalid"):
-        crypto.verify_certificate(other, made)
-    moved = {"cert": {**made["cert"], "seq": 8}, "sig": made["sig"]}  # type: ignore[dict-item]
-    with pytest.raises(CryptoError, match="signature_invalid"):
-        crypto.verify_certificate(root_public(), moved)
-    for broken in ({"cert": made["cert"]}, {**made, "cert": {**made["cert"], "v": 2}}):  # type: ignore[dict-item]
-        with pytest.raises(CryptoError, match="header_invalid"):
-            crypto.verify_certificate(root_public(), broken)
-    with pytest.raises(CryptoError, match="header_invalid"):
-        crypto.make_certificate(root_private_key(), device="not-a-device", seq=1)
 
 
 def test_the_operator_names_a_central_executor(desk: Desk, two: tuple[Actor, Actor], published: Any) -> None:
