@@ -143,8 +143,11 @@ section 6.6) still decides whether there is room.
 
 The release sweep of `platform-review-hold.yml` (twice an hour, it already holds `actions: write`) cancels every queued
 or running `pull_request` run of the held workflows and of `a38-pr-event.yml` whose head is the head of no open pull
-request (`review_hold.cancel_stale`); `409` (it ended meanwhile) is no error. This removes the 19 runs of #637 and #641
-of the measurement and takes effect with the merge.
+request (`review_hold.cancel_stale`); `409` (it ended meanwhile) is no error. GitHub lists the newest runs first and
+the stale runs are the oldest of a backlog, so the sweep reads each state page by page (100 runs a page, at most
+`STALE_PAGES` = 10 pages) until a page is short or the list's `total_count` is reached: one read per state up to 100
+runs, one more per further 100. This removes the 19 runs of #637 and #641 of the measurement and takes effect with the
+merge.
 
 ### 5. Monitoring (built)
 

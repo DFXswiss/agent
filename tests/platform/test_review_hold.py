@@ -824,6 +824,43 @@ def test_the_sweep_cancels_the_runs_of_heads_no_open_pull_request_has() -> None:
     assert hold.stale_runs(github.api(), plain, REPO) == []
 
 
+def test_the_stale_sweep_reads_the_pages_of_a_backlog() -> None:
+    """ADR-817: GitHub lists the newest runs first, so a closed pull request's runs, the oldest of a backlog of more
+    than 100, sit on a later page; the sweep reads page by page until a page is short, `total_count` is reached or
+    `STALE_PAGES` pages are read."""
+    github = sweep_github([], [])
+    github.set(
+        f"/repos/{REPO}/pulls?state=open&per_page=100",
+        200,
+        [{"number": 7, "head": {"sha": HEAD}, "user": {"id": AUTHOR}}],
+    )
+    closed = "f" * 40
+    page = "/repos/" + REPO + "/actions/runs?event=pull_request&status={status}&page={page}&per_page=100"
+    newest = [run(100 + n, TEST, sha=HEAD, status="queued") for n in range(hold.LIST_RUNS)]
+    github.set(STALE.format(status="queued"), 200, {"total_count": 102, "workflow_runs": newest})
+    github.set(
+        page.format(status="queued", page=2),
+        200,
+        {"total_count": 102, "workflow_runs": [run(41, TEST, sha=closed, status="queued"), run(42, TEST, sha=HEAD)]},
+    )
+    # a full page whose `total_count` says it is the last one ends the reads as well
+    github.set(STALE.format(status="in_progress"), 200, {"total_count": 100, "workflow_runs": newest})
+    github.calls.clear()
+    assert hold.stale_runs(github.api(), hold.CONFIG, REPO) == [41]
+    assert [call for call in github.calls if "actions/runs" in call] == [
+        f"GET {STALE.format(status='queued')}",
+        f"GET {page.format(status='queued', page=2)}",
+        f"GET {STALE.format(status='in_progress')}",
+    ]
+    # full pages without a readable `total_count` end after `STALE_PAGES` pages
+    github.set(STALE.format(status="queued"), 200, {"workflow_runs": newest})
+    for number in range(2, hold.STALE_PAGES + 2):
+        github.set(page.format(status="queued", page=number), 200, {"workflow_runs": newest})
+    github.calls.clear()
+    assert hold.stale_runs(github.api(), hold.CONFIG, REPO) == []
+    assert sum("status=queued" in call for call in github.calls) == hold.STALE_PAGES
+
+
 def test_the_sweep_names_a_delegated_head_the_platform_passed() -> None:
     """ADR-817: a held head without a Review 1 comment of its own is named once the app's `agent/ci` is `success` (a
     missed status event); a fork's head is not asked, and statuses it cannot read name the pull request for its

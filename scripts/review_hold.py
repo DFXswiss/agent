@@ -100,7 +100,11 @@ _STAMP = re.compile(r"\[([0-9a-f]{12})\] ")
 MAX_ATTEMPTS = 3
 """A run is re-run by the release while its attempt is below this; a gate that keeps failing stays failed."""
 LIST_RUNS = 100
-"""One page of workflow runs: the runs of one head, or the newest failed and cancelled ones for the sweep."""
+"""One page of workflow runs: the runs of one head, the newest failed and cancelled ones for the sweep, or one page of
+the queued and running ones for the stale-run sweep."""
+STALE_PAGES = 10
+"""The stale-run sweep reads at most this many pages of each state (1000 runs): GitHub lists the newest runs first, and
+the runs of closed pull requests are the oldest of a backlog, so they sit on its last pages."""
 SWEEP_CHECKS = 40
 """The sweep reads the comments of at most this many pull requests, those with the newest held runs (one read each)."""
 SWEEP_PULLS = 20
@@ -335,8 +339,28 @@ def _list(value: object, what: str) -> list[Any]:
 
 
 def _runs(api: Any, repo: str, query: str) -> list[Mapping[str, Any]]:
+    return _run_page(api, repo, query)[0]
+
+
+def _run_page(api: Any, repo: str, query: str) -> tuple[list[Mapping[str, Any]], object]:
+    """One page of workflow runs and the list's `total_count`."""
     data = _object(api.get_json(f"/repos/{repo}/actions/runs?{query}&per_page={LIST_RUNS}"), "workflow run list")
-    return [_object(run, "workflow run") for run in _list(data.get("workflow_runs"), "workflow runs")]
+    return [_object(run, "workflow run") for run in _list(data.get("workflow_runs"), "workflow runs")], data.get(
+        "total_count"
+    )
+
+
+def _all_runs(api: Any, repo: str, query: str) -> list[Mapping[str, Any]]:
+    """The runs of `query` page by page, up to `STALE_PAGES` pages: until a page is short or `total_count` is reached.
+    A run that ends between two reads moves the later ones a place up, so one of them can be missed; the next sweep
+    finds it."""
+    runs: list[Mapping[str, Any]] = []
+    for page in range(1, STALE_PAGES + 1):
+        batch, total = _run_page(api, repo, query if page == 1 else f"{query}&page={page}")
+        runs.extend(batch)
+        if len(batch) < LIST_RUNS or (type(total) is int and len(runs) >= total):
+            break
+    return runs
 
 
 def _held(api: Any, repo: str, run_id: int) -> bool:
@@ -439,12 +463,13 @@ def stale_runs(api: Any, config: HoldConfig, repo: str) -> list[int]:
     closed pull requests and had waited 23 hours for one of the organization's 20 runners. A fork's run counts by its
     head SHA as well; a run of an open pull request's current head is never touched: the runs are listed before the
     open pull requests, so a push between the two reads finds its new head among the open ones, and a list with an
-    entry it cannot read cancels nothing."""
+    entry it cannot read cancels nothing. Each state is read page by page (`_all_runs`, at most `STALE_PAGES` pages):
+    the stale runs are the oldest of a backlog and sit on its last pages."""
     paths = {*config.workflows, *((config.event_workflow,) if config.event_workflow else ())}
     listed = [
         run
         for status in _STALE_STATUSES
-        for run in _runs(api, repo, f"event=pull_request&status={status}")
+        for run in _all_runs(api, repo, f"event=pull_request&status={status}")
         if run.get("path") in paths
     ]
     heads = {pull.sha for pull in _open_pulls(api, repo, strict=True)}

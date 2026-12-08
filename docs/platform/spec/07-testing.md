@@ -444,7 +444,7 @@ of a release pull request, which is neither held nor delegated) was created by t
 status is `success`, and `platform-review-hold.yml` re-runs the held runs on it; the gate then answers `delegated`, the
 suites' jobs and install steps are skipped and the deciding jobs pass. A fork's head is never delegated. The release
 sweep of `platform-review-hold.yml` cancels the queued and running runs whose head is the head of no open pull
-request.
+request; it reads each state page by page, up to 1000 runs.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static` and `platform-web` only for changes of their
