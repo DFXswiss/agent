@@ -1074,6 +1074,9 @@ author is never covered by the grace period – readers accept any epoch they ho
 the session belongs to the author device (hub), and for `ci.check` the binding of its run to the author device and task
 (hub, §4.3, ADR-691); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
+The author's keys and `platform_seq` at `lh` must be the ones it has in the current state of the log (every checker,
+`author_not_writer`): a device that rejoined with new keys (§4.7) or was assigned again under a later certification
+(§6.2) authors nothing with its earlier keys, its history included (CRY-02 no. 8).
 Support authors (ADR-096): an author outside the org log is looked up in the support authors of the reader's platform
 state (the hub: its current roster); E3 allows such an author only `prompt` and the workgroup whiteboard kinds, E5
 needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at receipt); a member that is also support writes when either right holds.
@@ -1110,6 +1113,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata | rights, notifications, the organization's audit |
 | Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext | delivery to the platform devices, change notices |
 | Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks; that a task came from a bulk import (`imported` in its `task.create` row). Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`) | filters, counters and order of the dashboard at the hub; links shown on both tasks without a scan; the task history |
+| Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail) | scheduling, the platform overview, audit `device.pause`/`device.resume` |
 | Community metadata of `14-community.md` §2.3 (message IDs, authors, times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators) | community (ADR-069); names and texts are ciphertext under the community key |
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF

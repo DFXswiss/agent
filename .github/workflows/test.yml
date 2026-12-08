@@ -10,7 +10,7 @@ name: test
 on:
   pull_request:
   push:
-    branches: [develop, main]
+    branches: [develop, staging, main]
 
 # actions, pull-requests and issues: the job `review 1` reads whether the release workflow is active, the pull request
 # and its comments
@@ -20,8 +20,8 @@ permissions:
   pull-requests: read
   issues: read
 
-# one group per pull request (a push: per branch): a newer head cancels the run of the older one, also on develop and
-# main, where only the newest state counts
+# one group per pull request (a push: per branch): a newer head cancels the run of the older one, also on develop,
+# staging and main, where only the newest state counts
 concurrency:
   group: test-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -64,7 +64,7 @@ jobs:
                 tests/platform/conftest.py|tests/platform/threadcheck.py) legacy=true ;;
                 src/agent_runner/__init__.py|src/agent_runner/bulkio.py) legacy=true ;;
                 src/agent_hub/*|src/agent_runner/*|src/agent_guest/*|src/agent_doubles/*|src/agent_platform/*) ;;
-                tests/platform/*|docs/platform/*|contracts/*|scripts/*|images/*|deploy/monitoring/*|web/*) ;;
+                tests/platform/*|docs/platform/*|contracts/*|scripts/*|images/*|deploy/monitoring/*|web/*|native/*) ;;
                 e2e/platform/*|Makefile|.coveragerc-platform) ;;
                 # every other file, a workflow file included: tests/test_a38_policy_manifest.py compares every
                 # workflow's jobs with .github/a38.json

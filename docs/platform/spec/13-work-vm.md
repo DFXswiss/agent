@@ -57,12 +57,21 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
   `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
   follows); then `timeout` (`retryable:true`). The place in the queue belongs to the task (its task VM) or the session
-  (its own VM, test runs, browser): the `timeout` message names the place, how many wait and an estimate from the
-  work VMs admitted in the last 30 minutes (or says that there is none), and the place is kept for another
-  `WORKVM_QUEUE_SECONDS` - the next request of the task or session continues from it instead of joining at the back
-  (2026-12-02: under lasting load a task that asked again stood at the back every time); a request made while another
-  one of the same task or session still waits gets a place of its own. The `starting` answer of an implicit start
-  that still waits names its place among the waiting requests and the same estimate.
+  (its own VM, test runs, browser): the `timeout` message names the device (the label of its `device.profile` in the
+  request's organization, as `list_members` shows it, else "this device"), the place, how many wait and an estimate
+  from the work VMs admitted in the last 30 minutes (or says that there is none), and for how long the place is kept:
+  the wait the answer asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another
+  `WORKVM_QUEUE_SECONDS` (31 minutes by default) - the next request of the task or session within that time continues
+  from it instead of joining at the back (2026-12-02: under lasting load a task that asked again stood at the back
+  every time; 2026-12-07: a place kept only as long as the wait before asking again was gone when the session asked).
+  A kept place holds nobody back while no request of it waits; a request made while another one of the same task or
+  session still waits gets a place of its own. An implicit start (§3) has the same place as `workvm.request` of its
+  scope; when it timed out while no call waited, the next call gets its answer, and the place is kept for the same
+  time again from that answer on (once, only while it is still kept). An implicit start cancelled for a larger one of
+  its scope (ADR-390) hands its place on to that one. Places live in the runner's memory, like the queue: a runner
+  restart forgets both. The `starting` answer of an implicit start that still waits names its place among the
+  waiting requests, the device and the same estimate. The device's name in these texts is printable ASCII (accents
+  dropped, other letters outside ASCII left out).
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
   session holds it - a job of another live session, a tool call in progress, or, while another live main session of
@@ -680,8 +689,9 @@ machine-id at first boot (cloud-init new instance-id).
   `failed`; `resized` and `released` below): a row it already inserted is torn down with its instance like any VM (shielded `delete`, which writes the
   event), so no `starting` row keeps its slot. Every call waiting for a failed start gets the failure (`unavailable`,
   "No work VM could be obtained: ..."); when none waited - a cold start takes far longer than a call waits - the
-  failure is kept and answered once to the next `workvm_exec` or `workvm_browse` of the scope before any new start.
-  A kept failure is forgotten when the scope itself gets a VM through `workvm.request` (a main session's own session
+  failure is kept and answered once to the next `workvm_exec` or `workvm_browse` of the scope before any new start;
+  when it is a queue time-out, the scope's kept place in the queue is kept for its full time again from that answer on
+  (§2). A start cancelled for a larger one hands its place in the queue on to it (§2). A kept failure is forgotten when the scope itself gets a VM through `workvm.request` (a main session's own session
   VM leaves the task scope's failure), when its session ends (the task scope's with the last active session of the
   task) and when its task closes. A session end or task close first cancels a start of those scopes still in flight
   and waits for it - until none is left: a call that was resizing it answers the cancellation instead of starting the

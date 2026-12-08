@@ -3,7 +3,8 @@
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
 // subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
 // only), then the operator's subscriptions when the organization may use
-// them (state, what is left of the binding window – `freePercent`, as on the page "My subscriptions" – or "quota not
+// them (state, what is left of the binding window – `freePercent`, the rule of the hub's figures of the page "My
+// subscriptions" – or "quota not
 // readable", release), the last observed limit time of each, and whether DFX
 // access over OpenRouter is available. Read when the organization changes and on "Reload". The organization is named
 // and can be chosen in place (`ActiveOrg`, KOR-68).

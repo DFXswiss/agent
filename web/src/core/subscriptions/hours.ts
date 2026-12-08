@@ -17,7 +17,7 @@ import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import type { HistoryRange } from './history';
+import type { HistoryRange } from './summary';
 
 export const HOUR_MS = 3_600_000;
 
