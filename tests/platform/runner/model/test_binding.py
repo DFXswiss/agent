@@ -29,6 +29,7 @@ from agent_runner.model import access, fallback, gateways, limits, usage
 from agent_runner.model.access import AccessRefused, Resolved, Wait
 from agent_runner.model.catalog import load_catalog
 from agent_runner.reconcile import wire
+from agent_runner.sessions import events
 from agent_runner.sessions.desired import parse
 
 from ..sessions.kit import desired, session_id
@@ -335,15 +336,15 @@ def test_a_store_error_while_ending_a_mis_bound_session_leaves_it_to_the_next_ch
         sid = await running(found)
         async with found.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET bound_family = 'openrouter' WHERE id = %s", (sid,))
-        real, calls = gateways.fail, []
+        calls: list[tuple[Any, ...]] = []
 
         async def flaky(*args: Any, **kwargs: Any) -> Any:
             calls.append(args)
             if len(calls) == 1:
                 raise RuntimeError("store unavailable")
-            return await real(*args, **kwargs)
+            return await events.fail(*args, **kwargs)
 
-        monkeypatch.setattr(gateways, "fail", flaky)
+        monkeypatch.setattr(gateways, "fail", flaky)  # the name `_ended_misbound` calls
         await gateways.refresh_all(senv, set())
         assert f"runner.model refresh_failed session_id={sid} error=RuntimeError" in found.log()
         assert sid not in access.provisions(found.context).withdrawn
