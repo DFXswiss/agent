@@ -145,8 +145,8 @@ def features(context: Any) -> tuple[str, ...]:
     repository of the account; the web sends the step "connect" of a held operation only to such a device);
     `github.operator` - the operator's GitHub account is configured (users approved for it connect without a device
     flow, ADR-053). While the login program is missing (`login_ready`) `LOGIN_FEATURES` give way to
-    `LOGIN_CLI_MISSING`; the check runs at every connection, so a device announces the logins again at the first
-    connection after the program was installed (the release restarts the daemon, else restart it)."""
+    `LOGIN_CLI_MISSING`; the check runs at every connection and after every heartbeat (`WsClient._heartbeats`), so a
+    device announces the logins again within one heartbeat after the program was installed."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
     if not login_ready(context):
@@ -299,6 +299,11 @@ class WsClient:
             self._name_headers = name_headers(name)
         return self._name_headers
 
+    async def announcement(self) -> tuple[str, ...]:
+        """`features` of the context, computed in a thread: `login_ready` looks the login programs up in the file
+        system, which never runs on the event loop."""
+        return await asyncio.to_thread(features, self.context)
+
     def line(self, text: str) -> None:
         self.log.write(f"runner.sync {text}\n")
         self.log.flush()
@@ -320,7 +325,7 @@ class WsClient:
             for frame in split_heartbeat(await self.heartbeat_frame()):
                 await socket.send(frame)
             await self._next_beat()
-            if features(self.context) != self.announced:
+            if await self.announcement() != self.announced:
                 self.line("features_changed")
                 return
 
@@ -404,7 +409,7 @@ class WsClient:
             named = await self.name_headers()
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
-                self.announced = features(self.context)
+                self.announced = await self.announcement()
                 headers = {**signed.headers, FEATURES_HEADER: ",".join(self.announced), **named}
                 async with self.connect(self.url, headers) as socket:
                     started = self.clock()
