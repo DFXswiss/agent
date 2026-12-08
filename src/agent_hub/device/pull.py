@@ -43,7 +43,8 @@ is drained when it has none left, and the first one that has an event ends the p
 are not drained. For a pull in the runner's form (cursors, no `kinds`) the route
 stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read);
 the scheduler prefers a device that drained the workgroup's scope (`agent_hub.scheduler.load`). A connect clears the
-list (`agent_hub.stream.presence.connect`).
+list (`agent_hub.stream.presence.connect`); a pull while the device's connection has ended records nothing (the
+list says nothing after the device was away).
 """
 
 from __future__ import annotations
@@ -234,6 +235,6 @@ def record_drained(connection: Connection, device_id: UUID | str, drained: Seque
     found = sorted(drained)
     connection.execute(
         "UPDATE hub.device_presence SET inbox_drained = %s::uuid[]"
-        " WHERE device_id = %s AND inbox_drained IS DISTINCT FROM %s::uuid[]",
+        " WHERE device_id = %s AND disconnected_at IS NULL AND inbox_drained IS DISTINCT FROM %s::uuid[]",
         (found, device_id, found),
     )
