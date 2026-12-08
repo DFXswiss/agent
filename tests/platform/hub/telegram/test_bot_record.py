@@ -4,8 +4,8 @@
 (status reset) by another one; a bot another user claims (its device reported `ok`) is `409 id_conflict` with reason
 `bot_in_use`, for a write and for a device's claim, decided by the partial unique index (also for two concurrent
 claims); a bot ID named without its token blocks nobody, and `token_revoked` or `mismatch` releases a claim; a device
-answering `telegram.link` names the stored `bot_id` unchanged; `DELETE` removes the row by cascade; a `CK` rotation
-keeps it."""
+answering `telegram.link` names the stored `bot_id` unchanged; `DELETE` keeps the row, marked `removed_at` and
+unclaimed (E-66), and the next record gets a row of its own; a `CK` rotation keeps it."""
 
 from __future__ import annotations
 
@@ -231,14 +231,46 @@ def test_a_device_never_creates_the_record_and_never_writes_another_kind_with_a_
     refused(other, 403, "forbidden")
 
 
-def test_a_rotation_keeps_the_row_and_delete_removes_it(bot: Bot) -> None:
+def test_a_rotation_keeps_the_row_and_delete_marks_it_removed(bot: Bot) -> None:
+    """E-66: deleting the record keeps its mirror row, marked `removed_at` and unclaimed; the bot is free for another
+    user at once, and the owner's next record gets a row of its own."""
     record = bot.created()
     record_id = record["header"]["id"]
-    execute(bot.hub, "UPDATE hub.telegram_bot_use SET state = 'ok', blocked = 2 WHERE owner_id = %s", bot.user.id)
+    execute(
+        bot.hub,
+        "UPDATE hub.telegram_bot_use SET state = 'ok', blocked = 2, claimed = true WHERE owner_id = %s",
+        bot.user.id,
+    )
     response = bot.rotate(record)
     assert response.status_code == 200, response.text
     assert bot.rows("SELECT version, epoch FROM hub.credential WHERE id = %s", record_id) == [(2, 2)]
     assert bot.stored() == [(record_id, BOT_ID, "ok", 0, 2, None, None)]
     assert bot.user.browser.delete(f"/v1/me/credentials/{KIND}").json() == {}
     assert bot.stored() == []
-    assert bot.rows("SELECT count(*) FROM hub.telegram_bot_use") == [(0,)]
+    [(removed_id, removed_bot, claimed, removed_at)] = bot.removed()
+    assert (removed_id, removed_bot, claimed) == (record_id, BOT_ID, False)
+    assert removed_at is not None
+    assert bot.me() == {"telegram": None}
+    # a second delete finds nothing and changes nothing
+    refused(bot.user.browser.delete(f"/v1/me/credentials/{KIND}"), 404, "not_found")
+    assert bot.removed() == [(record_id, BOT_ID, False, removed_at)]
+    # the next record of the owner, with the same bot: a new row beside the removed one
+    again = bot.record(epoch=max(bot.keys))
+    assert bot.put(again, 0).status_code == 200
+    assert [row[:2] for row in bot.stored()] == [(again["header"]["id"], BOT_ID)]
+    assert bot.rows("SELECT count(*) FROM hub.telegram_bot_use WHERE owner_id = %s", bot.user.id) == [(2,)]
+    assert bot.status().status_code == 200
+    assert bot.claimed()
+
+
+def test_a_removed_row_of_the_same_record_is_taken_back(bot: Bot) -> None:
+    """A write that names the record ID of a removed row takes that row back with a fresh state (never a second row
+    of one record)."""
+    record = bot.created()
+    record_id = record["header"]["id"]
+    with bot.hub.pool.connection() as connection:
+        store.remove(connection, uuid.UUID(record_id), bot.hub.clock())
+        assert store.stored_bot(connection, uuid.UUID(record_id)) is None
+        store.mirror(connection, uuid.UUID(record_id), uuid.UUID(bot.user.id), BOT_ID)
+    assert bot.stored() == [(record_id, BOT_ID, "unchecked", 0, 0, None, None)]
+    assert bot.removed() == []

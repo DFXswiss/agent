@@ -24,8 +24,12 @@ the claim - so a `bot_id` named without its token never keeps the bot from its o
   writes nothing; a report whose confirmed `bot_id` is not the row's releases the claim and writes nothing else
   (`MISMATCH`).
 - `status(connection, owner)`: `GET /v1/me/telegram` - `{bot_id, state, state_at, refused, blocked}` or None.
+- `claimed(connection, owner)`: whether the owner's row holds the claim (the `telegram.status` audit detail).
+- `remove(connection, record_id, now)`: the record was deleted - its row stays, marked `removed_at` and unclaimed.
 
-The row goes with its record (foreign key `ON DELETE CASCADE`) and stays through a `CK` rotation (same record ID).
+The hub never deletes a row (E-66): every read and write here sees only the rows without `removed_at`, a later record
+of the user gets a row of its own (a removed row of the same record ID is taken back with a fresh state), and the row
+stays through a `CK` rotation (same record ID).
 """
 
 from __future__ import annotations
@@ -64,15 +68,16 @@ def _in_use() -> HubError:
 def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int) -> None:
     """Write the mirror of a stored `telegram_bot` record (module docstring)."""
     taken = connection.execute(
-        "SELECT 1 FROM hub.telegram_bot_use WHERE bot_id = %s AND claimed AND owner_id <> %s", (bot_id, owner)
+        "SELECT 1 FROM hub.telegram_bot_use WHERE bot_id = %s AND claimed AND removed_at IS NULL AND owner_id <> %s",
+        (bot_id, owner),
     ).fetchone()
     if taken is not None:
         raise _in_use()
     connection.execute(
         "INSERT INTO hub.telegram_bot_use (credential_id, owner_id, bot_id) VALUES (%s, %s, %s)"
         " ON CONFLICT (credential_id) DO UPDATE SET bot_id = EXCLUDED.bot_id, state = 'unchecked', refused = 0,"
-        " blocked = 0, state_at = NULL, device_id = NULL, claimed = false"
-        " WHERE hub.telegram_bot_use.bot_id <> EXCLUDED.bot_id",
+        " blocked = 0, state_at = NULL, device_id = NULL, claimed = false, removed_at = NULL"
+        " WHERE hub.telegram_bot_use.bot_id <> EXCLUDED.bot_id OR hub.telegram_bot_use.removed_at IS NOT NULL",
         (record_id, owner, bot_id),
     )
 
@@ -80,7 +85,7 @@ def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int) ->
 def stored_bot(connection: Connection, record_id: UUID) -> int | None:
     """The mirrored `bot_id` of a record, None without a row."""
     row = connection.execute(
-        "SELECT bot_id FROM hub.telegram_bot_use WHERE credential_id = %s", (record_id,)
+        "SELECT bot_id FROM hub.telegram_bot_use WHERE credential_id = %s AND removed_at IS NULL", (record_id,)
     ).fetchone()
     return None if row is None else int(row[0])
 
@@ -88,7 +93,9 @@ def stored_bot(connection: Connection, record_id: UUID) -> int | None:
 def require_stored(connection: Connection, owner: UUID, bot_id: int | None) -> None:
     """A device write of the owner's record names the stored `bot_id` (`request_invalid` `/bot_id` otherwise, also
     without a stored record: a device never creates one)."""
-    row = connection.execute("SELECT bot_id FROM hub.telegram_bot_use WHERE owner_id = %s", (owner,)).fetchone()
+    row = connection.execute(
+        "SELECT bot_id FROM hub.telegram_bot_use WHERE owner_id = %s AND removed_at IS NULL", (owner,)
+    ).fetchone()
     if row is None or int(row[0]) != bot_id:
         raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
 
@@ -118,14 +125,16 @@ def report(
     (`CLAIMING`, `RELEASING`, else unchanged)."""
     row = connection.execute(
         "SELECT state, refused, blocked, state_at, device_id, claimed, bot_id FROM hub.telegram_bot_use"
-        " WHERE owner_id = %s FOR UPDATE",
+        " WHERE owner_id = %s AND removed_at IS NULL FOR UPDATE",
         (owner,),
     ).fetchone()
     if row is None:
         return None
     state, refused, blocked, state_at, reporter, claimed, bot_id = row
     if found.bot_id is not None and found.bot_id != bot_id:
-        connection.execute("UPDATE hub.telegram_bot_use SET claimed = false WHERE owner_id = %s", (owner,))
+        connection.execute(
+            "UPDATE hub.telegram_bot_use SET claimed = false WHERE owner_id = %s AND removed_at IS NULL", (owner,)
+        )
         return MISMATCH
     moved = state_at is None or state != found.state
     claim = found.state in CLAIMING or (bool(claimed) and found.state not in RELEASING)
@@ -136,7 +145,7 @@ def report(
         with connection.transaction():
             connection.execute(
                 "UPDATE hub.telegram_bot_use SET state = %s, refused = %s, blocked = %s, state_at = %s, device_id = %s,"
-                " claimed = %s WHERE owner_id = %s",
+                " claimed = %s WHERE owner_id = %s AND removed_at IS NULL",
                 (found.state, found.refused, found.blocked, now if moved else state_at, device, claim, owner),
             )
     except psycopg.errors.UniqueViolation:  # the update changes no key: only `BOT_CONSTRAINT` can refuse it
@@ -144,10 +153,30 @@ def report(
     return True
 
 
+def claimed(connection: Connection, owner: UUID) -> bool:
+    """Whether the owner's row (not removed) claims its bot."""
+    row = connection.execute(
+        "SELECT claimed FROM hub.telegram_bot_use WHERE owner_id = %s AND removed_at IS NULL", (owner,)
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
+def remove(connection: Connection, record_id: UUID, now: datetime) -> None:
+    """The record was deleted: its row stays (the hub never deletes, E-66) with `removed_at` and without its claim, so
+    the bot is free for another user and the owner's next record gets a row of its own."""
+    connection.execute(
+        "UPDATE hub.telegram_bot_use SET claimed = false, removed_at = %s"
+        " WHERE credential_id = %s AND removed_at IS NULL",
+        (now, record_id),
+    )
+
+
 def status(connection: Connection, owner: UUID) -> dict[str, Any] | None:
     """The status of the owner's bot (`GET /v1/me/telegram`), None without a `telegram_bot` record."""
     row = connection.execute(
-        "SELECT bot_id, state, state_at, refused, blocked FROM hub.telegram_bot_use WHERE owner_id = %s", (owner,)
+        "SELECT bot_id, state, state_at, refused, blocked FROM hub.telegram_bot_use"
+        " WHERE owner_id = %s AND removed_at IS NULL",
+        (owner,),
     ).fetchone()
     if row is None:
         return None

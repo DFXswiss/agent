@@ -225,10 +225,19 @@ class Bot:
         return self.user.browser.put(f"/v1/me/credentials/{KIND}", json=sent, **options)
 
     def stored(self) -> list[tuple[Any, ...]]:
-        """The owner's mirror row `(credential_id, bot_id, state, refused, blocked, state_at, device_id)`."""
+        """The owner's mirror row `(credential_id, bot_id, state, refused, blocked, state_at, device_id)` that is not
+        removed (E-66: `removed()` names the removed ones)."""
         return self.rows(
             "SELECT credential_id::text, bot_id, state, refused, blocked, state_at, device_id::text"
-            " FROM hub.telegram_bot_use WHERE owner_id = %s",
+            " FROM hub.telegram_bot_use WHERE owner_id = %s AND removed_at IS NULL",
+            self.user.id,
+        )
+
+    def removed(self) -> list[tuple[Any, ...]]:
+        """The owner's removed mirror rows `(credential_id, bot_id, claimed, removed_at)`, oldest first."""
+        return self.rows(
+            "SELECT credential_id::text, bot_id, claimed, removed_at FROM hub.telegram_bot_use"
+            " WHERE owner_id = %s AND removed_at IS NOT NULL ORDER BY removed_at",
             self.user.id,
         )
 
@@ -322,7 +331,9 @@ class Bot:
         named = session or self.serving_session() or self.scene.session
         sent: Json = {"session_id": named, "state": state, "refused": refused, "blocked": blocked}
         if state == "ok":
-            stored = self.rows("SELECT bot_id FROM hub.telegram_bot_use WHERE owner_id = %s", self.user.id)
+            stored = self.rows(
+                "SELECT bot_id FROM hub.telegram_bot_use WHERE owner_id = %s AND removed_at IS NULL", self.user.id
+            )
             sent["bot_id"] = bot_id if bot_id is not None else int(stored[0][0]) if stored else BOT_ID
         return self.client(device).put(f"/v1/device/telegram/{owner or self.user.id}", json=sent, **options)
 
@@ -333,8 +344,9 @@ class Bot:
         return None if found is None else str(found[0])
 
     def claimed(self) -> bool:
-        """Whether the owner's row claims its bot."""
-        return bool(self.rows("SELECT claimed FROM hub.telegram_bot_use WHERE owner_id = %s", self.user.id)[0][0])
+        """Whether the owner's row (not removed) claims its bot."""
+        query = "SELECT claimed FROM hub.telegram_bot_use WHERE owner_id = %s AND removed_at IS NULL"
+        return bool(self.rows(query, self.user.id)[0][0])
 
     def me(self, client: SignedClient | None = None) -> Json:
         response = (client or self.user.browser).get("/v1/me/telegram")

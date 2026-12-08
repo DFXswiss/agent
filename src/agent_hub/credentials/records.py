@@ -457,6 +457,8 @@ def delete_record(connection: Connection, *, owner: Author, kind: str, now: date
     ).fetchone()
     if row is None:
         raise HubError("not_found")
+    if kind == TELEGRAM_BOT:  # its mirror row stays, marked removed and unclaimed (E-66)
+        telegram.remove(connection, row[0], now)
     _audit(
         connection,
         "credential.delete",

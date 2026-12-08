@@ -39,7 +39,8 @@ Connection = psycopg.Connection[Any]
 def test_a_repeat_of_a_record_without_its_mirror_row_is_refused(bot: Bot) -> None:
     record = bot.created()
     record_id = record["header"]["id"]
-    execute(bot.hub, "DELETE FROM hub.telegram_bot_use WHERE owner_id = %s", bot.user.id)
+    # no row that is not removed (the hub never deletes one, E-66)
+    execute(bot.hub, "UPDATE hub.telegram_bot_use SET removed_at = now() WHERE owner_id = %s", bot.user.id)
     response = bot.put(record, 0)
     assert response.status_code == 400, response.text
     assert (response.json()["error"], response.json()["detail"]) == ("request_invalid", POINTER)

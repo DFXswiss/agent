@@ -171,7 +171,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "dfx_key": ("entity", "one per DFX key of an org"),
         "mailbox_use": ("entity", "one per released mailbox"),
         "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
-        "telegram_bot_use": ("entity", "one per telegram_bot record (at most one per user)"),
+        "telegram_bot_use": (
+            "entity",
+            "one per telegram_bot record a user stored (at most one not removed per user); never deleted, a removed"
+            " record's row is marked removed_at (E-66)",
+        ),
         "pr_link": ("entity", "one per pull request of a task"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),

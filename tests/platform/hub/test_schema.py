@@ -773,6 +773,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("state_at", TS),
         ("device_id", U),
         ("claimed", BOOL),
+        ("removed_at", TS),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1280,8 +1281,9 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
-        # one bot per user (migration 0096_telegram_bot, ADR-706; one user per claimed bot: `test_partial_unique`)
-        ("telegram_bot_use", "owner_id"),
+        # one bot per user among the rows not removed (migration 0096_telegram_bot, ADR-706, E-66; one user per claimed
+        # bot: `test_partial_unique`)
+        ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1294,12 +1296,12 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
 
 def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
     """One user per claimed bot (migration 0096_telegram_bot, ADR-706 section 2): `bot_id` is unique among the claimed
-    rows only."""
+    rows not removed only (a removed row is never claimed: `telegram_bot_use_removed_unclaimed`)."""
     rows = owner.execute(
         "SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = 'hub.telegram_bot_use'::regclass"
         " AND indisunique AND indexrelid = 'hub.telegram_bot_use_bot_id_key'::regclass"
     ).fetchall()
-    assert [row[0].split(" USING btree ")[1] for row in rows] == ["(bot_id) WHERE claimed"]
+    assert [row[0].split(" USING btree ")[1] for row in rows] == ["(bot_id) WHERE (claimed AND (removed_at IS NULL))"]
 
 
 @pytest.mark.parametrize(
@@ -1573,9 +1575,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         granted = _privileges(owner, migrated_db.writer_role, table)
         if table == "schema_version":
             assert granted == {"SELECT"}
-        elif table in ("event_audit_cover", "task_counter", "event_pruned"):
-            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
-            # pruned terminal output (HOT-37): never removed
+        elif table in ("event_audit_cover", "task_counter", "event_pruned", "telegram_bot_use"):
+            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
+            # pruned terminal output (HOT-37) and the mirror of a Telegram bot, marked `removed_at` (E-66,
+            # 0096_telegram_bot): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

@@ -7,12 +7,15 @@
 --
 -- `telegram_bot_use` is the plaintext the hub needs beside the record: the bot's numeric ID, which the owner's client
 -- names when it writes the record, and the state of the bot as the serving device reports it (metadata: a state code,
--- when and by which device, two counters). One user has one bot (`owner_id` unique, like the primary record); one bot
--- serves one user only once that user's token is confirmed: `claimed` is set when the serving device reports `ok` (its
--- `getMe` named the record's bot) and cleared when it reports `token_revoked` or `mismatch` or the record names another
--- bot, and `bot_id` is unique among the claimed rows only - a `bot_id` named without the bot's token never blocks its
--- owner. The row goes with its record. Every change is additive: the previous hub code starts on this schema and never
--- reads the table.
+-- when and by which device, two counters). One user has one bot (`owner_id` unique among the rows not removed, like the
+-- primary record); one bot serves one user only once that user's token is confirmed: `claimed` is set when the serving
+-- device reports `ok` (its `getMe` named the record's bot) and cleared when it reports `token_revoked` or `mismatch` or
+-- the record names another bot, and `bot_id` is unique among the claimed rows not removed only - a `bot_id` named
+-- without the bot's token never blocks its owner. The hub never deletes a row (E-66): when its record is deleted the
+-- row gets `removed_at` and loses its claim (`credentials.records.delete_record`), and a later record of the user gets
+-- a row of its own; so the table has no foreign key to the record (whose row the credential route still removes) and
+-- the writer holds no DELETE right on it. Every change is additive: the previous hub code starts on this schema and
+-- never reads the table.
 
 ALTER TABLE hub.credential_notice DROP CONSTRAINT credential_notice_kind_check;
 ALTER TABLE hub.credential_notice ADD CONSTRAINT credential_notice_kind_check
@@ -25,8 +28,8 @@ ALTER TABLE hub.device_request ADD CONSTRAINT device_request_kind_check
     'vnc.open', 'mac.restore', 'process.profile', 'terminal.attach', 'telegram.link'));
 
 CREATE TABLE hub.telegram_bot_use (
-  credential_id uuid        PRIMARY KEY REFERENCES hub.credential (id) ON DELETE CASCADE,
-  owner_id      uuid        NOT NULL UNIQUE,
+  credential_id uuid        PRIMARY KEY,
+  owner_id      uuid        NOT NULL,
   bot_id        bigint      NOT NULL CHECK (bot_id > 0),
   state         text        NOT NULL DEFAULT 'unchecked'
                 CHECK (state IN ('unchecked', 'ok', 'token_revoked', 'conflict', 'unreachable', 'mismatch')),
@@ -34,9 +37,12 @@ CREATE TABLE hub.telegram_bot_use (
   blocked       integer     NOT NULL DEFAULT 0 CHECK (blocked >= 0),
   state_at      timestamptz NULL,
   device_id     uuid        NULL,
-  claimed       boolean     NOT NULL DEFAULT false
+  claimed       boolean     NOT NULL DEFAULT false,
+  removed_at    timestamptz NULL,
+  CONSTRAINT telegram_bot_use_removed_unclaimed CHECK (removed_at IS NULL OR NOT claimed)
 );
-CREATE UNIQUE INDEX telegram_bot_use_bot_id_key ON hub.telegram_bot_use (bot_id) WHERE claimed;
+CREATE UNIQUE INDEX telegram_bot_use_owner_id_key ON hub.telegram_bot_use (owner_id) WHERE removed_at IS NULL;
+CREATE UNIQUE INDEX telegram_bot_use_bot_id_key ON hub.telegram_bot_use (bot_id) WHERE claimed AND removed_at IS NULL;
 
 REVOKE ALL ON hub.telegram_bot_use FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE, DELETE ON hub.telegram_bot_use TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.telegram_bot_use TO {writer};

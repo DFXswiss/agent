@@ -4,7 +4,7 @@ fresh database; the change notices know the kind `telegram_bot` and keep every e
 holds one `telegram_bot` record (the primary index `credential_owner_primary`), and `hub.telegram_bot_use` holds one
 bot per user and one user per claimed bot - unclaimed rows of two users may name one `bot_id`, a second claim of it is
 refused by the database (the partial index `telegram_bot_use_bot_id_key`) - with the closed state list, counters that
-are never negative, and the row goes when its record is deleted."""
+are never negative, and a row that is never deleted (E-66) but marked `removed_at` and unclaimed."""
 
 from __future__ import annotations
 
@@ -128,9 +128,6 @@ def test_one_bot_per_user_and_one_user_per_bot(writer: psycopg.Connection[Any]) 
     # the same user with a second row is refused
     with pytest.raises(psycopg.errors.UniqueViolation, match="telegram_bot_use_owner_id_key"):
         _use(writer, BOB_BOT, ALICE, BOT_ID + 1)
-    # a row needs its record
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        _use(writer, ALICE_SECOND, BOB, BOT_ID + 1)
     # an unclaimed row blocks nobody: another user may name the same bot
     _use(writer, BOB_BOT, BOB, BOT_ID)
     claim = "UPDATE hub.telegram_bot_use SET claimed = true WHERE owner_id = %s"
@@ -168,14 +165,23 @@ def test_the_device_reports_the_state(writer: psycopg.Connection[Any]) -> None:
         assert writer.execute("SELECT state, refused, blocked FROM hub.telegram_bot_use").fetchall() == [(state, 3, 1)]
 
 
-def test_the_row_goes_with_its_record(writer: psycopg.Connection[Any]) -> None:
+def test_a_row_is_never_deleted_but_marked_removed(writer: psycopg.Connection[Any]) -> None:
+    """E-66: the writer may not delete a row and no foreign key removes it with its record; a removed row is unclaimed,
+    and neither its owner nor its bot blocks a new row."""
     _record(writer, ALICE_BOT, ALICE)
-    _record(writer, BOB_BOT, BOB)
     _use(writer, ALICE_BOT, ALICE, BOT_ID)
-    _use(writer, BOB_BOT, BOB, BOT_ID + 1)
+    writer.execute("UPDATE hub.telegram_bot_use SET claimed = true WHERE owner_id = %s", (ALICE,))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        writer.execute("DELETE FROM hub.telegram_bot_use WHERE owner_id = %s", (ALICE,))
     writer.execute("DELETE FROM hub.credential WHERE id = %s", (ALICE_BOT,))
-    assert writer.execute("SELECT owner_id::text FROM hub.telegram_bot_use").fetchall() == [(BOB,)]
-    # the bot is free again for another user
+    assert writer.execute("SELECT count(*) FROM hub.telegram_bot_use").fetchall() == [(1,)]
+    # a removed row is never claimed
+    with pytest.raises(psycopg.errors.CheckViolation, match="telegram_bot_use_removed_unclaimed"):
+        writer.execute("UPDATE hub.telegram_bot_use SET removed_at = %s WHERE owner_id = %s", (AT, ALICE))
+    writer.execute("UPDATE hub.telegram_bot_use SET claimed = false, removed_at = %s WHERE owner_id = %s", (AT, ALICE))
+    # the user's next record gets a row of its own, the bot may be claimed again
     _record(writer, ALICE_SECOND, ALICE)
     _use(writer, ALICE_SECOND, ALICE, BOT_ID)
-    assert writer.execute("SELECT count(*) FROM hub.telegram_bot_use").fetchall() == [(2,)]
+    writer.execute("UPDATE hub.telegram_bot_use SET claimed = true WHERE credential_id = %s", (ALICE_SECOND,))
+    rows = "SELECT credential_id::text, claimed, removed_at FROM hub.telegram_bot_use ORDER BY credential_id"
+    assert writer.execute(rows).fetchall() == [(ALICE_BOT, False, AT), (ALICE_SECOND, True, None)]
