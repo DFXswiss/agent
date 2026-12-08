@@ -53,7 +53,9 @@ export const HISTORY_KINDS = [TITLE_KIND, TASK_FIELDS_KIND] as const;
  * them and the shown history empties (ADR-086 section 1).
  */
 export const historyKey = (wg: string, task: string, kind: string): string =>
-  pagesKey({ org: '', scope: wg, query: { kinds: [kind], task } });
+  // a key of its own: the same query is the task's field list of `fields.ts` (`taskFieldsList`), whose `before: null`
+  // means "read to the start" there (`knownTaskFields`); the store keeps events by a list's query, not by its key
+  `history ${pagesKey({ org: '', scope: wg, query: { kinds: [kind], task } })}`;
 
 /**
  * The shown tab's paged lists of the task's history events (`historyKey`): created and registered by key while the tab

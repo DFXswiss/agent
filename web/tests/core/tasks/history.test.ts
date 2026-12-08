@@ -22,6 +22,8 @@ import {
   showHistory,
 } from '../../../src/core/tasks/history';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { knownTaskFields } from '../../../src/core/tasks/fields';
+import { pagesKey } from '../../../src/core/tasks/paged-list';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskRow, taskWorld } from './world';
 
@@ -669,6 +671,22 @@ describe('loadHistory', () => {
     showHistory(u.store, u.wg, TASK);
     await loadHistory(u.context, u.org, u.wg, TASK);
     expect(u.store.getState().pages[historyKey(u.wg, TASK, 'task.meta')]!.before).toBe(995);
+  });
+
+  it("keeps its lists apart from the task's field list: a shown tab never makes the field values known", async () => {
+    const t = await taskWorld();
+    const row = { org_id: t.org, wg_id: t.wg, task_id: TASK };
+    expect(knownTaskFields(t.store.getState(), row)).toBeNull();
+    const close = showHistory(t.store, t.wg, TASK);
+    // the history's own list of `task.fields` says nothing about the task's field set (unknown, never "no value")
+    expect(knownTaskFields(t.store.getState(), row)).toBeNull();
+    // the task's own field list (`taskFieldsList` of fields.ts) read to the start without a set: known empty, and
+    // closing the tab keeps that
+    const fieldList = { org: t.org, scope: t.wg, query: { kinds: ['task.fields'], task: TASK } };
+    setPage(t.store, pagesKey(fieldList), { status: 'ready', before: null });
+    expect(knownTaskFields(t.store.getState(), row)).toEqual({ values: {}, labels: [] });
+    close();
+    expect(knownTaskFields(t.store.getState(), row)).toEqual({ values: {}, labels: [] });
   });
 
   it('creates the lists only for the shown tab: a reading without one, or after it closed, leaves none', async () => {
