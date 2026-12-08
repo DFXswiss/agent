@@ -11,7 +11,8 @@ names no `after` and starts at the current end: what happened before the start i
 it stops asking for `REFUSED_S` and keeps polling as before. A hub that cannot be reached ends the pull; the next one
 goes on from the same `after`.
 
-**Liveness**: each answer names the GitHub owners whose hooks are active; their webhooks count as live until
+**Liveness**: each answer names the GitHub owners whose hooks are active; those whose hook GitHub delivered to at least
+once (`last_delivery_at`: a hook not yet set up at GitHub, or with a wrong secret, never is) count as live until
 `LIVE_S` after the answer (`quota.ResponseCache.set_live`). While live, the fresh windows of the repository, the checks
 of a commit and a pull request are `quota.FRESH_LIVE_S` (10 minutes, the slow fallback); once the feed stops answering
 they fall back to ADR-798's windows within `LIVE_S`.
@@ -60,7 +61,7 @@ KEEPER_MIN_S = 15.0
 DRAIN_CHECK_S = 30.0
 MAX_PAGES = 20
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
-RUN_TOUCH_ACTIONS = frozenset({"created", "rerequested", "requested", "requested_action"})
+RUN_TOUCH_ACTIONS = frozenset({"created", "rerequested"})
 CHECK_EVENTS = frozenset({"check_suite", "workflow_run", "status"})
 PULL_EVENTS = frozenset({"pull_request", "pull_request_review", "issue_comment"})
 
@@ -70,6 +71,12 @@ class Waiters:
     """The waits for the checks of a commit, by `(repository path, sha)` (`quota.repo_of` form, lower case)."""
 
     waiting: dict[tuple[str, str], set[asyncio.Event]] = field(default_factory=dict)
+    changes: dict[str, int] = field(default_factory=dict)
+    """Events that changed the checks of any commit, per repository: a read of a branch, whose commit is known only
+    after it, compares them before and after to see whether an event came for a commit it did not know yet."""
+
+    def changed(self, path: str) -> int:
+        return self.changes.get(path, 0)
 
     def add(self, key: tuple[str, str]) -> asyncio.Event:
         event = asyncio.Event()
@@ -148,6 +155,7 @@ def apply(cache: quota.ResponseCache, waiters: Waiters, item: Mapping[str, Any])
     cache.touch(path, f"sha:{sha}")
     if number is not None:
         cache.touch(path, f"pull:{number}")
+    waiters.changes[path] = waiters.changed(path) + 1
     return waiters.wake((path, sha)) > 0, False
 
 
@@ -180,7 +188,9 @@ async def pull(context: Any) -> int:
                 _line(context, "pull_invalid")
                 break
             owners = [
-                str(item["owner"]) for item in hooks if isinstance(item, dict) and isinstance(item.get("owner"), str)
+                str(item["owner"])
+                for item in hooks
+                if isinstance(item, dict) and isinstance(item.get("owner"), str) and item.get("last_delivery_at")
             ]
             settings.cache.set_live(owners, settings.wall() + LIVE_S)
             for item in events:
@@ -245,21 +255,40 @@ def fallback_s(context: Any, repo: str) -> float:
     return quota.FRESH_LIVE_S if live else quota.FRESH_CHECKS_S
 
 
-def generation(context: Any, repo: str, sha: str) -> int:
-    """The events of the checks of `sha` in `repo` so far (the scope's part of `quota.ResponseCache.touched`; a `push`
-    to the repository is none of them): taken before a read, it tells a later `wait` whether one came in between."""
+def generation(context: Any, repo: str) -> int:
+    """The events so far that changed the checks of any commit of `repo` (`Waiters.changes`; a `push` is none of them).
+    Taken before a read - also of a branch, whose commit the read only names -, it tells the `wait` after the read
+    whether such an event came while it ran."""
+    return feed_for(context).waiters.changed(repo_path(repo))
+
+
+def sha_generation(context: Any, repo: str, sha: str) -> int:
+    """The events so far that changed the checks of `sha` in `repo` (the scope's part of
+    `quota.ResponseCache.touched`)."""
     return github_client.settings_for(context).cache.touched(repo_path(repo), f"sha:{sha.lower()}")[1]
 
 
-async def wait(context: Any, repo: str, sha: str, seconds: float, since: int | None = None) -> bool:
+@dataclass(frozen=True)
+class Since:
+    """What a wait compares before it sleeps: the repository's `generation` before the last read (only for the first
+    wait after it: an event for the commit it read, known only after it, may have come while it ran) and the commit's
+    `sha_generation` after it (any later step: only an event of this commit counts)."""
+
+    repo: int | None
+    sha: int
+
+
+async def wait(context: Any, repo: str, sha: str, seconds: float, since: Since | None = None) -> bool:
     """Wait at most `seconds` for an event that changed the checks of `sha` in `repo`; whether one came - at once when
-    one came since the generation `since` (taken before the last read), so none between that read and the wait is
-    missed."""
+    one came since `since`, so none between the last read and this wait is missed (the caller reads once more)."""
     feed = feed_for(context)
     key = (repo_path(repo), sha.lower())
     event = feed.waiters.add(key)
     try:
-        if since is not None and generation(context, repo, sha) != since:
+        if since is not None and (
+            (since.repo is not None and generation(context, repo) != since.repo)
+            or sha_generation(context, repo, sha) != since.sha
+        ):
             return True
         return await until(context, event, seconds)
     finally:

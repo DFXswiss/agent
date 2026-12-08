@@ -1,4 +1,4 @@
--- 0097_github_webhooks: GitHub's webhooks into the hub (ADR-798 addendum 1; 02-data-model.md section 2.6,
+-- 0097_github_webhooks: GitHub's webhooks into the hub (ADR-798 addendum 1; 02-data-model.md section 2.7,
 -- 03-api.md sections 4.17 and 6.1).
 --
 -- - `github_hook`: one row per webhook a platform operator registered for a GitHub owner (an organization or a user

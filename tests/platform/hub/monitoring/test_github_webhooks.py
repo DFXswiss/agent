@@ -176,6 +176,34 @@ def test_a_hook_speaks_only_for_its_own_owner(watch: Watch) -> None:
     assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
     assert stored(watch) == []
     assert counts(watch) == {("refused", "owner"): 1}
+    # Review 1: the owner login names the hook's owner, the full name (what the delivery is stored by) another one
+    forged = gh.push(repo("victim-org"), "refs/heads/main", "0" * 40, SHA, 1000)
+    forged["repository"]["owner"]["login"] = "dfx-org"
+    answer = send(watch, gh.deliver("push", forged, secret_of(hook)), checked=False)
+    assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
+    # a repository without a valid full name speaks for nobody
+    nameless = gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000)
+    nameless["repository"]["full_name"] = "no slash"
+    assert send(watch, gh.deliver("push", nameless, secret_of(hook)), checked=False).status_code == 403
+    assert stored(watch) == []
+    assert counts(watch) == {("refused", "owner"): 3}
+
+
+def test_a_user_account_s_hook_takes_its_own_repositories(watch: Watch) -> None:
+    hook = create(admin(watch), "some-user")
+    found = Repo("some-user", "tools", 8, 80, "User", False, "main", None, 0)
+    payload = gh.push(found, "refs/heads/main", "0" * 40, SHA, 1000)
+    assert "organization" not in payload
+    assert send(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
+    assert [row[1:4] for row in stored(watch)] == [("push", None, "some-user/tools")]
+
+
+def test_the_textfile_job_writes_the_delivery_figures(watch: Watch, tmp_path: Any) -> None:
+    hook = create(admin(watch))
+    assert send(watch, gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(hook))).status_code == 200
+    with watch.hub.pool.connection() as connection:
+        written = textfile.write(connection, tmp_path, watch.now().timestamp())
+    assert 'agent_hub_github_deliveries_total{event="ping"} 1' in written.read_text(encoding="utf-8")
 
 
 def test_ping_and_events_outside_the_subscription(watch: Watch) -> None:

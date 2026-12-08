@@ -32,6 +32,7 @@ from agent_runner.metrics.textfile import _github
 from agent_runner.operations import drain
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.store.pool import open_pool
+from agent_runner.sync.http import HubTransportError
 
 from ..sync.conftest import Harness
 from .conftest import REPO, TOKEN, GitHub, seed
@@ -214,8 +215,82 @@ def test_live_checks_are_asked_again_only_after_an_event_or_the_fallback_time(gi
 # -- the feed from the hub ---------------------------------------------------------------------------------------------
 
 
-def feed_answer(items: list[dict[str, Any]], following: int, *, more: bool = False) -> dict[str, Any]:
-    return {"events": items, "next": following, "more": more, "hooks": [{"owner": "octo-org"}]}
+DELIVERED = "2026-12-08T15:00:00.000Z"
+
+
+def feed_answer(
+    items: list[dict[str, Any]], following: int, *, more: bool = False, delivered: bool = True
+) -> dict[str, Any]:
+    hook: dict[str, Any] = {"owner": "octo-org", **({"last_delivery_at": DELIVERED} if delivered else {})}
+    return {"events": items, "next": following, "more": more, "hooks": [hook]}
+
+
+def test_a_hook_github_never_delivered_to_makes_nobody_live(harness: Harness, github: GitHub) -> None:
+    """Review 1: a hook not yet set up at GitHub, or set up with a wrong secret, must not stretch the fresh windows."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            settings = settings_of(github)
+            env.context.github_settings = settings  # type: ignore[attr-defined]
+            env.hub.scripted += [(200, feed_answer([], 0, delivered=False), {})]
+            assert await events.pull(env.context) == 0
+            assert not settings.cache.is_live(PATH, settings.wall())
+            assert events.fallback_s(env.context, REPO) == quota.FRESH_CHECKS_S
+
+    asyncio.run(body())
+
+
+def test_the_feed_stops_at_its_page_limit_skips_what_is_no_event_and_survives_a_lost_hub(
+    harness: Harness, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            env.context.github_settings = settings_of(github)  # type: ignore[attr-defined]
+            monkeypatch.setattr(events, "MAX_PAGES", 2)
+            env.hub.scripted += [(200, feed_answer([], 1), {})]
+            assert await events.pull(env.context) == 0
+            push = {"seq": 2, "event": "push", "repo": REPO, "received_at": DELIVERED}
+            env.hub.scripted += [
+                (200, {**feed_answer([push], 2, more=True), "events": ["not an event", push]}, {}),
+                (200, feed_answer([], 2, more=True), {}),
+            ]
+            assert await events.pull(env.context) == 1  # two pages, then the next pull goes on
+            assert len(env.hub.requests) == 3
+
+            async def unreachable(*_args: Any) -> dict[str, object]:
+                raise HubTransportError("down")
+
+            monkeypatch.setattr(env.sync.client, "request", unreachable)
+            assert await events.pull(env.context) == 0
+            assert "pull_failed" in env.context.log.getvalue()
+
+    asyncio.run(body())
+
+
+def test_the_feed_task_logs_a_crash_and_goes_on(harness: Harness, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            calls: list[int] = []
+
+            async def crashing(_context: Any) -> int:
+                calls.append(1)
+                if len(calls) == 2:
+                    env.context.stopping.set()
+                raise RuntimeError("boom")
+
+            monkeypatch.setattr(events, "pull", crashing)
+            await asyncio.wait_for(events.run(env.context), 5)
+            assert len(calls) == 2
+            assert env.context.log.getvalue().count("pull_crashed error=RuntimeError") == 2
+
+    asyncio.run(body())
+
+
+def test_a_wait_leaves_the_other_waits_of_its_commit() -> None:
+    waiters = events.Waiters()
+    first, second = waiters.add((PATH, "a" * 40)), waiters.add((PATH, "a" * 40))
+    waiters.remove((PATH, "a" * 40), first)
+    assert waiters.waiting == {(PATH, "a" * 40): {second}}
 
 
 def test_the_feed_is_read_page_by_page_and_marks_the_owner_live(harness: Harness, github: GitHub) -> None:
@@ -316,7 +391,10 @@ class Virtual:
     async def sleep(self, seconds: float) -> None:
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         heapq.heappush(self.timers, (self.clock.now + seconds, next(self.counter), future))
-        await future
+        try:
+            await future
+        finally:
+            future.cancel()  # a sleep cut short (the event came first) is no timer any more
 
     def live(self) -> list[tuple[float, int, asyncio.Future[None]]]:
         return [timer for timer in self.timers if not timer[2].done()]
@@ -339,8 +417,12 @@ class Virtual:
             live = self.live()
             due = min([timer[0] for timer in live] + [action[0] for action in pending[:1]] + [until + 1])
             self.clock.now = max(self.clock.now, due)
+            acted = False
             while pending and pending[0][0] <= self.clock.now:
                 pending.pop(0)[1]()
+                acted = True
+            for _ in range(50 if acted else 0):  # a task an action woke ends its old sleep before the clock moves on
+                await asyncio.sleep(0)
             for timer in live:
                 if timer[0] <= self.clock.now and not timer[2].done():
                     timer[2].set_result(None)
@@ -437,6 +519,67 @@ def test_without_deliveries_the_fallback_still_answers(store_dsn: str, github: G
             assert (found["state"], found["wait_ended"]) == ("failure", "finished")
             assert found["waited_seconds"] == quota.FRESH_LIVE_S  # the slow fallback poll found it
             assert daemon.github_settings.meter.webhooks == {"woken_poll": 1}
+        finally:
+            await daemon.pool.close()
+
+    asyncio.run(body())
+
+
+def test_a_wait_on_a_branch_follows_its_head(store_dsn: str, github: GitHub) -> None:
+    """Review 1: the branch moves while the wait runs; the read after the fallback names the new head, and an event of
+    that head - not of the old one - ends the wait."""
+    old, new, repo = head(github), head(github, "main"), hello(github)
+    repo.check_runs.append(CheckRun(1, "test", old, "in_progress", None))
+
+    async def body() -> None:
+        virtual = Virtual(github.clock)
+        daemon = await daemon_of(store_dsn, github, virtual, live=True)
+        start = github.clock()
+        try:
+            task = asyncio.ensure_future(wait_checks(daemon, "s1", "feature", 1800))
+
+            def move() -> None:
+                repo.refs["refs/heads/feature"] = new
+                repo.check_runs.append(CheckRun(2, "test", new, "in_progress", None))
+
+            def finish() -> None:
+                repo.check_runs[-1] = CheckRun(2, "test", new, "completed", "success")
+                payload = gh.check_suite(repo, new, "completed", int(github.clock()), conclusion="success")
+                events.apply(daemon.github_settings.cache, events.feed_for(daemon).waiters, item("check_suite", payload))
+
+            actions = [(start + 50, move), (start + quota.FRESH_LIVE_S + 100, finish)]
+            await virtual.drive([task], actions, start + 1800)
+            found = task.result()
+            assert (found["sha"], found["state"], found["wait_ended"]) == (new, "success", "finished")
+            assert found["waited_seconds"] == quota.FRESH_LIVE_S + 100  # told by the event, not a poll later
+            assert daemon.github_settings.meter.webhooks == {"woken_poll": 1, "woken_event": 1}
+        finally:
+            await daemon.pool.close()
+
+    asyncio.run(body())
+
+
+def test_an_event_during_the_read_is_not_missed(store_dsn: str, github: GitHub) -> None:
+    """An event of the repository's checks that came while the last read ran (for a commit it named only after it)
+    ends the next wait at once; later, only an event of this commit does."""
+
+    async def body() -> None:
+        virtual = Virtual(github.clock)
+        daemon = await daemon_of(store_dsn, github, virtual, live=True)
+        try:
+            sha, other = "c" * 40, "d" * 40
+            before = events.generation(daemon, REPO)
+            waiters = events.feed_for(daemon).waiters
+            payload = {"sha": sha, "state": "pending", **gh.repository(hello(github))}
+            events.apply(daemon.github_settings.cache, waiters, item("status", payload))
+            since = events.Since(before, events.sha_generation(daemon, REPO, sha))
+            assert await events.wait(daemon, REPO, sha, 10, since)
+            later = events.Since(None, events.sha_generation(daemon, REPO, sha))
+            payload = {"sha": other, "state": "pending", **gh.repository(hello(github))}
+            events.apply(daemon.github_settings.cache, waiters, item("status", payload))
+            task = asyncio.ensure_future(events.wait(daemon, REPO, sha, 10, later))
+            await virtual.drive([task], [], github.clock() + 20)
+            assert task.result() is False  # another commit's event does not end this wait
         finally:
             await daemon.pool.close()
 

@@ -77,7 +77,6 @@ REFUSED = (
     " pull request and its checks."
 )
 REVIEW_STATE_RE = re.compile(r"^[A-Z_]{1,32}$")
-SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
 WORD_RE = re.compile(r"^[a-z_]{1,32}$")
 
 
@@ -207,9 +206,9 @@ async def _draining(pool: Any, now: datetime) -> bool:
 
 async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     """The checks of `ref` (`checks_of`); with `wait_seconds` (ADR-798 A1.5) the operation waits while they are
-    `pending` for GitHub to tell the hub of a change of the commit's checks (`events.wait`), reads them again after such
-    an event
-    or after the fallback time without one (`events.fallback_s`), and answers once they are no longer `pending`, the
+    `pending` for GitHub to tell the hub of a change of the commit's checks (`events.wait`; of the commit the last read
+    named - a branch's head may move, and the wait follows it), reads them again after such an event or after the
+    fallback time without one (`events.fallback_s`), and answers once they are no longer `pending`, the
     wait ran out (`wait_ended: timed_out`) or a planned restart began (`restart`; ask again) - with `waited_seconds`
     and `wait_ended` (`finished` for checks that finished). Its session learns of the answer with `operation.finished`
     as of every operation that ran longer than its call: waiting for checks costs no request while nothing changes."""
@@ -218,12 +217,9 @@ async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, A
     if wait <= 0:
         return await checks_of(github, repo, ref)
     context, meter = ctx.context, github.meter
-    sha = ref.lower() if SHA_RE.fullmatch(ref.lower()) else None
-    seen = None if sha is None else events.generation(context, repo, sha)
-    found = await checks_of(github, repo, ref)
-    sha = str(found["sha"])
-    seen = seen if seen is not None and sha == ref.lower() else events.generation(context, repo, sha)
-    start = last_read = github.wall()
+    start = github.wall()
+    found, sha, since = await _read_checks(context, github, repo, ref)
+    last_read = github.wall()
     ended = "finished"
     while found["state"] == "pending":
         now = github.wall()
@@ -234,17 +230,26 @@ async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, A
             ended = "restart"
             break
         due = last_read + events.fallback_s(context, repo) - now
-        came = False
-        if due > 0:
-            step = min(wait - (now - start), due, events.DRAIN_CHECK_S)
-            came = await events.wait(context, repo, sha, step, seen)
-            if not came and github.wall() - last_read < events.fallback_s(context, repo):
-                continue
+        step = max(min(wait - (now - start), due, events.DRAIN_CHECK_S), 0.0)  # 0: the fallback time is due
+        came = await events.wait(context, repo, sha, step, since)
+        since = events.Since(None, since.sha)  # the read's window is checked: only this commit's events count
+        if not came and github.wall() - last_read < events.fallback_s(context, repo):
+            continue
         meter.webhook("woken_event" if came else "woken_poll")
-        seen = events.generation(context, repo, sha)
-        found = await checks_of(github, repo, ref)
+        found, sha, since = await _read_checks(context, github, repo, ref)
         last_read = github.wall()
     return {**found, "waited_seconds": int(github.wall() - start), "wait_ended": ended}
+
+
+async def _read_checks(
+    context: Any, github: GitHubClient, repo: str, ref: str
+) -> tuple[dict[str, Any], str, events.Since]:
+    """One read of the checks of `ref` for a wait: the answer, the commit it names - a branch's may move between two
+    reads, and the wait follows it - and what the next wait compares (`events.Since`)."""
+    before = events.generation(context, repo)
+    found = await checks_of(github, repo, ref)
+    sha = str(found["sha"])
+    return found, sha, events.Since(before, events.sha_generation(context, repo, sha))
 
 
 async def _decide(

@@ -8,9 +8,9 @@
 | `GET /v1/platform/github-hooks` | `platform:admin`: every hook with its deliveries (never a secret) |
 | `POST /v1/platform/github-hooks/{id}/retire` | `platform:operator` |
 
-**A delivery** (`POST /v1/github/webhooks`, body at most `EVENT_BATCH_BYTES`; GitHub's headers `X-GitHub-Event`,
-`X-GitHub-Delivery`, `X-Hub-Signature-256`), checked in this order - the first failure is refused, counted per reason
-(`store.count`, outcome `refused`) and nothing else is kept:
+**A delivery** (`POST /v1/github/webhooks`, body at most `MAX_BODY`, its HMACs and parse off the event loop;
+GitHub's headers `X-GitHub-Event`, `X-GitHub-Delivery`, `X-Hub-Signature-256`), checked in this order - the first
+failure is refused, counted per reason (`store.count`, outcome `refused`) and nothing else is kept:
 
 1. the three headers are present and well-formed, the content type is JSON (`headers`: `400 request_invalid`);
 2. the signature verifies with the secret of an active hook (`deliveries.signature_valid`; `signature`: `401
@@ -54,7 +54,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
-from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.http.routing import REQUEST_BODY_BYTES, HubRouter
 from agent_hub.models.dfx import platform_device
 from agent_hub.platform.fleet import is_admin, require_admin
 from agent_hub.stream.publish import hint
@@ -65,6 +65,10 @@ PATH = "/v1/github/webhooks"
 HINT = "github_events"
 OPERATOR_ROLES = ("operator",)
 CONTENT_TYPE = "application/json"
+MAX_BODY = REQUEST_BODY_BYTES
+"""The largest delivery the hub reads (1 MiB): a CI event's payload is a few KiB; GitHub caps payloads at 25 MiB and
+sends the large ones for pushes of many commits, which the platform routes by the repository alone - a larger `push` is
+refused `413` and the slow fallback covers it."""
 _EVENT_RE = re.compile(r"^[a-z_]{1,32}$")
 _AFTER_PATTERN = r"^(0|[1-9][0-9]{0,17})$"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -109,7 +113,15 @@ def _platform_devices(connection: Any) -> list[UUID]:
     return [UUID(str(row[0])) for row in rows]
 
 
-@router.post(PATH, auth="anon", right="anon", max_body=EVENT_BATCH_BYTES, anon_limit="webhook")
+def _parse(body: bytes) -> object:
+    """The JSON of a delivery's body, None when it is none."""
+    try:
+        return json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+
+
+@router.post(PATH, auth="anon", right="anon", max_body=MAX_BODY, anon_limit="webhook")
 async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     event = request.headers.get("x-github-event")
     delivery_id = request.headers.get("x-github-delivery")
@@ -126,14 +138,12 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     body = await request.body()
     now = context.clock()
     hooks = await _in_transaction(context, lambda c: store.active_secrets(c, now))
-    index = deliveries.signature_valid(signature, body, [hook.secret for hook in hooks])
+    # the HMACs (one per active secret over up to MAX_BODY) and the parse run off the event loop
+    index = await asyncio.to_thread(deliveries.signature_valid, signature, body, [hook.secret for hook in hooks])
     if index is None:
         raise await _refuse(context, "signature")
     hook = hooks[index]
-    try:
-        payload = json.loads(body)
-    except (ValueError, RecursionError):
-        payload = None
+    payload = await asyncio.to_thread(_parse, body)
     if not isinstance(payload, dict):
         raise await _refuse(context, "body")
     if deliveries.owner_of(payload) != hook.owner:

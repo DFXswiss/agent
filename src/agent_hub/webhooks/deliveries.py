@@ -19,9 +19,11 @@ the time the payload names (`sent_at`, for the lag). Everything else of the payl
 - `push`: head commit `after` (none for a deleted branch), time `head_commit.timestamp`.
 - `ping`: nothing.
 
-**Owner** (`owner_of`): the GitHub owner the delivery speaks for - `repository.owner.login`, else `organization.login`
-(an organization hook's `ping`), else `sender.login` - in lower case. A hook accepts only deliveries of its own owner
-(`routes`), so whoever holds one hook's secret can speak only for that owner's repositories.
+**Owner** (`owner_of`): the GitHub owner the delivery speaks for, in lower case - the owner part of
+`repository.full_name` (the name it is stored by) when `repository.owner.login` agrees, nobody when they differ;
+without a repository `organization.login` (an organization hook's `ping`), else `sender.login`. A hook accepts only
+deliveries of its own owner (`routes`), so whoever holds one hook's secret can speak only for that owner's
+repositories.
 """
 
 from __future__ import annotations
@@ -127,12 +129,18 @@ def _first_number(items: object) -> int | None:
 
 
 def owner_of(payload: Mapping[str, Any]) -> str | None:
-    """The GitHub owner the delivery speaks for, in lower case (module docstring)."""
-    for found in (
-        _obj(_obj(payload.get("repository")).get("owner")).get("login"),
-        _obj(payload.get("organization")).get("login"),
-        _obj(payload.get("sender")).get("login"),
-    ):
+    """The GitHub owner the delivery speaks for, in lower case (module docstring). A delivery that names a repository
+    speaks for the owner its `full_name` names - the name the delivery is stored and routed by -, and only when
+    `repository.owner.login` names the same owner; a repository without a valid `full_name`, or with an owner login
+    that differs from it, speaks for nobody (None: refused). Without a repository: `organization.login`, else
+    `sender.login`."""
+    repository = payload.get("repository")
+    if repository is not None:
+        name = repo_of(payload)
+        login = _obj(_obj(repository).get("owner")).get("login")
+        owner = None if name is None else name.split("/", 1)[0]
+        return owner if isinstance(login, str) and login.lower() == owner else None
+    for found in (_obj(payload.get("organization")).get("login"), _obj(payload.get("sender")).get("login")):
         if isinstance(found, str) and _OWNER_RE.fullmatch(found.lower()):
             return found.lower()
     return None

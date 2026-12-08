@@ -2,8 +2,7 @@
 
 Status: Accepted (2026-12-08); addendum 1 (2026-12-08): section 6, events instead of polling, carried out
 
-- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62); addendum 1 also
-  [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62); addendum 1 also [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
 - Summary: The REST quota of the one account all sessions work through ran out again on 2026-12-07 and 2026-12-08 although ADR-370 was in place. ADR-370 made unchanged reads free; what is left are writes and reads of things that change. This decision measures the consumers, makes a commit of text files cost two writes whatever their number, schedules every request by lane (writes first, background work never below 30 %, reads never below 5 %, a fair share per session below 50 % while the budget would not last to the reset), gives the repository and the checks of a commit again without asking while they are fresh, sends the same read once when several sessions ask at the same time, and stops held operations from expiring at the reset. GitHub's webhooks and the organization's GitHub App are decided as the next steps with a checklist for the owner. Supersedes in part ADR-370 (sections 2 and 4).
 
@@ -260,7 +259,8 @@ costs two counted requests per minute and session, and an agent has no way to wa
 
 ### A1.1 The webhook endpoint
 
-`POST /v1/github/webhooks` (anonymous; body at most 4 MiB; a rate class of its own, `webhook`, 3 000 per minute and
+`POST /v1/github/webhooks` (anonymous; body at most 1 MiB - a larger `push` of many commits is refused and the slow
+fallback covers it -, its HMACs and parse in a worker thread, not on the event loop; a rate class of its own, `webhook`, 3 000 per minute and
 source, because a CI run of many jobs sends dozens of deliveries from a few of GitHub's addresses - the anonymous 30
 per minute would refuse them). In this order, the first failure refused and counted by reason
 (`hub.github_delivery_count`):
@@ -306,7 +306,8 @@ as before (until D-538-1).
 
 The executor (`agent_runner.github.events`) reads the feed on every hint and at least every minute (a hint may be lost:
 the hub never queues one). Its first read starts at the current end: what happened before is in no kept answer of the
-new daemon. Each answer marks the named owners' webhooks live for three minutes.
+new daemon. Each answer marks the webhooks live for three minutes of the named owners whose hook GitHub delivered to
+at least once (a hook not yet set up at GitHub, or set up with a wrong secret, never makes its owner live).
 
 ### A1.4 Routing events: what an event ends, who it wakes
 
