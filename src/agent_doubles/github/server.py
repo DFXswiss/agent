@@ -108,7 +108,9 @@ Control routes (not journaled, not counted): ``GET /_double/state``, ``GET /_dou
 
 ``GET …/pulls/{number}`` answers ``mergeable`` and ``mergeable_state`` as GitHub computes them, asynchronously: the
 first read after the head or the base moved is ``null``/``"unknown"`` and starts the computation (KOR-48,
-`agent_doubles.github.repos`); the fault ``mergeable_unknown`` keeps reads unknown. The list and the create answer
+`agent_doubles.github.repos`); the fault ``mergeable_unknown`` keeps reads unknown, the fault ``mergeable_stale``
+answers the value and ``base.sha`` of the base commit computed last while the base moved on (c92f3ca0). The list and
+the create answer
 carry no computed value (the list omits the fields).
 """
 
@@ -1791,7 +1793,16 @@ class _Handler(DoubleHandler):
     def _r_get_pull(self, call: Call) -> Result:
         pull = self._pull(call)
         repo = call.the_repo
-        known = repo.read_mergeability(pull) and not (call.fault is not None and call.fault.kind == "mergeable_unknown")
+        kind = None if call.fault is None else call.fault.kind
+        earlier = pull.mergeable_for
+        if kind == "mergeable_stale" and earlier is not None:
+            # GitHub still computing for a base that moved: the answer of the base commit computed last (c92f3ca0)
+            return (
+                200,
+                render.pull(self.double.urls, self.double.world, repo, pull, known=True, base_sha=earlier[1]),
+                [],
+            )
+        known = repo.read_mergeability(pull) and kind != "mergeable_unknown"
         return 200, render.pull(self.double.urls, self.double.world, repo, pull, known=known), []
 
     def _r_update_pull(self, call: Call) -> Result:

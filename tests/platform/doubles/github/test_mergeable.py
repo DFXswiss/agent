@@ -121,6 +121,28 @@ def test_the_fault_keeps_reads_unknown_for_n_reads(start_github: Callable[..., A
     assert gh.state()["done"] is True
 
 
+def test_the_stale_fault_answers_the_base_computed_last_for_n_reads(start_github: Callable[..., Any]) -> None:
+    """c92f3ca0: GitHub answers the mergeability and `base.sha` of the base it computed last while it computes for a
+    base that moved; the reads after the fault start the computation for the current tip as without it."""
+    gh = start_github(seed())
+    gh.control("POST", "faults", {"faults": [{"route": PULL_ROUTE, "kind": "mergeable_stale"}]})
+    assert mergeable(gh) == (None, "unknown")  # never computed: as without the fault
+    assert gh.state()["done"] is True
+    advance(gh, "main", {"src/app.py": "x = 3\n"})
+    assert mergeable(gh) == (None, "unknown")
+    assert mergeable(gh) == (False, "dirty")  # computed for the conflicting tip
+    old_tip = head(gh, "main")
+    advance(gh, "main", {"src/app.py": "x = 2\n", "docs/b.md": "b\n"})  # the base takes the head's change: clean now
+    gh.control("POST", "faults", {"faults": [{"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 2}]})
+    for _ in range(2):
+        pull = gh.get(f"{REPO}/pulls/1")
+        assert (pull["mergeable"], pull["mergeable_state"], pull["base"]["sha"]) == (False, "dirty", old_tip)
+    assert mergeable(gh) == (None, "unknown")  # the computation for the current tip starts
+    pull = gh.get(f"{REPO}/pulls/1")
+    assert (pull["mergeable"], pull["base"]["sha"]) == (True, head(gh, "main"))
+    assert gh.state()["done"] is True
+
+
 def test_the_commit_control_route_refuses_what_it_cannot_apply(start_github: Callable[..., Any]) -> None:
     gh = start_github(seed())
     for body, error in (

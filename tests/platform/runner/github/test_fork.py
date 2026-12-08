@@ -268,6 +268,61 @@ def test_a_pull_request_of_a_reader_without_the_head_in_a_fork_stays_in_the_repo
     run10(store_dsn, github, tmp_path, body, token=READER)
 
 
+def test_a_pull_request_from_the_fork_moves_into_the_repository_once_the_account_may_write(
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
+) -> None:
+    """c92f3ca0: a pull request from the fork takes no merge commit of the platform; `github.merge_base` names the way
+    instead of a dead end. Once the account may write the repository, new branches and pull requests are in the
+    repository itself, and the fork's pull request moves there - a new branch from its head commit, a new pull
+    request - where its base is merged."""
+    github = start_github(world=reader_world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        ok(
+            await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"}),
+            "github.create_branch",
+        )
+        root = await checked_out(r, sid)
+        (root / README).write_text("changed in the fork\n")
+        commit = ok(
+            await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."}), "github.commit"
+        )
+        sha = commit["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha}), "github.push")
+        params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": SUMMARY}
+        old = ok(await r.run(sid, "github.create_pull_request", params), "github.create_pull_request")
+        assert old["fork"] == FORK
+        refusal = await r.run(sid, "github.merge_base", {"repo": REPO, "number": old["number"]})
+        assert refused(refusal) == "merge_unsupported"
+        assert refusal.answer is not None
+        assert f"is in the fork {FORK}" in refusal.answer["error"]["message"]
+        assert f"with a new branch name from its head commit {sha}" in refusal.answer["error"]["message"]
+        github.double.world.users["octo-user"].readonly.clear()  # the account gets write access to the repository
+        moved = ok(
+            await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work-moved", "from": sha}),
+            "github.create_branch",
+        )
+        assert moved == {"branch": "work-moved", "sha": sha}  # in the repository, no fork
+        assert refs(github, REPO)["refs/heads/work-moved"] == sha
+        new = ok(
+            await r.run(sid, "github.create_pull_request", {**params, "head": "work-moved", "draft": True}),
+            "github.create_pull_request",
+        )
+        assert "fork" not in new
+        assert new["number"] != old["number"]
+        found = github.double.world.repo("octo-org", "hello")
+        assert found is not None
+        assert found.pulls[new["number"]].source is None
+        advance(github, REPO, "main", {"upstream.txt": "new\n"})  # the base moves: the merge is prepared there
+        merged = await r.run(sid, "github.merge_base", {"repo": REPO, "number": new["number"]})
+        assert merged.state == "succeeded", merged.answer
+        assert merged.result is not None
+        assert (merged.result["up_to_date"], merged.result["conflicts"]) == (False, [])
+
+    run10(store_dsn, github, tmp_path, body, token=READER)
+
+
 # -- unit: the other answers of GitHub -------------------------------------------------------------------------------
 
 Answer = tuple[int, object]

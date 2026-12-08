@@ -85,8 +85,11 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    Workflows read and write, or the task merges the base itself with an identity that may.
 7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork and computes no merge; every
    round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
-   longer merges (`mergeable` false or `mergeable_state` `dirty`), writes the row `conflict` for the base tip and hands
-   over the notice, which names `github.rebase` with the fork. The keeper's own round tells it once per base tip, again
+   longer merges into the current head of its base (`conflict_tip`: `mergeable` false, computed against the base tip
+   of now - an answer of an older tip, or `mergeable` null with an older `mergeable_state` `dirty`, is no conflict
+   yet, c92f3ca0), writes the row `conflict` for the base tip and hands over the notice (`FORKED`), which names the
+   way the rules allow: the pull request moved into the repository, then a signed merge commit - never a rebase or a
+   forced push. The keeper's own round tells it once per base tip, again
    for a new tip that conflicts again, and retries in the next round while it could not be handed over; a suspended
    session is resumed for it, and a session a credit or model pause holds is told in the first round after the pause.
    Since ADR-608 the central watch (`github.watch`) also tells a fork's conflict to a session in a turn and for a
@@ -252,7 +255,8 @@ TEXTS = {
     CONFLICT: (
         "{base} no longer merges into the branch {branch} of pull request #{number} ({repo}) without conflicts."
         " Conflicting files ({count}): {paths}. If this task still works on the pull request, fix them now, as part of"
-        " your work: github.merge_base, resolve, github.commit with merge: true, github.push. Then run the checks your"
+        " your work, with a signed merge commit, never with a rebase or a forced push: github.merge_base, resolve,"
+        " github.commit with merge: true, github.push. Then run the checks your"
         " repository's rules require for the new head, and go on with your work; never wait for {base} to stop moving."
     ),
     FINDINGS: (
@@ -262,11 +266,18 @@ TEXTS = {
         " the new head, and go on with your work; never wait for {base} to stop moving."
     ),
     FORKED: (
-        "GitHub reports that pull request #{number} ({repo}) from the fork {fork} no longer merges into {base} without"
-        " conflicts. If this task still works on the pull request, fix it now, as part of your work: github.rebase of"
-        " the branch {branch} onto {base} (repo {fork}) names the conflicting files; resolve them in your workspace,"
-        " github.commit, github.push and github.rebase again. Then run the checks your repository's rules require for"
-        " the new head, and go on with your work; never wait for {base} to stop moving."
+        "GitHub reports that pull request #{number} ({repo}) from the fork {fork} no longer merges into the current"
+        " head of {base} without conflicts. If this task still works on the pull request, fix it now, as part of your"
+        " work, with a signed merge commit of {base} into the branch, never with a rebase or a forced push. The"
+        " platform writes no merge commit into a fork, so first move the pull request into {repo}: github.create_branch"
+        " in {repo} with a new branch name (not {branch}, which the fork's pull request holds) from the head commit of"
+        " pull request #{number} (github.get_pull_request with brief: true names it), github.create_pull_request from"
+        " that new branch as a draft whose text names #{number}, and a"
+        " github.comment on #{number} that it moved (a person closes it). If the GitHub account of this task may not"
+        " write to {repo} (repo_read_only), ask the person with human.question to give it write access first. Then"
+        " github.merge_base on the new pull request, resolve, github.commit with merge: true, github.push. Then run the"
+        " checks your repository's rules require for the new head, and go on with your work; never wait for {base} to"
+        " stop moving."
     ),
     BEHIND: (
         "The migrations of the branch {branch} of pull request #{number} ({repo}) have to be renamed against {base}"
@@ -1173,17 +1184,32 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
     found = await pulls.read_pull(client, item.repo, item.number)
     if found.get("state") != "open" or found.get("merged") is True:
         return None
-    if found.get("mergeable") is not False and found.get("mergeable_state") != "dirty":
-        return None  # no conflict, or GitHub does not know yet: the next round reads it again
-    head, base_ref = pulls.ref_of(found.get("head")), ops.obj(found.get("base")).get("ref")
+    tip = await conflict_tip(client, item.repo, found)
+    if tip is None:
+        return None  # no conflict on the current base tip, or GitHub does not know yet: the next round reads it again
+    head = pulls.ref_of(found.get("head"))
+    pull = Pull(head["ref"], head["sha"], str(ops.obj(found.get("base")).get("ref")), tip, tip)
+    return await _tell_conflict(deliverer, session, item, client, pull)
+
+
+async def conflict_tip(client: GitHubClient, repo: str, found: Mapping[str, Any]) -> str | None:
+    """The base tip of a conflict GitHub reports for the pull request `found` (its answer): `mergeable` false, and
+    GitHub computed it against the current head of the base - the `base.sha` of its answer is the tip of the base
+    branch now. None otherwise: no conflict, GitHub still computing (`mergeable` null, also with the
+    `mergeable_state` `dirty` of an earlier computation), a `mergeable` false GitHub computed against an older base tip
+    (the notices of c92f3ca0 for pull requests GitHub and git merged cleanly into the current base), or a base branch
+    that is gone; the next round reads it again. A base ref GitHub should never answer is invalid (`ops.invalid`)."""
+    if found.get("mergeable") is not False:
+        return None
+    base = ops.obj(found.get("base"))
+    base_ref = base.get("ref")
     if not branch_valid(base_ref):
         raise ops.invalid()
     try:
-        tip = await merge_base._tip(client, item.repo, str(base_ref))
+        tip = await merge_base._tip(client, repo, str(base_ref))
     except CheckFailed:
         return None
-    pull = Pull(head["ref"], head["sha"], str(base_ref), tip, tip)
-    return await _tell_conflict(deliverer, session, item, client, pull)
+    return tip if base.get("sha") == tip else None
 
 
 async def _tell_conflict(

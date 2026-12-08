@@ -332,6 +332,49 @@ def test_a_new_head_is_a_new_conflict_only_with_other_files(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+PULL_ROUTE = "GET /repos/{owner}/{repo}/pulls/{number}"
+
+
+def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """c92f3ca0: GitHub answers the `mergeable` false and `base.sha` of a base tip it computed before while it computes
+    for the current one (the double's fault `mergeable_stale`); that is no conflict of the current base: the link is
+    `checking`, nothing is told and no row is written for the current tip, until GitHub reports the current tip."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], len(files.prompts)) == ("conflict", 1)
+        await taken(r)
+        advance(github, "main", {APP: "x = 2\n"})  # the base takes the branch's line: it merges cleanly now
+        github.faults({"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 1})
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("checking", None)
+        assert len(files.prompts) == 1
+        assert len(await rows(r)) == 1  # only the row of the older tip
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "clean"
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_dirty_state_without_a_computed_mergeable_is_no_conflict() -> None:
+    """c92f3ca0: only `mergeable` false is a conflict; `mergeable` null with the `mergeable_state` `dirty` of an
+    earlier computation is still being computed."""
+    assert watch._mergeable({"mergeable": None, "mergeable_state": "dirty"}) == watch.CHECKING
+    assert watch._mergeable({"mergeable": False, "mergeable_state": "dirty"}) == watch.CONFLICT
+    assert watch._mergeable({"mergeable": True, "mergeable_state": "clean"}) == watch.CLEAN
+
+
 async def opened_from(r: R10, sid: str, fork: str) -> None:
     """A succeeded `github.create_pull_request` of the session's task for pull request #1 from the identity's fork
     (what `keeper.FORK_CANDIDATES` names, with the fork as the operation's result names it)."""

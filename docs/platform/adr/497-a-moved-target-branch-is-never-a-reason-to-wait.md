@@ -75,9 +75,13 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   until `released.txt` can be trusted it says "repair of a duplicate: the review decides which files are unreleased".
 - **A pull request from the identity's fork** (step 7, `keeper.watch`): the keeper never merges into a fork, so before
   this nothing told such a task of a conflict. Every round reads GitHub's `mergeable` of the pull request; when GitHub
-  reports that it no longer merges, the row `conflict` is written for the base tip and the notice - naming
-  `github.rebase` with the fork, since `github.merge_base` does not take a fork - is handed over, once per base tip,
-  retried while it could not be handed over, waking a suspended session. A task is told of a conflict this way whether
+  reports that it no longer merges, the row `conflict` is written for the base tip and the notice is handed over, once
+  per base tip, retried while it could not be handed over, waking a suspended session. Amended by c92f3ca0
+  (2026-12-08): only a conflict GitHub computed against the current base tip counts (`mergeable` false with the
+  `base.sha` of now; an answer of an older tip told conflicts that did not exist), and the notice no longer names
+  `github.rebase` - the owner's rule allows only a signed merge commit, no rebase and no forced push - but moving the
+  pull request into the repository with a new branch name and merging its base there, since `github.merge_base` does
+  not take a fork. A task is told of a conflict this way whether
   it is idle, waiting for a person or suspended; a turn in progress gets it in the first round after the turn.
 - The sender line `PLATFORM_BRANCH` names a conflict or a migration renumbering, not a movement.
 - ADR-352 section 5 is amended: after a merge the tests the repository requires for the new head run at once; the

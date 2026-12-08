@@ -25,6 +25,10 @@ A fault rule (``POST /_double/faults`` with ``{"faults": [...]}`` or ``"faults"`
   - ``mergeable_unknown`` (only ``GET /repos/{owner}/{repo}/pulls/{number}``, KOR-48): the pull request answers
     ``mergeable: null`` and ``mergeable_state: "unknown"`` although its mergeability is computed (GitHub still
     computing); ``times`` reads stay unknown, so a client's re-reads can be tested up to "being checked".
+  - ``mergeable_stale`` (only ``GET /repos/{owner}/{repo}/pulls/{number}``, c92f3ca0): the pull request answers the
+    ``mergeable``, ``mergeable_state`` and ``base.sha`` of the base commit its mergeability was last computed for, not
+    of the base branch's tip now (GitHub still computing for a base that moved); ``times`` reads stay so. A pull request
+    whose mergeability was never computed answers as without the fault.
 
 Faults on API routes are applied after the header checks, so a retried request is still checked; their answers carry
 the rate-limit headers like every API answer.
@@ -56,6 +60,7 @@ KINDS = frozenset(
         "tree_mismatch",
         "truncated",
         "mergeable_unknown",
+        "mergeable_stale",
     }
 )
 # Kinds that change the normal answer of one route instead of replacing it.
@@ -63,9 +68,10 @@ ROUTE_BOUND = {
     "tree_mismatch": "POST /repos/{owner}/{repo}/git/trees",
     "truncated": "GET /repos/{owner}/{repo}/git/trees/{tree}",
     "mergeable_unknown": "GET /repos/{owner}/{repo}/pulls/{number}",
+    "mergeable_stale": "GET /repos/{owner}/{repo}/pulls/{number}",
 }
 # Kinds after which the request is answered normally (possibly altered).
-CONTINUING = frozenset({"slow", "exhaust", "tree_mismatch", "truncated", "mergeable_unknown"})
+CONTINUING = frozenset({"slow", "exhaust", "tree_mismatch", "truncated", "mergeable_unknown", "mergeable_stale"})
 ERROR_STATUSES = frozenset({500, 502, 503, 504})
 ANY_ROUTE = "*"
 

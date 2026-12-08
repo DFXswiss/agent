@@ -33,8 +33,11 @@ differently on the same tip was never told.
    repository with `contents: read` (`ops.on_repo`, a company App's token, ADR-681): one read of the pull request
    (`GET /pulls/{n}`, answered `304` while unchanged) and, for a conflict, of its base tip: `merged` or `closed` when
    it ended,
-   `conflict` when GitHub reports that it no longer merges (`mergeable` false or `mergeable_state` `dirty`),
-   `checking` while GitHub has not computed it, else `clean`. The conflict's opaque key binds the base tip and the
+   `conflict` when GitHub reports that it no longer merges into the current head of its base (`mergeable` false and
+   the `base.sha` of its answer the base tip of now, `keeper.conflict_tip`), `checking` while GitHub has not computed
+   it - also for a `mergeable` false GitHub computed against an older base tip, and for `mergeable` null with the
+   `mergeable_state` `dirty` of an earlier computation (c92f3ca0: such answers told conflicts git and GitHub did not
+   find on the current base) -, else `clean`. The conflict's opaque key binds the base tip and the
    head (`crypto.prnotice.conflict_key`).
 3. **A new conflict** gets its keeper row (`runner.branch_keeper`, outcome `conflict`, per session, pull request and
    base tip) with the conflicting files the keeper's merge computes (none for a pull request from a fork): a base tip
@@ -463,7 +466,10 @@ async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, acto
 
 
 def _mergeable(found: dict[str, Any]) -> str:
-    if found.get("mergeable") is False or found.get("mergeable_state") == "dirty":
+    """GitHub's answer as a state (step 2): `mergeable` false a conflict (`_link_round` keeps it only for the current
+    base tip, `keeper.conflict_tip`), null `checking` - also with the `mergeable_state` `dirty` of an earlier
+    computation, which is no conflict on the current base (c92f3ca0) -, else `clean`."""
+    if found.get("mergeable") is False:
         return CONFLICT
     return CHECKING if found.get("mergeable") is None else CLEAN
 
@@ -1002,6 +1008,10 @@ async def _link_round(
                 fork = kept.own_forks.get(link.candidate_key, fork)
             kept.forks[link.candidate_key] = fork
             found = Found(_mergeable(pull), fork=fork)
+            if found.state == CONFLICT and await keeper.conflict_tip(client, link.repo, pull) is None:
+                # GitHub computed the conflict against an older base tip (or the base is gone): nothing is told until
+                # it reports it for the current head of the base (c92f3ca0)
+                found.state = CHECKING
             if found.state == CLEAN:
                 kept.clean_at[link.candidate_key] = datetime.now(UTC)
             if found.state == CONFLICT:

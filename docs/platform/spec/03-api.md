@@ -1531,6 +1531,13 @@ always names the repository; the results of these four types carry `fork` when a
 used - the repository does not allow forks and the identity has none, GitHub refuses to create one, or the
 connection may not write the fork either - the operation fails at once with `repo_read_only` and a message that names
 the account, its rights on the repository and the next step for a person (write access or allowing forks).
+An identity that may push to the repository writes there, also after it once wrote through its fork: new branches and
+pull requests are in the repository itself. A pull request from a fork takes no merge commit of the platform
+(`github.merge_base` answers `merge_unsupported` with a message that names the way, c92f3ca0): the task moves it into
+the repository - `github.create_branch` there with a new branch name (the old one is the dedupe field of the fork's
+branch and pull request) from the pull request's head commit, which the repository holds, and
+`github.create_pull_request` from that branch - and merges its base there; the conflict notice of such a pull request
+names the same steps (05-runner.md, "The central conflict watch"), never a rebase.
 `repo_not_accessible` stays for a repository the connection does not reach at all.
 
 Compatibility while the parts are rolled out one by one (KOR-25): a type the hub does not know is `rejected` with

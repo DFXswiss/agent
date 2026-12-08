@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -676,7 +676,12 @@ def test_a_pull_request_from_a_fork_is_told_when_it_starts_to_conflict(
         [(to, _id, text, line)] = files.prompts
         assert (to, line) == (sid, keeper.LINE)
         assert f"GitHub reports that pull request #{watched.number} ({REPO}) from the fork {FORK}" in text
-        assert f"github.rebase of the branch work onto main (repo {FORK})" in text
+        # c92f3ca0: the way the rules allow - the pull request moved into the repository, a signed merge commit there
+        assert "github.rebase" not in text
+        assert "with a signed merge commit of main into the branch, never with a rebase or a forced push" in text
+        assert f"github.create_branch in {REPO} with a new branch name (not work, which the fork's" in text
+        assert f"from the head commit of pull request #{watched.number}" in text
+        assert "github.merge_base on the new pull request, resolve, github.commit with merge: true, github.push" in text
         assert "never wait for main to stop moving" in text
         assert deliverer.resumed == ([sid] if session_state == "suspended" else [])
         assert await keeper.keep(deliverer, watched) is None  # told for this base tip
@@ -689,6 +694,62 @@ def test_a_pull_request_from_a_fork_is_told_when_it_starts_to_conflict(
         assert len(files.prompts) == 2
 
     run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
+
+
+def test_a_fork_conflict_github_computed_against_an_older_base_tip_is_not_told(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """c92f3ca0: GitHub answers the `mergeable` false and `base.sha` of a base tip it computed before while it computes
+    for the current one (the double's fault `mergeable_stale`). Before, the keeper told that conflict for the current
+    tip, which merged cleanly; now only a conflict on the current head of the base is told."""
+    github = start_github(world=reader_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        _sid, deliverer, watched = await fork_pull(r)
+        assert await keeper.keep(deliverer, watched) is None
+        fork_advance(github, REPO, "main", {APP: "x = 3\n"})  # a conflicting tip: told
+        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
+        assert len(files.prompts) == 1
+        fork_advance(github, REPO, "main", {APP: "x = 2\n"})  # the base takes the branch's line: clean now
+        github.faults({"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 2})
+        assert await keeper.keep(deliverer, watched) is None  # GitHub's answer is of the older tip
+        assert await keeper.keep(deliverer, watched) is None
+        assert await keeper.keep(deliverer, watched) is None  # computed for the current tip: clean
+        assert len(files.prompts) == 1
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT count(*) FROM runner.branch_keeper")
+            assert await cur.fetchone() == (1,)  # no row for the current tip
+
+    run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
+
+
+PULL_ROUTE = "GET /repos/{owner}/{repo}/pulls/{number}"
+
+
+@pytest.mark.parametrize(
+    ("answer", "tip", "expected"),
+    [
+        ({"mergeable": None, "mergeable_state": "dirty", "base": {"ref": "main", "sha": "a" * 40}}, "a" * 40, None),
+        ({"mergeable": True, "base": {"ref": "main", "sha": "a" * 40}}, "a" * 40, None),
+        ({"mergeable": False, "base": {"ref": "main", "sha": "b" * 40}}, "a" * 40, None),  # an older tip
+        ({"mergeable": False, "base": {"ref": "main", "sha": "a" * 40}}, None, None),  # the base is gone
+        ({"mergeable": False, "base": {"ref": "main", "sha": "a" * 40}}, "a" * 40, "a" * 40),
+    ],
+)
+def test_conflict_tip_is_only_a_conflict_on_the_current_base_tip(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], tip: str | None, expected: str | None
+) -> None:
+    async def current(_client: Any, _repo: str, branch: str) -> str:
+        assert branch == "main"
+        if tip is None:
+            raise CheckFailed("not_found")
+        return tip
+
+    monkeypatch.setattr(merge_base, "_tip", current)
+    assert asyncio.run(keeper.conflict_tip(cast(Any, None), REPO, answer)) == expected
+    with pytest.raises(type(ops.invalid())):
+        asyncio.run(keeper.conflict_tip(cast(Any, None), REPO, {"mergeable": False, "base": {"ref": "bad..ref"}}))
 
 
 def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_session_alone(
