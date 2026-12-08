@@ -46,6 +46,8 @@ PLATFORM_PREFIXES = (
     "images/",
     "deploy/monitoring/",
     "web/",
+    # the repository's own native bindings (AUTH-02: native/opaque, the OPAQUE binding of 04-crypto.md section 1)
+    "native/",
     "e2e/platform/",
     ".github/workflows/platform-",
 )
