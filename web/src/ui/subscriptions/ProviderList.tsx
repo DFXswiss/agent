@@ -9,7 +9,7 @@
 //    (unreadable ones counted apart; in "DFX Workspace" one only to look at not counted) –, "usable now: x of y" and
 //    the next release (both without the ones only to look at). A category with more than one provider lists a line
 //    per provider inside.
-// 2. A click opens the list of its subscriptions, in the order of "Sorted by" (`sorted`): per subscription ONE line –
+// 2. A click opens the list of its subscriptions, in the order of "Sort by" (`sorted`): per subscription ONE line –
 //    its name, "usable" or "not usable", when it is usable again (not usable) or its tightest window resets (usable) as
 //    time of day and time to it, a bar and "net x% free" (0 % while it cannot be used). One only to look at (category
 //    `view`, "measure only") shows what is left and when it resets in place of "usable"; it is never red. One that does
@@ -497,7 +497,7 @@ function Account({
 }
 
 /** What a list of subscriptions shows: every subscription of the summary joined with its row (`entries`), and the order
- *  of "Sorted by". */
+ *  of "Sort by". */
 export interface Shown extends Ordering {
   readonly entries: ReadonlyMap<string, Entry>;
   /** The search of the page over the names of the subscriptions ('': none). It narrows the lines of the
@@ -506,7 +506,7 @@ export interface Shown extends Ordering {
   readonly query: string;
 }
 
-/** The subscriptions of a total (level 2), in the order of "Sorted by": the user's own first, then apart those of
+/** The subscriptions of a total (level 2), in the order of "Sort by": the user's own first, then apart those of
  *  other owners the user's sessions may use (ADR-703, "Used by your tasks, owned by others") – the hub counts them in
  *  the same total. */
 function Accounts({

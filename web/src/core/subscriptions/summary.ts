@@ -10,7 +10,7 @@
 //   learning the name – and, for the course, the window of the chart's range (`historyWindow`);
 // - the answer gives the figures twice, with the switch "Fable" off (`general`) and on (`fable`): per subscription its
 //   one figure, its counted windows (`factors`) and the ones that are no factor; the totals per category (`sections`)
-//   and provider, the orders of "Sorted by" that follow a figure (`orders`), the preview of the next 7 days with its
+//   and provider, the orders of "Sort by" that follow a figure (`orders`), the preview of the next 7 days with its
 //   milestones and the course of the range (`history`);
 // - the token files of the holder of the platform role `operator` (KOR-50) come with their entry of `GET
 //   /v1/orgs/{org}/quotas` (`operatorSubscription`); a record the hub matched to a file of its name carries the file's
@@ -199,7 +199,7 @@ export interface Preview {
   readonly milestones: ReadonlyMap<string, readonly Milestone[] | null>;
 }
 
-/** The orders of "Sorted by" that follow a figure (2026-12-04): the rank of every subscription by its key. The
+/** The orders of "Sort by" that follow a figure (2026-12-04): the rank of every subscription by its key. The
  *  subscriptions of one rank are equal for the order (all used-up ones are rank 0 of `leastFree`, all usable ones
  *  rank 0 of `usableAgain`): the page orders them by name (`sorted`). */
 export interface Orders {
@@ -561,13 +561,13 @@ export function withFiles(rows: readonly SubscriptionRow[], summary: Summary | n
   return [...rows, ...files];
 }
 
-/** The page's choice of the orders of "Sorted by" with the hub's orders of its variant. */
+/** The choice of the orders of "Sort by" on `/subscriptions/all` with the hub's orders of its variant. */
 export interface Ordering {
   readonly order: SortOrder;
   readonly orders: Orders;
 }
 
-/** The orders of "Sorted by" (2026-12-04): `name` alphabetical (the own subscription first, then by name, then by key:
+/** The orders of "Sort by" (2026-12-04): `name` alphabetical (the own subscription first, then by name, then by key:
  *  the names are sealed, so this order is the browser's), `least-free` and `usable-again` the hub's (`Orders`). */
 export type SortOrder = 'name' | 'least-free' | 'usable-again';
 export const SORT_ORDERS: readonly SortOrder[] = ['name', 'least-free', 'usable-again'];

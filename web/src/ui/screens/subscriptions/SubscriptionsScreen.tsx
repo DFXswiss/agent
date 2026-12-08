@@ -14,7 +14,7 @@
 //   address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
 //   "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
 //   subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to
-//   the settings). "Sorted by" (2026-12-04: "Wir brauchen einen Filter, also sortiert nach … am wenigsten frei, wieder
+//   the settings). "Sort by" (2026-12-04: "Wir brauchen einen Filter, also sortiert nach … am wenigsten frei, wieder
 //   nutzbar … und natürlich noch eine Version alphabetisch") orders the subscriptions inside every category and
 //   provider – alphabetical (the default: the own subscription first, then by name), least free or usable now first,
 //   then the soonest usable again (the hub's orders); it sorts, it never leaves one out. Every figure has its (i): how

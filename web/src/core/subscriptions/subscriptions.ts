@@ -476,7 +476,7 @@ function compare(a: string, b: string): number {
   return left.length - right.length;
 }
 
-/** The one alphabetical order of page and tool (the default of "Sorted by", 2026-12-04, and the order within one rank
+/** The one alphabetical order of page and tool (the default of "Sort by", 2026-12-04, and the order within one rank
  *  of the hub's orders): the own subscription first, then by the name in lower case (`sortName`), then by key. The
  *  names are sealed: only the client can sort by them. */
 export const byName = (a: SubscriptionRow, b: SubscriptionRow): number =>
