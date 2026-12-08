@@ -136,6 +136,72 @@ describe('opening an organization', () => {
   });
 });
 
+describe('polling a released workgroup', () => {
+  it('checks only what it does not hold verified: the same events again, a changed one and refused ones', async () => {
+    const s = await supportWorld({ access: 'write' });
+    await s.write(s.a.bob, 'prompt', { text: 'Hello', attachments: [] });
+    await s.write(s.a.bob, 'prompt', { text: 'Elsewhere' }, { scope_id: s.w.world.defaultWg, wg: s.w.world.defaultWg });
+    const query = { kinds: ['prompt', INFO_KIND] };
+    expect(await pullSupport(s.context, s.w.org, s.one, query)).toBe(3);
+    const first = s.store.getState().events[s.one]!.entries;
+    const [info, hello, refused] = [...first.values()];
+    expect([info!.status, hello!.status, refused!.status]).toEqual(['verified', 'verified', 'unverifiable']);
+    // the same page again: the verified entries stay the same objects, only the refused one is read again
+    expect(await pullSupport(s.context, s.w.org, s.one, query)).toBe(3);
+    const second = s.store.getState().events[s.one]!.entries;
+    expect(second.get(info!.scopeSeq)).toBe(info);
+    expect(second.get(hello!.scopeSeq)).toBe(hello);
+    expect(second.get(refused!.scopeSeq)).not.toBe(refused);
+    expect(second.get(refused!.scopeSeq)!.status).toBe('unverifiable');
+    // an entry held without a signature, or with another one at its place, is checked again
+    putEvents(s.store, s.one, [
+      { ...info!, event: { ...(info!.event as object), sig: 'other' } },
+      { ...hello!, event: 'not an event' },
+    ]);
+    await pullSupport(s.context, s.w.org, s.one, query);
+    const third = s.store.getState().events[s.one]!.entries;
+    expect(third.get(info!.scopeSeq)).toMatchObject({ status: 'verified', event: info!.event });
+    expect(third.get(hello!.scopeSeq)).toMatchObject({ status: 'verified', event: hello!.event });
+  });
+
+  it('polls as the views do – the log opened again before each pull – and checks again only after a longer log', async () => {
+    const s = await supportWorld({ access: 'write' });
+    await s.write(s.a.bob, 'prompt', { text: 'Hello', attachments: [] });
+    const query = { kinds: ['prompt'], task: TASK };
+    const poll = async () => {
+      await openOrg(s.context, s.w.org);
+      await pullSupport(s.context, s.w.org, s.one, query);
+      return [...s.store.getState().events[s.one]!.entries.values()][0]!;
+    };
+    const first = await poll();
+    expect(first.status).toBe('verified');
+    // nothing new in the log: the held entry is not checked again (the same object)
+    expect(await poll()).toBe(first);
+    // the log grew (the workgroup rotates): the page is checked again with the longer log
+    await s.w.world.batch(s.a.ada, [{ type: 'rotate', scope: WG, scope_id: s.one, epoch: 2 }]);
+    const again = await poll();
+    expect(again).not.toBe(first);
+    expect(again).toMatchObject({ status: 'verified', event: first.event });
+  });
+
+  it('checks the held events again when the platform log changed: a decertified author is refused', async () => {
+    const s = await supportWorld({ access: 'write' });
+    await s.write(s.a.bob, 'prompt', { text: 'Hello', attachments: [] });
+    const query = { kinds: ['prompt'], task: TASK };
+    await pullSupport(s.context, s.w.org, s.one, query);
+    const [hello] = [...s.store.getState().events[s.one]!.entries.values()];
+    expect(hello!.status).toBe('verified');
+    // the platform log now decertifies bob's device (a new platform state, every other answer the same)
+    const platform = s.store.getState().orgs.platform!;
+    const decertified = Object.create(platform.state, {
+      excluded: { value: () => [s.a.bob.id] },
+    }) as typeof platform.state;
+    s.store.update('orgs', (orgs) => ({ ...orgs, platform: { ...platform, state: decertified } }));
+    await pullSupport(s.context, s.w.org, s.one, query);
+    expect(s.store.getState().events[s.one]!.entries.get(hello!.scopeSeq)!.status).toBe('unverifiable');
+  });
+});
+
 describe('reading a released workgroup', () => {
   it('reads members, support persons, locked and refused events and the newest support.info', async () => {
     const s = await supportWorld({ access: 'write' });

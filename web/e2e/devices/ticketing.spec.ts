@@ -17,12 +17,14 @@ import { test } from '../fixtures/test.ts';
 import { TASK_PATH } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { freshUser } from '../helpers/tasks.ts';
+import { openPage } from '../helpers/nav.ts';
 
 /** Opens the dashboard the way a user does: the bottom bar on a phone, else the main navigation. */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
-  else await page.getByTestId('shell.nav.tasks').click();
+  // the main navigation shows Tasks as a page of its category (ADR-642)
+  else await openPage(page, 'tasks');
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
