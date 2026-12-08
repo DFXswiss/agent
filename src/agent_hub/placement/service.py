@@ -8,7 +8,9 @@
   device: else `409 placement_invalid` with the pointer of `vm_id`. A choice stored before the device was closed stays
   (the default and the task's choice): the scheduler counts the closed device as offline, so the task waits as for a
   chosen device that is offline (`placement_offline`). The `PUT` of the workgroup default may send its stored device
-  again (the web dialog and the CLI do so when only `vm_per_task` changes); the `PUT` of a task's choice may not.
+  again (the web dialog and the CLI do so when only `vm_per_task` changes), and so may `POST /v1/tasks` as its
+  `placement` (the web composer sends the stored default): the task is created and waits `placement_offline`. The
+  `PUT` of a task's choice may not.
 - `for_new_task(connection, wg, requested)`: the choice of `POST /v1/tasks` (checked), else the workgroup default while
   it still holds (a default whose device is no longer a candidate is ignored, one whose VM is gone counts as the device
   alone), else None (automatic).
@@ -87,9 +89,10 @@ def default(connection: Connection, wg_id: UUID) -> Pin | None:
 
 def for_new_task(connection: Connection, wg_id: UUID, requested: tuple[UUID, str | None] | None) -> Pin | None:
     """The choice of a new task (module docstring)."""
-    if requested is not None:
-        return check(connection, wg_id, requested[0], requested[1], "/placement")
     found = default(connection, wg_id)
+    if requested is not None:
+        kept = found is not None and found.device_id == str(requested[0])  # the stored default sent again
+        return check(connection, wg_id, requested[0], requested[1], "/placement", kept=kept)
     if found is None or not is_candidate(connection, wg_id, found.device_id):
         return None
     if found.vm_id is not None and not is_live_vm(connection, wg_id, found.device_id, found.vm_id):
