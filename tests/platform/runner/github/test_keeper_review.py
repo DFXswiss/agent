@@ -391,7 +391,8 @@ def inline_refused(request: httpx.Request) -> httpx.Response | None:
     """GitHub refuses the tree with a text inline (`422`) and stores the text's blob under another SHA."""
     if request.method == "POST" and request.url.path.endswith("/git/trees") and b'"content"' in request.content:
         return httpx.Response(422, json={"message": "Invalid tree"})
-    return answering("/git/blobs", 201, {"sha": "e" * 40}, "POST")(request)
+    found: httpx.Response | None = answering("/git/blobs", 201, {"sha": "e" * 40}, "POST")(request)
+    return found
 
 
 @pytest.mark.parametrize(

@@ -124,7 +124,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, ClassVar, Self
@@ -323,6 +323,8 @@ ROUTES = (
     Route("POST", "/{owner}/{repo}.git/git-upload-pack", "git", "upload_pack"),
 )
 ROUTE_KEYS = frozenset(route.key for route in ROUTES)
+GET_PULL = next(route for route in ROUTES if route.name == "get_pull")
+"""The route whose access rules the background rounds' GraphQL query follows (`_background_pulls`)."""
 # What an API route handler returns: status, JSON payload (bytes for an empty redirect body) and extra headers.
 Result = tuple[int, Any, list[tuple[str, str]]]
 # Which installation permission a write route needs.
@@ -418,6 +420,7 @@ BACKGROUND_FIELDS = (
 )
 """The fields each pull request of that query reads (`agent_runner.github.pullbatch.FIELDS`)."""
 BACKGROUND_ALIAS_RE = re.compile(r"(p[0-9]+): pullRequest\(number: \$(n[0-9]+)\)")
+BACKGROUND_REFUSED = "Could not resolve to a Repository with the given name."
 
 
 def graphql_error(mutation: str | None, kind: str, message: str) -> dict[str, Any]:
@@ -1885,22 +1888,24 @@ class _Handler(DoubleHandler):
         $n<i>)`` each, answered with the fields the query names (`BACKGROUND_FIELDS`) as GitHub answers them - ``state``
         ``OPEN``/``CLOSED``/``MERGED``, ``mergeable`` ``MERGEABLE``/``CONFLICTING``/``UNKNOWN`` (computed as for
         ``GET …/pulls/{n}``: the first read after a move starts it), the refs' ``target`` null for a deleted branch. A
-        number without a pull request is ``null`` with a ``NOT_FOUND`` error at its alias, the others are answered; a
-        repository the token does not reach is ``null`` with ``NOT_FOUND``, an App's installation token without
-        ``pull_requests`` or ``contents`` read ``FORBIDDEN``. A query of another form is a failure."""
+        number without a pull request is ``null`` with a ``NOT_FOUND`` error at its alias, the others are answered; the
+        repository is checked as that REST read: ``null`` with ``NOT_FOUND`` where the token does not reach it,
+        ``FORBIDDEN`` where it may not read it (an App's installation token without ``pull_requests`` or ``contents``
+        read). A query of another form is a failure."""
         owner, name = variables.get("owner"), variables.get("name")
         aliases = BACKGROUND_ALIAS_RE.findall(query)
         if not isinstance(owner, str) or not isinstance(name, str) or not aliases or BACKGROUND_FIELDS not in query:
             self.double.fail(f"{call.route.key}: malformed background query")
             return 200, graphql_error(None, "UNSUPPORTED", "The double does not answer this query."), []
-        repo, token = self.double.world.repo(owner, name), call.the_token
-        if repo is None or not token.reaches(repo):
-            missing = graphql_error(
-                None, "NOT_FOUND", f"Could not resolve to a Repository with the name '{owner}/{name}'."
-            )
-            return 200, {"data": {"repository": None}, **missing}, []
-        if token.kind == "installation" and not (token.reads("pull_requests") or token.reads("contents")):
-            return 200, {"data": {"repository": None}, **graphql_error(None, "FORBIDDEN", NOT_BY_INTEGRATION)}, []
+        # checked as the REST read of a pull request of the repository (`GET …/pulls/{n}`): `404` where the token does
+        # not reach it, `403` for an App's installation token without `pull_requests` or `contents` read
+        reading = replace(call, route=GET_PULL, params={"owner": owner, "repo": name, "number": "1"})
+        try:
+            self._check_repo_access(reading)
+        except Reply as refused:
+            kind = "NOT_FOUND" if refused.status == 404 else "FORBIDDEN"
+            return 200, {"data": {"repository": None}, **graphql_error(None, kind, BACKGROUND_REFUSED)}, []
+        repo = reading.the_repo
         found: dict[str, Any] = {}
         errors: list[dict[str, Any]] = []
         for alias, variable in aliases:

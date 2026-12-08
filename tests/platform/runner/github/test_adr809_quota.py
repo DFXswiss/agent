@@ -33,7 +33,7 @@ from agent_runner.github import app, commit, gitobj, keeper, merge, merge_base, 
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings, RateGate
 from agent_runner.operations.extensions import CheckFailed
 
-from .conftest import OTHER_TOKEN, PUBLIC, REPO, TOKEN, GitHub, seed
+from .conftest import PUBLIC, REPO, TOKEN, GitHub, seed
 from .run10_kit import R10, run10
 from .test_app import APP_ID, BOT_ID, CLIENT, PEM, PUBLIC_PEM, SLUG
 from .test_client import Sleeps
@@ -41,6 +41,7 @@ from .test_keeper import SIGNED, guest, item, ready
 from .test_keeper_review import clean_line_merge, two_sided_world
 
 A, B = "a" * 40, "b" * 40
+SECOND_TOKEN = "double-user-second-token"  # not a secret: the double only compares it
 
 
 def run(body: Callable[[], Coroutine[Any, Any, Any]]) -> Any:
@@ -51,6 +52,7 @@ def app_world(*, tasks: int = 0) -> dict[str, Any]:
     """The world of `conftest.seed` with the App `octo-agent` (77) installed on `octo-org` for `hello` (41), and
     `tasks` more branches `task-<n>` of `main`, each with its open pull request (#2 onwards)."""
     data = seed()
+    data["users"][0]["tokens"].append(SECOND_TOKEN)
     spec = {"id": APP_ID, "slug": SLUG, "client_id": CLIENT, "owner": "octo-org", "bot_id": BOT_ID}
     data["apps"] = [{**spec, "public_key": PUBLIC_PEM}]
     reads = {"checks": "read", "statuses": "read"}  # `github.get_checks` of the load figure
@@ -399,7 +401,7 @@ def test_answers_of_a_round_reach_only_clients_of_the_same_key(start_github: Any
         with pullbatch.running(batch_of(2)):
             async with settings.client(TOKEN, "account:101") as client:
                 await pulls.read_pull(client, REPO, 2, settled=False)
-            async with settings.client(OTHER_TOKEN, "account:102") as other:
+            async with settings.client(SECOND_TOKEN, "account:101") as other:  # the same account, another token
                 await pulls.read_pull(other, REPO, 2, settled=False)
             async with settings.client(None) as nobody:
                 assert await pullbatch.pull(nobody, REPO, 2) is None  # no token: nothing to give
@@ -745,7 +747,8 @@ class Load:
 
 
 def load(github: GitHub) -> Figures:
-    return run(Load(github).figures)
+    found: Figures = run(Load(github).figures)
+    return found
 
 
 def test_ten_tasks_waiting_for_ci_through_the_app_cost_less_with_adr_809(
