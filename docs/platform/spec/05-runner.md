@@ -2298,8 +2298,10 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   neither means the defaults. An explicit `api_key` or `platform` preference has no fallback. A session the desired
   state does not list yet – a subagent starts right after its `subagent.request`, before the hub names it in
   `sessions` – takes the owner's preference, `fallback` and `model_consent` from its parent's entry, else from an entry
-  of the same task and owner (HOT-31): a subagent and a resumed session cross to `dfx` exactly when their main session
-  does, and never start on an access known to be used up while another allowed one is free. **Only inside the
+  of the same task and owner (HOT-31): a subagent and a resumed session follow the same rules as their main session,
+  and never start on an access known to be used up while another allowed one is free; a subagent that names no model
+  and runs no task's model takes its parent's binding (ADR-791 §2, `subagents.controller.inherited`), so it stays in
+  its parent's family. **Only inside the
   session's provider family** (ADR-791, §10.1): the crossing rules decide among the accesses of the family a session
   is bound to - from the owner's own subscription to the organization's pool, both `claude`; a session bound to
   `claude` is never moved, paused towards or continued on `platform`, and a session bound to `openrouter` never on a

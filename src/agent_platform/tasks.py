@@ -99,7 +99,7 @@ from agent_platform.modes import mode_names, refusal
 from agent_platform.modes import view as mode_view
 from agent_platform.orgs import VM_ID, device_assign, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
-from agent_platform.sessions import runtime_seconds, search_text
+from agent_platform.sessions import binding_of, runtime_seconds, search_text
 from agent_platform.waiting import annotate
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.encoding import parse_time
@@ -314,14 +314,15 @@ def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
-    """Device, VM, state, the hub's `running` and the model it runs on (`model_id`, ADR-641) of the task's main
-    session (`main_session_id` among `sessions`), None without one."""
+    """Device, VM, state, the hub's `running`, the model it runs on (`model_id`, ADR-641) and its binding (`binding`,
+    `sessions.binding_of`, ADR-791) of the task's main session (`main_session_id` among `sessions`), None without
+    one."""
     session = _main_row(answer)
     if session is None:
         return None
     keys = ("session_id", "state", "running", "device_id", "vm_id")
     found = {key: session.get(key) for key in keys}
-    return {**found, "model_id": model_of(session.get("model_id"))}
+    return {**found, "model_id": model_of(session.get("model_id")), "binding": binding_of(session)}
 
 
 def _time(value: object) -> str | None:

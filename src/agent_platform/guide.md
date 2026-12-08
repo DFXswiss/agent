@@ -352,7 +352,8 @@ The main session and every subagent that names no model of its own run on the ta
 its model and provider family for its whole lifetime (ADR-791): a change applies to the task's next session, never to
 a running one (`session show` names the binding). The task is never run on another model: when no
 access of your user offers it, the start fails `model_access_unavailable`. `task show` names the task's `model_id`
-(null: the default) and the model its main session runs on (`main_session.model_id`); `task list` the task's.
+(null: the default), the model its main session runs on (`main_session.model_id`) and that session's binding
+(`main_session.binding`); `task list` the task's.
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
 task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
 with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,

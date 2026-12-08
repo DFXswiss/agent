@@ -13,6 +13,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.model import gateways
 from agent_runner.prompts.resume import Resumer, desired_of
 from agent_runner.sessions import records
+from agent_runner.subagents.controller import child_desired, inherited
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
@@ -186,6 +187,40 @@ def test_a_model_no_allowed_access_serves_fails_the_request_with_its_reason(rig:
         )
         assert creates(found) == []
         assert "runner.subagents model_refused" in "\n".join(found.lines)
+
+    run(rig, body)
+
+
+def test_a_child_without_a_model_takes_its_parents_binding(rig: Rig) -> None:
+    """ADR-791 section 2: a child that names no model and runs no task's model takes its parent's binding - family and
+    model (here the parent's bound model, not the model its row names) -, so a task never mixes provider families
+    without a model someone chose. A requested model, an unknown or an unbound parent leave the child as it is."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        pro = "deepseek/deepseek-v4-pro"
+        async with found.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.session SET bound_family = 'openrouter', bound_model_id = %s WHERE id = %s",
+                (pro, parent),
+            )
+        assert (await found.stored(parent)).model_id != pro
+        child = uuid7()
+        assert (await found.subagent(parent, child=child)).state == "succeeded"
+        async with found.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT bound_family, bound_model_id FROM runner.session WHERE id = %s", (child,))
+            assert await cur.fetchone() == ("openrouter", pro)
+        senv = found.ops.kit.session_env
+        row = await found.stored(parent)
+        plain = child_desired(senv.desired, row, str(uuid7()))
+        assert (await inherited(senv, row, plain)).bound_family == "openrouter"
+        asked = child_desired(senv.desired, row, str(uuid7()), model_id="deepseek/deepseek-v4.1-flash-1017")
+        assert await inherited(senv, row, asked) == asked
+        assert await inherited(senv, replace(row, id=str(uuid7())), plain) == plain
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET bound_family = NULL WHERE id = %s", (parent,))
+        assert await inherited(senv, row, plain) == plain
 
     run(rig, body)
 

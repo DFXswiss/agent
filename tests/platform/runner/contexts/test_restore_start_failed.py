@@ -32,6 +32,8 @@ from .kit import CKit, archive, ckit, context_json
 from .test_checkpoint import due_now, objects, observe
 from .test_restore import TS, checkpointed, fallback_reasons, forge, name_context, start
 
+FLASH = "deepseek/deepseek-v4.1-flash-1017"
+"""A model the packaged catalog allows only for DFX access."""
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
 LINE = "agent.dfx.swiss instruction from: an unnamed member (member x)."
 
@@ -304,6 +306,34 @@ def test_a_cached_checkpoint_of_a_crossed_session_is_never_restored_without_a_re
         async with env.pool.connection() as conn:
             assert not await store.crossed(conn, None)
             assert not await store.crossed(conn, session_id(9))  # no such session
+
+    run(rig, body)
+
+
+def test_a_cached_checkpoint_of_a_session_crossed_before_the_binding_is_never_restored(rig: Rig) -> None:
+    """ADR-791 section 5: a source from before the binding that reported the access `subscription` and ran a model of
+    DFX access (the incident) is neither bound nor marked on this device; its cached checkpoint still counts as crossed,
+    with the hub's refusal and without any context from the hub."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        own = await sealed(env, ck, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.session SET model_access = 'subscription', model_id = %s, bound_family = NULL,"
+                " bound_model_id = NULL WHERE id = %s",
+                (FLASH, sid),
+            )
+        refused = {"object_id": forge(ck), "reason": restore_module.MODEL_FAMILY}
+        ck.pk.kit.session_env.desired = {
+            "sessions": [{**wire(desired(2)), "resume_from": sid, "context_refused": refused}]
+        }
+        assert "restore" not in await start(ck)
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(3)), "resume_from": sid}]}
+        assert "restore" not in await start(ck, 3)
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED] * 2
+        assert sum(f"object_id={own} reason=model_family" in line for line in ck.lines) == 2
 
     run(rig, body)
 

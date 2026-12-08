@@ -42,8 +42,10 @@ every prompt. The chain in the code (develop at 861a62dd):
    it chose (none: the family's default, Claude Code's own model): `runner.session.bound_family`/`bound_model_id`
    (runner migration `0076_session_model_binding`). The hub binds the session from its first transition that reports a
    model access (`hub.session.bound_family`/`bound_model_id`, hub migration `0097_session_model_binding`); the trigger
-   `session_binding_fixed` refuses every change. A subagent is a session of its own: it gets its own binding at its own
-   first resolution (its own `model_id` or its parent's preferences, as before).
+   `session_binding_fixed` refuses every change. A subagent is a session of its own with its own binding: one that names
+   no model and runs no task's model takes its parent's binding (family and model, `subagents.controller.inherited`),
+   so a task never mixes families without a model someone chose; one that asks for a model (`model_id`) or runs the
+   task's model is bound at its own first resolution to that model's family.
 3. **Kept for the lifetime.** `GET /v1/device/state` names `binding {family, model_id}` for a bound session, and for a
    successor after a device failure or a failed attempt (`failover_of`) the binding of the session it continues. The
    runner takes its own stored binding first, else the hub's. Every resolution of a bound session - a resume after a

@@ -423,14 +423,18 @@ async def restore_refused(conn: AsyncConnection[Any], task_id: str, object_id: s
     return row is not None and row[0] == object_id and bool(row[1])
 
 
-async def access_of(conn: AsyncConnection[Any], session_id: str | None) -> tuple[str | None, str | None] | None:
-    """`(bound_family, model_access)` of a session on this device (ADR-791), None for no session or one this device
-    does not know."""
+async def access_of(
+    conn: AsyncConnection[Any], session_id: str | None
+) -> tuple[str | None, str | None, str | None] | None:
+    """`(bound_family, model_access, model_id)` of a session on this device (ADR-791), None for no session or one this
+    device does not know."""
     if session_id is None:
         return None
-    cur = await conn.execute("SELECT bound_family, model_access FROM runner.session WHERE id = %s", (session_id,))
+    cur = await conn.execute(
+        "SELECT bound_family, model_access, model_id FROM runner.session WHERE id = %s", (session_id,)
+    )
     row = await cur.fetchone()
-    return None if row is None else (row[0], row[1])
+    return None if row is None else (row[0], row[1], row[2])
 
 
 async def crossed(conn: AsyncConnection[Any], session_id: str | None) -> bool:

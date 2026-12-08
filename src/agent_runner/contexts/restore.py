@@ -79,9 +79,10 @@ row `session.context_fallback {reason}` - `context_missing`, `context_invalid`, 
 not reachable, key of the epoch missing), `version_incompatible`, `restore_failed` (the guest refused the stage or an
 earlier start from this checkpoint failed), `model_family_changed` (the hub's `context_refused` names the reason
 `model_family`: the checkpoint's session was served across provider families, ADR-791 - the session starts a new
-conversation at once, without any cached checkpoint of itself or its source, `MODEL_FAMILY_LINE`; the same for a
-cached checkpoint of a session this device ended for that reason, `store.crossed`, whatever the hub offered). Never
-silent.
+conversation at once, `MODEL_FAMILY_LINE`; the same for a cached checkpoint of a session this device ended for that
+reason, `store.crossed`, or of one from before the binding whose model belongs to the other family than its access,
+whatever the hub offered, and for a conversation of the other family than the one the session is bound to,
+`_refuse`). Never silent.
 """
 
 from __future__ import annotations
@@ -103,7 +104,7 @@ from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import SALT_BYTES
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.model.access import FAMILY_OF
+from agent_runner.model.access import FAMILY_OF, foreign
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESTART_LINE, listed, restarted
 from agent_runner.reconcile import wire
@@ -141,9 +142,9 @@ MODEL_FAMILY = "model_family"
 MODEL_FAMILY_CHANGED = "model_family_changed"
 """The fallback reason of a session that starts without such a checkpoint, nor any cached one of its source."""
 MODEL_FAMILY_LINE = (
-    "- The earlier session of this task ran on a model of another provider family and was ended for it, so this"
-    " session starts a new conversation on its own model: your workspace is empty. When the task has a branch or pull"
-    " request, check it out (github.checkout) and continue from there and from the task's messages."
+    "- The earlier conversation of this task belongs to another provider family, and a session keeps one family, so"
+    " this session starts a new conversation on its own model: your workspace is empty. When the task has a branch or"
+    " pull request, check it out (github.checkout) and continue from there and from the task's messages."
 )
 """The harness line of the emergency path `model_family_changed`, after `RESTART_LINE`."""
 OMITTED_KINDS = "protected names such as .git or AGENTS.md, links leaving the workspace, special or unreadable files"
@@ -595,12 +596,15 @@ class Restorer:
         session it ended for serving across provider families, whatever the hub offered, or one whose conversation is
         of another family than the one the restoring session is bound to (`family` the hub named, else that of the
         checkpoint's session on this device); or one a failed start makes it leave out (`store.restore_refused`,
-        `restore_failed`)."""
+        `restore_failed`). A source from before the binding that ran a model of the other family than its access counts
+        as crossed (`_crossed_unbound`)."""
         async with self.env.sessions.transaction() as conn:
             source = None if cached is None else cached.session_id
             mine = _family(await store.access_of(conn, session.id))
-            theirs = _family(await store.access_of(conn, source)) or family
-            if await store.crossed(conn, source) or (mine is not None and theirs is not None and mine != theirs):
+            found = await store.access_of(conn, source)
+            theirs = _family(found) or family
+            crossed = await store.crossed(conn, source) or _crossed_unbound(self.env.sessions.catalog, found)
+            if crossed or (mine is not None and theirs is not None and mine != theirs):
                 self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=model_family")
                 raise RestoreFailed(MODEL_FAMILY_CHANGED)
             if await store.restore_refused(conn, session.task_id, object_id, session.id):
@@ -810,14 +814,26 @@ def refused_object(entry: Mapping[str, Any] | None) -> str | None:
         return None
 
 
-def _family(found: tuple[str | None, str | None] | None) -> str | None:
-    """The provider family of a session on this device from `(bound_family, model_access)` (`store.access_of`): its
-    binding, else the family of the access it ran on (a session from before the binding), None when neither is
-    known."""
+Access = tuple[str | None, str | None, str | None] | None
+"""`(bound_family, model_access, model_id)` of a session on this device (`store.access_of`)."""
+
+
+def _family(found: Access) -> str | None:
+    """The provider family of a session on this device (`store.access_of`): its binding, else the family of the access
+    it ran on (a session from before the binding), None when neither is known."""
     if found is None:
         return None
-    bound, kind = found
+    bound, kind, _model = found
     return bound if bound is not None else FAMILY_OF.get(str(kind))
+
+
+def _crossed_unbound(catalog: Any, found: Access) -> bool:
+    """A session from before the binding that ran a model of the other family than its access (ADR-791 section 5, as
+    the hub's `start_failures.conversation`): its conversation crossed families."""
+    if found is None or found[0] is not None:
+        return False
+    family = _family(found)
+    return family is not None and foreign(catalog, family, found[2])
 
 
 def refused_reason(entry: Mapping[str, Any] | None) -> str | None:
