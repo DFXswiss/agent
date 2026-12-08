@@ -350,7 +350,7 @@ Operation types and parameter examples:
   with `failed_only: false`; a run of another pull request or one that still runs is refused (`rights_denied`):
   `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
 - `cloudflare.pages_deploy` – deploy a build in your work VM to a Cloudflare Pages project with the token your task
-  owner released to this workgroup, only for a project on the owner's list and only in a turn the owner instructed.
+  owner released to this workgroup, only for a project on the owner's list.
   Build in the work VM, copy the output to a plain directory below `/workspace` (`dir`, as `wrangler pages deploy
   <dir>` reads it) and, with Pages Functions, compile them there with `npx wrangler@4 pages functions build functions
   --outfile <functions>/_worker.bundle --output-config-path <functions>/functions-filepath-routing-config.json

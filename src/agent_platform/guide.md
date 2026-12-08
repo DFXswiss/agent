@@ -938,8 +938,8 @@ Pages: Edit" of the account, from stdin only, never from the command line; `--ac
 `--project` (repeatable) every project the platform may deploy to, `--release` (repeatable, workgroup IDs) the
 workgroups. A new token without `--project` or `--release` keeps the stored list or release. The record is sealed
 under your user's credential key: the hub, the sessions and the VMs never see the token or the account. Only sessions
-of your user's own tasks in a released workgroup deploy with it, only to a listed project and only in a turn your user
-instructed; `credentials list` shows the projects and the released workgroups.
+of your user's own tasks in a released workgroup deploy with it (every turn of such a task, whoever started it), and
+only to a listed project; `credentials list` shows the projects and the released workgroups.
 
 **Deploy to Cloudflare Pages** (sessions): the operation `cloudflare.pages_deploy`, never `wrangler pages deploy`
 with a token of your own and never from a local computer. Build in the work VM and copy the output to a plain

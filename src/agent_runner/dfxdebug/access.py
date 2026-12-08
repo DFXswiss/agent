@@ -78,7 +78,7 @@ def _sign_in(record_id: str, owner: str, body: dict[str, Any]) -> SignIn | None:
 
 async def signin_for(context: Any, operation: Any, session: Any) -> SignIn:
     """The sign-in this operation may use (module docstring); `CheckFailed` otherwise."""
-    record_id, owner, body = await released.open_released(context, operation, session, KIND, TEXTS, any_turn=True)
+    record_id, owner, body = await released.open_released(context, operation, session, KIND, TEXTS)
     found = _sign_in(record_id, owner, body)
     body.clear()
     if found is None:

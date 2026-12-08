@@ -2,15 +2,13 @@
 task of the owner - the one check of `dfx.debug` (ADR-110 section 3) and of the Cloudflare Pages operations
 (ADR-524 section 3), and the one way their executors pass a message of the outside service on.
 
-`open_released(context, operation, session, kind, texts, any_turn=False)` returns `(record_id, owner_id, body)` of the
-task owner's record of `kind`, or raises `CheckFailed` with the remedy of `texts` (E-05). With `any_turn` the first
-point asks only for a known task owner: every turn of the owner's task may use the record, whoever started it - the
-debug sign-in (KONZEPT E-65 point 3A, ADR-636). Without it (the Cloudflare Pages token, ADR-524 section 3):
+`open_released(context, operation, session, kind, texts)` returns `(record_id, owner_id, body)` of the task owner's
+record of `kind`, or raises `CheckFailed` with the remedy of `texts` (E-05):
 
-- the operation belongs to a task of the owner (`session.owner_id`) and the person whose instruction started the turn
-  is that owner (`operation.actor_id`; a shared session's other writers and a turn of unknown origin use nobody's
-  credential; a continuation the platform writes for the owner's own interrupted turn acts for the owner, HOT-28) -
-  `rights_denied` `not_owner`;
+- the operation belongs to a task of the owner (`session.owner_id`) - `rights_denied` `owner_unknown` for a session
+  whose owner is not known. Who started the turn plays no part (KONZEPT E-65, point 3A for the debug sign-in, ADR-636):
+  the agent acts as the agent of its task, so a prompt of any writer of the task, a typed turn and a continuation of
+  the platform use the owner's released record alike; the owner's release to the workgroup (below) is the consent;
 - the record verifies and opens under the owner's `CK` on this device (`credentials.cache`) - `not_found` with
   `missing` (no record), `key_missing` (the record exists, another device holds its `CK`) or `unusable` (it does not
   verify or open); a hub that cannot be reached is `hub_unreachable` `unreachable`;
@@ -41,7 +39,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 class Texts:
     """The refusals of one credential kind, each naming its remedy."""
 
-    not_owner: str
+    owner_unknown: str
     missing: str
     key_missing: str
     unusable: str
@@ -50,12 +48,12 @@ class Texts:
 
 
 async def open_released(
-    context: Any, operation: Any, session: Any, kind: str, texts: Texts, *, any_turn: bool = False
+    context: Any, operation: Any, session: Any, kind: str, texts: Texts
 ) -> tuple[str, str, dict[str, Any]]:
     """The owner's released record of `kind` for this operation (module docstring); `CheckFailed` otherwise."""
     owner = session.owner_id
-    if owner is None or not (any_turn or operation.actor_id == owner):
-        raise CheckFailed("rights_denied", message=texts.not_owner)
+    if owner is None:
+        raise CheckFailed("rights_denied", message=texts.owner_unknown)
     try:
         async with store_session(context.pool) as conn:
             cached = await cache.cached(conn, owner, kind)
