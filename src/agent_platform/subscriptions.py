@@ -52,10 +52,11 @@ measure only). The token is created on the device and never printed here.
   `request_id` and as `resume` the command that follows it (`subscriptions check --request <id>`); a failed login of a
   record that exists names `subscription_id` and `resume` `subscriptions login --id <id>`, which is also the step
   after the record of a login side by side was written (below) but its login could not be sent, and after a failed
-  write of that record (a send may have taken effect with its answer lost; `login --id` answers `not_found` when
-  nothing was written). A failure of the login's own send after which it may exist all the same (its answer lost,
-  `hub.may_have_taken_effect`) names its `request_id` and `resume` `subscriptions check --request <id>`, with or
-  without a record of its own. A failed login of a record the device was to write left nothing behind.
+  write of that record when a send may have taken effect with its answer lost (`hub.may_have_taken_effect`; `login
+  --id` answers `not_found` when nothing was written); a verified refusal of that write names nothing. A failure of
+  the login's own send after which it may exist all the same (its answer lost, `hub.may_have_taken_effect`) names its
+  `request_id` and `resume` `subscriptions check --request <id>`, with or without a record of its own. A failed login
+  of a record the device was to write left nothing behind.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
@@ -153,7 +154,7 @@ from agent_platform.devicereq import (
 )
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import rate_pause, segment
+from agent_platform.hub import may_have_taken_effect, rate_pause, segment
 from agent_platform.orgs import find_org
 from agent_platform.resign import Resigner, left
 from agent_platform.sessions import metas
@@ -695,7 +696,9 @@ def _seal_put(
 
 
 def _create(account: Account, record_id: str, entry: dict[str, Any]) -> None:
-    """The new record without a token (ADR-100 section 1): it holds the mailbox and the use before the login."""
+    """The new record without a token (ADR-100 section 1): it holds the mailbox and the use before the login. A
+    failure of its `PUT` after which it may exist all the same (`hub.may_have_taken_effect`) names it and the command
+    that sends its login (`subscriptions login --id`, `not_found` when nothing was written)."""
     body: dict[str, Any] = {"email": entry.get("email"), "kind": "oauth_login", "name": entry["name"]}
     for name in ("note", "mailbox"):
         if name in entry:
@@ -703,7 +706,14 @@ def _create(account: Account, record_id: str, entry: dict[str, Any]) -> None:
     if "orgs" in entry:
         body["use"] = {"pool": False, "orgs": list(entry["orgs"])}
     try:
-        _seal_put(account, record_id, 0, body, account.cred_keys())
+        keys = account.cred_keys()
+        try:
+            _seal_put(account, record_id, 0, body, keys)
+        except PlatformError as error:
+            if may_have_taken_effect(error):
+                resume = f"agent-platform subscriptions login --id {record_id}"
+                error.fields.update(subscription_id=record_id, resume=resume)
+            raise
     finally:
         body.pop("mailbox", {}).clear()
         body.clear()
@@ -718,11 +728,11 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
         body["extended"] = True
     if entry.get("vnc") is True:
         body["vnc"] = True
+    written = False  # the record exists (a failure of its own write names it in `_create` when it may)
     try:
         if entry["extended"]:
-            # a failure of this write may come after a send that took effect (its answer lost), so it is named below
-            # like a failure after it: `login --id` answers `not_found` when nothing was written
             _create(account, record_id, entry)
+            written = True
             if "account" in entry:
                 body["account"] = entry["account"]
         else:
@@ -736,11 +746,11 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
             # the login may run: the failure names it and the command that follows it (`check` answers `not_found`
             # when it was not sent), never a second login or another record
             error.fields["resume"] = f"agent-platform subscriptions check --request {sent}"
-            if entry["extended"]:
+            if written:
                 error.fields["subscription_id"] = record_id
-        elif entry["extended"]:
-            # the record is (or may be) written, its login is not sent: the failure names the record and the command
-            # that sends its login, so the caller goes on with it instead of adding another one
+        elif written:
+            # the record is written, its login is not sent: the failure names the record and the command that sends
+            # its login, so the caller goes on with it instead of adding another one
             resume = f"agent-platform subscriptions login --id {record_id}"
             error.fields.update(subscription_id=record_id, resume=resume)
         raise

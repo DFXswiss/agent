@@ -124,6 +124,29 @@ def test_add_names_the_record_whose_write_failed_after_it_may_have_taken_effect(
     assert list(state_of(hub).records) == [stored]
 
 
+def test_a_record_whose_write_the_hub_refused_is_not_named(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A verified refusal of the record's own write (`PUT /v1/subscriptions/{id}`) wrote nothing: the failure names no
+    record and no `resume`, and the command may simply be run again."""
+    parallel_device(tool, hub, account)
+    handle = hub.handle
+
+    def forbidden(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        if method != "PUT" or not target.startswith("/v1/subscriptions/"):
+            return handle(method, target, headers, raw)
+        signed = (headers["Agent-Key"], headers["Agent-Nonce"], headers["Agent-Time"])  # the hub signs its refusal
+        return (403, {"error": "forbidden"}, signed, {})
+
+    with monkeypatch.context() as patched:
+        patched.setattr(hub, "handle", forbidden)
+        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden"), failed
+    assert not {"subscription_id", "resume", "request_id"} & set(failed)
+    assert state_of(hub).records == {}
+    assert relay(hub).requests == {}
+
+
 def test_add_without_a_record_of_its_own_fails_as_before(tool: Tool, hub: HubFake, account: User) -> None:
     """A login that writes no record before it is sent (the device stores it) names nothing when it cannot be sent."""
     parallel_device(tool, hub, account)
