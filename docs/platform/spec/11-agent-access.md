@@ -709,7 +709,9 @@ agent tool signs it with the orchestrator's agent key as a `prompt` of the orche
 task as `orchestrator`, this session its newest main session and the phase `running`, `connecting` or `paused`
 (`orchestrator_starting` while the main session starts or waits, else `not_orchestrator`; nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above). The
 runner mirrors every assistant text of the session to the linked chats. None of the lists above changes: the command is
-a command line of the guest, not of the model, and the orchestrator has no tool that sends to Telegram.
+a command line of the guest, not of the model, and the orchestrator has no tool that sends to Telegram. That the runner
+device opens the bot token and handles these texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
+("Deviation from E-62 / ADR-538 (open owner decision)").
 
 **Model access** (ADR-320, change of 2026-12-04). The orchestrator's main session runs on the platform's pool of the
 first organization of its owner that the pool serves, never on the owner's own subscription

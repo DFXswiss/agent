@@ -145,7 +145,9 @@ text of its main session to the Telegram chats its user linked explicitly, and a
 `prompt` of its task that the orchestrator's own agent tool signs (`telegram-prompt --session`, a command line of the
 guest, not of the model) – an instruction of its user like any other, marked as coming over Telegram. Nothing of this
 section changes: no operation, no tool, no route and no command of the model is added; the orchestrator cannot send
-to Telegram itself, and connecting a bot or linking an account is its user's step in the web.
+to Telegram itself, and connecting a bot or linking an account is its user's step in the web. That the runner of its
+device opens the bot token and handles the texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
+("Deviation from E-62 / ADR-538 (open owner decision)").
 
 The mode routes judge the orchestrator's agent as every agent inside a platform session
 ([ADR-098](098-working-modes.md) §3): switching off is open, switching on only for a mode its own task passes on
