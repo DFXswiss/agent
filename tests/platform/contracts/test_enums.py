@@ -200,6 +200,8 @@ DECIDED_AUDIT = (
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
+# ADR-798 addendum 1: a platform operator creates or ends a GitHub webhook of a GitHub owner
+ADR798_WEBHOOKS_AUDIT = "github_hook.create github_hook.retire"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"

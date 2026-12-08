@@ -186,7 +186,7 @@ def test_a_fair_share_hold_ends_once_the_budget_is_on_pace_again() -> None:
 def test_a_repository_answer_is_fresh_only_while_it_grants_push() -> None:
     """Review 2 of ADR-798: after `repo_read_only` a person grants the right; the next pre-check must see it."""
     path = f"/repos/{REPO}"
-    assert quota.keeps(f"{path}/pulls/1", b"not even JSON")
+    assert quota.keeps(f"{path}/issues/1", b"not even JSON")  # only the repository and a pull request are judged
     assert quota.keeps(path, b'{"permissions": {"push": true}}')
     assert not quota.keeps(path, b'{"permissions": {"push": false}}')
     assert not quota.keeps(path, b'{"permissions": "push"}')

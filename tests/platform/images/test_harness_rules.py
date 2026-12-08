@@ -60,7 +60,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.merge_base": ({"repo", "number"}, {"discard"}),
     # ADR-094 (KOR-51)
     "github.list_reviews": ({"repo", "number"}, set()),
-    "github.get_checks": ({"repo", "ref"}, set()),
+    "github.get_checks": ({"repo", "ref"}, {"wait_seconds"}),
     "review.verdict": ({"repo", "number", "head_sha", "outcome", "summary"}, {"evidence"}),
     "security.report": ({"repo", "ref", "tool", "passed", "findings"}, {"run_id"}),
     "github.merge": ({"repo", "number", "head_sha"}, set()),
