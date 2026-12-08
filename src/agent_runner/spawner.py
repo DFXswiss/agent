@@ -1,0 +1,163 @@
+"""How the running runner starts a helper process: through `posix_spawn`, never through `fork`.
+
+`subprocess` and asyncio start a child with `fork` and `exec` by default (`close_fds=True`). On macOS `fork` first
+locks every malloc zone of the process, which takes longer the more allocations the process holds, and the interpreter
+lock is held meanwhile: the event loop and every thread wait. Measured from a Python 3.12 process holding 6 GB in
+small allocations, the median start of `/usr/bin/true` took about 150 ms through `fork` and 0.4 ms through
+`posix_spawn`, which copies nothing of the parent: its start time does not grow with the memory the runner holds.
+
+CPython 3.11 to 3.13 (`Popen._execute_child`) start through `os.posix_spawn` only when all of these hold:
+
+- `subprocess._USE_POSIX_SPAWN` (macOS; Linux with glibc 2.24 or later);
+- the executable has a directory part (a bare name goes through `fork`, which searches `PATH`);
+- `close_fds` is false (3.13 also accepts true where `posix_spawn_file_actions_addclosefrom_np` exists);
+- no `preexec_fn`, `pass_fds`, `cwd`, `start_new_session`, `process_group`, `user`, `group`, `extra_groups`, `umask`;
+- every redirected standard stream of the child is a descriptor above 2 (a redirect to the parent's own 0, 1 or 2,
+  `STDOUT` for `stdin` or `stdout`, `stderr=STDOUT` without a `stdout` of its own, or a pipe that lands on 0-2 because
+  the parent has one of them closed).
+
+`run(argv, **options)` (blocking, `subprocess.run`) and `start(argv, **options)` (asyncio,
+`asyncio.create_subprocess_exec`) check these conditions before anything starts and refuse a call that would fall back
+to `fork` with `SpawnRefused` (code `spawn_refused`, name: the option or the reason), never forking silently. They
+accept only the options listed in `RUN_OPTIONS` and `START_OPTIONS`; arguments, environment, time limits and output
+handling are those of `subprocess` and asyncio. A bare program name is looked up on the `PATH` of the child's
+environment as `exec` would (`executable`), and the child keeps the argv it was given (also `argv[0]`); a name found
+nowhere raises `FileNotFoundError` like `subprocess`.
+
+With `close_fds` false the child inherits every inheritable descriptor of the runner. Python opens its descriptors
+non-inheritable (PEP 446) and libpq marks its sockets close-on-exec, but a C library or a descriptor made inheritable
+on purpose would reach every helper. `seal()` therefore marks every open descriptor above 2 non-inheritable right
+before each start: a helper gets its standard streams and nothing else.
+
+Starts of the running daemon that stay on `subprocess` (none is hot; each needs what `posix_spawn` cannot give, or is
+started by a library): `vm/tasks.py` `start_build` (`start_new_session`), `login/pty.py` (`cwd`, `start_new_session`,
+the pty as controlling terminal), `contexts/offload.py` (the workers of `multiprocessing`, `pass_fds`), the cluster's
+creation, start and stop (`store/cluster.py` `initdb`; `agent_cli.pg` `start_cluster` with its status check, and
+`stop_cluster`) and the Playwright driver of the login automation
+(`login/sandbox.py`, started by the library through asyncio with `close_fds=True`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import os
+import shutil
+import subprocess
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+FD_DIR = "/dev/fd"
+"""The open descriptors of the calling process (macOS; on Linux a link to `/proc/self/fd`)."""
+STREAMS = ("stdin", "stdout", "stderr")
+RUN_OPTIONS = frozenset({"input", "capture_output", "timeout", "check", "text", "encoding", "errors", "env", *STREAMS})
+START_OPTIONS = frozenset({"env", "limit", *STREAMS})
+
+
+class SpawnRefused(OSError):
+    """A start that `posix_spawn` cannot honour; `code` is `spawn_refused`, `name` the option or the reason (module
+    docstring). It is an `OSError` and no `RunnerError`, exactly like a start `subprocess` could not make: a caller
+    that turns a failure to run into a failed command does the same with a refusal, and a handler of `RunnerError`
+    (such as one that reads an error as an absent instance) never takes it for one of its own."""
+
+    code = "spawn_refused"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"{self.code} {reason}")
+        self.name = reason
+
+
+def executable(program: str, env: Mapping[str, str] | None = None) -> str:
+    """`program` itself when it has a directory part, else its absolute path on the `PATH` of `env` (this process's
+    environment when None), like `exec` searches it; `FileNotFoundError` when it is nowhere."""
+    if os.path.dirname(program):
+        return program
+    found = shutil.which(program, path=os.pathsep.join(os.get_exec_path(env)))
+    if found is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), program)
+    return os.path.abspath(found)
+
+
+def seal(fd_dir: str = FD_DIR) -> int:
+    """Mark every open descriptor above 2 non-inheritable; the number of descriptors that were inheritable. A listing
+    that cannot be read, or a descriptor that is open but cannot be marked, refuses the start
+    (`descriptors_unreadable`): the child could inherit what it must not."""
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        raise SpawnRefused("descriptors_unreadable") from None
+    sealed = 0
+    for name in names:
+        descriptor = int(name)
+        if descriptor <= 2:
+            continue
+        try:
+            if os.get_inheritable(descriptor):
+                os.set_inheritable(descriptor, False)
+                sealed += 1
+        except OSError as error:
+            if error.errno == errno.EBADF:  # closed in the meantime, such as the descriptor of the listing itself
+                continue
+            raise SpawnRefused("descriptors_unreadable") from error
+    return sealed
+
+
+def _stream_spawns(name: str, value: Any) -> bool:
+    """True when `posix_spawn` honours the standard stream `name` of the child: inherited, `PIPE` or `DEVNULL` (a new
+    descriptor), `STDOUT` for `stderr` (it follows `stdout`), or a descriptor of the parent above 2. Any other negative
+    value is no sentinel of `subprocess` and makes it fork."""
+    if value is None:
+        return True
+    if isinstance(value, int) and value < 0:
+        return value in (subprocess.PIPE, subprocess.DEVNULL) or (name == "stderr" and value == subprocess.STDOUT)
+    descriptor = value if isinstance(value, int) else int(value.fileno())
+    return descriptor > 2
+
+
+def _stdio_open() -> bool:
+    """True when this process holds its descriptors 0, 1 and 2 (else a new pipe could land on one of them)."""
+    for descriptor in (0, 1, 2):
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            return False
+    return True
+
+
+def prepare(argv: Sequence[str], options: Mapping[str, Any], allowed: frozenset[str]) -> str:
+    """Check a start (module docstring), seal the descriptors and return the executable; `SpawnRefused` when the start
+    would fork, `FileNotFoundError` when the program is nowhere."""
+    if not getattr(subprocess, "_USE_POSIX_SPAWN", False):
+        raise SpawnRefused("posix_spawn_unavailable")
+    for name in options:
+        if name not in allowed:
+            raise SpawnRefused(name)
+    if not argv:
+        raise SpawnRefused("argv")
+    for name in STREAMS:
+        if not _stream_spawns(name, options.get(name)):
+            raise SpawnRefused(name)
+    if options.get("stderr") == subprocess.STDOUT and options.get("stdout") is None:
+        raise SpawnRefused("stderr")
+    if not _stdio_open():
+        raise SpawnRefused("stdio_closed")
+    program = executable(os.fspath(argv[0]), options.get("env"))
+    seal(FD_DIR)
+    return program
+
+
+def run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+    """`subprocess.run(argv, **options)` through `posix_spawn` (module docstring)."""
+    command = list(argv)
+    program = prepare(command, options, RUN_OPTIONS)
+    check = bool(options.pop("check", False))  # the default of `subprocess.run`
+    return subprocess.run(command, executable=program, close_fds=False, check=check, **options)
+
+
+async def start(argv: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
+    """`asyncio.create_subprocess_exec(*argv, **options)` through `posix_spawn` (module docstring). The preparation
+    (the `PATH` search and the `/dev/fd` listing of `seal`) is file and descriptor work and runs in a worker thread,
+    never on the event loop."""
+    command = list(argv)
+    program = await asyncio.to_thread(prepare, command, options, START_OPTIONS)
+    return await asyncio.create_subprocess_exec(*command, executable=program, close_fds=False, **options)

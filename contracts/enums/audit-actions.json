@@ -326,6 +326,14 @@
       "group": "device"
     },
     {
+      "action": "device.pause",
+      "group": "device"
+    },
+    {
+      "action": "device.resume",
+      "group": "device"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
@@ -455,6 +463,18 @@
     },
     {
       "action": "ci.job",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_reported",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_cancelled",
       "group": "runner"
     },
     {
@@ -619,6 +639,14 @@
     },
     {
       "action": "read.me.quotas",
+      "group": "read"
+    },
+    {
+      "action": "read.me.attention.summary",
+      "group": "read"
+    },
+    {
+      "action": "read.me.tasks.counts",
       "group": "read"
     },
     {
@@ -1078,6 +1106,10 @@
       "group": "session"
     },
     {
+      "action": "task.moved",
+      "group": "task"
+    },
+    {
       "action": "task.model_consent",
       "group": "task"
     },
@@ -1094,7 +1126,11 @@
       "group": "read"
     },
     {
-      "action": "read.me.subscriptions.history",
+      "action": "read.me.subscriptions.usage.hours",
+      "group": "read"
+    },
+    {
+      "action": "read.me.subscriptions.summary",
       "group": "read"
     },
     {
@@ -1228,6 +1264,10 @@
     {
       "action": "read.device.personal_rules",
       "group": "read"
+    },
+    {
+      "action": "cloudflare.pages",
+      "group": "runner"
     }
   ]
 }

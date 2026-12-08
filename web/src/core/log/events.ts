@@ -5,22 +5,25 @@
 // 1. E1/E2 object and header format (`header_invalid`, `non_ascii`), header `org` equals the log's org
 //    (`header_invalid`);
 // 2. L10 `lh` within the verified log (`log_fork`; readers call `resolveLh` and refresh first);
-// 3. author: an active principal of the org at `lh`, not excluded (`author_not_writer`);
+// 3. author: an active principal of the org at `lh`, not excluded, whose keys and certification at `lh` are the ones it
+//    has in the current state (`author_not_writer`);
 // 4. E3 `(kind, scope, author kind)` allowed (`kind_not_allowed`), then the kind's header rules (`header_invalid`);
 // 5. E8 size (`size_exceeded`) and E4 author signature under the author's key at `lh` (`signature_invalid`);
 // 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
-// 7. hub only: E5 again at receipt, E6 epoch (`epoch_stale`), E7 the session runs on the author device. Readers
-//    accept any epoch they hold a key for. E9 (`event_conflict`) is `checkReplay`.
+// 7. E5 again in the verified head (`author_not_writer`): the hub at receipt for every event, the runner for a
+//    `prompt` it acts on as its author (the author chooses `lh`); this reader does not act on events;
+// 8. hub only: E6 epoch (`epoch_stale`), E7 the session runs on the author device. Readers accept any epoch they
+//    hold a key for. E9 (`event_conflict`) is `checkReplay`.
 // Every function takes the clock as a parameter (`now`, `rotatedAt`, unix ms).
 // An agent author (ADR-082) is a user for E3 and has its user's rights for E5 (`OrgState.acting`); its
 // `member.profile` is its user's (`ref` = the acting user).
 // Support (ADR-096): an author that is no principal of the org but a person of the `support` roster passed in
 // (readers: `PlatformState.supportAuthors`, the hub: `supportRoster`) has the author kind `support`; E3 treats it as
 // a user for the workgroup kinds of `SUPPORT_KINDS` only (`prompt`, workgroup whiteboard; `kind_not_allowed`
-// otherwise), E5 needs a `write` release of the workgroup at `lh` (and at the hub at receipt). A member of the org
-// that is also a support person writes if either its member right or the release allows it (the org log first, then
-// the roster). `support.info` (the names a support person needs, sealed under the workgroup key) is written by a
-// principal that may release the workgroup (`wg_release`).
+// otherwise), E5 needs a `write` release of the workgroup at `lh` (and again in the verified head, step 7). A member
+// of the org that is also a support person writes if either its member right or the release allows it (the org log
+// first, then the roster). `support.info` (the names a support person needs, sealed under the workgroup key) is
+// written by a principal that may release the workgroup (`wg_release`).
 import { canonical } from '../encoding/json';
 import { equalBytes } from '../encoding/bytes';
 import { isUuid7 } from '../encoding/ids';
@@ -259,7 +262,16 @@ export function hasRight(kind: KindRule, state: OrgState, header: F.Fields, supp
   }
 }
 
-function eventAuthor(state: OrgState, header: F.Fields, excluded: ReadonlySet<string>, support: Roster): Principal {
+/** The author at `lh` (step 3). `current`: the log's current state; a principal whose keys or certification there
+ *  are not the ones it had at `lh` is no author (a device rejoins with new keys or is certified again only after its
+ *  earlier membership or certification ended, 04-crypto.md sections 4.7 and 6.2). */
+function eventAuthor(
+  state: OrgState,
+  current: OrgState,
+  header: F.Fields,
+  excluded: ReadonlySet<string>,
+  support: Roster,
+): Principal {
   const author = header.author as string;
   let found = state.member(author);
   const person = support.get(author);
@@ -279,6 +291,10 @@ function eventAuthor(state: OrgState, header: F.Fields, excluded: ReadonlySet<st
     };
   }
   if (found === null || excluded.has(found.id)) fail('author_not_writer');
+  const now = found.kind === SUPPORT ? undefined : current.principals.get(found.id);
+  if (now !== undefined && (now.platformSeq !== found.platformSeq || now.kem !== found.kem || now.sig !== found.sig)) {
+    fail('author_not_writer');
+  }
   return found;
 }
 
@@ -317,7 +333,7 @@ export async function checkEvent(event: unknown, log: VerifiedLog, options: Read
   if (header.org !== log.state.org) fail('header_invalid');
   const state = log.stateAt(header.lh as number);
   const support = options.support ?? NO_ROSTER;
-  const author = eventAuthor(state, header, skip, support);
+  const author = eventAuthor(state, log.state, header, skip, support);
   const found = eventRule(header, author);
   checkHeaderRules(found, header, state);
   await eventFormat.verifyEvent(event, b64uDecode(author.sig));

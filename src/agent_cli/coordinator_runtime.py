@@ -2460,6 +2460,7 @@ def phase_tests(store: Store, worker: WorkerConfig, task: dict[str, Any], runner
             cwd=worktree,
             env=env,
             clear_ambient_github=True,
+            inherit_environment=worker.check_execution is not None,
         )
     if infra_failure(completed.returncode):
         return check_command_unavailable(

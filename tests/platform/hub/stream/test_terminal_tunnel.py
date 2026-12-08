@@ -205,22 +205,56 @@ def test_an_open_tunnel_ends_when_the_person_loses_the_right(
         device_end.recv(timeout=10)
 
 
-def test_a_subagents_pane_is_never_the_window(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
-    """KONZEPT E-56: the window attaches to the main session's pane; a subagent's session is refused like an unknown
-    one."""
-    writer = desk.scene.writer
-    task, main = desk.scene.start_session(desk.scene.device)
+def _child(hub: HubHarness, main: str, state: str = "working") -> str:
+    """A subagent session of the main session's task on the same device."""
     child = str(uuid7())
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, parent_session_id, state,"
-            " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 1, id, 'working', created_at"
+            " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 1, id, %s, created_at"
             " FROM hub.session WHERE id = %s",
-            (child, main),
+            (child, state, main),
         )
-    assert task
-    request_id = _request(desk, writer, child)
-    _refused(live, _user(writer), f"/v1/sessions/{child}/terminal/{request_id}")
+    return child
+
+
+@pytest.mark.parametrize(("person", "access"), [("writer", "write"), ("reader", "read")])
+def test_a_subagents_pane_is_paired_with_the_rights_of_its_task(
+    hub: HubHarness, live: LiveHub, desk: Desk, person: str, access: str
+) -> None:
+    """KONZEPT E-56, change of 2026-12-04: every session of a task can be attached, a subagent's too; a writer of the
+    task gets `write`, a reader `read`, as on the main session's pane."""
+    user = getattr(desk.scene, person)
+    _task, main = desk.scene.start_session(desk.scene.device)
+    child = _child(hub, main)
+    request_id = _request(desk, user, child)
+    device_end = _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+    client_end = _connect(live, _user(user), f"/v1/sessions/{child}/terminal/{request_id}")
+    expected = json.dumps({"type": "paired", "session": child, "access": access}, separators=(",", ":"))
+    assert client_end.recv(timeout=10) == expected
+    assert device_end.recv(timeout=10) == expected
+    device_end.send(b"the-subagents-pane")
+    assert client_end.recv(timeout=10) == b"the-subagents-pane"
+    client_end.close()
+    rows = _settled(hub, request_id, 2)
+    assert rows[0] == ("terminal.connect", {"session_id": child, "access": access})
+
+
+def test_an_ended_subagent_or_one_of_another_task_is_refused(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """A subagent's session follows the same refusals as a main session: ended, or a task the person may not read."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    _task, main = desk.scene.start_session(desk.scene.device)
+    ended = _child(hub, main, "stopped")
+    request_id = _request(desk, writer, ended)
+    _refused(live, _user(writer), f"/v1/sessions/{ended}/terminal/{request_id}")
+    child = _child(hub, main)
+    request_id = _request(desk, reader, child)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.wg_access SET revoked_seq = 1 WHERE wg_id = %s AND user_id = %s", (desk.scene.wg, reader.id)
+        )
+    _refused(live, _user(reader), f"/v1/sessions/{child}/terminal/{request_id}")
+    assert _audit(hub, request_id) == []
 
 
 def test_a_recheck_that_fails_closes_the_tunnel() -> None:

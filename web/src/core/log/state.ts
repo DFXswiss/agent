@@ -20,9 +20,11 @@
 //
 // Agents (ADR-082 sections 1 and 9): an agent is a sub-principal of its user (`parent`), added by `agent_add` or the
 // `agent` member of `genesis`/`accept`. It has no role, access or assignment of its own: every right resolves
-// through `acting` (the parent of an agent, else the principal itself), so the active agent of a user reads exactly
-// what its user reads. An agent is active while it is not removed and its parent is an active member; `remove` of a
-// user removes its active agent at the same `seq` (`removedWithUser`); only such an agent may come back with its user.
+// through `acting` (the parent of an agent, else the principal itself), so each active agent of a user reads exactly
+// what its user reads; a user may have any number of them (`activeAgents`, ADR-432: an agent added `alongside`
+// leaves the others as they are, one added without it replaces them). An agent is active while it is not removed and
+// its parent is an active member; `remove` of a user removes all its active agents at the same `seq`
+// (`removedWithUser`); only such an agent may come back with its user.
 // Agents never count as admins (`admins`).
 //
 // Support (ADR-096): `support_grant`/`support_revoke` release a workgroup to the support team (`support`: `wg ->
@@ -266,27 +268,34 @@ export interface Principal {
   readonly removedByOwner: boolean;
   /** Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent). */
   readonly joinAgent: string | null;
+  /** Agents: added next to the user's other agents (ADR-432); false: its addition replaced every earlier agent of
+   *  the user (ADR-082 section 1), in this log and - through a higher generation - in every other log. */
+  readonly alongside: boolean;
   /** Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
    *  platform log gives the org no platform access (`PlatformState.excluded`). */
   readonly selfJoined?: boolean;
   /**
-   * Users: the signer of the latest `trust` of the user (the user itself, or its agent): the user confirmed this
-   * membership explicitly; it carries the consent while it is the user or an agent that is not revoked, also when the
-   * agent of the join is revoked (ADR-082 section 9.1 as amended).
+   * Users: the signers of the user's `trust` entries (the user itself, or its agents), each once in the order of its
+   * first `trust`: the user confirmed this membership explicitly; it carries the consent while one of them is the user
+   * or an agent that is not revoked, also when the agent of the join is revoked (ADR-082 section 9.1 as amended,
+   * ADR-432).
    */
-  readonly anchor: string | null;
+  readonly anchors: readonly string[];
 }
 
 /** The fields of a new principal that only agents and agent-signed joins set. */
-export const PLAIN: Pick<Principal, 'parent' | 'gen' | 'removedWithUser' | 'removedByOwner' | 'joinAgent' | 'anchor'> =
-  {
-    parent: null,
-    gen: null,
-    removedWithUser: false,
-    removedByOwner: false,
-    joinAgent: null,
-    anchor: null,
-  };
+export const PLAIN: Pick<
+  Principal,
+  'parent' | 'gen' | 'removedWithUser' | 'removedByOwner' | 'joinAgent' | 'alongside' | 'anchors'
+> = {
+  parent: null,
+  gen: null,
+  removedWithUser: false,
+  removedByOwner: false,
+  joinAgent: null,
+  alongside: false,
+  anchors: [],
+};
 
 /** An `invite` entry and what happened to it. */
 export interface Invite {
@@ -297,8 +306,13 @@ export interface Invite {
   readonly wgs: Readonly<Record<string, string>>;
   readonly expires: string;
   readonly seq: number;
+  /** The `invite_revoke`, or the `remove`/demotion that ended its creator's admin right. */
   readonly revokedSeq: number | null;
   readonly acceptedSeq: number | null;
+  /** The user that created it: `acting(by)` of the `invite` (an agent's user). */
+  readonly createdBy: string;
+  /** `revokedSeq` is the `remove`/demotion of its creator and no `invite_revoke` of it followed (`verify.ts`). */
+  readonly creatorEnded: boolean;
 }
 
 /** A workgroup of the org. */
@@ -443,9 +457,11 @@ export class OrgState implements OrgStateFields {
     return this.principals.get(principal)?.parent ?? principal;
   }
 
-  /** The active agent of `user`, else null (a user has at most one: a new agent replaces the active one). */
-  activeAgent(user: string): Principal | null {
-    return this.agentsOf(user).find((p) => this.member(p.id) !== null) ?? null;
+  /** The active agents of `user`, by generation (ADR-432: any number). */
+  activeAgents(user: string): Principal[] {
+    return this.agentsOf(user)
+      .filter((p) => this.member(p.id) !== null)
+      .sort((a, b) => a.gen! - b.gen!);
   }
 
   /** Every agent (active or not) of `user`, in the order they were added (an index of the store of principals, which
@@ -607,7 +623,7 @@ export class OrgState implements OrgStateFields {
         platform_seq: p.platformSeq,
         consented: p.consented,
         ...(p.joinAgent === null ? {} : { join_agent: p.joinAgent }),
-        ...(p.anchor === null ? {} : { anchor: p.anchor }),
+        ...(p.anchors.length === 0 ? {} : { anchors: [...p.anchors] }),
         ...(p.parent === null
           ? {}
           : {
@@ -615,6 +631,7 @@ export class OrgState implements OrgStateFields {
               gen: p.gen,
               removed_with_user: p.removedWithUser,
               removed_by_owner: p.removedByOwner,
+              ...(p.alongside ? { alongside: true } : {}),
             }),
         ...(this.orgAssignments.has(p.id) ? { org_assigned_seq: this.orgAssignments.get(p.id) } : {}),
       })),
@@ -724,13 +741,13 @@ export function entrySubject(body: Readonly<Record<string, unknown>>): string {
 }
 
 /**
- * The principals that may lose access by an entry (ADR-082): its subject and the active agent (in `before`) of the
- * subject, or for `agent_add` of the agent's user (that agent is replaced).
+ * The principals that may lose access by an entry (ADR-082): its subject and the active agents (in `before`) of the
+ * subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-432; an agent that
+ * keeps its access adds nothing to R).
  */
 export function losers(before: OrgState, body: Readonly<Record<string, unknown>>): Set<string> {
   const subject = entrySubject(body);
-  const agent = before.activeAgent(String(body.user ?? subject));
-  return new Set(agent === null ? [subject] : [subject, agent.id]);
+  return new Set([subject, ...before.activeAgents(String(body.user ?? subject)).map((agent) => agent.id)]);
 }
 
 /** The union of R over `losers`; a `support_revoke` adds its workgroup (ADR-096: the support persons are not in the

@@ -1,6 +1,7 @@
 # ADR-552: Tests of public repositories run on GitHub Actions
 
 Status: Accepted (2026-12-03)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no

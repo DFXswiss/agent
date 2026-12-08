@@ -19,7 +19,7 @@ from agent_hub.scheduler.core import NoPlacement, Placement
 from agent_hub.sessions import transitions
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import World
-from tests.platform.hub.tasks.support import Desk, hints
+from tests.platform.hub.tasks.support import CAPACITY, Desk, hints
 
 
 def test_candidates_come_from_assignments_presence_capacity_and_vms(desk: Desk) -> None:
@@ -196,7 +196,14 @@ def test_a_failing_reschedule_is_logged(
 
 def test_registrations_are_discovered() -> None:
     subscribers = dict(discover(SIGNAL_SUBSCRIBERS))["scheduler"]
-    assert set(subscribers) == {"device.presence", "device.capacity", "wraps.stored", "log.appended", "credit.changed"}
+    assert set(subscribers) == {
+        "device.presence",
+        "device.capacity",
+        "wraps.stored",
+        "device.pause",
+        "log.appended",
+        "credit.changed",
+    }
     names = [job.name for job in check_jobs(concat_sequences(JOBS))]
     assert "scheduler.reschedule" in names
     assert jobs.JOBS[0].interval_seconds == 15.0
@@ -211,3 +218,16 @@ def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
     assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 3
     first, second = sorted([desk.scene.device.id, desk.scene.other_device.id])
     assert [desk.session(session)["device_id"] for session in sessions] == [first, second, first]
+
+
+def test_placements_of_a_round_are_booked_as_starts_in_flight(desk: Desk) -> None:
+    """ADR-626: each placement of a round counts as a start in flight on its device (75 % of one core, 19 points on 4
+    cores), so the next placement of the same round sees that CPU before the device reports it."""
+    sessions = sorted(waiting(desk)[1] for _ in range(3))  # same creation time: placed in ID order
+    cool, warm = desk.scene.device, desk.scene.other_device
+    desk.online(cool, {**CAPACITY, "cpus": 4, "cpu_load_pct": 50, "cpu_load_max_pct": 94})  # headroom 44
+    desk.online(warm, {**CAPACITY, "cpus": 4, "cpu_load_pct": 70, "cpu_load_max_pct": 94})  # headroom 24
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 3
+    # 1st: 44 against 24, a step apart; 2nd: 25 against 24 with the first start booked, one step, the free slots
+    # decide; 3rd: 25 against 5, a step apart. Without the booking every session would go to the cool device.
+    assert [desk.session(session)["device_id"] for session in sessions] == [cool.id, warm.id, cool.id]

@@ -1,15 +1,18 @@
 """U-RUN-prompts for the person's terminal on a session's pane (KONZEPT E-52, E-56; ADR-544): a turn of typed text is
-reported `working` with the reason `typed_prompt` (the hub never counts it as a delivered instruction), a session a
-terminal is attached to is not suspended for idleness, and a suspended main session is woken for a terminal without a
-prompt."""
+reported `working` with the reason `typed_prompt` (the hub never counts it as a delivered instruction), on a main
+session as on a subagent's (E-56, change of 2026-12-04), a session a terminal is attached to is not suspended for
+idleness, and a suspended main session is woken for a terminal without a prompt."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.billing import pause
-from agent_runner.prompts.resume import RESUMED
+from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
 from agent_runner.sessions import journal
+from agent_runner.subagents import instructions
 from agent_runner.terminal import attached
 
 from ..reconcile.rig import Rig
@@ -17,6 +20,7 @@ from .kit import add_prompt, pull, run, setup
 
 AT = "2026-11-21T12:00:02.000Z"
 TYPED = "0193a000-0000-7000-8000-0000000000c1"
+INSTRUCTION = "0193a000-0000-7000-8000-0000000000c2"
 
 
 async def takes_a_waiting_terminal(env: Any) -> None:
@@ -41,9 +45,67 @@ def test_a_typed_turn_is_reported_as_one_and_a_delivered_prompt_as_before(rig: R
         assert working == [("working", None), ("working", journal.TYPED_TURN)]
         async with env.pool.connection() as conn:  # a prompt ID the guest did not form is no delivered prompt either
             assert await journal.turn_reason(conn, await pk.session(sid), 7) == journal.TYPED_TURN
-        # a subagent's turns come from its main agent: never marked
+        # a subagent (E-56, change of 2026-12-04): an instruction of its parent is no typed turn, text typed into its
+        # pane is one
+        async with env.pool.connection() as conn:
+            await instructions.add(
+                conn,
+                operation_id=INSTRUCTION,
+                child_id=child,
+                parent_id=sid,
+                actor_id=None,
+                created_at=datetime.now(UTC),
+                delivered_at=datetime.now(UTC),
+            )
+        await pk.journal(child, state="prompt_accepted", prompt_id=INSTRUCTION, at=AT)
+        await pk.journal(child, state="idle", at=AT)
         await pk.journal(child, state="prompt_accepted", prompt_id=TYPED, at=AT)
-        assert ("working", None) in await pk.kit.transitions(child)
+        working = [item for item in await pk.kit.transitions(child) if item[0] == "working"]
+        assert working == [("working", None), ("working", journal.TYPED_TURN)]
+        async with env.pool.connection() as conn:
+            assert await journal.turn_reason(conn, await pk.session(child), None) == journal.TYPED_TURN
+
+    run(rig, body)
+
+
+def test_a_child_started_before_its_instructions_is_no_typed_turn(rig: Rig) -> None:
+    """A child older than the instructions table knows its first prompt only as the ID of the `subagent.request`
+    operation that started it: that prompt is its parent's, not text typed into its pane."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="idle")
+        child = await pk.add_session(2, state="idle", depth=1)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, params, state, child_session_id)"
+                " SELECT %s, s.id, s.task_id, s.wg_id, 'subagent.request', '{}'::jsonb, 'succeeded', %s"
+                " FROM runner.session s WHERE s.id = %s",
+                (INSTRUCTION, child, sid),
+            )
+            assert await journal.turn_reason(conn, await pk.session(child), INSTRUCTION) is None
+
+    run(rig, body)
+
+
+def test_a_session_woken_for_a_terminal_is_idle_once_its_agent_is_ready(rig: Rig) -> None:
+    """A resumed session never enters the start chain again, so its guest's `prompt_delivering` is no transition and it
+    stayed `resuming`: the window waited for a pane it never saw, and the hub's watchdog ended the session. A session
+    woken for a terminal (`resume_reason` `terminal_wake`) becomes `idle` instead - a resumed agent without a prompt -,
+    also when the window that woke it is gone by then; a resume for a prompt keeps the former course."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        woken = await pk.add_session(state="resuming")
+        other = await pk.add_session(2, state="resuming")
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET resume_reason = %s WHERE id = %s", (TERMINAL_WAKE, woken))
+        assert not attached.sessions()  # nobody is on it any more
+        await pk.journal(woken, state="prompt_delivering", at=AT)
+        await pk.journal(other, state="prompt_delivering", at=AT)
+        assert (await pk.session(woken)).state == "idle"
+        assert ("idle", None) in await pk.kit.transitions(woken)
+        assert (await pk.session(other)).state == "resuming"
 
     run(rig, body)
 
@@ -151,17 +213,50 @@ def test_a_suspended_main_session_is_woken_for_a_terminal(rig: Rig, monkeypatch:
         child = await pk.add_session(3, state="suspended", depth=1)
         woken: list[str] = []
 
-        async def resume(session: Any, amend: Any = None) -> str:
+        async def resume(session: Any, amend: Any = None, reason: Any = None) -> str:
+            assert reason == TERMINAL_WAKE  # the hub learns why it resumed
             woken.append(session.id)
             return RESUMED
 
         monkeypatch.setattr(pk.deliverer.resumer, "resume", resume)
         assert await pk.deliverer.wake_session(suspended) == RESUMED
         assert await pk.deliverer.wake_session(idle) is None  # nothing to wake
-        assert await pk.deliverer.wake_session(child) is None  # a subagent is woken by its main agent
+        assert await pk.deliverer.wake_session(child) is None  # a subagent: the subagent controller (`wake_child`)
         assert await pk.deliverer.wake_session("0193a000-0000-7000-8000-0000000000ff") is None
         monkeypatch.setattr(pause, "deferred", lambda _env, _session: True)
         assert await pk.deliverer.wake_session(suspended) is None  # the credit is used up: it stays paused
         assert woken == [suspended]
+
+    run(rig, body)
+
+
+def test_a_main_session_wake_that_must_be_tried_again(rig: Rig) -> None:
+    """As for a subagent (`Resumer.wake`): a wake whose request never went to the guest puts the main session back to
+    `suspended`, since only a window drives it and a session left `resuming` would wait for the hub's watchdog. A wake
+    whose create went out keeps `resuming` for the guest's ready report, and so does a later wake that reaches no guest
+    while the session is `resuming` already."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        pk.guest.fail["health"] = GuestUnreachable("health")
+        assert await pk.deliverer.wake_session(sid) == RETRY
+        stored = await pk.session(sid)
+        assert (stored.state, stored.resume_reason) == ("suspended", None)
+        assert [state for state, _reason in await pk.kit.transitions(sid)][-2:] == ["resuming", "suspended"]
+        del pk.guest.fail["health"]
+        pk.guest.fail["create_session"] = GuestUnreachable("sessions")
+        assert await pk.deliverer.wake_session(sid) == RETRY
+        stored = await pk.session(sid)
+        assert (stored.state, stored.resume_reason) == ("resuming", TERMINAL_WAKE)
+        pk.guest.fail["health"] = GuestUnreachable("health")
+        before = await pk.kit.transitions(sid)
+        assert await pk.deliverer.wake_session(sid) == RETRY
+        assert pk.deliverer.resumer.unsent == {sid}
+        assert (await pk.session(sid)).state == "resuming"
+        assert await pk.kit.transitions(sid) == before
+        pk.guest.fail.clear()
+        await pk.journal(sid, state="prompt_delivering", at=AT)
+        assert (await pk.session(sid)).state == "idle"
 
     run(rig, body)

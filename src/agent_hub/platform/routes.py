@@ -12,6 +12,9 @@
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
   only (`agent_hub.platform.fleet`);
+- `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
+  again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
+  re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
 - `POST /v1/invites/lookup` (anon): lookup of platform and org invitations (`agent_hub.invites.lookup`).
 
 The request bodies are closed (`extra="forbid"`, strict types): an unknown field or a wrong type is
@@ -33,6 +36,7 @@ from agent_hub import signals
 from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
+from agent_hub.auth.fields import B64u64
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events import paging
@@ -40,10 +44,11 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
 from agent_hub.notifications.rules import Notification, publish_rows_async
-from agent_hub.platform import enrollments, fleet, invites
+from agent_hub.platform import enrollments, fleet, invites, pause
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.stream.publish import Audience, close_keys, publish
+from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 LOG = logging.getLogger("agent_hub.platform")
@@ -53,6 +58,8 @@ KEY_PATTERN = r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
 TIME_PATTERN = (
     r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
 )
+REASON_PATTERN = r"^[^\x00-\x1f\x7f]*[^\x00-\x20\x7f][^\x00-\x1f\x7f]*$"
+"""One line with at least one character that is not a space (`common.json#/$defs/placement_pause_reason`)."""
 Q_SEQ_PATTERN = r"^(0|[1-9][0-9]{0,15})$"
 Q_LIMIT_LOG_PATTERN = r"^([1-9][0-9]{0,2}|1000)$"
 DEFAULT_LOG_LIMIT = 200
@@ -82,8 +89,17 @@ class EmptyRequest(Closed):
     pass
 
 
+class PauseRequest(Closed):
+    """`paused` true with the operator's `reason` (one line, 1 to `pause.REASON_MAX` characters, not only spaces),
+    false without one (`agent_hub.platform.pause`)."""
+
+    paused: bool
+    reason: StrictStr | None = Field(default=None, min_length=1, max_length=pause.REASON_MAX, pattern=REASON_PATTERN)
+
+
 class LookupRequest(Closed):
     invite_id: StrictStr = Field(pattern=INVITE_ID_PATTERN)
+    lookup_sig: B64u64 | None = None
 
 
 async def in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -233,7 +249,23 @@ async def get_fleet(context: Context, principal: CurrentPrincipal) -> dict[str, 
     return await in_transaction(context, lambda c: fleet.fleet(c, user, now, online))
 
 
+@router.put("/v1/platform/devices/{device}/pause", auth="browser", right="platform:operator")
+async def put_device_pause(
+    device: str, body: PauseRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    now = context.clock()
+    user = user_of(principal)
+    device_id = path_id(device)
+    answer = await in_transaction(
+        context, lambda c: pause.set_pause(c, user, device_id, paused=body.paused, reason=body.reason, now=now)
+    )
+    if answer["changed"] and not body.paused:
+        # after commit: the waiting sessions of the device's workgroups may go there now
+        signals.emit("device.pause", device_id=device_id)
+    return answer
+
+
 @router.post("/v1/invites/lookup", auth="anon", right="anon")
 async def lookup_invite(body: LookupRequest, context: Context) -> dict[str, Any]:
     now = context.clock()
-    return await in_transaction(context, lambda c: invite_lookup.lookup(c, body.invite_id, now))
+    return await in_transaction(context, lambda c: invite_lookup.lookup(c, body.invite_id, now, body.lookup_sig))

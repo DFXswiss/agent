@@ -1,6 +1,12 @@
 """`pair` (11-agent-access.md sections 5.1 and 8.2): fresh keys, the pairing at the hub, the link in the user's
 browser and the loopback handover.
 
+The link names the pairing and the listener's port and is never a program argument, as for `register` (below): the
+browser opens a redirect file (`0600`, a random name in the state directory, removed when the wait ends) whose only
+content forwards to the link (`redirect_path`, `write_redirect`). A sandboxed browser (a snap or Flatpak package)
+cannot read the state directory and shows an error page: for that case and for a browser that shows no page, stderr
+names `pair --no-browser` and the file (never the link). `--no-browser` prints the link on stderr instead.
+
 The listener binds `127.0.0.1` on a port the OS draws. It accepts exactly one kind of request: `POST /agent-pairing`
 with `Host: 127.0.0.1:<port>` and a form body (`application/x-www-form-urlencoded`, the fields `p`, `r`, `k` once
 each, plus `u`, the user ID, see below) whose `p` is this pairing (constant-time comparison), `r` a well-formed
@@ -25,6 +31,10 @@ state and answers `303` to
 `pairing_failed`). The origin comes from the tool's own state, never from the request. The wait ends after
 `PAIRING_TIMEOUT_S` (`pairing_timeout`).
 
+A pairing adds one agent next to the user's other agents, on this or any other computer and on the platform (ADR-432):
+it never revokes or replaces another agent at the hub. A state directory holds one agent, so a pairing in a directory
+that holds one replaces only the earlier agent's local state; that agent stays connected until the user revokes it.
+
 No silent replacement (ADR-082 section 9.14): `pair` and `register` (also `--remote`) on a computer whose state
 directory holds a pairing (`state.json`, also a damaged one) refuse with `already_paired` before anything reaches the
 hub, unless `--replace` comes with `--reason <text>` (`guard_existing`). The reason opens the request message the
@@ -36,7 +46,8 @@ environment, never the command line), checks it at the hub, and opens `<origin>/
 name>` in the user's browser. The user creates the passkey; the registration's sign-in is the pairing-tagged
 ceremony, and the page confirms and hands over like `/connect`. The link carries the invitation code, so it is never
 printed and never a program argument (which other local users could read in the process list): the browser opens a
-redirect file (`0600`, in the state directory, removed when the wait ends) whose only content forwards to the link.
+redirect file (`0600`, in the state directory, removed when the wait ends) whose only content forwards to the link;
+stderr names that file, as for `pair`.
 The hub address comes from the invitation link; it must be `https` (plain `http` only for a loopback hub, as in
 tests), and the result names it.
 
@@ -51,6 +62,7 @@ from __future__ import annotations
 import hmac
 import html
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -62,7 +74,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from agent_platform.errors import PlatformError
-from agent_platform.hub import AgentClient, anon_request, refused
+from agent_platform.hub import AgentClient, anon_request, lookup_body, refused
 from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
@@ -403,7 +415,8 @@ class Pairing:
         return user_id, first
 
     def _store(self, user_id: str, first: Mapping[str, Any], handover: Handover) -> None:
-        # never silent (ADR-082 section 9.14): journaled with the reason (or that one completed meanwhile) first
+        # never silent (ADR-082 section 9.14): journaled with the reason (or that one completed meanwhile) first; only
+        # the local state goes, the agent itself stays connected until the user revokes it (ADR-432)
         self.home.replace_state(self.pairing_id, self.reason, self.replacing)
         where = self.home.store_keys(self.pairing_id, self.agent)
         self.home.save(
@@ -507,16 +520,27 @@ def pair(
     pairing.register()
     opened: list[str] = []
 
+    redirect = redirect_path(home, "pair")
+
     def ready(port: int) -> None:
         url = pairing.link(port)
         opened.append(url)
         print("agent-platform: waiting for the confirmation in the browser (10 minutes)", file=sys.stderr)
         if browser:
-            open_browser(environ, url)
+            write_redirect(home, redirect, url)
+            open_browser(environ, redirect.as_uri())
+            print(
+                "agent-platform: if the browser shows an error page or no page, run pair --no-browser"
+                f" (a sandboxed browser cannot read {redirect})",
+                file=sys.stderr,
+            )
         else:
             print(f"agent-platform: open {url}", file=sys.stderr)
 
-    listen(pairing, ready)
+    try:
+        listen(pairing, ready)
+    finally:
+        redirect.unlink(missing_ok=True)
     if pairing.failure is not None:
         raise pairing.failure
     assert pairing.result is not None
@@ -554,15 +578,14 @@ def register(
     member = display_name.strip(JS_TRIM)
     if not 1 <= len(member) <= DISPLAY_NAME_MAX:
         raise PlatformError("invalid_argument")
-    invite_id = invite_format.invite_secrets(code).invite_id
-    lookup = anon_request(origin, "POST", "/v1/invites/lookup", {"invite_id": invite_id})
+    lookup = anon_request(origin, "POST", "/v1/invites/lookup", lookup_body(invite_format.invite_secrets(code)))
     if lookup.get("registered") is True:
         raise refused("invite_registered", 409)
     pairing = Pairing(home, origin, name, host, message=message, reason=reason)
     pairing.register()
     code_text = invite_format.format_code(code)
 
-    redirect = home.path / f"invite-{pairing.pairing_id}.html"
+    redirect = redirect_path(home, "invite")
 
     def ready(port: int) -> None:
         url = f"{origin}/invite#{code_text}&{pairing.fragment(port)}&u={quote(member, safe='')}"
@@ -573,6 +596,7 @@ def register(
             redirect.as_uri(),
             "agent-platform: the browser could not be started; run the command where the user's browser runs",
         )
+        print(f"agent-platform: if the browser shows no page, open {redirect}", file=sys.stderr)
 
     try:
         listen(pairing, ready)
@@ -582,6 +606,13 @@ def register(
         raise pairing.failure
     assert pairing.result is not None
     return {**pairing.result, "hub": origin, "scope": lookup.get("scope")}
+
+
+def redirect_path(home: Home, kind: str) -> Path:
+    """Where `write_redirect` puts the page of one wait: a random name, so the browser's argument names nothing of the
+    link (neither the pairing nor the invitation); absolute, so it has a `file://` URI also for a relative
+    `AGENT_PLATFORM_HOME`."""
+    return (home.path / f"{kind}-{secrets.token_hex(16)}.html").absolute()
 
 
 def write_redirect(home: Home, path: Path, url: str) -> None:

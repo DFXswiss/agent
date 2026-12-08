@@ -1,5 +1,6 @@
 // Navigation entries of the category "Account" (ADR-642): its pages are the sub-navigation of `/settings`; the
-// category itself is reached through the header's settings link (and "More" on a phone), not the main navigation.
+// category itself is reached through the account entry of the header (on every width, ADR-765), not the main
+// navigation.
 import { signedOut } from '../../../core/store/slices/me';
 import type { NavEntry } from '../../nav';
 

@@ -1,7 +1,7 @@
 // "My subscriptions" with readings (KOR-68, ADR-091, rule E-30) against the real hub and the device double: the device
 // logs the user's subscription in (relay, it stores the record) and reports its windows; the card on the home page
 // and the page show what is left in three levels – the total, a click the subscription with its one line, a click its
-// 5 hours and week with their resets –, "Fable" on and off and "least free first" – on the desktop
+// 5 hours and week with their resets –, "Fable" on and off and "Sorted by" – on the desktop
 // and on both phones (layout, touch targets and accessibility). The page shows every subscription once (06-web.md
 // section 12.3b): in its category ("DFX Workspace" by its use), with what the former table showed on its third level and
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
@@ -12,7 +12,9 @@
 // the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
 // "Fable" – checked as text only (E-46); with the preview as long as the range (ADR-091 §3d, "now" in the middle of the
 // axis): its switch, its sentence, its milestones of the next 7 days, its marked values in the tooltip, the legend and
-// the data table, and its value at now equal to the figure of the list.
+// the data table, and its value at now equal to the figure of the list. The token use per hour (SUB-HOURS): below the
+// course, the bar of the hour of the reported tokens with its exact value under the mouse, on the keyboard and in the
+// data table, the hours without use, and the range of the course's switch.
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -104,6 +106,99 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await page.getByTestId('subscriptions.usage.back').click();
   await expect(page).toHaveURL(/\/subscriptions$/);
   await expect(page.getByTestId('subscriptions.page')).toBeVisible();
+});
+
+test('the token use per hour: a bar per hour below "net free", its value under the mouse, the keyboard and the table', async ({
+  page,
+  baseURL,
+}, info) => {
+  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const api = await PageUser.open(page, user.recoveryCode);
+  await page.goto('/subscriptions/access');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('claude.connect').click();
+  await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.start').click();
+  await expect(page.getByTestId('claude.waiting')).toBeVisible();
+  await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
+  await expect(page.getByTestId('claude.authorize.open')).toBeVisible();
+  await page.getByTestId('claude.code').fill('the-code#state');
+  await page.getByTestId('claude.code.send').click();
+  await expect(page.getByTestId('claude.code.send')).toHaveText('Code sent');
+  await answer(user.device, [
+    {
+      body: { step: 'done', email: 'seat-4@example.com' },
+      final: true,
+      store: { kind: 'claude_subscription', email: 'seat-4@example.com' },
+    },
+  ]);
+  await expect(page.getByTestId('claude.connected')).toBeVisible();
+  await reportQuotas(user.device, api.userId, [
+    { window: 'five_hour', used_percent: 40, resets_in_s: 2 * 3600 },
+    { window: 'seven_day', used_percent: 10, resets_in_s: 5 * 86400 },
+  ]);
+  const listed = (await api.request('GET', '/v1/me/subscriptions')) as { subscriptions: { id: string }[] };
+  await page.goto(`/o/${user.org}`);
+  await page.getByTestId('login.submit').click();
+  const task = await sendPrompt(page, 'Use the subscription');
+  const main = await mainSession(task);
+  await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  // 12 000 + 800 + 4 000 + 200 tokens in the hour that holds now
+  await seedUsage(user.device, main.session_id, {
+    input_tokens: 12_000,
+    output_tokens: 800,
+    cache_read_tokens: 4_000,
+    cache_write_tokens: 200,
+    subscription_id: listed.subscriptions[0]!.id,
+    triggered_by: api.userId,
+  });
+  await page.goto('/subscriptions');
+  await page.getByTestId('login.submit').click();
+  const hours = page.getByTestId('subscriptions.hours');
+  await expect(hours.getByTestId('monitoring.chart')).toContainText('Token use per hour');
+  // below the course of "net free", whose range it follows
+  const history = page.getByTestId('subscriptions.history');
+  const below = await history.evaluate(
+    (chart) =>
+      chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.hours"]')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(below).toBeTruthy();
+  await expect(hours).toHaveAttribute('data-range', '24h');
+  if (!info.project.name.startsWith('mobile')) {
+    // the uPlot chart: the newest bar under the mouse and on the keyboard, with its hour and its exact value
+    const canvas = hours.getByTestId('monitoring.chart.canvas');
+    const over = canvas.locator('.u-over');
+    const box = (await over.boundingBox())!;
+    const tooltip = hours.getByTestId('monitoring.chart.tooltip');
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+    await expect(tooltip).toContainText('Tokens: 17,000');
+    await page.mouse.move(box.x - 20, box.y - 20);
+    await canvas.focus();
+    await expect(hours.getByTestId('monitoring.chart.live')).toContainText('Tokens: 17,000');
+    await page.keyboard.press('ArrowLeft');
+    await expect(hours.getByTestId('monitoring.chart.live')).toContainText('Tokens: 0');
+    await page.screenshot({ path: info.outputPath('hours.png'), fullPage: true });
+  } else {
+    await expect(hours.getByTestId('monitoring.chart.sparkline')).toContainText('Tokens: 17,000');
+  }
+  // the data table: 25 hours (24 when now is a full hour), newest first, the hour that holds now with the tokens, the
+  // hours before without use
+  await hours.getByTestId('monitoring.chart.table-toggle').click();
+  const rows = hours.getByTestId('monitoring.chart.table.row');
+  await expect(rows.first()).toContainText('17,000');
+  expect([24, 25]).toContain(await rows.count());
+  await expect(rows.nth(1).locator('td')).toHaveText('0');
+  expect(await layoutProblems(page)).toEqual([]);
+  // the range switch of the course: a week of hours
+  await page.getByTestId('subscriptions.history.range.7d').click();
+  await expect(hours).toHaveAttribute('data-range', '7d');
+  await hours.getByTestId('monitoring.chart.table-toggle').click();
+  await expect(rows.first()).toContainText('17,000');
+  expect([168, 169]).toContain(await rows.count());
+  await page.emulateMedia({ colorScheme: 'dark' });
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.emulateMedia({ colorScheme: 'light' });
 });
 
 test('"net free" over time stands at the top: a line per category and provider, its values, ranges and "Fable"', async ({
@@ -232,7 +327,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await history.getByTestId('monitoring.chart.table-toggle').click();
     await expect(rows).toHaveCount(steps);
     await expect(rows.first()).toContainText('%');
-    await expect(history.getByTestId('subscriptions.history.failed')).toHaveCount(0);
+    // the summary with the course of the range was read without a refusal
+    await expect(page.getByTestId('subscriptions.load-failed')).toHaveCount(0);
   }
   // the range switch: the week in half-hour steps
   await history.getByTestId('subscriptions.history.range.7d').click();
@@ -449,7 +545,12 @@ test('the readings show once, in their category on three levels, sorted, with an
     'href',
     '/subscriptions/access#settings-credentials',
   );
-  await page.getByTestId('subscriptions.sort').check();
+  // "Sorted by" (2026-12-04): alphabetical by default, then the hub's order "least free"
+  const sort = page.getByRole('combobox', { name: 'Sorted by' });
+  await expect(sort).toHaveValue('name');
+  await sort.selectOption('least-free');
+  await expect(sort).toHaveValue('least-free');
+  await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);
   await page.screenshot({ path: info.outputPath('page.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   // the (i) of the subscription: the product of its two windows with the numbers, the week per model not counted

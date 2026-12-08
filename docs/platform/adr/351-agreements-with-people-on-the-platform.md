@@ -1,6 +1,7 @@
 # ADR-351: Agreements with people run on the platform – a task captured for a person, answered on its whiteboard
 
 Status: Accepted (2026-12-01)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §5 and the consequences - with the last steps of P7 the text of `person.request` is sealed by the guest under the session key, and the party open decision D-538-3 names for the session's events checks it and writes the `task.meta` event; the runner device no longer seals or signs it (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-26](../KONZEPT.md#e-26), [§12](../KONZEPT.md#k-12)
 - Deviates from DESIGN.md: no

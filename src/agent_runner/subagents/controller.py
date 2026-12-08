@@ -7,25 +7,29 @@
   (`SessionService.schedule_start`) with `depth = parent.depth + 1`, the parent as `parent_session_id`, the parent's
   task, owner and model (or the requested, checked `model_id`); the parent's VM is its first preference, and it is
   placed by the rules of a new task (`vm.lifecycle`, ADR-075 addendum 9): a full, unmeasured, outdated or
-  older-size parent VM gives it another VM of the workgroup. The hub lists the child only later: its model
-  access follows the owner's preference, fallback settings and the task's consent of the parent's entry in the desired
-  state, so it moves to another allowed access exactly as its main session does (`child_desired`, HOT-31; without
-  that entry the parent's recorded access and the defaults). A requested `model_id` is required: the child takes only
-  an access whose catalog serves it (a DeepSeek model: `platform`), and when no allowed access can serve it the
-  operation fails before the start with the reason (`model_refusal`: `model_not_allowed`, or `budget_exceeded`); a
-  child that only waits for a used-up access fails `model_quota_exhausted` at its start. The request amender (`amend`,
-  `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID = operation ID)
-  with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent session, which
-  works on an instruction of the acting user of the `subagent.request`, `operation.actor_id`),
-  the resource limits (`rules.child_limits`: `RuntimeMaxSec` = the runtime setting when set) and the harness line of
-  05 section 13; a session with `depth` > 0 that this controller did not ask for is never started (the amender
-  refuses it, the start fails). The operation's result is `{session_id}` once the start ran; a child whose start
-  failed is `failed` like any session. The request is the child's first instruction (`turns.Turns.record_request`).
+  older-size parent VM gives it another VM of the workgroup, and a stalled start is set up again on another VM
+  (`startguard`, the request is kept until the agent started, `forget_started`; ADR-364 addendum 1). The hub lists the
+  child only later: its model access follows the owner's preference, fallback settings and the task's consent of the
+  parent's entry in the desired state, so it moves to another allowed access exactly as its main session does
+  (`child_desired`, HOT-31; without that entry the parent's recorded access and the defaults). A requested `model_id` is
+  required: the child takes only an access whose catalog serves it (a DeepSeek model: `platform`), and when no allowed
+  access can serve it the operation fails before the start with the reason (`model_refusal`: `model_not_allowed`, or
+  `budget_exceeded`); a child that only waits for a used-up access fails `model_quota_exhausted` at its start. The
+  request amender (`amend`, `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"`
+  (prompt ID = operation ID) with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by
+  the parent session, which works on an instruction of the acting user of the `subagent.request`, `operation.actor_id`),
+  the resource limits (`rules.child_limits`: `RuntimeMaxSec` = the runtime setting when set) and the harness line of 05
+  section 13; a session with `depth` > 0 that this controller did not ask for is never started (the amender refuses it,
+  the start fails). The operation's result is `{session_id}` once the start ran; a child whose start failed is `failed`
+  like any session. The request is the child's first instruction (`turns.Turns.record_request`).
 - **Full child** (ADR-088 section 1, `turns.py`): a child whose VM runs a guest that knows ADR-088
   (`guest_features.current_guest`) keeps running after a turn: the parent is pinged per turn, follow-up instructions
   (`subagent.instruct`) are handed over one per turn, an idle child is suspended after the device's idle time
-  (`idle_seconds`) and resumed by its next instruction, and it ends with `subagent.stop`, its parent's end, the task's
-  close or the runtime setting. The rest of this docstring describes what both kinds share and the older guest.
+  (`idle_seconds`) and resumed by its next instruction or a person's terminal (`turns.Turns.wake_child`), and it ends
+  with `subagent.stop`, its parent's end, the task's close or the runtime setting. While a person's terminal is
+  attached to its pane (KONZEPT E-56, `terminal.attached`) it is not suspended, and its idle time counts from when the
+  last terminal left (`on_pane_at`), as for a main session. The rest of this docstring describes what both kinds share
+  and the older guest.
 - **One shot** (`tick`, task `subagents`, woken by the state observer of `session_state.py`): a child on an older
   guest that became `idle` - its first turn ended - is ended after `GRACE_S` (the guest writes the last assistant
   message of the transcript after one quiet second): `stopping`, the guest's `stop`, `stopped`
@@ -96,7 +100,7 @@ from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.readwatch import watch_for
-from agent_runner.sessions.records import FINAL, LocalSession, time_text
+from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
 from agent_runner.subagents import limits as subagent_limits
@@ -114,10 +118,13 @@ from agent_runner.subagents.extensions import (
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.subagents.rules import child_limits, harness_line, initial_prompt
 from agent_runner.subagents.turns import Turns
+from agent_runner.terminal import attached
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
 
 ATTRIBUTE = "subagent_controller"
+STARTING = "agent_starting"
+"""The start state in which a child's request is kept (`forget_started`)."""
 TICK_S = 1.0
 GRACE_S = 2.0
 SETTLE_S = 2.0
@@ -230,7 +237,9 @@ async def model_refusal(env: Any, desired: Desired) -> tuple[str, str] | None:
 @dataclass(frozen=True)
 class ChildSpec:
     """What the platform asked for: the operation, the parent, purpose and prompt. Not the parent's VM: the child is
-    placed by the rules of every session and may get another VM of the workgroup (ADR-075 addendum 9)."""
+    placed by the rules of every session and may get another VM of the workgroup (ADR-075 addendum 9). Kept from the
+    request until the child's agent started (`forget_started`): a stalled start is set up again on another VM with
+    the same request (`startguard`, ADR-364 addendum 1)."""
 
     operation_id: str
     parent_id: str
@@ -263,6 +272,9 @@ class Subagents:
         self.wall = wall or env.wall
         self.specs: dict[str, ChildSpec] = {}
         self.idle_since: dict[str, float] = {}
+        self.on_pane_at: dict[str, float] = {}
+        """When a person's terminal was last seen on a child's pane (`terminal.attached`, KONZEPT E-56): the idle
+        suspension counts the child's rest from then (`_full`)."""
         self.ending: dict[str, asyncio.Task[None]] = {}
         self.final_seen: dict[str, float] = {}
         self.texts: dict[str, str] = {}
@@ -330,10 +342,19 @@ class Subagents:
             with contextlib.suppress(Exception):
                 await asyncio.shield(self.service.tasks[child])
         finally:
-            self.specs.pop(child, None)
+            await self.forget_started(child)
         self.line(f"started child_session_id={child} parent_session_id={parent.id} operation_id={op.id}")
         self.wake()
         return {"session_id": child}
+
+    async def forget_started(self, child: str) -> None:
+        """Drop the request of `child` once its start ended, unless its agent is still starting (`agent_starting`): the
+        start guard may set that start up again on another VM, and the request is completed again from it (`amend`).
+        A child that moves on is dropped by `observed`, one that ends by `reconcile`."""
+        async with store_session(self.env.db) as conn:
+            found = await records.get(conn, child)
+        if found is None or found.state != STARTING:
+            self.specs.pop(child, None)
 
     async def _in_task_vm(self, parent: LocalSession) -> bool:
         """The parent runs in a VM made for its task (`runner.vm.dedicated_task_id`, ADR-112)."""
@@ -343,8 +364,9 @@ class Subagents:
     async def amend(self, session: LocalSession, request: dict[str, Any]) -> None:
         """The `POST /v1/sessions` request of a child: initial prompt, limits, harness line (05 section 13)."""
         spec = self.specs.get(session.id)
-        if spec is None or spec.parent_id != session.parent_id:
-            raise RunnerError("subagent_not_requested")  # the child's VM may be any of the workgroup (ADR-075 add. 9)
+        # a new child may start on another VM of the workgroup when its parent's VM has no room (ADR-364 addendum 1)
+        if spec is None or spec.parent_id != session.parent_id or spec.task_id != session.task_id:
+            raise RunnerError("subagent_not_requested")
         text = initial_prompt(spec.purpose, spec.prompt)
         async with store_session(self.env.db) as conn:
             line = await speaker.for_child(
@@ -372,7 +394,10 @@ class Subagents:
     # -- life of the children ------------------------------------------------------------------------------------
 
     def observed(self, session: LocalSession) -> None:
-        """A `session.state` record of a child was handled (journal transaction): note an idle start, wake the loop."""
+        """A `session.state` record of a child was handled (journal transaction): note an idle start, drop the request
+        of a child whose agent started (`forget_started`), wake the loop."""
+        if session.state != STARTING and session.id not in self.service.tasks:
+            self.specs.pop(session.id, None)
         if session.state == "idle":
             self.idle_since.setdefault(session.id, self.env.clock())
         self.wake()
@@ -432,6 +457,9 @@ class Subagents:
         settings = subagent_limits.of(self.env.desired)
         runtime = 0 if settings is None else settings.max_runtime_seconds
         survey = self.turns.surveyor([child for child in found if child.state not in FINAL])
+        # a person's terminal is or was on a child's pane (KONZEPT E-56): its rest restarts from now (`_full`)
+        for child_id in attached.touched(attached.SUBAGENTS):
+            self.on_pane_at[child_id] = now
         for child in found:
             if child.state != "idle":
                 self.idle_since.pop(child.id, None)
@@ -456,13 +484,20 @@ class Subagents:
         if child.id in orphaned:
             self._spawn_end(child.id, self.turns.parent_ended(child))
         elif child.state == "idle":
-            idle_for = now - self.idle_since.setdefault(child.id, now)
-            if idle_for >= GRACE_S and self.turns.due(child, newest.get(child.id), idle_for):
+            since = self.idle_since.setdefault(child.id, now)
+            # the end of a turn is handled `GRACE_S` after it, also while a person watches; the suspension counts the
+            # rest from when the last terminal left the pane (`rested`), never while one is on it
+            rested = now - max(since, self.on_pane_at.get(child.id, since))
+            if now - since >= GRACE_S and self.turns.due(child, newest.get(child.id), rested):
                 self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
+        elif self.turns.ended_unhandled(child, newest.get(child.id)):
+            # a person typed into its pane right after the instruction's turn ended (KONZEPT E-56): the parent is
+            # told of its instruction's end now, not when the typed turn ends
+            self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
 
     def _prune(self, watched: set[str]) -> None:
         """Forget children that are no longer watched (ended more than `store.RECENT_S` ago)."""
-        for kept in (self.idle_since, self.final_seen, self.texts, self.heads):
+        for kept in (self.idle_since, self.on_pane_at, self.final_seen, self.texts, self.heads):
             for child_id in [key for key in kept if key not in watched]:
                 del kept[child_id]
         self.notified &= watched
@@ -807,7 +842,9 @@ class Subagents:
             local = [session for session in await records.listed(conn) if session.depth > 0]
             known = await records.known_ids(conn, list(wanted))
             busy = await store.busy_tasks(conn)
+            recorded = await records.known_ids(conn, list(self.specs))
         local_ids = {session.id for session in local}
+        self._forget_ended(recorded, {session.id: session.state for session in local})
         for item in wanted.values():
             if (item.org_id, item.wg_id) not in assigned:
                 continue
@@ -835,6 +872,14 @@ class Subagents:
                 self.service.schedule_stop(session.id, "unassigned")
             elif session.state in INTERRUPTED:
                 await self._interrupted(session)
+
+    def _forget_ended(self, recorded: Iterable[str], states: Mapping[str, str]) -> None:
+        """Drop the kept requests (`forget_started`) of recorded children past their start - working, idle, suspended or
+        ended (`states` holds the children that have not ended). A child still in a start state keeps it: `states` was
+        read before an await, and its start may have reached `agent_starting` meanwhile (review of ADR-364 addendum 1);
+        one interrupted there is failed by this reconcile and dropped the next time."""
+        for sid in [sid for sid in recorded if sid not in self.service.tasks and states.get(sid) not in START_CHAIN]:
+            self.specs.pop(sid, None)
 
     async def _orphan(self, item: Desired) -> None:
         """A child the hub created that this device never started (its request ended before the start)."""

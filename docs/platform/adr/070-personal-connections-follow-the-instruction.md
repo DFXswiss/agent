@@ -1,6 +1,8 @@
 # ADR-070: A personal connection follows the person who gave the instruction
 
-Status: Accepted (2026-11-24)
+Status: Accepted (2026-11-24); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): a
+GitHub operation acts only with an identity of the task or of the task owner; the person who gave the instruction must
+still be known and is named as `triggered_by`, but that person's own account is never used for another person's task.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `OPERATOR_GITHUB_USERS` and the operator's token are no runner settings any more - the operator's GitHub identity is a record the central executor uses (§2, §6); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 36](../KONZEPT.md#k-idee-36), [E-19](../KONZEPT.md#e-19)
@@ -21,7 +23,7 @@ attributed to each person) and [E-19](../KONZEPT.md#e-19) (exclude the class, no
   2. ADR-053 let the operator approve several users for the operator's GitHub token, which stored that token as each
      user's own credential.
 - The runner knows who instructs: every prompt is a signed event whose author the inbox verified (signature,
-  `wg:write` at `lh`); only users author prompts (hub rule `prompt`: USER). The guest journals, in order,
+  `wg:write` at `lh` and in its verified head at receipt); only users author prompts (hub rule `prompt`: USER). The guest journals, in order,
   `session.state prompt_accepted {prompt_id}` when a prompt starts a turn, then the turn's `operation.request`
   records, then `session.state idle`. Pings never start a turn (they are noticed by hooks during one).
 

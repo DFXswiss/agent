@@ -1,0 +1,9 @@
+{
+  "device_id": "01930014-0000-7000-8000-000000000014",
+  "changed": true,
+  "pause": {
+    "at": "2026-12-07T19:00:00.000Z",
+    "by": "01930003-0000-7000-8000-000000000002",
+    "reason": "Hardware maintenance until Friday"
+  }
+}

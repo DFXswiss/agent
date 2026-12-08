@@ -42,7 +42,10 @@ SPEC_PLATFORM_TYPES = (
     " user_certify user_decertify platform_policy org_operator_subscriptions"  # ADR-079
 )
 # 04-crypto.md section 4.4 and 02-data-model.md section 2.7 (device_request.kind).
-SPEC_CREDENTIAL_KINDS = "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules kas"
+SPEC_CREDENTIAL_KINDS = (
+    "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules kas"
+    " cloudflare_pages"  # ADR-524 (contracts/changes/CFP-01.md)
+)
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
     " terminal.attach"
@@ -102,8 +105,8 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # ATT-01: the attachments of prompts; ADR-106: the device's end of a VNC tunnel; KOR-75: working modes; HOT-53: what
     # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
     # platform key; ADR-478: the personal rules of a workgroup; ADR-544: the device's end of a terminal tunnel; CI-02:
-    # one pull-request link of an assigned workgroup for the CI controller; ADR-650: every operation that touched a
-    # pull request)
+    # one pull-request link of an assigned workgroup for the CI controller; ADR-631: the handover of a CI check to a
+    # device with room; ADR-650: every operation that touched a pull request)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -120,6 +123,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-478",
         "ADR-544",
         "CI-02",
+        "ADR-631",
         "ADR-650",
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}

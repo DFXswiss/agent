@@ -5,9 +5,11 @@ instruction is the same text as the web client's `web/src/core/pulls/instruction
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -25,6 +27,14 @@ from .seeding import assign_device, new_task, reader
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTRUCTION_TS = REPO_ROOT / "web" / "src" / "core" / "pulls" / "instruction.ts"
+FIXTURES = REPO_ROOT / "contracts" / "fixtures" / "api"
+SHARED = FIXTURES / "workgroup-pr-links.response" / "valid" / "outcomes.json"
+"""The links of one task with their outcomes (contracts/changes/PR-LINKS.md)."""
+COUNTS = FIXTURES / "task-get.response" / "valid" / "pr-links.json"
+FIXTURE_WG = "01930033-0000-7000-8000-000000000003"
+_VECTOR_KEY = json.loads((REPO_ROOT / "contracts" / "vectors" / "context.json").read_text())["workgroup_key"]
+FIXTURE_KEY = base64.urlsafe_b64decode(_VECTOR_KEY + "=" * (-len(_VECTOR_KEY) % 4))
+"""The workgroup key the shared fixture's links are sealed under."""
 BRIEF_TEXT = """Platform instruction "fix merge conflicts" (v1) for pull request Octo/Repo#5:
 1. Call github.merge_base with {"repo": "Octo/Repo", "number": 5}.
 2. If the result says up_to_date, say so and stop.
@@ -626,6 +636,100 @@ def test_fix_conflicts_needs_a_conflict(tool: Tool, hub: HubFake, account: User)
     anyway = tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--anyway", "--wg", wg)[1]
     assert (anyway["repo"], anyway["pull"], anyway["merge_state"]) == ("Octo/Repo", None, None)
     assert len(requests_of(hub)) == before
+
+
+# --- PR-LINKS: what the hub knows became of a pull request, and the links of a task on its row ---
+
+
+def test_the_tool_prints_the_hubs_outcomes_of_the_shared_fixture() -> None:
+    """The fixture the hub produces (`tests/platform/hub/contexts/test_pr_links.py`) and the web client renders
+    (`web/tests/ui/pull-outcomes.test.tsx`): every link with the outcome as served; a merged or closed one takes it
+    as its `merge_state` and is never read through a device (no account is needed for them)."""
+    shared = json.loads(SHARED.read_text())
+    ring = {(WG, FIXTURE_WG, 1): FIXTURE_KEY}
+    items = [pulls.open_row("org", FIXTURE_WG, row["epoch"], row["tag"], row, ring=ring) for row in shared["items"]]
+    assert all(item is not None for item in items)
+    opened = [item for item in items if item is not None]
+    assert [(i["repo"], i["number"], i["details"]) for i in opened] == [
+        ("Example-Org/Example-Repo", number, "available") for number in (21, 22, 23, 24)
+    ]
+    assert [(i["outcome"], i["outcome_at"]) for i in opened] == [
+        (r["outcome"], r["outcome_at"]) for r in shared["items"]
+    ]
+    ended = opened[:2]
+    pulls._with_states(cast(Any, None), ("org", FIXTURE_WG, None), ended, 30)
+    assert [(i["merge_state"], i["pull"], i["status_error"]) for i in ended] == [
+        ("merged", None, None),
+        ("closed", None, None),
+    ]
+
+
+def test_a_link_the_hub_knows_as_ended_is_not_read(tool: Tool, hub: HubFake, account: User) -> None:
+    _org, wg, _device, task = setup(tool, hub, account)
+    device_link(hub, account, task, "Octo/Repo", 5, outcome="merged", outcome_at="2026-12-05T08:30:00.000Z")
+    device_link(hub, account, task, "Octo/Other", 6)
+    script(hub, answers())
+    listed = tool.run("pr", "list", "--wg", wg)[1]
+    assert [(i["number"], i["merge_state"], i["outcome"], i["outcome_at"]) for i in listed["links"]] == [
+        (6, "conflict", None, None),
+        (5, "merged", "merged", "2026-12-05T08:30:00.000Z"),
+    ]
+    assert listed["links"][1]["pull"] is None
+    (request,) = requests_of(hub)
+    assert body_of(hub, request)["pulls"] == [{"repo": "Octo/Other", "number": 6}]
+    # show and fix-conflicts take the outcome without a device request
+    shown = tool.run("pr", "show", "Octo/Repo#5")[1]
+    assert (shown["merge_state"], shown["pull"], shown["fixable"], shown["status_error"]) == (
+        "merged",
+        None,
+        False,
+        None,
+    )
+    assert shown["links"][0]["outcome"] == "merged"
+    refused = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
+    assert (refused["error"], refused["reason"]) == ("pr_no_conflict", "merged")
+    assert len(requests_of(hub)) == 1
+    # a link of an older hub without the fields counts as one without an outcome
+    dropped = ("wg", "outcome", "outcome_at")
+    older_rows = [{k: v for k, v in row.items() if k not in dropped} for row in reversed(index(hub).rows)]
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/pr-links")] = lambda body, request: (
+        200,
+        {"items": older_rows, "next_cursor": None},
+    )
+    script(hub, answers())
+    older = tool.run("pr", "list", "--wg", wg)[1]
+    assert [(i["merge_state"], i["outcome"]) for i in older["links"]] == [("conflict", None), ("conflict", None)]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"outcome": "open", "outcome_at": "2026-12-05T08:30:00.000Z"},
+        {"outcome": "merged", "outcome_at": None},
+        {"outcome": None, "outcome_at": "2026-12-05T08:30:00.000Z"},
+        {"outcome": "merged", "outcome_at": 5},
+        {"outcome": ["merged"], "outcome_at": "2026-12-05T08:30:00.000Z"},
+    ],
+)
+def test_an_outcome_of_another_form_is_left_out(
+    tool: Tool, hub: HubFake, account: User, changes: dict[str, Any]
+) -> None:
+    _org, wg, _device, task = setup(tool, hub, account)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    index(hub).rows[0].update(changes)
+    assert tool.run("pr", "list", "--wg", wg, "--no-status")[1] == {"ok": True, "links": [], "unverified": 1}
+
+
+def test_task_show_prints_the_counts_of_the_task_row(tool: Tool, hub: HubFake, account: User) -> None:
+    """`pr_links` and `pr_open` as the hub serves them on the task row (the fixture the hub test checks)."""
+    _org, _wg, _device, task = setup(tool, hub, account)
+    counts = json.loads(COUNTS.read_text())["task"]
+    hub.tasks[task]["task"] |= {"pr_links": counts["pr_links"], "pr_open": counts["pr_open"]}
+    shown = tool.run("task", "show", "--task", task)[1]
+    assert (shown["pr_links"], shown["pr_open"]) == (4, 2)
+    del hub.tasks[task]["task"]["pr_links"], hub.tasks[task]["task"]["pr_open"]  # an older hub
+    shown = tool.run("task", "show", "--task", task)[1]
+    assert (shown["pr_links"], shown["pr_open"]) == (None, None)
 
 
 def test_fix_conflicts_chooses_the_task(tool: Tool, hub: HubFake, account: User) -> None:

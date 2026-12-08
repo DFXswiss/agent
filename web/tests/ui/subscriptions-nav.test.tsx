@@ -283,7 +283,7 @@ describe('the category "AI subscriptions"', () => {
     expect(within(desktop).queryByTestId('shell.nav.ai')).toBeNull();
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     const sheet = screen.getByTestId('shell.more');
-    expect(within(sheet).getByTestId('shell.more.settings')).toBeInTheDocument();
+    expect(within(sheet).getByTestId('shell.more.security')).toBeInTheDocument();
     expect(within(sheet).queryByTestId('shell.more.ai')).toBeNull();
   });
 });

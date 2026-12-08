@@ -34,6 +34,7 @@ the base of an image `image build` retired (`WorkVms._delete_orphans`, HOT-60).
 from __future__ import annotations
 
 import asyncio
+import math
 import pwd
 import subprocess
 import time
@@ -42,7 +43,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import admission
+from agent_runner import admission, spawner
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
 from agent_runner.sessions.events import session_event
@@ -56,7 +57,7 @@ from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import VOLUME_POLL, Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Spool, Store, TestRuns, read_output
@@ -252,9 +253,28 @@ class SlowStartAlarm:
         await audit_alert(self.context, target, START_WAIT_ALERT, seconds)
 
 
+class DeviceName:
+    """The name of this device in an organization for the texts of the work VM queue (`manager.Deps.device_name`): the
+    label of its latest `device.profile`, read as `list_members` reads it (`projection.device_label`); None while it
+    has none. Raises while the device is not enrolled or cannot read its store (the manager then says "this
+    device")."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, org_id: str) -> str | None:
+        from agent_runner.orgs.book import book_for  # noqa: PLC0415 - the book imports the session service
+        from agent_runner.queries import common, projection  # noqa: PLC0415 - the reads import the extension points
+
+        device_id = book_for(self.context).device_id
+        async with common.store(self.context) as (conn, key):
+            return await projection.device_label(conn, key, org_id, device_id)
+
+
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """`argv` through `agent_runner.spawner` (`posix_spawn`); a failure to run is a failed command."""
     try:
-        return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+        return spawner.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(list(argv), 1, "", "")
 
@@ -271,21 +291,28 @@ class BoundaryAlarm:
         self.context = context
 
     async def __call__(self, problems: Sequence[str]) -> None:
-        from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+        await device_alert(self.context, BOUNDARY_ALERT, problems[0] if problems else "unknown", len(problems))
 
-        service = service_for(self.context)
-        if service is None:
-            return
-        env = service.env
-        alert = {
-            "action": "runner.alert",
-            "result": "failed",
-            "target_kind": BOUNDARY_ALERT,
-            "target_id": problems[0] if problems else "unknown",
-            "detail": {"alert": BOUNDARY_ALERT, "value": len(problems)},
-        }
-        async with env.transaction() as conn:
-            await env.outbox.enqueue(conn, "audit", alert)
+
+async def device_alert(context: Any, alert: str, target: str, value: int) -> None:
+    """An alarm of the device's work VMs as a whole (`BoundaryAlarm`, `VolumeAlarm`): the audit row `runner.alert`
+    `{alert, value}` with target kind `alert` and target `target`, through the outbox to the hub; nothing before the
+    session service exists."""
+    from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+
+    service = service_for(context)
+    if service is None:
+        return
+    env = service.env
+    row = {
+        "action": "runner.alert",
+        "result": "failed",
+        "target_kind": alert,
+        "target_id": target,
+        "detail": {"alert": alert, "value": value},
+    }
+    async with env.transaction() as conn:
+        await env.outbox.enqueue(conn, "audit", row)
 
 
 async def _no_boundary_alarm(_problems: Sequence[str]) -> None:
@@ -511,23 +538,120 @@ def default_template() -> Path:
     return Path(__file__).resolve().parents[3] / "images" / "workvm.yaml"
 
 
-class VolumeCheck:
-    """The cached check that the volume of the slot homes hangs at its mount point (`volume.in_place`, HOT-25)."""
+VOLUME_ALERT = "workvm_volume"
 
-    def __init__(self, self_mode: bool, run: Any = volume.run_command, ttl: float = VOLUME_TTL) -> None:
+
+class VolumeAlarm:
+    """The alarm of a volume of the slot homes that is not at its mount point: an audit row `runner.alert` `{alert:
+    "workvm_volume", value: 1}` with target kind `workvm_volume` and as target the problem (`missing`, `not_mounted`,
+    `unreadable`), through the outbox to the hub; an operator sees it in the audit."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, problem: str) -> None:
+        await device_alert(self.context, VOLUME_ALERT, problem, 1)
+
+
+async def _no_volume_alarm(_problem: str) -> None:
+    return None
+
+
+class VolumeCheck:
+    """The cached check that the volume of the slot homes hangs at its mount point (HOT-25), asked by every start and
+    by the daemon task every round (`WorkVms.volume_pass`). A volume that does not is mounted back (`volume.
+    keep_in_place`): log line `runner.workvm volume_remounted mountpoint=<path>` or `runner.workvm
+    volume_remount_failed mountpoint=<where it hangs|->` (a device installed before the rule: run `workvm install`).
+    While it stays away the alarm goes up once: log line `runner.alert workvm_volume problem=<missing|not_mounted|
+    unreadable> mountpoint=<where it hangs|->` and `alert` (`VolumeAlarm`: audit row); `runner.workvm volume_restored`
+    once it is back. Meanwhile the check and the remount are repeated every `retry` seconds (`manager.VOLUME_POLL`, the
+    interval a start waits in) instead of `ttl`, and a failed remount is logged once per absence. One look at a time
+    (`lock`): starts waiting for the volume and the daemon round never mount it twice at once.
+
+    The cached answer (`__call__`, at most `ttl` old) serves the starts and the holds of the passes; `fresh` always
+    looks (a look begun before the call does not count): the daemon round (`WorkVms.volume_pass`) and every deletion
+    decided because an instance or a job list is absent (`WorkVms.volume_gone`) - a cached "in place" may be up to
+    `ttl` old, and in that time Lima lists no instance and every VM would look gone (review of HOT-25). A look that
+    finds the volume away, also one that then mounts it back, records when (`away_at`): a fresh look that mounted it
+    back answers "in place", yet a listing taken before it lacked every instance, so `WorkVms.volume_gone` holds every
+    deletion whose evidence was gathered since then."""
+
+    def __init__(
+        self,
+        self_mode: bool,
+        run: Any = volume.run_command,
+        ttl: float = VOLUME_TTL,
+        *,
+        retry: float = VOLUME_POLL,
+        log: Callable[[str], None] = lambda _text: None,
+        alert: Callable[[str], Any] = _no_volume_alarm,
+    ) -> None:
         self.self_mode = self_mode
         self.run = run
         self.ttl = ttl
+        self.retry = retry
+        self.log = log
+        self.alert = alert
         self.checked_at = -ttl
+        self.looked_from = -ttl
+        """When the last look that returned began (a look that raised leaves it as it was): a fresh look counts only
+        when it began after the caller asked."""
+        self.away_at = -math.inf
+        """When a look last found the volume away (`time.monotonic` at its end), also one that mounted it back."""
         self.ok = False
+        self.alerted = False
+        self.lock = asyncio.Lock()
+
+    def _due(self) -> bool:
+        ttl = self.ttl if self.ok else min(self.ttl, self.retry)
+        return time.monotonic() - self.checked_at >= ttl
 
     async def __call__(self) -> bool:
+        """The cached answer, looked at again once it is due."""
+        return await self._answer(asked=None)
+
+    async def fresh(self) -> bool:
+        """A look begun after this call: never the cached answer."""
+        return await self._answer(asked=time.monotonic())
+
+    def last_away(self) -> float:
+        """When a look last found the volume away (`away_at`; `Deps.volume_away_at`)."""
+        return self.away_at
+
+    def _stale(self, asked: float | None) -> bool:
+        return self._due() if asked is None else self.looked_from < asked
+
+    async def _answer(self, *, asked: float | None) -> bool:
         if self.self_mode:
             return True
-        if time.monotonic() - self.checked_at >= self.ttl:
-            self.ok = await asyncio.to_thread(volume.in_place, self.run)
-            self.checked_at = time.monotonic()
+        if self._stale(asked):
+            async with self.lock:
+                if self._stale(asked):  # a concurrent caller may have looked (and mounted) while this one waited
+                    begun = time.monotonic()
+                    placed = await asyncio.to_thread(volume.keep_in_place, self.run)
+                    # only a look that returned counts: one that raised leaves a fresh caller to look again
+                    self.looked_from = begun
+                    self.checked_at = time.monotonic()
+                    if not placed.ok or placed.remount is not None:  # away during the look, mounted back or not
+                        self.away_at = self.checked_at
+                    self.ok = placed.ok
+                    await self._report(placed)
         return self.ok
+
+    async def _report(self, placed: volume.Placed) -> None:
+        where = placed.mountpoint or "-"
+        if placed.remount == "remounted" or (placed.remount is not None and not self.alerted):
+            self.log(f"runner.workvm volume_{placed.remount} mountpoint={where}")
+        if not placed.ok and not self.alerted:
+            self.alerted = True
+            self.log(f"runner.alert {VOLUME_ALERT} problem={placed.problem} mountpoint={where}")
+            try:
+                await self.alert(str(placed.problem))
+            except Exception as error:  # the alarm is best effort; the log line above keeps it
+                self.log(f"runner.workvm volume_alert_failed error={type(error).__name__}")
+        elif placed.ok and self.alerted:
+            self.alerted = False
+            self.log("runner.workvm volume_restored")
 
 
 def workvms_for(context: Any) -> WorkVms | None:
@@ -613,6 +737,7 @@ def workvms_for(context: Any) -> WorkVms | None:
             await session_event(conn, service.env.outbox, local, kind=kind, body=body, ts=service.env.at())
 
     boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
+    volume_check = VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context))
     deps = Deps(
         db=db,
         settings=settings,
@@ -639,10 +764,13 @@ def workvms_for(context: Any) -> WorkVms | None:
         ),
         capture=Capturer(context, shell_for),
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
-        volume_ok=VolumeCheck(config.workvm_slots_self),
+        volume_ok=volume_check,
+        volume_look=volume_check.fresh,
+        volume_away_at=volume_check.last_away,
         alert=Alarm(context),
         image_tag=image.own_tag(config.workvm_template or default_template()),
         slow_start=SlowStartAlarm(context),
+        device_name=DeviceName(context),
     )
     return install(context, WorkVms(deps))
 

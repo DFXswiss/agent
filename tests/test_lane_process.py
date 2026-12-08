@@ -181,6 +181,111 @@ def test_run_bounded_reports_the_child_pid() -> None:
     assert seen[0] > 0
 
 
+_PRINT_ENVIRONMENT = "import json, os; print(json.dumps(dict(os.environ)))"
+
+
+@pytest.mark.no_pg
+@pytest.mark.parametrize(
+    ("argv", "timeout", "survive_stop", "detail"),
+    [
+        ([], 10, False, "empty argv"),
+        (["true"], 0, False, "timeout must be positive"),
+        (["true"], 10, True, "lane capture paths are required"),
+    ],
+)
+def test_run_bounded_refuses_an_unusable_call(
+    argv: list[str], timeout: int, survive_stop: bool, detail: str
+) -> None:
+    completed = run_bounded(argv, timeout=timeout, survive_stop=survive_stop, inherit_environment=False)
+    assert completed.returncode == 127
+    assert completed.stdout == ""
+    assert completed.stderr == detail
+
+
+@pytest.mark.no_pg
+def test_run_bounded_check_starts_from_the_allow_listed_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGENT_PG_DSN", "postgresql://dummy@127.0.0.1:1/dummy")
+    monkeypatch.setenv("SAMPLE_PROVIDER_KEY", "sample-value")
+    monkeypatch.setenv("GH_TOKEN", "sample-token")
+    monkeypatch.setenv("AGENT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LC_CTYPE", "C")
+    monkeypatch.setenv("TZ", "UTC")
+    completed = run_bounded(
+        [sys.executable, "-c", _PRINT_ENVIRONMENT],
+        timeout=30,
+        cwd=str(tmp_path),
+        env={"AGENT_COORDINATOR_HEAD": "a" * 40},
+        inherit_environment=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    child = json.loads(completed.stdout)
+    # The interpreter may add variables of its own (LC_CTYPE under a C locale, others on macOS), so the
+    # allow-listed values are a subset of the child's environment and the markers are checked one by one.
+    kept = {key: value for key, value in coordinator_exec.check_environment().items() if key != "LC_CTYPE"}
+    assert kept.items() <= child.items()
+    assert "AGENT_PG_DSN" not in child
+    assert "SAMPLE_PROVIDER_KEY" not in child
+    assert "GH_TOKEN" not in child
+    assert child["AGENT_COORDINATOR_HEAD"] == "a" * 40
+    assert child["AGENT_HOME"] == str(tmp_path / "home")
+    assert child["TZ"] == "UTC"
+    assert child["PATH"] == os.environ["PATH"]
+
+
+@pytest.mark.no_pg
+def test_check_environment_keeps_only_the_allow_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in list(os.environ):
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setenv("AGENT_PG_DSN", "postgresql://dummy@127.0.0.1:1/dummy")
+    monkeypatch.setenv("SAMPLE_PROVIDER_KEY", "sample-value")
+    monkeypatch.setenv("A38_LOCAL_CI_REVISION", "c" * 40)
+    monkeypatch.setenv("DOCKER_HOST", "unix:///run/docker.sock")
+    monkeypatch.setenv("DOCKER_TLS_VERIFY", "1")
+    monkeypatch.setenv("DOCKER_CERT_PATH", "/etc/docker/certs")
+    assert coordinator_exec.check_environment() == {
+        "PATH": "/usr/bin",
+        "LC_ALL": "C",
+        "A38_LOCAL_CI_REVISION": "c" * 40,
+        "DOCKER_HOST": "unix:///run/docker.sock",
+        "DOCKER_TLS_VERIFY": "1",
+        "DOCKER_CERT_PATH": "/etc/docker/certs",
+    }
+
+
+@pytest.mark.no_pg
+def test_check_environment_keeps_the_names_the_operator_adds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in list(os.environ):
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("AGENT_CHECK_ENV_KEEP", "COMPANION_DIR, COMPANION_REF  ")
+    monkeypatch.setenv("COMPANION_DIR", "/srv/companion")
+    monkeypatch.setenv("COMPANION_REF", "main")
+    monkeypatch.setenv("AGENT_PG_DSN", "postgresql://dummy@127.0.0.1:1/dummy")
+    assert coordinator_exec.check_environment() == {
+        "COMPANION_DIR": "/srv/companion",
+        "COMPANION_REF": "main",
+    }
+
+
+@pytest.mark.no_pg
+def test_run_bounded_inherits_the_environment_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SAMPLE_PROVIDER_KEY", "sample-value")
+    completed = run_bounded(
+        [sys.executable, "-c", _PRINT_ENVIRONMENT], timeout=30, cwd=str(tmp_path)
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout)["SAMPLE_PROVIDER_KEY"] == "sample-value"
+
+
 @pytest.mark.no_pg
 def test_on_start_failure_does_not_break_the_run() -> None:
     def fail(_pid: int) -> None:

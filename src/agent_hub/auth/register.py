@@ -14,13 +14,14 @@ user, 1)` and the self-wrap of `CK_1` (its signature must verify with the new id
 invitation (`registered_user`, `registered_at`). Audit: `auth.register` and `invite.register`.
 
 A ceremony of kind `add_passkey` or `recovery` (created by HUB-11) is finished by the same endpoint without
-identity, recovery and wrap: the passkey is added to the ceremony's existing user (`auth.passkey_add`, or
-`auth.recovery {step: finish}`); the proof ceremony of `recovery/begin` (a `recovery` ceremony with `hub_value`) is
-`400 ceremony_invalid` here and stays open (KOR-01). The used recovery ceremony is what allows the one replacement of
-the recovery slot afterwards, by the session signed in with the passkey it added (`me/routes.py`, 04-crypto.md
-section 5.5). The begin of
-those ceremonies (`register/begin {add:true}`, `recovery/finish`) belongs to HUB-11 (`auth/passkeys_manage.py`,
-`auth/recovery.py`); `{add:true}` is handed to `passkeys_manage.begin_add` when that module exists.
+identity, recovery and wrap: the passkey is added to the ceremony's existing user (`auth.passkey_add` and the
+notification `passkey_added`, or `auth.recovery {step: finish}` and `recovery_finished`); the proof ceremony of
+`recovery/begin` (a `recovery` ceremony with `hub_value`) is `400 ceremony_invalid` here and stays open (KOR-01).
+The used recovery ceremony is what allows the one replacement of the recovery slot afterwards, by the session signed
+in with the passkey it added (`me/routes.py`, 04-crypto.md section 5.5). The begin of those ceremonies
+(`register/begin {add:true, assertion}`, `recovery/finish`) belongs to HUB-11 (`auth/passkeys_manage.py`,
+`auth/recovery.py`); `{add:true, assertion}` is handed to `passkeys_manage.begin_add` when that module exists, which
+requires the fresh passkey assertion (04-crypto.md section 5.6).
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from pydantic import Field
 from agent_core.passkey.errors import PasskeyRefusal
 from agent_core.passkey.webauthn import Registration, verify_registration
 from agent_core.signing import b64url_encode, ed25519_public_key_valid
-from agent_hub.agents.notify import recovery_notice
+from agent_hub.agents.notify import passkey_notice, recovery_notice
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import (
     Ceremony,
@@ -71,6 +72,7 @@ from agent_hub.crypto.wrap import verify_wrap
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.notifications.rules import publish_rows
 
 ADD_MODULE = "agent_hub.auth.passkeys_manage"
@@ -83,10 +85,12 @@ OPEN_INVITE = (
 
 
 class RegisterBegin(Strict):
-    """`{invite_id}` (registration through an invitation) or `{add: true}` (further passkey, HUB-11)."""
+    """`{invite_id}` (registration through an invitation) or `{add: true, assertion}` (further passkey, HUB-11; the
+    assertion of an active passkey of the caller over a `POST /v1/me/recovery/begin` challenge, KOR-01)."""
 
     invite_id: B64u16Id | None = None
     add: Literal[True] | None = None
+    assertion: RecoveryAssertion | None = None
 
 
 class AttestationCredential(Strict):
@@ -123,17 +127,20 @@ class RegisterFinish(Strict):
     inv_sig: B64u64 | None = None
 
 
-def add_begin_handler() -> Callable[[HubContext, Principal], dict[str, Any]] | None:
-    """`begin_add(context, principal)` of HUB-11 when `auth/passkeys_manage.py` exists."""
+AddBegin = Callable[[HubContext, Principal, RecoveryAssertion | None], dict[str, Any]]
+
+
+def add_begin_handler() -> AddBegin | None:
+    """`begin_add(context, principal, assertion)` of HUB-11 when `auth/passkeys_manage.py` exists."""
     if importlib.util.find_spec(ADD_MODULE) is None:
         return None
     handler = getattr(importlib.import_module(ADD_MODULE), "begin_add", None)
-    return cast("Callable[[HubContext, Principal], dict[str, Any]] | None", handler)
+    return cast("AddBegin | None", handler)
 
 
 def begin(context: HubContext, body: RegisterBegin, principal: Principal) -> dict[str, Any]:
     """`POST /v1/passkeys/register/begin`."""
-    if (body.invite_id is None) == (body.add is None):
+    if (body.invite_id is None) == (body.add is None) or (body.add is None and body.assertion is not None):
         raise HubError("request_invalid")
     if body.add:
         # No self-registration (R-1.1): without an invitation only a signed-in user may add a passkey.
@@ -142,7 +149,7 @@ def begin(context: HubContext, body: RegisterBegin, principal: Principal) -> dic
         handler = add_begin_handler()
         if handler is None:
             raise HubError("forbidden")
-        return handler(context, principal)
+        return handler(context, principal, body.assertion)
     return begin_invited(context, cast(str, body.invite_id))
 
 
@@ -257,7 +264,7 @@ def locked_invitation_key(connection: psycopg.Connection[Any], invite_id: str, n
     ).fetchone()
     if invite is None:
         raise HubError("invite_unknown")
-    return _invitation_key(connection, *invite)
+    return invitation_key(connection, *invite)
 
 
 def store_account(
@@ -343,7 +350,7 @@ def _store_first(
             )
 
 
-def _invitation_key(
+def invitation_key(
     connection: psycopg.Connection[Any], stored: bytes | None, org_id: uuid.UUID | None, log_seq: int | None
 ) -> bytes:
     """`pk_inv` of an invitation: stored for platform invitations, else from its membership-log `invite` entry;
@@ -388,5 +395,6 @@ def _store_further(
                 detail={"step": "finish"} if recovery else {"passkey_id": reference},
             ),
         )
-        notices = recovery_notice(connection, user_id, now, reference) if recovery else []
+        notify = recovery_notice if recovery else passkey_notice
+        notices = notify(connection, user_id, now, reference)
     publish_rows(notices, context.pool)

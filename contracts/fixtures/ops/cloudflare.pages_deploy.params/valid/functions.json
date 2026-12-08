@@ -1,0 +1,10 @@
+{
+  "project": "example-app-stg",
+  "branch": "feature/new-login",
+  "commit_hash": "0123456789abcdef0123456789abcdef01234567",
+  "commit_message": "The new login.\n\nWith Functions.",
+  "dir": "deploy/build",
+  "functions": "deploy/functions",
+  "digest": "5f2b1c0e9d8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c",
+  "smoke_path": "version.json"
+}

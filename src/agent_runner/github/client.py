@@ -54,7 +54,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from agent_runner.github import quota
+from agent_runner.github import quota, vendor_names
 from agent_runner.httpshare import tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -160,6 +160,21 @@ class GitHubError(Exception):
         self.cause = cause
         self.sso = sso
         self.sso_url = sso_url
+
+
+class TextRefused(GitHubError):
+    """A write request whose text names a vendor or model of AI, carries a generated-with footer or a co-author
+    trailer of AI (`vendor_names.outgoing`, ADR-657): refused before it is sent, kind `unprocessable`, never
+    retryable. `field` is the body field, `refusal` the sentence that names the place and the fix; `ops.failure` makes
+    it `params_invalid` with that sentence."""
+
+    def __init__(self, field: str, refusal: str) -> None:
+        super().__init__("unprocessable", message=refusal)
+        self.field = field
+        self.refusal = refusal
+
+
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 
 
 @dataclass(frozen=True)
@@ -502,7 +517,13 @@ class GitHubClient:
         url: str | None = None,
     ) -> GitHubResponse:
         """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host); a `GET`
-        is answered from the response cache where it can be (module docstring)."""
+        is answered from the response cache where it can be (module docstring). A write request whose text breaks the
+        rule of ADR-657 is refused before it is sent (`TextRefused`)."""
+        if method.upper() in WRITE_METHODS:
+            # an absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL
+            refused = vendor_names.outgoing(method, urlsplit(path if url is None else url).path, body)
+            if refused is not None:
+                raise TextRefused(*refused)
         target = url if url is not None else self.api_url + path
         resource, endpoint = resource_of(target), self._endpoint(method, target)
         key, fixed = self._cache_key(method, target, params)

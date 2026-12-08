@@ -1,8 +1,8 @@
 // `/connect` in jsdom with the simulated hub (11-agent-access.md section 5.1): the fragment read once and removed, the
 // request shown with its age, the pairing-tagged gesture, the confirmation body, the form handover in the same tab,
 // a cancelled gesture, `pairing_gesture_required` with the same body sent again, other refusals, a lookup that fails,
-// the unlock without PRF through the recovery code, a screen left before the lookup answered, and the replacement of
-// the current main orchestrator (named after the gesture and asked about once; named before it in an unlocked tab).
+// the unlock without PRF through the recovery code, a screen left before the lookup answered, and a new agent added
+// next to an existing orchestrator without a question (ADR-432).
 import { act, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
@@ -42,7 +42,7 @@ interface Options {
   readonly lookup?: (body: unknown) => unknown;
   readonly expiresIn?: number;
   readonly signedIn?: boolean;
-  /** The user's current main orchestrator: its label sealed to the user (`known`) or to someone else. */
+  /** An orchestrator the user already has: its label sealed to the user (`known`) or to someone else. */
   readonly current?: 'known' | 'unknown';
   /** Further fragment parameters (e.g. the agent's message `t`). */
   readonly extra?: string;
@@ -117,7 +117,7 @@ describe('ConnectScreen', () => {
     expect(await screen.findByTestId('connect.name')).toHaveTextContent('Claude Code');
     expect(screen.getByTestId('connect.host')).toHaveTextContent('Mac');
     expect(screen.getByTestId('connect.age')).toHaveTextContent('Requested 3 min ago');
-    expect(screen.getByTestId('connect.main')).toHaveTextContent('It becomes your main orchestrator.');
+    expect(screen.getByTestId('connect.main')).toHaveTextContent('It becomes one of your orchestrators.');
     expect(screen.queryByTestId('connect.replaces')).toBeNull();
     expect(screen.queryByTestId('connect.message')).toBeNull();
     fireEvent.click(screen.getByTestId('connect.confirm'));
@@ -224,49 +224,27 @@ describe('ConnectScreen', () => {
     expect(await screen.findByTestId('connect.error')).toHaveAttribute('data-code', 'unavailable');
   });
 
-  it('names the main orchestrator it replaces and asks once more before confirming', async () => {
+  it('adds the agent next to an existing orchestrator without asking, and names no replacement (ADR-432)', async () => {
     const { confirmations } = await connectPage({ current: 'known' });
     fireEvent.click(await screen.findByTestId('connect.confirm'));
-    expect(await screen.findByTestId('connect.replace')).toHaveTextContent('You already have a main orchestrator.');
-    expect(screen.getByTestId('connect.replaces')).toHaveTextContent(
-      'Replaces “Old Agent”, your current main orchestrator. “Old Agent” is disconnected at once.',
-    );
-    expect(screen.getByTestId('connect.replaces')).toHaveAttribute('data-agent', OLD);
-    expect(confirmations).toHaveLength(0);
-    fireEvent.click(screen.getByTestId('connect.replace.confirm'));
     await waitFor(() => expect(submitted).toHaveLength(1));
     expect(confirmations).toHaveLength(1);
-  });
-
-  it('cancels the replacement; a second gesture after it was shown confirms at once', async () => {
-    const { confirmations } = await connectPage({ current: 'known' });
-    fireEvent.click(await screen.findByTestId('connect.confirm'));
-    fireEvent.click(await screen.findByTestId('connect.replace.cancel'));
-    expect(await screen.findByTestId('connect.notice')).toHaveTextContent('Not confirmed.');
-    expect(screen.getByTestId('connect.replaces')).toHaveTextContent('Replaces “Old Agent”');
-    expect(confirmations).toHaveLength(0);
-    fireEvent.click(screen.getByTestId('connect.confirm'));
-    await waitFor(() => expect(submitted).toHaveLength(1));
+    expect(screen.queryByTestId('connect.replaces')).toBeNull();
     expect(screen.queryByTestId('connect.replace')).toBeNull();
+    expect(screen.getByTestId('connect.main')).toHaveTextContent('Your other orchestrators stay connected');
+    const batches = (confirmations[0] as { batches: { entries: { body: Record<string, unknown> }[] }[] }).batches;
+    for (const batch of batches) {
+      expect(batch.entries.map((entry) => [entry.body.type, entry.body.alongside])).toEqual([['agent_add', true]]);
+    }
   });
 
-  it('names the replaced agent before the gesture in an unlocked tab, an unknown one neutrally', async () => {
-    const { confirmations } = await connectPage({ signedIn: true, current: 'unknown' });
-    expect(await screen.findByTestId('connect.replaces')).toHaveTextContent(
-      'Replaces your current main orchestrator (an unknown agent).',
-    );
-    fireEvent.click(screen.getByTestId('connect.confirm'));
+  it('confirms in an unlocked tab next to an unknown orchestrator, and without the agent list', async () => {
+    const { hub, confirmations } = await connectPage({ signedIn: true, current: 'unknown' });
+    hub.override.set('GET /v1/me/agents', new HubFailure(503, 'unavailable'));
+    fireEvent.click(await screen.findByTestId('connect.confirm'));
     await waitFor(() => expect(submitted).toHaveLength(1));
     expect(confirmations).toHaveLength(1);
-  });
-
-  it('does not confirm when the agents do not load', async () => {
-    const { hub, confirmations } = await connectPage();
-    await screen.findByTestId('connect.confirm');
-    hub.override.set('GET /v1/me/agents', new HubFailure(503, 'unavailable'));
-    fireEvent.click(screen.getByTestId('connect.confirm'));
-    expect(await screen.findByTestId('connect.error')).toHaveAttribute('data-code', 'unavailable');
-    expect(confirmations).toHaveLength(0);
+    expect(screen.queryByTestId('connect.replaces')).toBeNull();
   });
 
   it('shows a malformed link', async () => {

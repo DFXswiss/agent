@@ -18,6 +18,7 @@ import pytest
 from agent_monitoring import sample
 from psycopg.rows import dict_row
 
+from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.metrics import textfile
 from agent_runner.metrics import workvm as workvm_metrics
@@ -26,7 +27,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records, service
-from agent_runner.workvm.manager import CallFailed, SlotState, Waiter, WorkVms
+from agent_runner.workvm.manager import CallFailed, Ended, SlotState, Waiter, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, session
@@ -64,6 +65,13 @@ def rows(world: World) -> list[dict[str, Any]]:
 
 def by_task(world: World) -> dict[str, dict[str, Any]]:
     return {row["task_id"]: row for row in rows(world) if row["state"] != "deleted"}
+
+
+def since_of(world: World, ticket: str) -> Any:
+    """When the queue's mirror (`runner.workvm_wait`) says the request `ticket` waits since; None without its row."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        row = conn.execute("SELECT since FROM runner.workvm_wait WHERE ticket = %s", (ticket,)).fetchone()
+        return None if row is None else row[0]
 
 
 def waits(world: World) -> int:
@@ -295,6 +303,315 @@ def test_a_stopped_vm_waits_while_a_starting_pool_entry_holds_its_slot(world: Wo
     assert [row["state"] for row in rows(world)] == ["stopped"]  # nothing is lost: the disk stays
 
 
+def test_a_task_keeps_its_place_over_a_time_out_and_a_new_request(world: World) -> None:
+    """2026-12-02 05:05 MEZ: under lasting load 34 requests waited, the oldest 26 minutes; a request that timed out
+    and came again stood at the back each time, so a task could never get its turn. The place belongs to the task: the
+    time-out names it with an estimate and keeps it, and the new request of the task goes ahead of a request of another
+    task that came in between - and gets the slot that frees first."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})  # holds the one slot
+        with pytest.raises(OperationFailed) as timed_out:
+            await vms.request(of(TASK_B), {})
+
+        async def no_time(seconds: float) -> None:  # the waits from here on take no time of the world's clock
+            await asyncio.sleep(0.01)
+
+        vms.deps.sleep = no_time
+        other = asyncio.ensure_future(vms.request(of(TASK_C), {}))
+        while len(vms.queue) < 1:
+            await asyncio.sleep(0.01)
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        while len(vms.queue) < 2:
+            await asyncio.sleep(0.01)
+        order = [waiter.place for waiter in vms.queue]
+        await vms.delete(await vm_of(vms, TASK), reason="idle")  # the slot frees
+        created = (await again)["created"]
+        still = [waiter.place for waiter in vms.queue]
+        other.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await other
+        return [timed_out.value, order, created, still, sorted(vms.places)]
+
+    error, order, created, still, places = world.run(body)
+    assert (error.code, error.retryable) == ("timeout", True)
+    assert error.retry_after > 60  # the pipeline never retries it inside the operation (`RETRY_AFTER_MAX_S`)
+    assert "Place 1 of 1 in its queue" in error.message
+    assert "The place is kept for 1 minute:" in error.message
+    assert order == [("task", TASK_B), ("task", TASK_C)]  # the earlier place goes first
+    assert created is True
+    assert still == [("task", TASK_C)]
+    assert places == []  # TASK_B got its VM, TASK_C's request was cancelled: no place is left
+
+
+def test_a_request_that_continues_a_kept_place_is_mirrored_with_its_first_age(world: World) -> None:
+    """Review 1 of dd2b4694: the queue's mirror (`runner.workvm_wait`, read by `agent-runner status` and the doctor
+    check `workvm_queue`) names the place's first age, like the admission's ticket and its metric - not the time of
+    the request that continues the place after a time-out."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def no_time(seconds: float) -> None:
+        await asyncio.sleep(0.01)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})  # holds the one slot
+        with pytest.raises(OperationFailed):
+            await vms.request(of(TASK_B), {})
+        began = vms.places[("task", TASK_B)].began
+        vms.deps.sleep = no_time
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        mirrored = None
+        for _ in range(500):
+            if vms.queue and (mirrored := since_of(world, vms.queue[0].ticket)) is not None:
+                break
+            await asyncio.sleep(0.01)
+        again.cancel()
+        await asyncio.gather(again, return_exceptions=True)
+        return [began, world.now, mirrored]
+
+    began, now, mirrored = world.run(body)
+    assert began < now  # the time-out took the queue time on the world's clock
+    assert mirrored == began
+
+
+def test_a_time_out_is_never_retried_inside_the_operation_also_without_a_queue_time(world: World) -> None:
+    """Review of 0e65ecde: with `WORKVM_QUEUE_SECONDS=0` the retry hint is still above the pipeline's 60 s, so the
+    operation answers at once instead of being retried three times."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=0)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def body(vms: WorkVms) -> float | None:
+        await vms.request(of(TASK), {})
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(of(TASK_B), {})
+        return caught.value.retry_after
+
+    retry_after = world.run(body)
+    assert retry_after is not None
+    assert retry_after > 60
+
+
+def test_parallel_requests_of_one_session_do_not_carry_their_first_age_forward(world: World) -> None:
+    """Review of 7fe42228: only the request after a time-out continues a place. Test runs of one session that always
+    have one request waiting would otherwise keep the first age for ever and push every other task back; a second run
+    that comes while the first waits stands behind the task that came in between."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=1000)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def no_time(seconds: float) -> None:
+        await asyncio.sleep(0.01)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})  # holds the one slot
+        vms.deps.sleep = no_time
+        waiting = []
+        for task_id, scope in ((TASK_B, "run"), (TASK_C, "task"), (TASK_B, "run")):
+            waiting.append(asyncio.ensure_future(vms.obtain(of(task_id), scope=scope, size="standard")))
+            while len(vms.queue) < len(waiting):
+                await asyncio.sleep(0.01)
+        order = [waiter.place for waiter in vms.queue]
+        for pending in waiting:
+            pending.cancel()
+        await asyncio.gather(*waiting, return_exceptions=True)
+        return [order, sorted(vms.places)]
+
+    order, places = world.run(body)
+    run_b = ("run", main_of(TASK_B))
+    assert order == [run_b, ("task", TASK_C), run_b]
+    assert places == []  # cancelled requests keep no place
+
+
+def test_a_parallel_request_that_times_out_keeps_no_place_of_its_key(world: World) -> None:
+    """Two requests of one session wait at once: the second has a place of its own. When it times out while the key's
+    place belongs to the first, nothing is kept for it - the key keeps the first one's place, and that one is kept when
+    the first times out."""
+    key = ("run", main_of(TASK_B))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        first, second = Waiter("00000000000000e1", place=key), Waiter("00000000000000e2", place=key)
+        mine, own = vms._place(key), vms._place(key)
+        vms._keep_place(second, own)
+        after_second = (vms.places[key] is mine, own.kept_until, mine.kept_until)
+        vms._keep_place(first, mine)
+        return [after_second, vms.places[key] is mine, mine.kept_until is not None]
+
+    after_second, still_first, kept = world.run(body)
+    assert after_second == (True, None, None)
+    assert (still_first, kept) == (True, True)
+
+
+def test_a_slot_taken_inside_the_queue_ends_the_place(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second review of bf842933: a slot taken meanwhile is answered with the same code `timeout` as the queue time-out,
+    but it is no time-out of the queue - the place ends and is not left behind as if a request still waited."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+
+    async def taken(db: Any, vm: Any) -> Any:
+        raise RunnerError("workvm_exists")
+
+    async def body(vms: WorkVms) -> list[Any]:
+        monkeypatch.setattr(records, "insert", taken)
+        with pytest.raises(OperationFailed) as conflict:
+            await vms.request(of(TASK), {})
+        return [conflict.value.code, conflict.value.message, dict(vms.places), list(vms.queue)]
+
+    code, message, places, queue = world.run(body)
+    assert (code, message) == ("timeout", "The work VM slot was taken; try again.")
+    assert places == {}
+    assert queue == []
+
+
+def test_the_answer_of_a_time_out_estimates_from_the_admissions_of_the_last_half_hour(world: World) -> None:
+    """The estimate is the place times the mean interval of the work VMs admitted in the last 30 minutes - or, when
+    none was admitted, says that there is no estimate instead of inventing one."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def body(vms: WorkVms) -> list[str]:
+        clock = [0.0]
+        vms.deps.admission.clock = lambda: clock[0]
+        vms.deps.admission.born = -3600.0
+        await vms.request(of(TASK), {})  # one VM admitted at 0 s
+        clock[0] = 1500.0
+        with pytest.raises(OperationFailed) as estimated:
+            await vms.request(of(TASK_B), {})
+        clock[0] = 4000.0  # that admission is older than half an hour now
+        with pytest.raises(OperationFailed) as unknown:
+            await vms.request(of(TASK_C), {})
+        return [str(estimated.value.message), str(unknown.value.message)]
+
+    estimated, unknown = world.run(body)
+    assert "at the rate of the last 30 minutes (1 started) the turn comes in about 30 minutes" in estimated
+    assert "no VM of this kind started on this device in the last 30 minutes, so no estimate" in unknown
+    assert "Place 1 of 1" in unknown  # TASK_B's kept place does not wait now: it is not counted
+
+
+def test_a_kept_place_ends_with_its_session_or_after_the_kept_time(world: World) -> None:
+    """A kept place outlives the wait its answer asks for before the next request (`retry_after`) and ends a queue time
+    after it when nobody took it up; it ends at once with its session."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})
+        for task_id in (TASK_B, TASK_C):
+            with pytest.raises(OperationFailed) as timed_out:
+                await vms.request(of(task_id), {})
+        kept = sorted(vms.places)
+        await vms.session_ended(of(TASK_B))
+        after_end = sorted(vms.places)
+        world.now += timedelta(seconds=(retry_after := float(timed_out.value.retry_after or 0)) + 1)
+        vms._place(None)
+        after_wait = sorted(vms.places)
+        world.now += timedelta(seconds=4)  # a queue time after that wait: past the kept time of TASK_C's place
+        vms._place(None)
+        return [kept, after_end, retry_after, after_wait, sorted(vms.places)]
+
+    kept, after_end, retry_after, after_wait, expired = world.run(body)
+    assert kept == [("task", TASK_B), ("task", TASK_C)]
+    assert after_end == [("task", TASK_C)]
+    assert retry_after == 4 + 61
+    assert after_wait == [("task", TASK_C)]  # still kept when the session asks again as its answer said
+    assert expired == []
+
+
+def test_a_place_is_kept_for_a_session_that_asks_again_after_the_wait_its_answer_names(world: World) -> None:
+    """2026-12-07: one session asked five times in 80 minutes and stood at the back of a queue of 39 to 68 each time; a
+    place kept only as long as the wait before asking again was gone when it asked. The session waits as the answer
+    asks (`retry_after`): its place is still there, its new request goes ahead of a request that came meanwhile, and
+    the answer named the device by the name its organization gave it and how long the place is kept."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=60)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    places: list[dict[tuple[str, str], Any]] = []
+    kept_while_named: list[bool] = []
+
+    async def named(org_id: str) -> str | None:
+        # review 1 of 4c4177b5: the name is read before the place is kept - no await between the keep and the raise
+        kept_while_named.extend(place.kept_until is not None for place in places[0].values())
+        return "Example device" if org_id == ORG else None
+
+    async def no_time(seconds: float) -> None:  # the waits from here on take no time of the world's clock
+        await asyncio.sleep(0.01)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        vms.deps.device_name = named
+        places.append(vms.places)
+        await vms.request(of(TASK), {})  # holds the one slot
+        with pytest.raises(OperationFailed) as timed_out:
+            await vms.request(of(TASK_B), {})
+        first = vms.places[("task", TASK_B)]
+        world.now += timedelta(seconds=float(timed_out.value.retry_after or 0))  # it waits as the answer asks
+        vms.deps.sleep = no_time
+        other = asyncio.ensure_future(vms.request(of(TASK_C), {}))
+        await until(lambda: len(vms.queue) == 1, "the request of another task waits")
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        await until(lambda: len(vms.queue) == 2, "the request asked again waits")
+        order = [waiter.place for waiter in vms.queue]
+        continued = vms.places[("task", TASK_B)] is first and first.kept_until is None
+        for pending in (again, other):
+            pending.cancel()
+        await asyncio.gather(again, other, return_exceptions=True)
+        return [timed_out.value, order, continued]
+
+    error, order, continued = world.run(body)
+    assert error.retry_after == 60 + 61
+    expected = 'The device "Example device" is busy: no work VM could start yet (waited 1 minute).'
+    assert error.message.startswith(expected)
+    assert kept_while_named == [False]  # TASK_B's place, not yet kept while the name was read
+    assert "The place is kept for 3 minutes: request again within that time and the request continues" in error.message
+    assert order == [("task", TASK_B), ("task", TASK_C)]  # the place asked again goes first
+    assert continued is True
+
+
+def test_an_unreadable_device_name_leaves_the_answer_as_it_is(world: World) -> None:
+    """The name of the device cannot be read (not enrolled, the store away): the time-out still answers, naming "this
+    device", and the log says why."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+
+    async def unreadable(org_id: str) -> str | None:
+        raise RuntimeError(org_id)
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        vms.deps.device_name = unreadable
+        await vms.request(of(TASK), {})
+        with pytest.raises(OperationFailed) as timed_out:
+            await vms.request(of(TASK_B), {})
+        return timed_out.value
+
+    error = world.run(body)
+    assert error.code == "timeout"
+    assert (error.message or "").startswith("This device is busy: no work VM could start yet")
+    assert "runner.workvm device_name_failed error=RuntimeError" in world.logs
+
+
+@pytest.mark.parametrize(
+    ("label", "named"),
+    [
+        ("Büro 3", 'the device "Buro 3"'),
+        ("Rack\tA", 'the device "Rack?A"'),
+        ("東京", "this device"),
+        (None, "this device"),
+    ],
+)
+def test_the_device_is_named_in_printable_ascii(world: World, label: str | None, named: str) -> None:
+    """The messages that name the device are printable ASCII (`output_workvm_starting.message`, the operation's
+    message), while a device label may hold any letter: accents are dropped, a control character becomes `?`, and a
+    label with nothing left is "this device"."""
+
+    async def body(vms: WorkVms) -> str:
+        async def name(_org_id: str) -> str | None:
+            return label
+
+        vms.deps.device_name = name
+        return await vms._device(ORG)
+
+    assert world.run(body) == named
+
+
 def test_a_call_answers_unavailable_while_the_stopped_vm_waits_for_its_slot(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=2)
     add_session(world, main_of(TASK_B), TASK_B, "working")  # the VM in its slot is in use: it does not give way
@@ -465,7 +782,8 @@ def test_a_stop_that_finished_meanwhile_is_not_stopped_again(world: World, monke
         created = await vms.request(session(), {})
         world.instances[(await vm_of(vms, TASK)).lima_name] = "Stopped"
 
-        async def settled(vm: WorkVm, *, at_teardown: bool) -> None:
+        async def settled(vm: WorkVm, *, ended: Ended | None) -> None:
+            assert ended is not None  # the stop names why a running job ended
             await records.update(vms.deps.db, created["workvm_id"], state="stopped")  # the other stop was first
 
         monkeypatch.setattr(vms, "_settle_runs", settled)
@@ -473,6 +791,7 @@ def test_a_stop_that_finished_meanwhile_is_not_stopped_again(world: World, monke
 
     assert world.run(body) == []
     assert states(world) == [("created", None)]
+    assert not any("step_failed" in line for line in world.logs)
 
 
 # -- admitted by the free resources, no fixed cap (extension of the task) --------------------------------------------

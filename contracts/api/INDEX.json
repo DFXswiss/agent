@@ -3092,6 +3092,40 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/attention/summary",
+      "name": "me-attention-summary",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-attention-summary.request.json",
+      "response": "api/me-attention-summary.response.json",
+      "read_resource": "me.attention.summary",
+      "streaming": false,
+      "owner": "HOME-TOTALS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/tasks/counts",
+      "name": "me-tasks-counts",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-tasks-counts.request.json",
+      "response": "api/me-tasks-counts.response.json",
+      "read_resource": "me.tasks.counts",
+      "streaming": false,
+      "owner": "HOME-TOTALS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/github-identities",
       "name": "github-identities-list",
       "section": "4.8",
@@ -3386,6 +3420,25 @@
       "owner": "FLEET"
     },
     {
+      "method": "PUT",
+      "path": "/v1/platform/devices/{device}/pause",
+      "name": "platform-device-pause",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {
+        "device": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/platform-device-pause.request.json",
+      "response": "api/platform-device-pause.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "DEVICE-PAUSE"
+    },
+    {
       "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
@@ -3421,8 +3474,8 @@
     },
     {
       "method": "GET",
-      "path": "/v1/me/subscriptions/history",
-      "name": "subscriptions-history",
+      "path": "/v1/me/subscriptions/usage/hours",
+      "name": "subscriptions-usage-hours",
       "section": "4.8",
       "auth": "browser",
       "rights": [
@@ -3430,11 +3483,28 @@
       ],
       "path_params": {},
       "request_kind": "query",
-      "request": "api/subscriptions-history.request.json",
-      "response": "api/subscriptions-history.response.json",
-      "read_resource": "me.subscriptions.history",
+      "request": "api/subscriptions-usage-hours.request.json",
+      "response": "api/subscriptions-usage-hours.response.json",
+      "read_resource": "me.subscriptions.usage.hours",
       "streaming": false,
-      "owner": "SUB-HISTORY"
+      "owner": "SUB-HOURS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/summary",
+      "name": "subscriptions-summary",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/subscriptions-summary.request.json",
+      "response": "api/subscriptions-summary.response.json",
+      "read_resource": "me.subscriptions.summary",
+      "streaming": false,
+      "owner": "SUB-SUMMARY"
     },
     {
       "method": "GET",
@@ -4216,6 +4286,78 @@
       "read_resource": "device.personal_rules",
       "streaming": false,
       "owner": "ADR-478"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers",
+      "name": "device-ci-handovers-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-handovers-post.request.json",
+      "response": "api/device-ci-handovers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers/room",
+      "name": "device-ci-handovers-room",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-handovers-room.request.json",
+      "response": "api/device-ci-handovers-room.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers/{handover}/report",
+      "name": "device-ci-handover-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "handover": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-ci-handover-report.request.json",
+      "response": "api/device-ci-handover-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers/{handover}/cancel",
+      "name": "device-ci-handover-cancel",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "handover": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-ci-handover-cancel.request.json",
+      "response": "api/device-ci-handover-cancel.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
     }
   ]
 }

@@ -36,7 +36,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   LOCKED`); the unique partial indexes `mac_box_live`, `mac_task_live`, `mac_session_live` refuse a second live
   allocation of a box, task or session.
 - Audit: the operation records (registration and transitions at the hub), the `mac.state` events (task log), the
-  runner's log lines `runner.mac assigned|released|erase_started|erased|erase_failed|setup_needed|prepare_failed`.
+  runner's log lines `runner.mac assigned|released|erase_started|erased|erase_failed|setup_needed|prepare_failed`
+  and, for the operator's `ready`, `runner.mac ready_refused|erase_continued`.
 
 ## 3. Working on the Mac (03-api.md §8.1)
 - `workvm_exec`, `workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync` take the optional `target`
@@ -65,12 +66,27 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   controller account `agentctl` (administrator, SSH key login only, the runner's public key from `agent-runner mac
   key`), Remote Login (SSH) on the private link only, the Xcode command line tools (`/usr/bin/python3`), the helpers
   `/usr/local/sbin/agent-mac` and `/usr/local/sbin/workvm-job` with the core helper, `/var/db/agent-mac/generation`
-  (a fresh `uuidgen` at the first boot), Screen Sharing off. Xcode itself is installed by the session as it needs it
+  (a fresh `uuidgen` at the first boot), Screen Sharing off (also at every boot, below). Xcode itself is installed by the session as it needs it
   (or from a cached `.xip` of the operator).
 - **`agent-mac`** (root via `sudo -n`, one JSON line per answer): `probe` `{generation, accounts (UID ≥ 501), workspace,
-  helper}`, `account-add NAME` (`sysadminctl -addUser … -admin`, random password never printed, `/workspace` owned by
-  the account, `/etc/sudoers.d/NAME`, `/var/db/agent-mac/account`), `screen-start` (the one-time VNC password on stdin;
-  Screen Sharing for the account), `screen-stop`.
+  helper, screen_local}` (`screen_local` false when `netstat` shows a TCP listener on port 5900 bound to an address
+  other than the box's loopback and the screen anchor is not in force), `account-add NAME` (`sysadminctl -addUser …
+  -admin`, random password never printed, `/workspace` owned by the account, `/etc/sudoers.d/NAME`,
+  `/var/db/agent-mac/account`), `screen-start` (the one-time VNC password on stdin; first `VNCOnlyLocalConnections` of
+  `com.apple.RemoteManagement` and the screen anchor, then Screen Sharing for the account, on the box's loopback only:
+  when the start fails, or `netstat` then shows no listener on port 5900 within 10 looks a second apart, a listener on
+  port 5900 on another address while the anchor is not in force, or a check cannot run, Screen Sharing is switched off
+  again and the command fails), `screen-stop`. The screen anchor is the pf anchor `com.apple/000.agent-mac.screen`
+  (pf enabled with `pfctl -E`, the anchor dropping TCP and UDP ports 5900 and 3283 on every interface but `lo0`); it
+  is in force when `pfctl -s info` says enabled, the anchor holds the drop rule for each port, the main ruleset
+  (`pfctl -s rules`) has `anchor "com.apple/*"` as its first anchor and no `pass … quick` before it, and the anchor is
+  the first child of `com.apple` (`pfctl -a com.apple -s Anchors`; `000.` sorts before Apple's own children) - the
+  checks of the work VMs' pf boundary (13-work-vm.md 6.2) -, so the screen stays on the loopback whichever address
+  macOS binds its listener to. The anchor and the enabled pf last only until a restart,
+  while Screen Sharing stays switched on across one: the bootstrap package's LaunchDaemon
+  `swiss.dfx.agent-mac.screen-off` (`RunAtLoad`) runs `agent-mac screen-stop` at every boot, and launchd starts it
+  again every 10 s until a run succeeds (`KeepAlive` with `SuccessfulExit` false, `ThrottleInterval` 10), so a box
+  never stays up with Screen Sharing on; the owner opens the screen again with a new `vnc.open`.
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
   the host key is pinned at a verification (§6) only when it is the key pinned before or the operator confirmed its
@@ -142,11 +158,13 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `agent-runner mac restore <box>`.
 - **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
-  answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`; a new
+  answers, Screen Sharing is reachable on the loopback only (`screen_local`). Otherwise `failed` with the list of what
+  did not hold (`problem`), and the erase is recorded `failed`; a new
   host key without the operator's confirmation leaves the box in `setup` instead (next point), with its erase still
-  open until that check. Every erase is a row of `runner.mac_erase` (method, start, end, outcome); an erase or restore
-  of a box whose erase is still open (it waits in `setup`) continues that row under the new method, its commands of the
-  old one dropped, as the restore of an `erasing` box does.
+  open until that check. Every erase is a row of `runner.mac_erase` (method, start, end, outcome, `confirmed_at`); an
+  erase or restore of a box whose erase is still open (it waits in `setup`) continues that row under the new method,
+  its commands of the old one and its `confirmed_at` dropped, as the restore of an `erasing` box and the fall-back to
+  the DFU restore do: only the source of the erase that runs now confirms it.
 - **Host key**: a key read with `ssh-keyscan` is pinned (`known_hosts/<box>`, `runner.mac_box.host_key`) only when it is
   the pinned key or its SHA256 fingerprint matches the one the operator read on the box itself and passed with
   `agent-runner mac ready <box> --host-key SHA256:...`. A new key the erase pass reads is not pinned: the box goes to
@@ -154,9 +172,23 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   the KVM as in §6a of ADR-325 (`Deps.offer_screen`; until the KVM is there the operator reads it locally) and nothing
   is sent to it over SSH; a key that does not match the confirmed fingerprint leaves the box `failed` ("host key does
   not match the confirmed fingerprint").
+- **Confirmation by the source** (ADR-325 §7): an eraser answer with `confirmed` (`erase.Status`) sets `confirmed_at`
+  of the running erase, whatever its state. The MDM erase confirms once `EraseDevice` is acknowledged and the box
+  enrolled again after it (also while the package is pending or when it fails); the DFU restore confirms when
+  `cfgutil restore` ended with exit 0 (whatever the MDM follow-up answers). An MDM erase that waits on a Setup Assistant
+  pane is not confirmed yet: `agent-runner mac ready` of a box in `setup` asks the MDM again after the click. Not
+  confirmed yet: the box stays `setup` with the problem "the MDM has not confirmed the erase yet: <its answer>"; a
+  status that cannot be read fails the command. Confirmed with any other answer than `done`: the box goes back to
+  `erasing` (`runner.mac erase_continued`) and the erase pass takes that answer as from any erase - the agent package
+  still pending is finished and the new host key then waits in `setup` for the operator's confirmation (previous
+  point); a package that failed falls back to the DFU restore or fails the box, whose confirmed erase still counts for
+  a later `ready` unless a new erase starts on its row. `ready` verifies a box in `setup` or `failed` only when
+  every allocation of the box was followed by an erase with `confirmed_at` that started at or after its release (a box
+  never assigned needs none); otherwise the box keeps its state with the problem "no erase confirmed by its source
+  since the last task: run agent-runner mac erase <box>" and neither the host key nor the box's answers are checked.
 
-## 7. Data (runner migration 0052)
-`runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migration). Runtime of a dedicated Mac
+## 7. Data (runner migrations 0052_dedicated_mac and 0074_mac_erase_confirmed)
+`runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migrations). Runtime of a dedicated Mac
 = `released_at − created_at`.
 
 ## 8. Events
@@ -200,7 +232,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   operator confirms the new host key → verification → free, a host key read from the network is never pinned without
   that confirmation (`SshControl` with doubles at the process boundary),
   a box that was not erased (same host key or generation, accounts or `/workspace` left) stays `failed`, a box is never
-  handed out again before its erase is verified, restore with the operator's `ready`, the tool calls (exec, output,
+  handed out again before its erase is verified, restore with the operator's `ready`, `ready` of a used box only after
+  an erase confirmed by its source since that use, the tool calls (exec, output,
   kill, status, sync both ways), reconcile after a restart, the billing source and the capacity counters, the CLI.
 - MDM interface (`test_mdm.py`) with the MDM double (`mdm_double.py`: commands queued and acknowledged at the next
   check-in, re-enrollment after the erase, a pane that needs a click, failures per verb and command): the connector's

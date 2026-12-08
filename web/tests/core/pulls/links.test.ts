@@ -1,6 +1,6 @@
 // Pull-request links (KOR-48, ADR-084 section 1): rows of the hub checked and opened with the workgroup key of their
 // epoch (legacy rows, missing keys, bodies bound to another task, origin or pull request), the paged lists of a
-// workgroup and of a task, every page once for the situation view, the lookup under every held epoch, linking under
+// workgroup and of a task, the hub's outcome on every row (PR-LINKS), the lookup under every held epoch, linking under
 // the current epoch and unlinking a person's link – against the core task world with real keys and sealed bodies.
 import { describe, expect, it } from 'vitest';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../../src/core/crypto/context';
@@ -8,8 +8,6 @@ import { Secret } from '../../../src/core/crypto/secret';
 import { epochKey, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
-  ALL_LIMIT,
-  ensureLinks,
   findLinks,
   heldEpochs,
   isLinkRow,
@@ -17,10 +15,8 @@ import {
   linkErrorCode,
   linkPull,
   loadLinks,
-  MAX_PAGES,
   openLink,
   originOf,
-  taskLinks,
   unlinkPull,
 } from '../../../src/core/pulls/links';
 import { addKeys } from '../../../src/core/store/slices/orgs';
@@ -44,7 +40,12 @@ interface RowOptions {
   readonly key?: Secret;
   /** Seal for another task than the row names. */
   readonly sealTask?: string;
+  /** What the hub knows became of it (PR-LINKS), at `ENDED`. */
+  readonly outcome?: 'merged' | 'closed';
 }
+
+const ENDED = '2026-12-05T08:30:00.000Z';
+const OPEN = { outcome: null, outcome_at: null };
 
 /** A hub row with a body sealed like the device or a person seals it. */
 async function row(t: TaskWorld, options: RowOptions = {}) {
@@ -73,19 +74,29 @@ async function row(t: TaskWorld, options: RowOptions = {}) {
     session_id: linkedBy === null ? session : null,
     linked_by: linkedBy,
     created_at: AT,
+    outcome: options.outcome ?? null,
+    outcome_at: options.outcome === undefined ? null : ENDED,
   };
 }
 
 const listRoute = (t: TaskWorld) => `GET /v1/workgroups/${t.wg}/pr-links`;
 
 describe('isLinkRow', () => {
-  it('accepts the rows of the contracts and of an older hub', () => {
-    const base = { task_id: TASK, session_id: SESSION, linked_by: null, sealed: null, created_at: AT };
+  it('accepts the rows of the contracts and refuses the form without the outcome', () => {
+    const base = { task_id: TASK, session_id: SESSION, linked_by: null, sealed: null, created_at: AT, ...OPEN };
     expect(isLinkRow({ ...base, epoch: 1, tag: 'x' })).toBe(true);
-    expect(isLinkRow({ task_id: TASK, session_id: SESSION, created_at: AT })).toBe(true);
+    expect(isLinkRow({ task_id: TASK, session_id: SESSION, created_at: AT, ...OPEN })).toBe(true);
     expect(isLinkRow({ ...base, session_id: null, linked_by: TASK, sealed: 's' })).toBe(true);
+    expect(isLinkRow({ ...base, outcome: 'merged', outcome_at: ENDED })).toBe(true);
+    expect(isLinkRow({ ...base, outcome: 'closed', outcome_at: ENDED })).toBe(true);
     for (const bad of [
       null,
+      { task_id: TASK, session_id: SESSION, linked_by: null, sealed: null, created_at: AT },
+      { ...base, outcome: undefined },
+      { ...base, outcome: 'open', outcome_at: ENDED },
+      { ...base, outcome: 'merged', outcome_at: null },
+      { ...base, outcome: null, outcome_at: ENDED },
+      { ...base, outcome: 'merged', outcome_at: 5 },
       { ...base, epoch: 0 },
       { ...base, epoch: 1.5 },
       { ...base, tag: 3 },
@@ -121,6 +132,14 @@ describe('openLink', () => {
       createdAt: AT,
       pull: REF,
       code: null,
+      outcome: null,
+      outcomeAt: null,
+    });
+    const merged = await row(t, { outcome: 'merged' });
+    expect(await openLink(t.store, t.org, t.wg, 1, merged.tag, merged)).toMatchObject({
+      outcome: 'merged',
+      outcomeAt: ENDED,
+      pull: REF,
     });
     const person = await row(t, { linkedBy: t.me.id });
     const { session_id: _unused, ...withoutSession } = person;
@@ -172,7 +191,6 @@ describe('loadLinks', () => {
     await loadLinks(t.context, t.org, t.wg, null, true);
     await loadLinks(t.context, t.org, t.wg, OTHER, true);
     expect(targets).toHaveLength(2);
-    expect(taskLinks(t.store, t.wg, OTHER).map((link) => link.pull)).toEqual([{ repo: 'a/b', number: 2 }]);
   });
 
   it('leaves out the rows of other tasks in a task list and records failures', async () => {
@@ -216,56 +234,6 @@ describe('loadLinks', () => {
   });
 });
 
-describe('ensureLinks', () => {
-  it('reads every page once per store generation, at most MAX_PAGES', async () => {
-    const t = await taskWorld();
-    const link = await row(t);
-    let calls = 0;
-    t.client.on(listRoute(t), (_body, target) => {
-      calls += 1;
-      expect(target).toContain(`limit=${ALL_LIMIT}`);
-      return { items: [link], next_cursor: `c${calls}` };
-    });
-    await Promise.all([ensureLinks(t.context, t.org, t.wg), ensureLinks(t.context, t.org, t.wg)]);
-    expect(calls).toBe(MAX_PAGES);
-    expect(taskLinks(t.store, t.wg, TASK)).toHaveLength(1);
-    t.client.on(listRoute(t), () => ({ items: [], next_cursor: null }));
-    await ensureLinks(t.context, t.org, t.wg);
-    expect(calls).toBe(MAX_PAGES);
-  });
-
-  it('stops at the last page, forgets a failure and writes nothing after a sign-out', async () => {
-    const t = await taskWorld();
-    t.client.on(listRoute(t), () => {
-      throw new HubError('unavailable', 503);
-    });
-    await ensureLinks(t.context, t.org, t.wg);
-    expect(linkList(t.store.getState().pulls, listKey(t.wg, null)).status).toBe('error');
-    let calls = 0;
-    t.client.on(listRoute(t), () => {
-      calls += 1;
-      return { items: [], next_cursor: null };
-    });
-    await ensureLinks(t.context, t.org, t.wg);
-    expect(calls).toBe(1);
-    expect(linkList(t.store.getState().pulls, listKey(t.wg, null)).status).toBe('ready');
-    // a sign-out during the read: nothing is written for the next user
-    t.client.on(listRoute(t), () => {
-      t.store.reset();
-      return { items: [], next_cursor: null };
-    });
-    t.store.reset();
-    await ensureLinks(t.context, t.org, t.wg);
-    expect(t.store.getState().pulls.lists).toEqual({});
-    t.client.on(listRoute(t), () => {
-      t.store.reset();
-      throw new HubError('unavailable', 503);
-    });
-    await ensureLinks(t.context, t.org, t.wg);
-    expect(t.store.getState().pulls.lists).toEqual({});
-  });
-});
-
 describe('findLinks', () => {
   it('looks the pull request up under every held epoch, newest first', async () => {
     const t = await taskWorld();
@@ -280,6 +248,7 @@ describe('findLinks', () => {
       session_id: SESSION,
       created_at: AT,
       sealed: old.sealed,
+      ...OPEN,
     }));
     const original = t.client.request.bind(t.client);
     t.client.request = async (method, target, options) => {
@@ -321,7 +290,7 @@ describe('linkPull', () => {
       expect(sent).toMatchObject({ epoch: 1, tag, task_id: TASK });
       return {
         created: true,
-        link: { ...sent, session_id: null, linked_by: t.me.id, created_at: AT },
+        link: { ...sent, session_id: null, linked_by: t.me.id, created_at: AT, ...OPEN },
       };
     });
     const outcome = await linkPull(t.context, t.org, t.wg, TASK, REF);
@@ -379,7 +348,7 @@ describe('linkPull', () => {
     });
     t.client.on(`POST /v1/workgroups/${t.wg}/pr-links`, (body) => ({
       created: true,
-      link: { ...(body as object), session_id: null, linked_by: t.me.id, created_at: AT },
+      link: { ...(body as object), session_id: null, linked_by: t.me.id, created_at: AT, ...OPEN },
     }));
     expect(await linkPull(t.context, t.org, t.wg, TASK, REF)).toMatchObject({ status: 'created' });
   });
@@ -396,6 +365,8 @@ describe('unlinkPull', () => {
     createdAt: AT,
     pull: REF,
     code: null,
+    outcome: null,
+    outcomeAt: null,
   });
 
   it("removes a person's link (404 counts as done) and refuses a device's", async () => {
