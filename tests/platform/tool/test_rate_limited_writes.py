@@ -253,6 +253,28 @@ def test_rate_pause_reads_only_a_refusal_for_the_rate() -> None:
     assert hub_client.rate_pause(PlatformError("hub_unreachable", hub_error="rate_limited")) is None
 
 
+def test_only_a_failure_the_hub_did_not_decide_may_have_taken_effect() -> None:
+    """A lost or unverifiable answer and a refusal for the rate (it may answer a repeat after a lost answer) leave the
+    outcome open; a key the hub does not accept and any other verified refusal mean the hub did nothing."""
+    taken = hub_client.may_have_taken_effect
+    assert taken(PlatformError("hub_refused", hub_error="rate_limited", status=429))
+    assert taken(PlatformError("hub_refused", reason="response_invalid"))
+    assert taken(PlatformError("hub_unreachable"))
+    assert not taken(PlatformError("hub_refused", hub_error="forbidden", status=403))
+    assert not taken(PlatformError("agent_revoked"))
+    assert not taken(PlatformError("not_paired", hub_error="key_unknown"))
+
+
+def test_a_login_the_hub_refused_for_the_key_names_no_request(tool: Tool, hub: HubFake, account: User) -> None:
+    """`POST /v1/device-requests` refused for an unknown key: nothing was sent, so the failure names no request."""
+    parallel_device(tool, hub, account)
+    hub.hooks[REQUESTS] = refused(1, (401, {"error": "key_unknown"}))
+    failed = tool.run("subscriptions", "add", "--name", "Plain", "--wait", "0")[1]
+    assert failed["error"] == "not_paired", failed
+    assert not {"request_id", "resume"} & set(failed)
+    assert relay(hub).requests == {}
+
+
 def test_a_failed_create_names_its_task_and_create_with_id_creates_no_second(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
