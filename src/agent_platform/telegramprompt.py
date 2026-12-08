@@ -3,9 +3,11 @@
 
 The runner of the device that runs the user's hosted orchestrator receives the text from the user's linked Telegram
 account and hands it to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`), which runs this command as the
-account `agent-orch` with the input on stdin. It is the guest's own command (`relay.guest_command`): the session's
-agent cannot run it, neither on a command line of the session (`relay.refused_in_session`) nor through the MCP
-server's `run` (`connector.REFUSED`), and it is not in `relay.SESSION_ALLOWED`.
+account `agent-orch` with the input on stdin. It is the guest's own command (`relay.guest_command`), and the session's
+agent cannot run it: not on a command line of the session, because the session users can neither read nor start the
+tool in `/opt/agent-orch` nor enter its state directory (the OS account `agent-orch`, 05-runner.md section 17.4; only
+the guest control process runs it as that account), and not through the MCP server's `run`, which refuses it
+(`connector.REFUSED`). It is not in `relay.SESSION_ALLOWED`.
 
 1. stdin `{session_id, task_id, text, prompt_id}`: the session the guest runs the orchestrator in, that session's task
    as the guest recorded it, the text (`tasks.PROMPT_MAX` characters, not blank) and the ID the prompt event takes (a
