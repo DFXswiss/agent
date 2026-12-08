@@ -431,7 +431,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 ## The hosted orchestrator
 
 The hosted orchestrator's agent (ADR-320 §3, the owner's decision of 2026-12-01: it captures tasks and manages other
-sessions, nothing else) is the one agent narrower than its person by a written exception. It runs only the commands of
+sessions, nothing else) is the one agent narrower than its person by a written exception. The hub recognizes it by
+its task's built-in profile `orchestrator`, which only the creation of a hosted orchestrator gives a task. It runs only the commands of
 `agent_platform.relay.SESSION_ALLOWED`; the hub (`agent_hub.agents.scope.ORCHESTRATION_WRITES`) and the runner
 (`agent_runner.orchestrator.scope`) admit only their writes. Rule E-49 holds inside that frame: what belongs to
 capturing a task and managing other sessions it does as its person does in the web.
