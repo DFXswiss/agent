@@ -1314,7 +1314,8 @@
    "TEXT_MAX_UNITS": "external"
   },
   "src/agent_runner/telegram/forms.py": {
-   "MAX_ACCOUNTS": "open"
+   "MAX_ACCOUNTS": "open",
+   "MAX_BOT_ID": "integer"
   },
   "src/agent_runner/telegram/inbound.py": {
    "MAX_HOLDS": "retry"
