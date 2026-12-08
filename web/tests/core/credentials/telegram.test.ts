@@ -59,6 +59,10 @@ describe('the body', () => {
     expect(botIdOf('0123456789:FAKE-test-token-not-real-000000000000')).toBeNull();
     expect(botIdOf('00000:FAKE-test-token-not-real-000000000000')).toBeNull();
     expect(botIdOf('99999999999999999999:FAKE-test-token-not-real-000000000000')).toBeNull();
+    // the digits before the colon are bounded like the hub's `BotId` (at most 2^53-1, 16 digits)
+    expect(TOKEN_RE.test('9007199254740991:FAKE-test-token-not-real-000000000000')).toBe(true);
+    expect(botIdOf('9007199254740991:FAKE-test-token-not-real-000000000000')).toBe(9007199254740991);
+    expect(TOKEN_RE.test('10000000000000000:FAKE-test-token-not-real-000000000000')).toBe(false);
   });
 
   it('accepts exactly the body of the contract', () => {

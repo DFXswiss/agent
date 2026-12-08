@@ -6,7 +6,7 @@ import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
 
 /** The form of a bot token: the bot's numeric ID, a colon and the secret part. */
-export const TOKEN_RE = /^[0-9]{5,20}:[A-Za-z0-9_-]{30,64}$/;
+export const TOKEN_RE = /^[0-9]{5,16}:[A-Za-z0-9_-]{30,64}$/;
 /** A Telegram bot username (without `@`): 5 to 32 letters, digits and underscores, starting with a letter. */
 export const USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
 /** At most this many linked Telegram accounts. */

@@ -131,7 +131,9 @@ export class TelegramHub {
     if ((this.stored?.version ?? 0) !== body.expected_version) throw new HubError('version_conflict', 409);
     if (this.stored !== null && (this.stored.record.header as Record<string, unknown>).id !== header.id)
       throw new HubError('request_invalid', 400);
-    if (!Number.isSafeInteger(body.bot_id)) throw new HubError('params_invalid', 400);
+    // the hub's answer for a missing or malformed `bot_id` (`BotId`: an integer 1 .. 2^53-1; `http.handlers`)
+    if (!Number.isSafeInteger(body.bot_id) || (body.bot_id as number) < 1)
+      throw new HubError('request_invalid', 400, { pointers: ['/bot_id'] });
     if (this.taken.has(body.bot_id as number)) throw new HubError('id_conflict', 409, { reason: 'bot_in_use' });
     this.stored = { record, version: header.version as number };
     this.recheck(body.bot_id as number);
