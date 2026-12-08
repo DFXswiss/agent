@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
@@ -19,6 +20,7 @@ from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
 from agent_hub.audit.details import detail_violation
 from agent_hub.outbox.bodies import AUDIT_DETAILS
+from tests.platform.contracts import audit_details
 from tests.platform.contracts.audit_details import render, resolved, valid_detail
 from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
 
@@ -83,6 +85,47 @@ def test_the_violation_names_the_first_offending_property() -> None:
     assert detail_violation("invite.use", {"kind": "robot", "invite_id": "A" * 21 + "A"}) == "kind"
     assert detail_violation("invite.use", {"invite_id": "A" * 21 + "A", "kind": "user", "x": 1}) == "x"
     assert detail_violation("invite.use", {"invite_id": "A" * 21 + "A", "kind": "device"}) is None
+
+
+def test_a_detail_fits_one_alternative_of_a_top_level_any_of() -> None:
+    """A top-level `anyOf` (resolved as shapes with `required` and `closed`): the detail fits one of them, else the
+    violation is the first property the first alternative misses, or the first one it does not allow.
+    `telegram.status` has the three `previous_*` fields together or none of them; a schema without one has no shapes."""
+    assert "anyOf" not in DETAIL_SCHEMAS["invite.use"]
+    base = {"state": "ok", "refused": 3, "blocked": 0, "claimed": True}
+    previous = {"previous_device_id": "01930b6e-5f2a-7c3d-8e4f-0123456789ef", "previous_refused": 2}
+    assert detail_violation("telegram.status", base) is None  # the closed alternative
+    assert detail_violation("telegram.status", {**base, **previous, "previous_blocked": 0}) is None  # the first one
+    assert detail_violation("telegram.status", {**base, **previous}) == "previous_blocked"
+    assert detail_violation("telegram.status", {**base, "previous_blocked": 0}) == "previous_device_id"
+    # the values are checked first: a fitting set of names with a wrong value names the value
+    assert detail_violation("telegram.status", {**base, **previous, "previous_blocked": -1}) == "previous_blocked"
+    # a closed first alternative names the property it does not allow
+    listed = {"a": [{"type": "integer"}], "b": [{"type": "integer"}]}
+    closed_first = {"properties": listed, "required": [], "anyOf": [{"required": [], "closed": ["a"]}]}
+    with patch.dict(DETAIL_SCHEMAS, {"x.closed": closed_first}):
+        assert detail_violation("x.closed", {"a": 1, "b": 2}) == "b"
+        assert detail_violation("x.closed", {"a": 1}) is None
+
+
+def test_an_alternative_of_a_top_level_any_of_names_properties_of_the_detail_only() -> None:
+    """The resolver takes an alternative that lists properties of the detail with the empty schema, requires some and
+    may close the object; anything else is refused."""
+    names = {"a", "b"}
+    assert audit_details._shape({"type": "object", "required": ["a"]}, names, "x") == {"required": ["a"]}
+    closed = {"properties": {"a": {}}, "additionalProperties": False, "description": "only a"}
+    assert audit_details._shape(closed, names, "x") == {"required": [], "closed": ["a"]}
+    wrongs: list[dict[str, Any]] = [
+        {"required": ["c"]},
+        {"properties": {"c": {}}},
+        {"properties": {"a": {"type": "string"}}},
+        {"type": "array"},
+        {"additionalProperties": True},
+        {"minProperties": 1},
+    ]
+    for wrong in wrongs:
+        with pytest.raises(ValueError, match="an alternative names properties of the detail only"):
+            audit_details._shape(wrong, names, "x")
 
 
 def test_every_contract_fixture_folder_has_a_valid_basic_detail() -> None:

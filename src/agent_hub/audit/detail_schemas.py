@@ -2771,5 +2771,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "previous_blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
         },
         "required": ["state", "refused", "blocked", "claimed"],
+        "anyOf": [
+            {"required": ["previous_device_id", "previous_refused", "previous_blocked"]},
+            {"required": [], "closed": ["state", "refused", "blocked", "claimed"]},
+        ],
     },
 }

@@ -28,7 +28,7 @@
     },
     "previous_device_id": {
       "$ref": "../common.json#/$defs/uuid",
-      "description": "only when the report replaced the reporting device or the counters (not with the row's first report): the device whose report the row held before (the reporting device itself when only its counters changed)"
+      "description": "only when the report replaced the reporting device or the counters (not with the row's first report): the device whose report the row held before (the reporting device itself when only its counters changed); the three previous_* fields come together or not at all (anyOf)"
     },
     "previous_refused": {
       "$ref": "../common.json#/$defs/telegram_counter",
@@ -45,5 +45,32 @@
     "blocked",
     "claimed"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "description": "a report that replaced the counters or the device: the three previous_* fields together",
+      "type": "object",
+      "properties": {
+        "previous_device_id": {},
+        "previous_refused": {},
+        "previous_blocked": {}
+      },
+      "required": [
+        "previous_device_id",
+        "previous_refused",
+        "previous_blocked"
+      ]
+    },
+    {
+      "description": "every other change: none of the previous_* fields",
+      "type": "object",
+      "properties": {
+        "state": {},
+        "refused": {},
+        "blocked": {},
+        "claimed": {}
+      },
+      "additionalProperties": false
+    }
+  ]
 }
