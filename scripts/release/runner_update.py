@@ -1068,8 +1068,9 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
     the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`WORKVM_QUOTA`) when its
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
-    `current`, and Claude Code on the host (runner-installation.md §1) when one is installed and its version is not
-    the golden's pin of the release (`claude_code`). A failure is exit 4: the runner runs."""
+    `current`, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
+    release or, on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
+    gets none (`claude_code`). A failure is exit 4: the runner runs."""
     started = device.system.clock()
     if planned and not (plan(device, sha).needed or plan(device, sha).host):
         # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
