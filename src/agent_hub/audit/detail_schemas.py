@@ -2755,7 +2755,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "state": [{"type": "string", "enum": ["ok", "token_revoked", "conflict", "unreachable", "mismatch"]}],
             "refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
             "blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "claimed": [{"type": "boolean"}],
         },
-        "required": ["state", "refused", "blocked"],
+        "required": ["state", "refused", "blocked", "claimed"],
     },
 }

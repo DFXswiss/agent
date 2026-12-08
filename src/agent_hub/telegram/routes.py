@@ -17,9 +17,10 @@ a `telegram_bot` record gets `404 not_found`. With `ok` the device names the `bo
 request_invalid` `/bot_id` without it, and with any other state); one that is not the row's releases the record's claim
 on its bot and is `400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The
 report also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim
-holds the bot). A change is audited as `telegram.status` (state and counters); an unchanged report writes nothing. `GET
-/v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at, refused,
-blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
+holds the bot). A change is audited as `telegram.status` (state, counters and the claim afterwards; a mismatch that
+released the claim with result `rejected`); an unchanged report writes nothing. `GET /v1/me/telegram` answers
+`{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at, refused, blocked}}` (read audit
+`read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
 """
 
@@ -74,11 +75,18 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         changed = store.report(connection, owner_id, device, found, now)
         if changed is None:
             raise HubError("not_found")
-        if changed == store.MISMATCH:
-            return False  # the release is committed; the report is refused after the transaction
         if not changed:
             unchanged()
             return True
+        # a mismatch only released the claim (committed with its audit row); the report is refused afterwards
+        mismatch = changed == store.MISMATCH
+        stored = store.status(connection, owner_id) or {}  # the row as it stands now (a mismatch kept its state)
+        detail = {
+            "state": stored.get("state"),
+            "refused": stored.get("refused"),
+            "blocked": stored.get("blocked"),
+            "claimed": store.claimed(connection, owner_id),
+        }
         append_audit(
             connection,
             AuditRow(
@@ -86,14 +94,14 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
                 actor_kind="device",
                 actor_id=device,
                 action="telegram.status",
-                result="ok",
+                result="rejected" if mismatch else "ok",
                 device_id=device,
                 target_kind="user",
                 target_id=str(owner_id),
-                detail={"state": found.state, "refused": found.refused, "blocked": found.blocked},
+                detail=detail,
             ),
         )
-        return True
+        return not mismatch
 
     if not await in_transaction(context, work):
         raise HubError("request_invalid", detail=BOT_POINTER)

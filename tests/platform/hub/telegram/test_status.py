@@ -29,6 +29,10 @@ def audits(bot: Bot) -> list[tuple[object, ...]]:
     )
 
 
+def results(bot: Bot) -> list[object]:
+    return [row[0] for row in bot.rows("SELECT result FROM hub.audit WHERE action = 'telegram.status' ORDER BY seq")]
+
+
 def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
     assert bot.me() == {"telegram": None}
     record = bot.created()
@@ -39,7 +43,7 @@ def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
     response = bot.status("ok", 0, 0)
     assert (response.status_code, response.json()) == (200, {})
     assert bot.stored() == [(record["header"]["id"], BOT_ID, "ok", 0, 0, first, bot.device.id)]
-    detail = {"state": "ok", "refused": 0, "blocked": 0}
+    detail = {"state": "ok", "refused": 0, "blocked": 0, "claimed": True}
     assert audits(bot) == [("device", bot.device.id, bot.device.id, "user", bot.user.id, detail)]
     # an unchanged report writes nothing
     bot.hub.clock.advance(5)
@@ -63,8 +67,8 @@ def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
     }
     assert [row[5] for row in audits(bot)] == [
         detail,
-        {"state": "ok", "refused": 4, "blocked": 1},
-        {"state": "token_revoked", "refused": 4, "blocked": 1},
+        {"state": "ok", "refused": 4, "blocked": 1, "claimed": True},
+        {"state": "token_revoked", "refused": 4, "blocked": 1, "claimed": False},
     ]
     assert bot.rows("SELECT count(*) > 0 FROM hub.audit WHERE action = 'read.me.telegram'") == [(True,)]
 
@@ -119,7 +123,14 @@ def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet:
     bot.forget()
     refused(bot.status(device=moved), 403, "device_not_assigned")
     assert audits(bot) == [
-        ("device", moved.id, moved.id, "user", bot.user.id, {"state": "ok", "refused": 0, "blocked": 0})
+        (
+            "device",
+            moved.id,
+            moved.id,
+            "user",
+            bot.user.id,
+            {"state": "ok", "refused": 0, "blocked": 0, "claimed": True},
+        ),
     ]
 
 
@@ -142,6 +153,7 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     other_state = bot.client().put(
         f"/v1/device/telegram/{bot.user.id}",
         json={"session_id": bot.scene.session, "state": "unreachable", "refused": 0, "blocked": 0, "bot_id": BOT_ID},
+        extensions=NO_CONTRACT,  # the contract refuses it as well (`invalid/bot-id-with-unreachable.json`)
     )
     assert (other_state.status_code, other_state.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
     assert bot.status("ok").status_code == 200
@@ -150,10 +162,14 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     assert (mismatch.status_code, mismatch.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
     assert not bot.claimed()
     assert bot.stored() == [(record["header"]["id"], BOT_ID, "ok", 0, 0, bot.stored()[0][5], bot.device.id)]
-    assert len(audits(bot)) == 1  # the refused report wrote no audit row of its own
+    # the released claim is audited (result `rejected`), with the state and counters as they stay
+    released = {"state": "ok", "refused": 0, "blocked": 0, "claimed": False}
+    assert [row[5] for row in audits(bot)][1:] == [released]
+    assert results(bot) == ["ok", "rejected"]
     # a correct `ok` after the mismatch claims again (state and counters unchanged: the claim alone is a change)
     assert bot.status("ok").status_code == 200
     assert bot.claimed()
+    assert results(bot) == ["ok", "rejected", "ok"]
     # a further mismatch releases it once more; the owner of V stores and claims it now
     assert bot.status("ok", bot_id=BOT_ID + 1).status_code == 400
     assert not bot.claimed()
@@ -214,7 +230,8 @@ def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
     refused(bot.status("conflict", session=newer), 403, "device_not_assigned")
     assert bot.status("conflict", session=first).status_code == 200
     assert [row[5] for row in audits(bot)] == [
-        {"state": state, "refused": 0, "blocked": 0} for state in ("ok", "unreachable", "ok", "conflict")
+        {"state": state, "refused": 0, "blocked": 0, "claimed": True}
+        for state in ("ok", "unreachable", "ok", "conflict")
     ]
 
 

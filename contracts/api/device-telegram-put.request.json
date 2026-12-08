@@ -42,5 +42,42 @@
     "refused",
     "blocked"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "description": "ok names the bot getMe confirmed",
+      "properties": {
+        "state": {
+          "const": "ok"
+        },
+        "bot_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bot_id"
+      ]
+    },
+    {
+      "description": "every other state carries no bot_id",
+      "properties": {
+        "state": {
+          "enum": [
+            "token_revoked",
+            "conflict",
+            "unreachable",
+            "mismatch"
+          ]
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "session_id",
+          "state",
+          "refused",
+          "blocked"
+        ]
+      }
+    }
+  ]
 }

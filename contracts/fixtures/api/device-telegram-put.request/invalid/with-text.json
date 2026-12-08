@@ -3,5 +3,6 @@
   "state": "ok",
   "refused": 0,
   "blocked": 0,
-  "text": "hello"
+  "text": "hello",
+  "bot_id": 123456789
 }
