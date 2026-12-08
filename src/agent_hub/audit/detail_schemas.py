@@ -1747,7 +1747,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
-    "read.me.subscriptions.history": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.tasks.counts": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
