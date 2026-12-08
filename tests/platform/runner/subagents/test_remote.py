@@ -156,9 +156,10 @@ class Events:
         await self.keep(event)
         return event.event_id
 
-    async def output(self, child: str, text: str, message_id: str) -> None:
-        body = {"message_id": message_id, "role": "assistant", "text": text, "turn": 1}
-        await self.keep(await self.seal("session.output", session=child, ref="", body=body))
+    async def output(self, child: str, text: str, message_id: str, *, turn: int = 1, seq: int | None = None) -> None:
+        body = {"message_id": message_id, "role": "assistant", "text": text, "turn": turn}
+        sealed = await self.seal("session.output", session=child, ref="", body=body)
+        await self.keep(sealed if seq is None else dataclasses.replace(sealed, scope_seq=seq))
 
     async def hook(self, child: str, event: str = "Stop", *, seq: int | None = None) -> None:
         sealed = await self.seal("session.hook", session=child, ref="", body={"event": event, "decision": "none"})
@@ -454,6 +455,87 @@ def test_a_remote_turn_closes_once_its_end_settled_with_the_turns_last_message(r
             "The change looks good.",
             request,
         )
+
+    run(rig, body)
+
+
+def test_a_turn_typed_into_a_remote_childs_pane_is_not_the_instructions_result(rig: Rig) -> None:
+    """Review 1 of #675 at 4d7b4902 (KONZEPT E-56, ADR-631 section 7.4): the result of a remote child's instruction is
+    the last message of the instruction's own turn by the child's order, kept when the turn closed - not a turn a
+    person typed into the child's pane afterwards, neither one that arrives before the close nor one after it, and
+    also not once the child ended."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            return dict(answer["result"])
+
+        await events.mark(child, request)
+        await events.output(child, "Working on it.", "msg_a", turn=3)
+        await events.hook(child, "Stop")
+        await events.output(child, "The change looks good.", "msg_b", turn=3)  # the turn's last message, after `Stop`
+        await events.output(child, "Typed answer.", "msg_typed", turn=4)  # a person typed a turn before the close
+        await events.hook(child, "Stop")
+        await settle_remote(found)
+        async with env.pool.connection() as conn:
+            kept = await instructions.get(conn, request)
+        assert kept is not None
+        assert kept.result_message == "msg_b"
+        assert (await view())["final_text"] == "The change looks good."
+        # another typed turn after the close changes nothing
+        await events.output(child, "Typed later.", "msg_later", turn=5)
+        await events.hook(child, "Stop")
+        assert (await view())["final_text"] == "The change looks good."
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        await settle_remote(found)
+        stopped = await view()
+        assert (stopped["state"], stopped["final_text"]) == ("stopped", "The change looks good.")
+
+    run(rig, body)
+
+
+def test_the_message_of_a_remote_turn_by_the_childs_own_order(rig: Rig) -> None:
+    """`remote.turn_message` and `remote.final_text` of a turn not closed yet: the outputs above the instruction's mark
+    and below the next mark; a turn whose outputs all follow its `Stop` takes the transcript turn of the first of them;
+    a marked turn without an output has none (`""`); an instruction without a mark falls back to the newest message."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        _parent, child, request = await placed_elsewhere(found)
+        row = await _row(found, child)
+        second, third, unmarked = uuid7(), uuid7(), uuid7()
+        await events.mark(child, request, seq=10)
+        await events.hook(child, "Stop", seq=11)
+        await events.output(child, "Late answer.", "msg_a", turn=2, seq=12)
+        await events.output(child, "Typed.", "msg_t", turn=3, seq=13)
+        await events.mark(child, second, seq=20)
+        await events.output(child, "Second, unfinished.", "msg_s", turn=4, seq=21)
+        await events.mark(child, third, seq=30)
+        await events.output(child, "Newest overall.", "msg_n", turn=5, seq=40)
+        await events.mark(child, uuid7(), seq=35)
+        key = env.sync.storage_key
+        async with env.pool.connection() as conn:
+            assert await remote.turn_message(conn, key, row, request) == (True, "msg_a")
+            assert await remote.turn_message(conn, key, row, second) == (True, "msg_s")  # no `Stop` yet
+            assert await remote.turn_message(conn, key, row, third) == (True, None)  # the next mark bounds it
+            assert await remote.turn_message(conn, key, row, unmarked) == (False, None)
+            newest = await instructions.get(conn, request)
+            assert newest is not None
+            assert await remote.final_text(conn, key, row, newest) == "Late answer."
+            empty = dataclasses.replace(newest, operation_id=third)
+            assert await remote.final_text(conn, key, row, empty) == ""
+            legacy = dataclasses.replace(newest, operation_id=unmarked)
+            assert await remote.final_text(conn, key, row, legacy) == "Newest overall."
 
     run(rig, body)
 

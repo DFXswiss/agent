@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +21,7 @@ import pytest
 from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import placement, remote
-from agent_hub.scheduler.core import Capacity
+from agent_hub.scheduler.core import CPU_STEP_PCT, WORK_WAIT_SECONDS, Candidate, Capacity
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.device.support import CAPACITY
@@ -44,14 +44,18 @@ def moving(ops: Ops) -> Iterator[None]:
     state.hub = original
 
 
+CPU_ROOM = {"cpu_load_pct": 40, "cpu_load_max_pct": 80}
+"""A CPU load two headroom steps (`CPU_STEP_PCT`) below the admission's bound."""
+CPU_OVER = {"cpu_load_pct": 95, "cpu_load_max_pct": 80}
+
+
 def _capacity(ops: Ops, device: Actor, *, children: float, low: bool = False) -> None:
     capacity: dict[str, int] = {
         **CAPACITY,
         "vm_memory_budget_mib": BUDGET,
         "memory_free_mib": int(children * placement.CHILD_MIB),
+        **(CPU_OVER if low else CPU_ROOM),
     }
-    if low:
-        capacity.update({"cpu_load_pct": 95, "cpu_load_max_pct": 80})
     ops.desk.set_capacity(device, capacity)
 
 
@@ -75,7 +79,7 @@ def _queue(ops: Ops, device: Actor, *, waited: float, kind: str = "work") -> Non
 
 def _short(ops: Ops, device: Actor) -> None:
     _capacity(ops, device, children=0.5, low=True)
-    _queue(ops, device, waited=placement.SLOW_QUEUE_SECONDS + 5)
+    _queue(ops, device, waited=WORK_WAIT_SECONDS + 5)
 
 
 def reconciled(published: MemoryPublisher) -> list[str]:
@@ -142,7 +146,7 @@ def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops, moving:
     ops.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, parent)
     _capacity(ops, ops.device, children=2)
     _capacity(ops, ops.scene.other_device, children=5)
-    _queue(ops, ops.device, waited=placement.SLOW_QUEUE_SECONDS + 5)  # a waiting start alone is no shortage
+    _queue(ops, ops.device, waited=WORK_WAIT_SECONDS + 5)  # a waiting start alone is no shortage
     _operation, answer = ops.decide(parent, SUBAGENT)
     child = answer["child_session_id"]
     assert "child_elsewhere" not in answer
@@ -262,22 +266,35 @@ def test_a_pinned_task_keeps_its_children_on_its_device(ops: Ops, moving: None) 
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
-def test_short_needs_a_work_start_that_waits_in_a_fresh_queue() -> None:
-    """`_short` on its own: over the bound, and a work start of a fresh queue that waits longer than a minute."""
-    now = datetime(2026, 12, 4, 16, 30, tzinfo=UTC)
-    low = Capacity.of({**CAPACITY, "cpu_load_pct": 95, "cpu_load_max_pct": 80})
+def test_short_and_room_are_the_terms_of_the_schedulers_candidate(ops: Ops) -> None:
+    """`short` and `room` on their own (ADR-631 section 1 in ADR-626's terms): short is over the bound - the CPU with
+    its starts in flight or the memory half of the warning - while work starts wait (`Candidate.work_waits`); room is a
+    CPU headroom step below the bound, no memory shortage and the free RAM for a child beyond the bookings."""
+    budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET}
+    fits = {**budget, "memory_free_mib": 2 * placement.CHILD_MIB, "memory_measured_free_mib": BUDGET}
 
-    def queue(kind: str, waited: float, *, stale: bool = False) -> dict[str, Any]:
-        entry = {"kind": kind, "since": format_time(now - timedelta(seconds=waited))}
-        return {"stale": stale, "entries": [entry]}
+    def candidate(capacity: dict[str, int], *, waits: bool = False, starting: int = 0) -> Candidate:
+        return Candidate(ops.scene.other_device.id, True, Capacity.of(capacity), work_waits=waits, starting=starting)
 
-    slow = placement.SLOW_QUEUE_SECONDS + 1
-    assert placement._short(low, queue("work", slow), now) is True
-    assert placement._short(Capacity.of(CAPACITY), queue("work", slow), now) is False
-    assert placement._short(low, None, now) is False
-    assert placement._short(low, queue("work", slow, stale=True), now) is False
-    assert placement._short(low, queue("work", 5), now) is False
-    assert placement._short(low, queue("pool", slow), now) is False
+    cpu_over = {**fits, **CPU_OVER}
+    memory_short = {**budget, **CPU_ROOM, "memory_free_mib": 1024, "memory_measured_free_mib": 1024}
+    assert placement.short(candidate(cpu_over, waits=True)) is True
+    assert placement.short(candidate(memory_short, waits=True)) is True
+    assert placement.short(candidate(cpu_over)) is False  # over the bound, but no work start waits
+    assert placement.short(candidate({**fits, **CPU_ROOM}, waits=True)) is False  # a waiting start alone
+    # the starts in flight count with the CPU (`SESSION_LOAD_PCT` each over the device's cores)
+    near = {**fits, "cpus": 2, "cpu_load_pct": 70, "cpu_load_max_pct": 80}
+    assert placement.short(candidate(near, waits=True)) is False
+    assert placement.short(candidate(near, waits=True, starting=1)) is True
+    with ops.hub.pool.connection() as connection:
+        step = {**fits, "cpu_load_pct": 80 - CPU_STEP_PCT, "cpu_load_max_pct": 80}
+        assert placement.room(connection, candidate(step)) is True
+        less = {**fits, "cpu_load_pct": 81 - CPU_STEP_PCT, "cpu_load_max_pct": 80}
+        assert placement.room(connection, candidate(less)) is False  # less than one step below the bound
+        assert placement.room(connection, candidate(fits)) is False  # no CPU reported: on its bound
+        assert placement.room(connection, candidate(memory_short)) is False
+        tight = {**fits, **CPU_ROOM, "memory_free_mib": placement.CHILD_MIB - 1}
+        assert placement.room(connection, candidate(tight)) is False
 
 
 def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops, moving: None) -> None:
@@ -307,7 +324,8 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops, moving: No
     # the device's next capacity report shows the child's VM: its booking ends
     ops.hub.clock.advance(1)
     ops.desk.online(
-        other, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)}
+        other,
+        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB), **CPU_ROOM},
     )
     fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, fifth) == other.id
@@ -476,7 +494,7 @@ def test_the_hub_never_cuts_a_waiting_turn_of_a_remote_child(ops: Ops, moving: N
     no request for a child: the device state of the child's device carries no `release`."""
     _task, _parent, _request, child = _remote_child(ops)
     ops.desk.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", child)
-    _queue(ops, ops.scene.other_device, waited=placement.SLOW_QUEUE_SECONDS + 5)
+    _queue(ops, ops.scene.other_device, waited=WORK_WAIT_SECONDS + 5)
     listed = {entry["session_id"]: entry for entry in _state(ops, ops.scene.other_device)["sessions"]}
     assert "release" not in listed[child]
 
@@ -668,7 +686,9 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
     ops.hub.clock.advance(1)
-    ops.desk.online(ops.device, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": placement.CHILD_MIB})
+    ops.desk.online(
+        ops.device, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": placement.CHILD_MIB, **CPU_ROOM}
+    )
     ops.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", child)
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.device.id) == 0

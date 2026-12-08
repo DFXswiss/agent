@@ -1104,6 +1104,8 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
         ("operation.result", {"operation_id": question, "status": "succeeded", "result": {}}),
         ("session.status", {"state": "failed", "reason": "agent_start_failed"}),
         ("session.status", {"state": "idle"}),
+        # the mark of a remote child's turn (ADR-631 section 7) is no line, as it is no row of the web's chat
+        ("session.status", {"state": "working", "reason": "instruction_accepted", "details": {"instruction_id": push}}),
         ("session.status", {"state": "waiting", "waiting_for": "github_connection"}),
         ("session.error", {"code": "gateway_route"}),
         ("workvm.run", {"kind": "exec", "state": "running", "command": "pytest"}),
@@ -1142,6 +1144,7 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     assert -1 not in positions, [line for line, at in zip(lines, positions, strict=True) if at < 0]
     assert positions == sorted(positions)  # in the order of the log, from its beginning
     assert "allow" not in text  # hook records are left out
+    assert "instruction_accepted" not in text  # and the turn marks of a remote child
     # the situation is said once, not again while it does not change
     assert text.count("== The task waits for a place to run (task_waiting)") == 1
     # live: what arrives later is shown in the next read

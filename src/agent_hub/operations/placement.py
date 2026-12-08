@@ -14,38 +14,36 @@ global audit lock (`agent_hub.operations.register`), so two registrations never 
 - the parent's device is kept while it is a candidate that is not **short** and has **room** for the child;
 - else the first other candidate with room; with none, the parent's device as today.
 
-**Short**: the device is over its bound (`Capacity.low`) and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not
-stale) holds a work start that waits longer than `SLOW_QUEUE_SECONDS`. **Room** for a child: the device is not over its
-bound and its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers the
-child's size `CHILD_MIB` plus every child already **booked** on it (`booked_mib`): every child placed there that has not
-ended - one kept with its parent as well as one whose parent runs on another device -, until that device reported the
-child's VM and then a capacity report newer than that (ADR-631 section 7.1: a start in flight is booked on its device).
+The terms are ADR-626's, read from the scheduler's candidate (ADR-631 section 1), never judged a second time here:
 
-These are the terms of today's capacity warning; ADR-631 names those of ADR-626. `agent_hub.capacity.room` of
-implementation step 3 holds the same terms for a moving task; once both are merged, its `is_short` and `has_room`
-replace `_short` and `_room` here, and its bookings add `booked_mib` (the booking hook of a child placement).
+**Short** (`short`): the device is over its bound - its CPU load with the starts in flight (`Candidate.cpu_over`) or
+the memory half of the capacity warning (`Capacity.memory_short`) - and its work starts wait (`Candidate.work_waits`:
+its fresh VM start queue holds a work start that waited longer than `agent_hub.scheduler.core.WORK_WAIT_SECONDS`).
+**Room** for a child (`room`): the device is at least one CPU headroom step (`CPU_STEP_PCT`) below its bound
+(`Candidate.cpu_headroom_pct`; a runner that reports no CPU load counts as on its bound and has none), is not short of
+memory, and its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers
+the child's size `CHILD_MIB` plus every child already **booked** on it (`booked_mib`): every child placed there that has
+not ended - one kept with its parent as well as one whose parent runs on another device -, until that device reported
+the child's VM and then a capacity report newer than that (ADR-631 section 7.1: a start in flight is booked on its
+device). `agent_hub.capacity.room` of implementation step 3 (#672) holds the same terms for a moving task; once it is
+merged its bookings add `booked_mib` (the booking hook of a child placement).
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.crypto.encoding import parse_time
-from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import SPACE_STEP_MIB, Capacity, ranked
+from agent_hub.scheduler.core import CPU_STEP_PCT, SPACE_STEP_MIB, Candidate, ranked
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
 CHILD_MIB = SPACE_STEP_MIB
 """The size of a child: one session VM (8 GiB, ADR-075 addendum 5)."""
-SLOW_QUEUE_SECONDS = 60
-"""A work start that waits this long makes its device short (the runner's alarm `workvm_start_wait`)."""
-WORK = "work"
 
 
 def booked_mib(connection: Connection, device_id: UUID | str) -> int:
@@ -64,15 +62,18 @@ def booked_mib(connection: Connection, device_id: UUID | str) -> int:
     return int(cast(tuple[int], row)[0]) * CHILD_MIB
 
 
-def _short(capacity: Capacity, queue: dict[str, Any] | None, now: datetime) -> bool:
-    if not capacity.low or queue is None or queue["stale"]:
-        return False
-    limit = now - timedelta(seconds=SLOW_QUEUE_SECONDS)
-    return any(entry["kind"] == WORK and parse_time(entry["since"]) < limit for entry in queue["entries"])
+def short(item: Candidate) -> bool:
+    """The candidate's device is short (module docstring, ADR-631 section 1 in ADR-626's terms)."""
+    return (item.cpu_over or item.capacity.memory_short) and item.work_waits
 
 
-def _room(connection: Connection, device_id: str, capacity: Capacity) -> bool:
-    return not capacity.low and capacity.host_free_mib >= CHILD_MIB + booked_mib(connection, device_id)
+def room(connection: Connection, item: Candidate) -> bool:
+    """The candidate's device has room for one more child (module docstring)."""
+    return (
+        item.cpu_headroom_pct() >= CPU_STEP_PCT
+        and not item.capacity.memory_short
+        and item.capacity.host_free_mib >= CHILD_MIB + booked_mib(connection, item.device_id)
+    )
 
 
 def _bound(connection: Connection, task: TaskRow) -> bool:
@@ -99,11 +100,9 @@ def device_for(connection: Connection, task: TaskRow, parent_device: UUID, now: 
     ordered = [item for item, _fit in ranked(found.candidates)]
     own = str(parent_device)
     for item in ordered:
-        if item.device_id == own:
-            queue = queues(connection, [parent_device], now).get(parent_device)
-            if not _short(item.capacity, queue, now) and _room(connection, own, item.capacity):
-                return parent_device
+        if item.device_id == own and not short(item) and room(connection, item):
+            return parent_device
     for item in ordered:
-        if item.device_id != own and _room(connection, item.device_id, item.capacity):
+        if item.device_id != own and room(connection, item):
             return UUID(item.device_id)
     return parent_device

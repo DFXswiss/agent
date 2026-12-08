@@ -64,6 +64,10 @@ def _turn(body: Mapping[str, Any]) -> int:
     return turn if type(turn) is int and turn > 0 else 0
 
 
+turn_of = _turn
+"""`_turn` for the kept outputs of a child on another device (`remote.turn_message`)."""
+
+
 async def newest(conn: AsyncConnection[Any], storage_key: bytes, session: LocalSession) -> tuple[int, str | None]:
     """`(turn, message_id)` of the child's newest message, `(0, None)` without one."""
     async with aclosing(drafts(conn, storage_key, session)) as items:
@@ -158,11 +162,13 @@ async def final_text(
     return found[0]
 
 
-async def text_of(records: AsyncGenerator[tuple[str, dict[str, Any]]]) -> str:
-    """The text of the newest message of `(kind, body)` records, newest first (module docstring): the final text of a
-    child on another device from its kept events (`remote.final_text`)."""
-    entries = await _entries(records, None, None)
-    message = entries[0][0] if entries else None
+async def text_of(records: AsyncGenerator[tuple[str, dict[str, Any]]], message: str | None = None) -> str:
+    """The text of the message `message` (None: the newest message) of `(kind, body)` records, newest first (module
+    docstring): the final text of a child on another device from its kept events (`remote.final_text`); `""` when the
+    message's records are gone."""
+    entries = await _entries(records, None, message)
+    if message is None:
+        message = entries[0][0] if entries else None
     parts = [text for message_id, _of, text in entries if message is not None and _same_message(message, message_id)]
     return cut_text("\n\n".join(reversed(parts)))
 

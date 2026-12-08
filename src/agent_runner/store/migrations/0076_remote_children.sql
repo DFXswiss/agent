@@ -13,7 +13,7 @@
 -- `subagent.instruct` operations of other devices, kept as received, from which a child placed here takes its
 -- instructions once the hub lists them (`child_prompts`).
 --
--- `runner.outbox` accepts the item `child_prompt` since `0072_child_prompt_item`.
+-- `runner.outbox` accepts the item `child_prompt` since `0073_child_prompt_item`.
 CREATE TABLE runner.remote_child (
     session_id uuid PRIMARY KEY,
     parent_id uuid NOT NULL,

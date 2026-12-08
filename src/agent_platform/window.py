@@ -764,7 +764,8 @@ def render(view: View, event: dict[str, Any]) -> str:
         return _line(when, f"(a {kind} this computer cannot open: the workgroup key is missing here)")
     if kind in BLOCKS:
         return BLOCKS[kind](view, when, event)
-    return _line(when, LINES[kind](view, event["body"])) if kind in LINES else ""
+    text = LINES[kind](view, event["body"]) if kind in LINES else ""
+    return _line(when, text) if text else ""
 
 
 def _prompt(view: View, when: str, event: dict[str, Any]) -> str:
@@ -810,7 +811,15 @@ def _result(view: View, body: dict[str, Any]) -> str:
     return f"  operation {view.operations.get(str(body.get('operation_id')), '')} {body.get('status')}{code}"
 
 
+INSTRUCTION_MARK = "instruction_accepted"
+"""The reason of the `session.status` with which the device of a child placed for a parent on another device names the
+instruction a turn began with (ADR-631 section 7, `agent_runner.subagents.remote.MARK`): it only orders the turn ends
+and is no line of the window, as it is no row of the web's chat (`web/src/core/chat/timeline.ts`)."""
+
+
 def _status(view: View, body: dict[str, Any]) -> str:
+    if body.get("reason") == INSTRUCTION_MARK:
+        return ""
     if body.get("state") == "waiting":
         return f"! an operation waits for {body.get('waiting_for')}: see the task in the browser"
     reason = f" ({body.get('reason')})" if body.get("reason") else ""

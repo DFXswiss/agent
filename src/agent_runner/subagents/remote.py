@@ -33,7 +33,9 @@ never stop, suspend, read or report it.
   pinged `subagent.finished` with the ping ID of the instruction only once that end settled (`tick`, `_settled`): the
   outputs of the turn's last message may follow its `Stop`, as transcript records follow the end of a local child's
   turn. Until then `get_subagent_result` (`view`) answers the turn as running; then like for a local child, the final
-  text opened from the kept outputs of that turn.
+  text opened from the kept outputs of that turn: its last message by the child's own order, kept on the instruction
+  when the turn closed (`turn_message`, `instructions.result_message`), so a turn a person typed into the child's
+  pane afterwards is not the instruction's result (KONZEPT E-56).
 
 **On the child's device** the hub lists the child with `parent_elsewhere` and its instructions not accepted yet
 (`child_prompts`). Their text is the parent's sealed `operation.params` event, which the inbox keeps
@@ -371,9 +373,63 @@ async def _outputs(
             yield str(kind), dict(await _open(conn, storage_key, child.wg_id, sealed, sig))
 
 
-async def final_text(conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild) -> str:
-    """The last assistant message of the child (`results.text_of` of its kept outputs)."""
-    return await results.text_of(_outputs(conn, storage_key, child))
+async def final_text(
+    conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, newest: instructions.Instruction | None = None
+) -> str:
+    """The result of the child's instruction `newest` (`results.text_of` of its kept outputs): the message `tick` kept
+    when it closed the instruction's turn (`result_message`), else the last message of that turn as far as it arrived
+    (`turn_message`; `""` for a turn without one), so a turn a person typed into the child's pane afterwards is never
+    the instruction's result (KONZEPT E-56, as `turns.Turns._text` for a local child). Without an instruction, or
+    without a mark naming it, the child's newest message."""
+    message = None
+    if newest is not None:
+        message = newest.result_message
+        if message is None:
+            marked, message = await turn_message(conn, storage_key, child, newest.operation_id)
+            if marked and message is None:
+                return ""
+    return await results.text_of(_outputs(conn, storage_key, child), message)
+
+
+async def turn_message(
+    conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, instruction_id: str
+) -> tuple[bool, str | None]:
+    """`(marked, message)`: whether a mark names the instruction (`mark_accepted`), and the `message_id` of the last
+    message of the turn it began, by the child's own order (`scope_seq`): its outputs above the mark and below the next
+    mark - those before the turn's first `Stop`/`StopFailure` (`turn_end_of`), then the records right after it that
+    continue the transcript turn of the last of them (the outputs of a turn's last message may follow its `Stop`).
+    The first output after the `Stop` of another transcript turn - a turn a person typed into the pane - ends it; a
+    turn whose outputs all follow its `Stop` takes the transcript turn of the first of them. None without an output."""
+    cursor = await conn.execute(
+        "SELECT kind, scope_seq, turn_end, instruction_id::text, author_sig, sealed FROM runner.remote_child_event"
+        " WHERE session_id = %s ORDER BY scope_seq",
+        (child.session_id,),
+    )
+    rows = await cursor.fetchall()
+    mark = next((row[1] for row in rows if row[3] == instruction_id), None)
+    if mark is None:
+        return False, None
+    after = [row for row in rows if row[1] > mark]
+    bound = next((row[1] for row in after if row[0] == MARK), None)
+    stop = next((row[1] for row in after if row[2] is not None), None)
+    before: list[tuple[str, int]] = []
+    later: list[tuple[str, int]] = []
+    for kind, seq, _end, _named, sig, sealed in after:
+        if kind != "session.output" or (bound is not None and seq > bound):
+            continue
+        with contextlib.suppress(*UNREADABLE):
+            body = await _open(conn, storage_key, child.wg_id, sealed, sig)
+            entry = (str(body.get("message_id", "")), results.turn_of(body))
+            (before if stop is None or seq < stop else later).append(entry)
+    run = later if not before else [before[-1], *later]
+    if not run:
+        return True, None
+    chosen = run[0]
+    for entry in run[1:]:
+        if entry[1] != run[0][1]:
+            break  # another transcript turn after the instruction's: no part of its result
+        chosen = entry
+    return True, chosen[0]
 
 
 async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id: str) -> datetime | None:
@@ -620,6 +676,9 @@ class Remote:
                     continue
                 await instructions.accepted(conn, child.session_id, found.operation_id, found.delivered_at)
                 await instructions.turn_ended(conn, child.session_id, ended)
+                # the turn's own last message is the instruction's result, kept now (a later typed turn is none)
+                _marked, message = await turn_message(conn, self.env.storage_key, child, found.operation_id)
+                await instructions.result_message(conn, found.operation_id, message)
             self.ends.pop(key, None)
             self.line(f"turn_ended child_session_id={child.session_id} instruction_id={found.operation_id}")
             await self._ping(child, key, found.operation_id)
@@ -737,7 +796,7 @@ class Remote:
             return {
                 "session_id": child.session_id,
                 "state": "suspended" if child.state in SUSPENDED else "idle",
-                "final_text": await final_text(conn, self.env.storage_key, child),
+                "final_text": await final_text(conn, self.env.storage_key, child, newest),
                 "finished_at": time_text(newest.ended_at.timestamp()),
                 "instruction_id": newest.operation_id,
             }
@@ -756,7 +815,7 @@ class Remote:
         found = {
             "session_id": child.session_id,
             "state": "stopped",
-            "final_text": await final_text(conn, self.env.storage_key, child),
+            "final_text": await final_text(conn, self.env.storage_key, child, newest),
             "finished_at": finished,
         }
         return found if newest is None else {**found, "instruction_id": newest.operation_id}
