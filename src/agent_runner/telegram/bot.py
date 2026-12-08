@@ -6,6 +6,9 @@ of its token.
 cleared after it; the token goes into the client and nowhere else - never into a row, a log line, an exception or the
 status. A record whose body does not have the form of the contract is `CredentialUnavailable("invalid")`, as a record
 that does not open.
+
+Opening the record on a runner device is an open deviation from E-62 / ADR-538 until the owner decides (ADR-706,
+"Deviation from E-62 / ADR-538 (open owner decision)"): the target is the central executor of ADR-538 P2/P4.
 """
 
 from __future__ import annotations

@@ -1,6 +1,10 @@
 """The Telegram bridge of the hosted orchestrator on this device (I11; 05-runner.md section 17.8; aligned by the
 reconcile step `telegram` and every `TICK_S` by the daemon task `telegram`, which stops it with the daemon).
 
+The bridge runs on a runner device and opens the owner's token there: an open deviation from E-62 / ADR-538 until the
+owner decides (ADR-706, "Deviation from E-62 / ADR-538 (open owner decision)"); its target is the central executor of
+ADR-538 P2/P4.
+
 **Which owners** (`targets`): an owner is served on the device that runs the main session the hub names - the newest
 main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed).
 Its candidates here are the local main sessions (`depth` 0)
@@ -56,10 +60,9 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
-from agent_runner.model.hosted import ORCHESTRATOR
+from agent_runner.model.hosted import orchestrator_profile
 from agent_runner.orgs.book import book_for, private_refusal
 from agent_runner.orgs.db import session
-from agent_runner.profiles import state as profiles
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.backoff import Backoff
@@ -95,9 +98,9 @@ def _line(context: Any, text: str) -> None:
 
 
 async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession) -> bool:
-    """The session is the owner's hosted orchestrator (module docstring)."""
-    profile = await profiles.effective(conn, current.id, current.parent_id)
-    if profile is None or profile.name != ORCHESTRATOR or profile.operations:
+    """The session is the owner's hosted orchestrator (module docstring): the profile test of `model.hosted`
+    (`orchestrator_profile`) on the caller's connection, then the owner's private organization in the verified log."""
+    if not await orchestrator_profile(conn, current.id, current.parent_id):
         return False
     book = book_for(context)
     await book.ensure_loaded(conn)
