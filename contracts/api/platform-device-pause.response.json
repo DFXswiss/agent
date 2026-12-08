@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-device-pause.response.json",
+  "title": "PUT /v1/platform/devices/{device}/pause response",
+  "description": "Body of a successful response to PUT /v1/platform/devices/{device}/pause (03-api.md section 4.11): the device, whether this request changed it (false: it was closed or open already, nothing was written) and its pause after the request (null while open; a device closed already keeps its time, operator and reason).",
+  "type": "object",
+  "properties": {
+    "device_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "changed": {
+      "type": "boolean"
+    },
+    "pause": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/placement_pause"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "device_id",
+    "changed",
+    "pause"
+  ],
+  "additionalProperties": false
+}

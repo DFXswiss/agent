@@ -155,6 +155,39 @@ def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Des
     assert not watchdog.at_terminal("agent_starting", 0, None)
 
 
+def child_of(desk: Desk, main: str) -> str:
+    """A suspended subagent of the main session, on its device."""
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, parent_session_id, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 1, id, 'suspended', created_at"
+        " FROM hub.session WHERE id = %s",
+        child,
+        main,
+    )
+    return child
+
+
+def test_a_subagent_woken_for_a_terminal_waits_idle(desk: Desk) -> None:
+    """KONZEPT E-56, change of 2026-12-04: the device reports a subagent it woke for a person's terminal as
+    `resuming` (reason `terminal_wake`) and, once its agent is ready, `idle` - a resumed agent without a prompt; the hub
+    takes both and its watchdog leaves the waiting subagent alone however long the person takes. One that stays
+    `resuming` is a stalled resume as before."""
+    _task, main = desk.started()
+    placed = desk.session(main)["device_id"]
+    device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
+    desk.walk(main, "vm_assigning", "prompt_delivering", "working", device=device)
+    woken, stuck = child_of(desk, main), child_of(desk, main)
+    for child in (woken, stuck):
+        desk.transition(child, "resuming", "terminal_wake", device=device)
+    desk.transition(woken, "idle", device=device)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"] + 1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert desk.session(woken)["state"] == "idle"
+    assert (desk.session(stuck)["state"], desk.session(stuck)["state_reason"]) == ("failed", "stalled")
+
+
 def test_delivering_since() -> None:
     since = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
     later = since + timedelta(hours=3)

@@ -2,8 +2,13 @@
 
 - `check(connection, wg, device, vm)`: a chosen device must be a candidate of the workgroup (assigned to it directly or
   through the organization, an active member of the org, `device.state = active`): else `403 placement_forbidden`;
-  nobody chooses a device that is not assigned to the workgroup. A chosen VM must be a live VM (`hub.vm`, state not
-  `deleted`) of that workgroup on that device: else `409 placement_invalid`.
+  nobody chooses a device that is not assigned to the workgroup. A device a platform operator closed for new sessions
+  (`device.placement_paused_at`, ADR-075 addendum 11) cannot be chosen anew: `409 placement_invalid` with the
+  pointer of `device_id`. A chosen VM must be a live VM (`hub.vm`, state not `deleted`) of that workgroup on that
+  device: else `409 placement_invalid` with the pointer of `vm_id`. A choice stored before the device was closed stays
+  (the default and the task's choice): the scheduler counts the closed device as offline, so the task waits as for a
+  chosen device that is offline (`placement_offline`). The `PUT` of the workgroup default may send its stored device
+  again (the web dialog and the CLI do so when only `vm_per_task` changes); the `PUT` of a task's choice may not.
 - `effective_default(connection, wg)`: the workgroup default while it still holds - a default whose device is no
   longer a candidate is ignored (None, automatic), one whose VM is gone counts as the device alone. This rule is the
   hub's alone (KONZEPT E-58): `view` serves it as `effective_placement` with `default_stale` (the stored default no
@@ -51,6 +56,14 @@ def is_candidate(connection: Connection, wg_id: UUID | str, device_id: UUID | st
     return row is not None
 
 
+def is_paused(connection: Connection, device_id: UUID | str) -> bool:
+    """A platform operator closed the device for new sessions (`agent_hub.platform.pause`)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.device WHERE id = %s AND placement_paused_at IS NOT NULL", (device_id,)
+    ).fetchone()
+    return row is not None
+
+
 def is_live_vm(connection: Connection, wg_id: UUID | str, device_id: UUID | str, vm_id: str) -> bool:
     """`vm_id` is a live VM of the workgroup on the device."""
     row = connection.execute(
@@ -60,10 +73,15 @@ def is_live_vm(connection: Connection, wg_id: UUID | str, device_id: UUID | str,
     return row is not None
 
 
-def check(connection: Connection, wg_id: UUID, device_id: UUID, vm_id: str | None, pointer: str) -> Pin:
-    """A choice that holds (module docstring); `pointer` names the object in the request."""
+def check(
+    connection: Connection, wg_id: UUID, device_id: UUID, vm_id: str | None, pointer: str, *, kept: bool = False
+) -> Pin:
+    """A choice that holds (module docstring); `pointer` names the object in the request; `kept`: the device is the
+    stored choice sent again, which a close does not refuse."""
     if not is_candidate(connection, wg_id, device_id):
         raise HubError("placement_forbidden", detail={"pointers": [f"{pointer}/device_id"]})
+    if not kept and is_paused(connection, device_id):
+        raise HubError("placement_invalid", detail={"pointers": [f"{pointer}/device_id"]})
     if vm_id is not None and not is_live_vm(connection, wg_id, device_id, vm_id):
         raise HubError("placement_invalid", detail={"pointers": [f"{pointer}/vm_id"]})
     return Pin(str(device_id), vm_id)
@@ -179,7 +197,8 @@ def set_default(
         connection.execute("DELETE FROM hub.wg_placement WHERE wg_id = %s", (wg_id,))
         pin = None
     else:
-        pin = check(connection, wg_id, device, vm, "")
+        stored = default(connection, wg_id)
+        pin = check(connection, wg_id, device, vm, "", kept=stored is not None and stored.device_id == str(device))
         connection.execute(
             "INSERT INTO hub.wg_placement (wg_id, device_id, vm_id, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
             " ON CONFLICT (wg_id) DO UPDATE SET device_id = EXCLUDED.device_id, vm_id = EXCLUDED.vm_id,"

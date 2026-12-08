@@ -27,6 +27,7 @@ from agent_runner.prompts import deliver
 from agent_runner.prompts.verify import UNREADABLE, PromptRefused
 from agent_runner.requests.service import FollowUp, Incoming, RequestClosed
 from agent_runner.sessions import records
+from agent_runner.subagents import controller as subagent_controller
 from agent_runner.subagents import guest_features
 from agent_runner.terminal import attached
 from agent_runner.terminal import requests as terminal
@@ -266,7 +267,7 @@ def test_a_session_without_its_pane_here_fails_no_terminal() -> None:
     asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
     assert flow.responses == [({"step": "failed", "code": "no_terminal"}, True)]
     # the session counted as attached from the right check on, so a suspension never races the connecting person
-    assert "0193a000-0000-7000-8000-0000000000ff" in attached.touched()
+    assert "0193a000-0000-7000-8000-0000000000ff" in attached.touched(attached.DELIVERY)
     assert attached.sessions() == frozenset()
 
 
@@ -487,7 +488,7 @@ def test_readable_reads_the_right_from_the_verified_log(monkeypatch: pytest.Monk
     rows = {
         "a": SimpleNamespace(org_id="org-1", wg_id="wg-1", depth=0),
         "b": SimpleNamespace(org_id="org-gone", wg_id="wg-1", depth=0),
-        "c": SimpleNamespace(org_id="org-1", wg_id="wg-1", depth=1),  # a subagent's pane is never the window's
+        "c": SimpleNamespace(org_id="org-1", wg_id="wg-1", depth=1),  # a subagent's pane: its task's right (E-56)
     }
 
     async def get(_conn: Any, session: str) -> Any:
@@ -527,21 +528,48 @@ def test_readable_reads_the_right_from_the_verified_log(monkeypatch: pytest.Monk
             await terminal.readable(context, "b", "alice"),
             await terminal.readable(context, "unknown", "alice"),
             await terminal.readable(context, "c", "alice"),
+            await terminal.readable(context, "c", "mallory"),
         ]
 
-    assert asyncio.run(main()) == [True, False, False, False, False]
-    assert Book.loaded == 3
+    assert asyncio.run(main()) == [True, False, False, False, True, False]
+    assert Book.loaded == 5
 
 
-def test_wake_asks_the_prompt_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+CHILD = "0193a000-0000-7000-8000-000000000002"
+
+
+def test_wake_asks_the_prompt_delivery_or_the_subagent_controller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A main session is woken by the prompt delivery, a subagent by the subagent controller (E-56, 2026-12-04); a
+    session this device does not know, or a part that is not there, wakes nothing."""
+    rows = {SESSION: SimpleNamespace(depth=0), CHILD: SimpleNamespace(depth=1)}
+
+    async def get(_conn: Any, session: str) -> Any:
+        return rows.get(session)
+
+    class Pool:
+        @contextlib.asynccontextmanager
+        async def connection(self) -> AsyncIterator[object]:
+            yield object()
+
     class Deliverer:
         async def wake_session(self, session: str) -> str:
             return f"woken {session}"
 
+    class Turns:
+        async def wake_child(self, session: str) -> str:
+            return f"child woken {session}"
+
+    monkeypatch.setattr(records, "get", get)
+    context = SimpleNamespace(pool=Pool())
     monkeypatch.setattr(deliver, "existing", lambda _context: Deliverer())
-    assert asyncio.run(terminal.wake(object(), SESSION)) == f"woken {SESSION}"
+    monkeypatch.setattr(subagent_controller, "existing", lambda _context: SimpleNamespace(turns=Turns()))
+    assert asyncio.run(terminal.wake(context, SESSION)) == f"woken {SESSION}"
+    assert asyncio.run(terminal.wake(context, CHILD)) == f"child woken {CHILD}"
+    assert asyncio.run(terminal.wake(context, "0193a000-0000-7000-8000-0000000000ff")) is None
     monkeypatch.setattr(deliver, "existing", lambda _context: None)
-    assert asyncio.run(terminal.wake(object(), SESSION)) is None
+    monkeypatch.setattr(subagent_controller, "existing", lambda _context: None)
+    assert asyncio.run(terminal.wake(context, SESSION)) is None
+    assert asyncio.run(terminal.wake(context, CHILD)) is None
 
 
 def _limactl(tmp_path: Path, script: str) -> Any:
@@ -744,3 +772,19 @@ def test_attached_counts_each_connection_of_a_session() -> None:
     with pytest.raises(RuntimeError), attached.held("s2"):
         raise RuntimeError
     assert "s2" not in attached.sessions()
+
+
+def test_each_consumer_sees_an_attach_on_its_own() -> None:
+    """The prompt delivery and the subagent controller each look at the attaches since their own last look: one that
+    looks never takes an attach away from the other (KONZEPT E-56, change of 2026-12-04)."""
+    with attached.held("s3"):
+        pass
+    assert attached.touched(attached.DELIVERY) == frozenset({"s3"})
+    assert attached.touched(attached.DELIVERY) == frozenset()
+    assert attached.touched(attached.SUBAGENTS) == frozenset({"s3"})
+    assert attached.touched(attached.SUBAGENTS) == frozenset()
+    with attached.held("s4"):
+        assert attached.touched(attached.SUBAGENTS) == frozenset({"s4"})
+        assert attached.touched(attached.SUBAGENTS) == frozenset({"s4"})  # attached now
+    attached.clear()
+    assert attached.touched(attached.DELIVERY) == frozenset()

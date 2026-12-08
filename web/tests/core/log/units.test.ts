@@ -22,7 +22,7 @@ import { identityValid, parseAccountCode } from '../../../src/core/crypto/identi
 import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { VECTOR_FILES } from '../crypto/vector-suite';
 import { ed25519KeyPair } from '../../../src/core/crypto/keys';
-import { actors, type Actor, idOf, inviteFor, keySource, platformWith, seed, T0, TS, World } from './world';
+import { actors, type Actor, EXPIRES, idOf, inviteFor, keySource, platformWith, seed, T0, TS, World } from './world';
 
 const code = async (promise: Promise<unknown>) => {
   try {
@@ -38,6 +38,80 @@ let alice: Actor, bob: Actor, pdev: Actor;
 
 beforeAll(async () => {
   [alice, bob, pdev] = await actors('alice', 'bob', 'pdev');
+});
+
+describe('invitations and the admin right of their creator', () => {
+  it('end with a demotion or removal of the creator; used ones and those of other admins stay', async () => {
+    const [carol, dave, erin] = await actors('carol', 'dave', 'erin');
+    const world = await World.create(alice);
+    await world.admitUser(alice, carol, 'admin');
+    await world.admitUser(carol, dave);
+    const invite = async (author: Actor, label: string, role: 'admin' | 'member') => {
+      const secrets = await inviteFor(label);
+      await world.batch(author, [
+        {
+          type: 'invite',
+          invite_id: secrets.inviteId,
+          pk_inv: secrets.pkInv,
+          kind: 'user',
+          role,
+          wgs: {},
+          expires: EXPIRES,
+        },
+      ]);
+      return secrets;
+    };
+    const open = await invite(carol, 'open of carol', 'admin');
+    const other = await invite(alice, 'open of alice', 'member');
+    const used = [...world.state.invites.values()].find(
+      (found) => found.acceptedSeq !== null && found.createdBy === carol.id,
+    )!;
+    const demoted = world.state.seq + 1;
+    await world.batch(alice, [{ type: 'role', subject: carol.id, role: 'member' }]);
+    expect(world.state.invites.get(open.inviteId)).toMatchObject({
+      createdBy: carol.id,
+      revokedSeq: demoted,
+      creatorEnded: true,
+    });
+    expect(world.state.invites.get(other.inviteId)).toMatchObject({
+      createdBy: alice.id,
+      revokedSeq: null,
+      creatorEnded: false,
+    });
+    expect(world.state.invites.get(used.inviteId)!.revokedSeq).toBeNull();
+    // promoted again: the ended invitation stays ended; a new one ends with the removal
+    await world.batch(alice, [{ type: 'role', subject: carol.id, role: 'admin' }]);
+    const late = await invite(carol, 'late of carol', 'member');
+    const removed = world.state.seq + 1;
+    await world.batch(alice, [{ type: 'remove', subject: carol.id }]);
+    expect(world.state.invites.get(open.inviteId)!.revokedSeq).toBe(demoted);
+    expect(world.state.invites.get(late.inviteId)!.revokedSeq).toBe(removed);
+    // the hub refuses an `invite_revoke` of an ended invitation (append with `now`); replayed, it keeps the end and
+    // makes it final, so a later accept is refused by every reader
+    const founder = alice.identity.public().sig;
+    const ended = world.log!;
+    const revoke = await world.batch(alice, [{ type: 'invite_revoke', invite_id: late.inviteId }]);
+    expect(world.state.invites.get(late.inviteId)).toMatchObject({ revokedSeq: removed, creatorEnded: false });
+    expect(await code(appendEntries(ended, revoke.body.entries, founder, { now: T0 }))).toBe('invite_revoked');
+    // the hub refuses the accept (append with `now`); a replayed history that holds it still verifies
+    const before = world.log!;
+    world.add(erin);
+    const accepted = await world.batch(
+      erin,
+      [{ type: 'accept', invite_id: open.inviteId, subject: erin.id, kind: 'user', pub: erin.identity.public() }],
+      { invite: open.signing.privateKey, keys: world.ring(alice.id) },
+    );
+    expect(await code(appendEntries(before, accepted.body.entries, founder, { now: T0 }))).toBe('invite_revoked');
+    expect((await verifyLog(accepted.log.entries, founder)).state.member(erin.id)).not.toBeNull();
+    const [frank] = await actors('frank');
+    world.add(frank);
+    const final = world.batch(
+      frank,
+      [{ type: 'accept', invite_id: late.inviteId, subject: frank.id, kind: 'user', pub: frank.identity.public() }],
+      { invite: late.signing.privateKey, keys: world.ring(alice.id) },
+    );
+    expect(await code(final)).toBe('invite_revoked');
+  });
 });
 
 describe('platform log state', () => {

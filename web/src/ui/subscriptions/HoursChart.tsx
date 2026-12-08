@@ -1,0 +1,121 @@
+// The token use per hour on "My subscriptions", below the course of "net free" (SUB-HOURS,
+// `core/subscriptions/hours.ts`): one bar per hour of the range of the course's switch, its height the tokens of that
+// hour as the hub sums them (every use of the own subscriptions and the own use of other owners'), the hours of the
+// viewer's clock, an hour without use an empty slot. The chart of the monitoring screens (`Chart`: uPlot with tooltip
+// and keyboard on wide screens, a sparkline on a phone, the data table with the newest `TABLE_ROWS` hours and their
+// exact values), its axes named; loading, failure with reload and the empty state as the course shows them. Read when
+// shown, when the range changes and every `REFRESH_MS`. A person whose page lists no subscription sees no course, but
+// may have used other people's: then the chart stands alone with the range switch of its own.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { localTimeZone } from '../../core/i18n';
+import { requestErrorCode } from '../../core/requests/client';
+import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/summary';
+import { type Hour, HOUR_MS, hourLabel, hoursChart, hourTime, loadHours } from '../../core/subscriptions/hours';
+import { Chart } from '../charts/Chart';
+import { RangeSwitch } from '../charts/RangeSwitch';
+import { useI18n } from '../i18n';
+import { useUnits } from '../screens/monitoring/units';
+import { useAppEnv } from '../shell/context';
+import { useTexts } from './texts';
+import { REFRESH_MS } from './useSubscriptions';
+
+/** The hours of a range as read. */
+interface Read {
+  readonly range: string;
+  readonly hours: readonly Hour[];
+}
+
+function useHours(range: HistoryRange) {
+  const { app } = useAppEnv();
+  const [found, setFound] = useState<Read | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      const at = app.tasks.now();
+      return loadHours(app.tasks, range, at).then(
+        (hours) => {
+          if (!live) return;
+          setFound({ range: range.id, hours });
+          setError(null);
+        },
+        (failure: unknown) => live && setError(requestErrorCode(failure)),
+      );
+    };
+    void read();
+    const timer = setInterval(() => void read(), REFRESH_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [app, range, round]);
+  const reload = useCallback(() => {
+    setError(null);
+    setRound((value) => value + 1);
+  }, []);
+  return { read: found !== null && found.range === range.id ? found : null, error, reload };
+}
+
+/** The chart. `onRange`: the page shows no course of "net free" (it lists no subscription), so the chart has the
+ *  range switch itself; absent, it follows the switch of the course above it. */
+export function HoursChart({
+  range,
+  onRange,
+}: {
+  readonly range: HistoryRange;
+  readonly onRange?: ((id: string) => void) | undefined;
+}) {
+  const { t } = useTexts();
+  const { locale } = useI18n();
+  const units = useUnits();
+  // the times of a bar's start and end in the viewer's zone, with the zone's offset where the clock changes
+  const time = useMemo(() => hourTime(locale, localTimeZone()), [locale]);
+  const { read, error, reload } = useHours(range);
+  const data = useMemo(() => (read === null ? null : hoursChart(read.hours)), [read]);
+  const title = t('subscriptions.hours.title');
+  return (
+    <section className="flex flex-col gap-2" data-testid="subscriptions.hours" data-range={range.id}>
+      {onRange !== undefined && (
+        <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.hours.range" />
+      )}
+      <p className="text-sm text-gray-700" data-testid="subscriptions.hours.note">
+        {t(onRange === undefined ? 'subscriptions.hours.note' : 'subscriptions.hours.note.own')}
+      </p>
+      {error !== null && (
+        // the failure and loading texts of the course of "net free" (`FreeChart`)
+        <p role="alert" className="text-sm text-red-800" data-testid="subscriptions.hours.failed" data-code={error}>
+          {t('monitoring.chart.failed', { title, code: error })}{' '}
+          <button
+            type="button"
+            className="min-h-11 underline"
+            onClick={reload}
+            data-testid="subscriptions.hours.reload"
+          >
+            {t('subscriptions.reload')}
+          </button>
+        </p>
+      )}
+      {data === null ? (
+        error === null && (
+          <p className="text-sm text-gray-600" data-testid="subscriptions.hours.loading">
+            {t('monitoring.chart.loading')}
+          </p>
+        )
+      ) : (
+        <Chart
+          id="subscriptions-hours"
+          title={title}
+          data={data}
+          // one label per series: a range without use has none, so its data table lists the hours alone
+          labels={data.series.map(() => t('subscriptions.hours.series'))}
+          format={units.number}
+          formatTime={(seconds) => hourLabel(seconds * 1000, time)}
+          formatTick={units.tick}
+          bars={HOUR_MS / 1000}
+          axes={{ x: t('subscriptions.hours.axis.x'), y: t('subscriptions.hours.axis.y') }}
+        />
+      )}
+    </section>
+  );
+}

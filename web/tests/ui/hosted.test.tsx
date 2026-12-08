@@ -1,5 +1,5 @@
 // U-WEB-ui (ADR-320, ADR-432 section 7): the page "Orchestrator" lists the user's hosted orchestrators (title, state,
-// device, last use) and does nothing else when it opens; "New orchestrator" and "Open" start one in the background with
+// device, created) and does nothing else when it opens; "New orchestrator" and "Open" start one in the background with
 // the progress and open its task, a refusal offers "Try again" (for the created task) and "Back to the list"; "Close"
 // asks first and closes only that one; a failed load offers to load again; nothing reports after the page was left.
 import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -146,10 +146,10 @@ describe('OrchestratorScreen', () => {
     expect(screen.queryByTestId('hosted.truncated')).toBeNull();
     expect(first).toHaveTextContent('Working');
     expect(first).toHaveTextContent('Device:');
-    expect(first).toHaveTextContent('Last used');
+    // the last use of an orchestrator's agent stands in the settings list only (every view in one place, ADR-642)
+    expect(screen.queryByTestId('hosted.item.last-used')).toBeNull();
     expect(second).toHaveTextContent('Idle');
     expect(second).toHaveTextContent('Device: not assigned yet');
-    expect(second).toHaveTextContent('Not used yet');
     expect(mocks.startHosted).not.toHaveBeenCalled();
     expect(mocks.closeHosted).not.toHaveBeenCalled();
   });
@@ -223,7 +223,29 @@ describe('OrchestratorScreen', () => {
     mocks.startHosted.mockRejectedValueOnce(new HubError('unavailable', 0));
     fireEvent.click(await screen.findByTestId('hosted.retry'));
     expect(mocks.startHosted.mock.calls.at(-1)![1]).toBe(NEW);
+    expect(mocks.startHosted.mock.calls.at(-1)![3]).toBe(false); // the hub listed it: nothing to ask
     expect(await screen.findByTestId('hosted.error')).toBeInTheDocument();
+  });
+
+  it('asks the hub about a task whose creation failed before it tries again', async () => {
+    await mount();
+    // the task was prepared and its sending failed: the hub may or may not have stored it
+    const sending = starts('create', NEW);
+    fireEvent.click(await screen.findByTestId('hosted.new'));
+    expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'create');
+    await act(async () => sending.reject(new HubError('unavailable', 0)));
+    // the retry cannot read the hub's list and fails before any step: the next one still asks the hub
+    mocks.startHosted.mockRejectedValueOnce(new HubError('unavailable', 0));
+    fireEvent.click(await screen.findByTestId('hosted.retry'));
+    expect(mocks.startHosted.mock.calls.at(-1)![1]).toBe(NEW);
+    expect(mocks.startHosted.mock.calls.at(-1)![3]).toBe(true);
+    await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
+    mocks.startHosted.mockImplementationOnce(() => new Promise(() => undefined));
+    fireEvent.click(await screen.findByTestId('hosted.retry'));
+    expect(mocks.startHosted).toHaveBeenCalledTimes(3);
+    expect(mocks.startHosted.mock.calls.at(-1)![1]).toBe(NEW);
+    expect(mocks.startHosted.mock.calls.at(-1)![3]).toBe(true);
+    expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'create');
   });
 
   it('reports nothing of a start that ends after the page was left', async () => {

@@ -60,6 +60,8 @@ OPERATION_TYPES = frozenset(
         "github.list_commits",
         "github.get_job_logs",
         "github.rerun",
+        "cloudflare.pages_deploy",
+        "cloudflare.pages_rollback",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

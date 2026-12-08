@@ -28,6 +28,7 @@ from typing import Any
 
 import httpx
 
+from agent_runner.credentials import released
 from agent_runner.dfxdebug import access, client, dto
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 
@@ -58,11 +59,7 @@ BROKEN = "The DFX API answered with something that is no debug result."
 
 def _message(text: str | None, sign_in: access.SignIn) -> str:
     """The endpoint's message for the session: no secret of the sign-in, printable ASCII, bounded."""
-    found = text or ""
-    for secret in (sign_in.signature, sign_in.address):
-        found = found.replace(secret, "[hidden]")
-    found = "".join(char if " " <= char <= "~" else " " for char in found).strip()
-    return found[:MAX_MESSAGE]
+    return released.scrubbed(text, (sign_in.signature, sign_in.address), MAX_MESSAGE)
 
 
 def _refused_query(said: str) -> str:

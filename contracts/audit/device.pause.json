@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/device.pause.json",
+  "title": "audit detail device.pause",
+  "description": "detail of audit rows with action device.pause: a platform operator (actor_id) closed the device (device_id, target) for new sessions with PUT /v1/platform/devices/{device}/pause (ADR-075 addendum 11, 03-api.md section 4.11); written only when the device was open. The operator's reason stays on the device row (device.placement_pause_reason) and is never part of the detail. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

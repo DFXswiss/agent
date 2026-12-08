@@ -46,7 +46,9 @@ device switches it over itself (`adopt`: the running commit becomes the first re
 restart), and no setting is written on a device. A release of a device (`scripts/release/runner_update.py`, run as root on the device with the file of the
 release commit):
 
-1. **prepare** while the old runner serves: fetch, worktree, `pip install -e`, Chromium of the login extra.
+1. **prepare** while the old runner serves: fetch, worktree, `pip install -e`, Chromium of the login extra - the
+   `login` extra and its Chromium only on a device that still has its login browser: a device stripped per
+   [ADR-538](538-a-runner-is-only-hardware.md) gets neither back (rule [E-62](../KONZEPT.md#e-62)).
 2. **switch**: `agent-runner operations drain` - the pipeline starts no executor any more and the command waits until
    none is `executing` (`DRAIN_WAIT_S`, 300 s by default, within the marker's 20 minutes; a `busy` drain still
    switches, and what still executes ends with `timeout` as before; a refused drain is red and switches nothing) -, stop the daemon and its PostgreSQL, clone its store (APFS), switch `current`, start it, wait for a new
@@ -116,7 +118,8 @@ Publishing a commit does not mean every component needs it. `scripts/release/com
 decides per component from the files that differ between the commit the component runs and the release commit, with
 rules that name what the component is built or loaded from: the hub image (its packages, the web build and the guide it
 serves, its extra), the runner daemon (its import closure, computed from the release tree, the files of its tree it
-reads while it runs, and its dependencies) and its store migrations (they decide the way back, §2), the golden and the
+reads while it runs - the work VM template and the work image sources its source tag is made of -, and its
+dependencies) and its store migrations (they decide the way back, §2), the golden and the
 work image (each its part of `images/` and what it loads or is built with, pinned to their builders and provisioning
 scripts by tests, plus what builds both images: all of `src/agent_runner/vm/`, `src/agent_runner/workvm/` and
 `src/agent_runner/config.py`; when in doubt, rebuild - an unneeded build is safe, a stale image is not, so a rule that

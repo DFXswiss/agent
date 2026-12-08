@@ -14,32 +14,20 @@
 // identical request (the hub answers it like the first one with the same expiry, 03-api.md section 1). The list shows open, used, revoked
 // and expired invitations (newest first, as the hub orders them, page by page); open ones can be revoked.
 import { formatCode, generateCode, inviteSecrets } from '../crypto/invite';
-import type { PlatformState } from '../log/platform';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { refuse } from '../org/batch';
 import { EXPIRY_HOURS, USER_EXPIRY_HOURS } from '../org/expiry';
 import { LIMIT, type ListPage, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 
-export const INVITER = 'inviter';
+/** The inviter right lives in a module of its own (`inviter.ts`, kept out of the first load). */
+export { INVITER, isInviter, OPEN_INVITES } from './inviter';
 /** The longest validity: 30 days (ADR-005); the hub counts it from its own clock. */
 export const MAX_HOURS = 720;
 /** Selectable expiries (1 h – 30 d) and the default (user invitations: 72 h, ADR-005). */
 export { EXPIRY_HOURS, USER_EXPIRY_HOURS };
 
 type Client = Pick<SignedClient, 'request'>;
-
-/** The switch that lets every user invite (ADR-079). */
-export const OPEN_INVITES = 'open_platform_invites';
-
-/**
- * The user may create platform invitations as the verified platform log says (false while it is not verified): the
- * platform role `inviter`, or anybody while the switch `open_platform_invites` is on (ADR-079; without the role the
- * hub lists and revokes only the user's own invitations).
- */
-export function isInviter(platform: PlatformState | null, userId: string | null): boolean {
-  return platform !== null && userId !== null && (platform.hasRole(userId, INVITER) || platform.policy(OPEN_INVITES));
-}
 
 /** A drawn invitation, ready to send (keep it to retry with the same ID and validity). */
 export interface PreparedPlatformInvite {

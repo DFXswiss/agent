@@ -83,6 +83,10 @@ Header: Platform (platform roles)       /platform/invites, /platform/fleet
 Public                                  /, /login, /recover, /invite, /connect, /security
 ```
 
+(Amended by [ADR-765](765-header-without-navigation.md), 2026-12-07: "Platform" is a category of the main navigation
+with the pages "Devices and VMs" `/platform/fleet` and "Invitations" `/platform/invites`, shown to the platform roles
+only; the category "Account" is reached from one account entry of the header on every width, no longer from "More".)
+
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 
@@ -206,7 +210,10 @@ also opens that page of the chosen one.
   shows every member of the active organization the pool it may draw on (state, what is left, release, last observed
   limit); the overview lists the token files only for a holder of the platform role `operator`, once per label across
   their organizations, as subscriptions they keep, with the readings and the course of "net free". A different scope
-  and audience; removing either would hide the pool from the members or the files from the operator.
+  and audience; removing either would hide the pool from the members or the files from the operator. (Amended by
+  [ADR-703](703-subscriptions-my-tasks-may-use.md), 2026-12-07: the members now also see the pool's further
+  subscription records on the overview, under "Used by your tasks, owned by others"; the token files, which have no
+  record ID, stay on the overview for the operator only, so the section remains the members' one view of them.)
 - The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
   another scope, each at the place of its scope.

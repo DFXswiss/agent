@@ -310,6 +310,52 @@ counts as "no limit" (the behaviour before this ADR).
 >   runner's configuration (it would need a restart and outlive the VM), and a second placement rule for closed VMs
 >   beside the rule of a full preferred VM.
 
+> **Addendum 11 (2026-12-07): a platform operator closes a device for new sessions.** Gap: there was no gentle way to
+> close one whole device for new sessions. `hub.device.state` knows only `pending_certification`, `active`,
+> `decertified` and `removed`; `agent-runner vm cordon` (addendum 10) closes one VM and needs a login on the device;
+> unassigning a device rotates the keys of every workgroup it served; decertifying ends its registration.
+>
+> - **State at the hub.** `hub.device.placement_paused_at`, `placement_paused_by` (the operator, a user) and
+>   `placement_pause_reason` (one line of 1-200 characters), all three set or all three NULL (migration
+>   `0091_device_placement_pause`). Unlike a closed VM (addendum 10) the switch belongs to the device's place in the
+>   platform, not to a Lima instance on it, so it is stored at the hub, which every placement reads ([E-50](../KONZEPT.md#e-50));
+>   the hub reads it from the database on every placement, so two hubs and a restarted hub agree.
+> - **Who.** Only a user with the platform role `operator` (right `platform:operator`; `inviter`, who may read the
+>   platform overview, is not enough), with `PUT /v1/platform/devices/{device}/pause` (03-api.md §4.11) or
+>   `agent-platform device pause --device <id> --reason <text>` / `device resume --device <id>`. Idempotent; each
+>   change writes the audit row `device.pause` or `device.resume {since}`; the reason is never part of an audit detail.
+>   The platform overview (`GET /v1/platform/fleet`, `agent-platform platform fleet`) shows `pause {at, by, reason}`
+>   per device.
+> - **Effect: a closed device counts as offline for every new placement** (`agent_hub.scheduler.load`, the one query
+>   every placement reads): a new task's main session, the next main session after a stop (KOR-11), the next attempt
+>   after a refusal (ADR-049), the re-scheduling of waiting sessions, the move after a device failure (ADR-087 §3.1,
+>   which takes the scheduler's candidates: a closed device is never a target). Because it is the offline rule itself,
+>   the reasons are exactly those of offline devices: when every candidate of a workgroup is closed the task waits
+>   `device_offline`; a task whose chosen device (§6: its own choice or the workgroup default) is closed waits
+>   `placement_offline` with the action "Choose automatically" - an existing choice is kept, as a choice of an offline
+>   device is. A **new** choice of a closed device (`POST /v1/tasks` `placement`, `PUT /v1/tasks/{task}/placement`,
+>   `PUT /v1/workgroups/{wg}/placement`) is refused `409 placement_invalid` with the pointer of `device_id`, so nobody
+>   pins work to a device that is closed. The workgroup default's stored device sent again with the same `PUT` (the
+>   web dialog and `agent-platform wg placement --vm-per-task` do so when only `vm_per_task` changes) is no new choice
+>   and is kept; a task's own choice sent again is refused. Opening the device re-runs the scheduler for its
+>   workgroups (signal `device.pause`).
+> - **Untouched:** sessions that run there, prompts to them, resumes on their own VM, work VMs, test runs and browsers
+>   of running sessions. A new subagent starts on its parent's device as before (`agent_hub.operations.children`
+>   creates it there without the scheduler), also on a closed device: it belongs to work that already runs.
+> - **The reason travels with the device row.** The backup export of an organization takes whole `hub.device` rows,
+>   so the operator's reason is part of every organization's export of that device; an operator writes no
+>   confidential text into it (04-crypto.md §7 lists it as plaintext the hub sees).
+> - **No drain.** The switch stops and moves nothing. To evacuate a device the operator stops its runner service; after
+>   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` the move of ADR-087 continues its tasks elsewhere (runbook
+>   `device-certification.md` §5).
+> - Open follow-ups: an alert for a device closed longer than a limit; showing the pause in the web's platform overview
+>   (06-web.md §7.6); the moves of ADR-631 (a device short of room) must take the same candidates when they are built.
+> - Not chosen: a new `device.state` value (every reader of the state - log projection, keys, presence, the device's
+>   own state - would have to learn it, and a closed device must keep everything an `active` one has); a fifth
+>   scheduler rule beside the offline rule (it would need its own waiting reason, texts and tests and could diverge
+>   from the offline behaviour the owner asked for); a store on the device like addendum 10 (the hub decides placement
+>   and must know it without asking the device).
+
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,
 `vms_running`, `sessions_active`, `work_vms_running` (the work VMs of the runner's other areas, reported through the
@@ -342,8 +388,9 @@ use the room of the running VMs first.
   every waiting session. *Since [ADR-471](471-platform-devices-serve-every-organization.md) §4 the free room of the
   device comes first: no capacity warning, then the free host RAM measured from the best device in whole session VMs,
   then this order. Since [ADR-626](626-placement-follows-cpu-load.md) the CPU load with the starts in flight comes
-  before the RAM: after the last resort and the catch-up, which stay first, not over the CPU bound, not short of
-  memory, CPU headroom in steps of 20 points, then the RAM.*
+  before the RAM: after the last resort, a device whose work starts wait (`work_waits`, ADR-471 addendum of
+  2026-12-07) and the catch-up, which stay first, not over the CPU bound, not short of memory, CPU headroom in steps
+  of 20 points, then the RAM.*
 - With `sessions_per_vm = 0` every running VM always has room: the order is exactly that of 03-api §4.6.2 before.
 - The hub tells the runner per session whether it may create a VM for it (`vm_new_allowed`, false while the workgroup
   is at `AGENT_HUB_VMS_PER_WG`), so the runner's step 5 (§4) keeps the hub's limit.
@@ -419,7 +466,8 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   Who may write the workgroup may choose (E-11): the user, and therefore the user's agent
   (`agent-platform task create … --device … [--vm …]`).
 - The device must be a candidate of the workgroup (assigned directly or through the organization, active, member):
-  otherwise `403 placement_forbidden` – nobody chooses a device not assigned to the workgroup. A VM must be a live VM
+  otherwise `403 placement_forbidden` – nobody chooses a device not assigned to the workgroup. A device a platform
+  operator closed for new sessions cannot be chosen anew (`409 placement_invalid`, addendum 11). A VM must be a live VM
   of that workgroup on that device (`409 placement_invalid`). A default whose device is no longer a candidate is
   ignored (automatic), never an error. The hub alone applies this rule and serves its result as `effective_placement`
   with `default_stale` next to the stored `placement` (addendum E-58); clients show it and never check a default.

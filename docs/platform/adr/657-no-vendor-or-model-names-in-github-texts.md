@@ -26,9 +26,12 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    (`generated_footer`), or when a `Co-authored-by:` trailer names AI or an address of a vendor of AI
    (`ai_co_author`). Distinctive names count at the start of a word, names that are also English words count as
    whole words (a version number may follow), case does not matter, and the text is normalised first: compatibility
-   forms, accents (precomposed or combining), invisible format characters and Latin look-alikes of other scripts do
-   not hide a name. The list of names is in the module (`TERMS`); a new vendor is one more entry. Trailers of the
-   people who instructed a task (`github.commit` `co_authors`) stay allowed.
+   forms, accents (precomposed or combining), invisible format characters and the listed look-alikes of Latin letters
+   (`_LOOKALIKE`: Cyrillic, Greek, the dotless i, the l with stroke; a list, not every confusable of Unicode) do
+   not hide a name. A name glued after a letter or a digit does not count: there it is part of another word
+   (`misanthropic`). The list of names is in the module (`TERMS`); a new vendor is one more entry. Trailers of the
+   people who instructed a task (`github.commit` `co_authors`) stay allowed, unless the person's GitHub login itself
+   reads as such a name (point 6).
 2. **Pre-checks.** Every operation type that sends a text - `github.comment`, `github.create_pull_request`,
    `github.update_pull_request`, `github.create_issue`, `github.update_issue`, `github.commit` - refuses such a text
    after the identity resolution, before the repository check and before anything is written
@@ -41,8 +44,10 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    message): pull requests and their reviews and review comments, issues, labels and comments, commit messages (also
    the messages a rebase replays and the merge commits the platform writes), tags, releases, commit statuses, check
    runs and commit comments, replies, file commits and deletions through the contents endpoint, branch merges,
-   labels, milestones and the variables of a GraphQL mutation except its node IDs, which are GitHub's opaque values
-   (`vendor_names.OUTGOING`, `vendor_names.texts_of`). A test compares that list
+   labels (also the replacement of an issue's labels), milestones, the change, dismissal and submission of a review,
+   the repository's description, and a GraphQL request: its query text and its variables except node IDs, which are
+   GitHub's opaque values (`vendor_names.OUTGOING`, `vendor_names.texts_of`; `clientMutationId` is a free text and
+   is judged). A request to a path that is not in the list is not judged. A test compares that list
    with every write request to GitHub whose path is written in the call (below `/repos/` from all of
    `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`), and a second test lists every write
    request of the GitHub writers (`agent_runner/github`, `agent_runner/ci`) whose path is held in a name: a new write
@@ -57,7 +62,7 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
 4. **Not judged**: the content of files in a commit (blobs and trees), names of branches and refs, and everything read
    from GitHub. The rule has no exception list and rewrites nothing: a text that cannot leave out such a word (a
    path, a branch name) is refused, and the owner decides about the case. The one rewrite is that of the legacy
-   `agent_cli`, which knows no such rule: it writes `<driver>` for the operator's driver ids (point 5).
+   `agent_cli`, which knows no such rule: it writes `[driver]` for the operator's driver ids (point 5).
 5. **The review format.** A review comment names the review session, never a model: the titles read `First review
    with Review session <ID>` / `Erster Review mit Review session <ID>` (`Second review` / `Zweiter Review` for the
    second run), and every pass lane records `Provider: agent`, `Model: Review session <ID>`, `Model number: <ID>`,
@@ -70,8 +75,11 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    record` in `main.py`), and the runner worker's review and analysis read `Review at <head>: <result>` and
    `Analysis at <head>: <result>` (`runner_worker`, `docs/runner.md`); the blocker of an incomplete review names its
    stage. The operator chooses the driver ids of `drivers.json`, and an evidence text, a lane output or an error may
-   quote one, so every text `agent_cli` sends to GitHub reads `<driver>` for each of them (`agent_cli/driver_ids.py`;
-   the ids of a file the strict parse refuses still count): the title and text of every activity `github_act`
+   quote one, so every text `agent_cli` sends to GitHub reads `[driver]` for each of them, in whatever case the text
+   writes the id (`agent_cli/driver_ids.py`; the ids of a file the strict parse refuses still count; the placeholder
+   is plain text, because GitHub drops an unknown HTML tag when it renders a comment; a driver's `display_name`
+   reaches GitHub only as the provider of a pass lane, which reads `agent`): the title and text of every activity
+   `github_act`
    executes - comments, blockers, reviews, pull request and issue texts - and the comments of the conflicts worker.
    The stored activity keeps its text and its ID. An A38 local CI report is sent unchanged: its text is the policy's,
    pinned by its digest, and `docs/a38.md` requires it unchanged. The legacy files this changes outside the platform areas (the
@@ -82,7 +90,12 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    and both `attribution` texts empty (`agent_guest/sandbox/settings.py`, and the managed settings file of the work
    image below `images/workvm/files/etc/`, installed by `images/workvm/provision.sh`).
    The commit pre-check and the keeper judge a message as it will be written, with the co-author trailers the
-   platform adds, before anything is uploaded (`commit.trailers`, `keeper.merge_commit`).
+   platform adds, before anything is uploaded (`commit.trailers`, `keeper.merge_commit`). The platform builds such a
+   trailer from the person's GitHub login, and the rule has no exception list: a login that reads as a name of the
+   list is refused like every other text. `github.commit` answers `params_invalid` with a message that names the
+   login and the cause, and the pointer `/params/co_authors` when the session listed the person, else
+   `/params/github_identity`: in a commit of a company account the platform names the acting person by itself, and
+   the session can only commit with another identity. The keeper skips such a round (`reason=vendor_names`).
 7. **Existing comments** are not touched; the owner decides about them.
 
 ## Consequences
@@ -92,3 +105,6 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
   tool - is refused; such a case is reported to the owner instead of an exception.
 - Model names that are also everyday words (`vendor_names.WORD_TERMS`) are refused as whole words in every text, also
   in their everyday meaning.
+- A person whose GitHub login begins with a distinctive name of the list, or is one of its words, cannot be named as
+  a co-author, and as the acting person of a company account's commit that person cannot commit with it; the
+  refusal names the login and the cause, and the owner decides about such a login.
