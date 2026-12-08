@@ -5,7 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room: between its turns through a release request the device decides itself under the locks of prompt delivery, of its subagents' instructions and of the task's work VMs; and in the middle of a turn that waits for a work VM when that turn has had no effect outside the platform yet (no operation other than a read, no work VM command, no browser action), by cutting the turn and repeating it from the final checkpoint on the device with room (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; then the session restores the newest checkpoint the hub holds, an earlier one). A turn that had such an effect runs to its end and the task moves then, so nothing is ever done twice. A new subagent starts on a device with room when its parent's device has none, and a test run starts on a device with room. Only what is bound to its device technically still waits, each case with its reason. The task page shows a move afterwards.
+- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room: between its turns through a release request the device decides itself under the locks of prompt delivery, of its subagents' instructions and of the task's work VMs; and in the middle of a turn that waits for a work VM when that turn has had no effect outside the platform yet (no operation other than a read, no work VM command, no browser action), by cutting the turn and repeating it from the final checkpoint on the device with room (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path). A turn that had such an effect runs to its end and the task moves then, so nothing is ever done twice. A new subagent starts on a device with room when its parent's device has none, and a test run starts on a device with room. Only what is bound to its device technically still waits, each case with its reason. The task page shows a move afterwards.
 
 The owner (2026-12-04, passed on by a person): no task may wait for a VM while another device has room. The four
 questions this decision left open were decided on 2026-12-04 by the orchestrator on that rule (section "Decisions of
@@ -74,7 +74,10 @@ its bound while another device is idle, and sessions wait 15 minutes for a work 
   others. Large and a new trust boundary; not now.
 - **B. Move the task between its turns** (taken, sections 2 to 4): the next turn of the task starts on a device with
   room through the paths that exist (an end by the device, then a new main session that waits for the final
-  checkpoint). Nothing running is lost.
+  checkpoint). Nothing running is lost when that final checkpoint is within the limit (a final checkpoint above
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
+  device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
+  lost, or, without one, by the reported emergency path).
 - **C. Move the task in the middle of a turn** (as ADR-087 does for a failed device): ends the running turn - which by
   then works on with other tools, since the guest stops waiting after 33 s - with its subagents, jobs and operations
   (`end_operations` cancels `test.run`s), and can repeat outward actions of the interrupted turn. Taken with a bound
@@ -478,9 +481,10 @@ the source and the target device.
 ## Consequences
 
 - An idle or suspended task on a busy device continues on a device with room at its next prompt, without loss beyond its
-  work VMs (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum
-  of 2026-12-08, stays on the old device; then the session restores the newest checkpoint the hub holds, an earlier
-  one); a busy device sheds its idle tasks while it is short.
+  work VMs when its final checkpoint is within the limit (a final checkpoint above
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
+  device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
+  lost, or, without one, by the reported emergency path); a busy device sheds its idle tasks while it is short.
 - Every prompt to a task that is being moved is held up to `RELEASE_TIMEOUT` plus the outbox's delivery window (and
   the device's 30 s reconcile when the hint is lost) before it is delivered, on the new or the old device.
 - A move ends the task's work VMs on the old device: running ones and stopped ones whose disk would otherwise be kept
@@ -490,10 +494,11 @@ the source and the target device.
 - The subagents of a moved task end with the released main session, with their own work VMs: their conversations
   end, and a later `subagent.instruct` to one of them fails; the main agent asks for new ones.
 - The case of the incident - a turn whose work VM start waits - moves at once when the turn has had no effect outside
-  the platform yet; the repeated turn starts from the final checkpoint (a final checkpoint above
-  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
-  device; then the session restores the newest checkpoint the hub holds, an earlier one), so its earlier reads are in
-  its conversation. A turn that had such an effect still waits for its start (at most `WORKVM_QUEUE_SECONDS`) and moves
+  the platform yet; the repeated turn starts from the final checkpoint, so its earlier reads are in its conversation,
+  when that checkpoint is within the limit (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by
+  default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the
+  newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported
+  emergency path). A turn that had such an effect still waits for its start (at most `WORKVM_QUEUE_SECONDS`) and moves
   right after its end. Nothing is ever done twice; the price is that a busy turn may still wait.
 - A subagent on another device answers its parent a few seconds later than a local one (the events go through the
   hub), and a test run on another device first uploads and downloads the copy of the workspace.
