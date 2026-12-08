@@ -314,7 +314,7 @@ log appends (`log.<type>`), `event.append`, `task.create`, `task.close`, `sessio
 `device.certify`, `device.connect`, `device.disconnect`, `device.pause` and `device.resume {since}` (a platform operator
 closed a device for new sessions or opened it again, ADR-075 addendum 11; the reason stays on the device row),
 `whiteboard.notify`, `ping.delivered`,
-`hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job; `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested}` written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
+`hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job; `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `runner.task_wiped {rows,entries,bytes,guest,guest_left,attempts,reason}` (ADR-776: a device wiped a closed task, result `ok`, or an attempt failed, result `failed`; counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested}` written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
 every session platform read reported by a runner). `detail` schemas per action list only metadata fields.
 
 ## 3. Event log format
@@ -408,7 +408,20 @@ reason (the ID of its last assistant message), whether that check is final, the 
 named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
 whether a second check confirmed it (`confirmed`); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
-the build artefacts the remembered tree tracks) and added columns are listed in
+the build artefacts the remembered tree tracks; ADR-776 (migration `0076_task_wipe`): `task_wipe` – one row per task
+the desired state named closed whose traces the device has not wiped yet (`task_id` PK, `closed_at`, `state`
+`waiting`/`failed`, `reason` a closed code, `attempts`, `next_at`, `learned` `closed`/`gone`), deleted in the transaction that deletes every row
+of the schema owned by the task's IDs (`05-runner.md` §6.8), `github_archive_use` (`name` of a kept GitHub archive,
+`task_id`, PK both) and `context_blob_use` (`sha` of a blob of the encrypted blob store, `task_id`, PK both) – the tasks
+that used each archive and blob; the wipe of a task removes those no other task used and deletes the task's rows;
+ADR-776 (migration `0077_read_refetch`): `read_refetch` –
+one row per workgroup scope a wiped task had kept read or profile events in (`scope_id`, `task_tag` = SHA-256 of a
+fixed prefix and the task ID, never the ID, PK both; `from_seq`, `upto_seq`; `title_seq`, `agent_name_seq` the scope
+positions of the task's kept `task.meta` and `task.agent_name`, NULL none kept, 0 kept without a position): a later
+read of the task asks the hub for that range again - the title and agent name by their position, one request each -,
+only into memory (`agent_runner.queries.refetch`); `read_refetch_withdrawn` – `event_tag` PK, the
+SHA-256 of a fixed prefix and the event ID of a prompt of a wiped task this device withdrew, so the refetched chat
+leaves it out) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)

@@ -187,6 +187,7 @@ SPEC_RULES = {
     "agent-runner-memory-high": "15m",  # 2026-12-04: a runner of 5.8 GiB stalled its event loop
     "agent-runner-loop-stalls": "5m",  # 2026-12-04: 329 stalls within 25 minutes
     "agent-runner-github-quota-low": "0m",  # HOT-52
+    "agent-runner-task-wipe-failed": "0m",  # ADR-776: the runner retries at least hourly; the window is two hours
 }
 
 
@@ -375,6 +376,10 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert selfcheck.RESTART_MEMORY_BYTES == 2 * 2 * 1024**3  # the restart comes at twice the alert's threshold
     assert expr("agent-runner-loop-stalls") == ("sum by (server) (increase(agent_runner_device_loop_stalls_total[5m]))")
     assert evaluator("agent-runner-loop-stalls") == {"type": "gt", "params": [25]}
+    assert expr("agent-runner-task-wipe-failed") == (
+        "sum by (server) (increase(agent_runner_device_task_wipe_failures_total[2h]))"
+    )
+    assert evaluator("agent-runner-task-wipe-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-github-quota-low") == (
         "min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
         " and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))"
@@ -447,6 +452,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-workvm-boundary",
         "agent-runner-github-quota-low",
         "agent-runner-github-identity-foreign",
+        "agent-runner-task-wipe-failed",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

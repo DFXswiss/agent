@@ -460,9 +460,12 @@ async def read(client: GitHubClient, repo: str, number: int) -> Pull | None:
     return Pull(ref["ref"], ref["sha"], str(base_ref), tip, common)
 
 
-async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:
+async def compute(
+    context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path, task_id: str | None = None
+) -> Computed:
     """The merge of the base into the head (module docstring, step 3); contents already in `scratch/blobs` (the
-    export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52)."""
+    export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52), taken
+    for `task_id` (`archives.record_use`)."""
     fmt = gitobj.object_format(pull.head_sha)
     o = await merge_base.tree_files(client, repo, pull.merge_base_sha, fmt)
     b = await merge_base.tree_files(client, repo, pull.base_sha, fmt)
@@ -472,7 +475,7 @@ async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, hea
     for path in plan.content:
         wanted |= {head[path][1], b[path][1]} | ({o[path][1]} if path in o else set())
     try:
-        await merge_base.fill(context, client, repo, (pull.base_sha,), wanted=wanted, store=store)
+        await merge_base.fill(context, client, repo, (pull.base_sha,), wanted=wanted, store=store, task_id=task_id)
     except merge_base.TooManyBlobs:
         raise Skip("too_many_blobs") from None
     labels = merge3.Labels(pull.branch, pull.base_ref)
@@ -743,7 +746,7 @@ async def act(
     env: SessionEnv = deliverer.env
     marker = await _marker(env, session.id)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
-    found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
+    found = await compute(env.context, client, item.repo, pull, head, scratch=scratch, task_id=session.task_id)
     series = await keeper_migrations.declared(client, item.repo, found.b)
     try:
         rivals = await keeper_migrations.rivals(
@@ -767,13 +770,27 @@ async def act(
     extra = keeper_migrations.base_versions(plan, found.result, found.b)
     try:
         await merge_base.fill(
-            env.context, client, item.repo, (pull.base_sha,), wanted=wanted | extra, store=found.store
+            env.context,
+            client,
+            item.repo,
+            (pull.base_sha,),
+            wanted=wanted | extra,
+            store=found.store,
+            task_id=session.task_id,
         )
     except merge_base.TooManyBlobs:
         if not extra:
             return BEHIND, None, [], told
         try:  # without the base versions: a file whose base version is missing keeps its text and is named
-            await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
+            await merge_base.fill(
+                env.context,
+                client,
+                item.repo,
+                (pull.base_sha,),
+                wanted=wanted,
+                store=found.store,
+                task_id=session.task_id,
+            )
         except merge_base.TooManyBlobs:
             return BEHIND, None, [], told
     # a merge happens only with renames (`told_only`, step 4b)

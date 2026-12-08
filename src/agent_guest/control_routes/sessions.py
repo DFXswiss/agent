@@ -34,7 +34,8 @@ def create(context: ControlContext, request: Request) -> Response:
 
 def control(context: ControlContext, request: Request) -> Response:
     session_id, action = request.params["id"], request.data["action"]
-    if context.state.session(session_id) is None:
+    # `purge` of an unknown session still removes a context staged for it (`SessionManager.purge`), then not_found
+    if context.state.session(session_id) is None and action != "purge":
         raise HttpError("not_found")
     try:
         if action == "stop":

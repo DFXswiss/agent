@@ -406,6 +406,10 @@
       "group": "runner"
     },
     {
+      "action": "runner.task_wiped",
+      "group": "runner"
+    },
+    {
       "action": "session.context_saved",
       "group": "session"
     },

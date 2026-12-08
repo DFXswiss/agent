@@ -1303,6 +1303,14 @@
    "MAX_FRAME_BYTES": "size",
    "MAX_LIST_ITEMS": "page"
   },
+  "src/agent_runner/queries/refetch.py": {
+   "PAGES_MAX": "page",
+   "PAGE_LIMIT": "page"
+  },
+  "src/agent_runner/taskwipe/wipe.py": {
+   "HOLD_MAX_S": "time",
+   "RETRY_MAX_S": "time"
+  },
   "src/agent_runner/vm/cli.py": {
    "MAX_PORT": "integer"
   },
@@ -2132,6 +2140,9 @@
   },
   "contracts/audit/runner.alert.json": {
    "/properties/value/anyOf/0/maximum": "integer"
+  },
+  "contracts/audit/runner.task_wiped.json": {
+   "/properties/attempts/maximum": "integer"
   },
   "contracts/audit/session.context_refused.json": {
    "/properties/limit/maximum": "integer",

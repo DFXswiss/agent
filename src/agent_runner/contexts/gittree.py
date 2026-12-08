@@ -120,6 +120,16 @@ async def bases(conn: AsyncConnection[Any], session_id: str) -> list[Base]:
     return [Base(row[0], row[1], row[2], row[3], decode(row[4])) for row in await cur.fetchall()]
 
 
+async def record_blobs(conn: AsyncConnection[Any], task_id: str, found: Iterable[Base]) -> None:
+    """Note that the task's checkpoint leaves out the blobs of `found` (`runner.context_blob_use`, before the reduction
+    puts them into the blob store): the wipe of another task keeps them (ADR-776 section 4)."""
+    shas = sorted({sha for base in found for sha in base.files.values()})
+    await conn.execute(
+        "INSERT INTO runner.context_blob_use (sha, task_id) SELECT unnest(%s::text[]), %s::uuid ON CONFLICT DO NOTHING",
+        (shas, task_id),
+    )
+
+
 async def adopt(conn: AsyncConnection[Any], session_id: str, found: Iterable[Base]) -> None:
     """The bases of a restored session (the ones its checkpoint names)."""
     for base in found:

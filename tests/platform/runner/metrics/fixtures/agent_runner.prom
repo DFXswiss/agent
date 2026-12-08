@@ -114,6 +114,9 @@ agent_runner_workvm_step_failures_total 0
 # HELP agent_runner_device_loop_stalls_total Stalls of the runner's event loop above one second (runner.alert loop_stalled).
 # TYPE agent_runner_device_loop_stalls_total counter
 agent_runner_device_loop_stalls_total 0
+# HELP agent_runner_device_task_wipe_failures_total Failed attempts to wipe a closed task from the device (runner.alert task_wipe_failed; retried, ADR-776).
+# TYPE agent_runner_device_task_wipe_failures_total counter
+agent_runner_device_task_wipe_failures_total 0
 # HELP agent_runner_device_self_check_failures_total Probes of the runner process (a thread, a pipe, a process) the system refused, by reason.
 # TYPE agent_runner_device_self_check_failures_total counter
 agent_runner_device_self_check_failures_total{reason="threads"} 0

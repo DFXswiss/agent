@@ -1,0 +1,1424 @@
+"""U-RUN-taskwipe (ADR-776): a closed task leaves nothing on the runner device.
+
+The proof (`test_nothing_of_a_closed_task_remains_on_the_device`): every kind of artefact the runner keeps of a task -
+its rows in every store table that can hold one (sessions, operations and their results, prompts and read events,
+checkpoints and logs with their cache files, work, browser and test VMs, a dedicated Mac, a workgroup VM made for the
+task, modes, merge preparations, branch keeper rounds, pull-request links, pauses, profiles, ...) and its files below
+the runner home (per-operation scratch, checkpoint cache, a symbolic link) - is created for the task and for a second
+task that stays open. After the close the wipe runs; then a dump of every table of the schema `runner` and a walk of
+the whole runner home (names and contents) find none of the closed task's IDs, the open task keeps every row and file,
+and the only outbox item that names the task is the audit `runner.task_wiped` with its counts. A table added later
+must be named here (`test_every_table_with_an_id_column_is_covered`), so it cannot escape the wipe unnoticed.
+
+Real PostgreSQL; the guests are a fake (`taskwipe.guest` has its own tests).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import fcntl
+import io
+import os
+import shutil
+import stat
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from psycopg import sql
+from psycopg.types.json import Jsonb
+
+from agent_runner.crypto.ids import uuid7
+from agent_runner.errors import RunnerError
+from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.queries import projection, refetch
+from agent_runner.store.pool import open_pool
+from agent_runner.sync import outbox
+from agent_runner.taskwipe import wipe
+from agent_runner.taskwipe.wipe import Ids, Row, Stats, Wiper
+
+KEY = bytes(range(32))
+WALL = 1_795_000_000.0
+SHA = "a" * 40
+DIGEST = "b" * 64
+
+
+@dataclass
+class TaskIds:
+    """Every ID of one task's artefacts in this test."""
+
+    task: str = field(default_factory=uuid7)
+    org: str = field(default_factory=uuid7)
+    wg: str = field(default_factory=uuid7)
+    user: str = field(default_factory=uuid7)
+    main: str = field(default_factory=uuid7)
+    child: str = field(default_factory=uuid7)
+    op_main: str = field(default_factory=uuid7)
+    op_child: str = field(default_factory=uuid7)
+    op_pull: str = field(default_factory=uuid7)
+    prompt: str = field(default_factory=uuid7)
+    read: str = field(default_factory=uuid7)
+    result_event: str = field(default_factory=uuid7)
+    continuation: str = field(default_factory=uuid7)
+    checkpoint: str = field(default_factory=uuid7)
+    log: str = field(default_factory=uuid7)
+    ping: str = field(default_factory=uuid7)
+    merge: str = field(default_factory=uuid7)
+    meta_event: str = field(default_factory=uuid7)
+    notice: str = field(default_factory=uuid7)
+    suffix: str = "01"
+
+    @property
+    def own(self) -> set[str]:
+        """The IDs that name this task's artefacts (not the shared organization, workgroup and person)."""
+        shared = {self.org, self.wg, self.user}
+        return {value for key, value in vars(self).items() if key != "suffix" and value not in shared}
+
+
+@dataclass
+class Rig:
+    pool: Any
+    home: Path
+    log: io.StringIO
+    clock: list[float]
+    stats: Stats
+    purged: list[tuple[tuple[str, str], ...]] = field(default_factory=list)
+    purge_answer: Callable[[Sequence[tuple[str, str]]], Awaitable[tuple[int, int]]] | None = None
+    wiper: Wiper | None = None
+
+    @property
+    def roots(self) -> tuple[Path, Path]:
+        return (self.home / "tmp", self.home / "contexts")
+
+    def advance(self, seconds: float) -> None:
+        self.clock[0] += seconds
+
+    def now(self) -> datetime:
+        return datetime.fromtimestamp(self.clock[0], UTC)
+
+    async def rows(self, query: str, *params: object) -> list[tuple[Any, ...]]:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(query, params or None)
+            return list(await cursor.fetchall())
+
+    async def execute(self, query: str, *params: object) -> None:
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute(query, params or None)
+
+    async def audits(self) -> list[dict[str, Any]]:
+        found = await self.rows("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq")
+        items = [outbox.open_item(KEY, seq, kind, bytes(blob)) for seq, kind, blob in found]
+        return [item for item in items if item.get("action") == wipe.ACTION]
+
+    async def row(self, task_id: str) -> Row:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT task_id::text, closed_at, state, reason, attempts, next_at, learned FROM runner.task_wipe"
+                " WHERE task_id = %s",
+                (task_id,),
+            )
+            found = await cursor.fetchone()
+        assert found is not None
+        return Row(*found)
+
+
+@asynccontextmanager
+async def rig_for(dsn: str, home: Path) -> AsyncIterator[Rig]:
+    pool = await open_pool(dsn, max_size=4)
+    clock = [WALL]
+    rig = Rig(pool=pool, home=home, log=io.StringIO(), clock=clock, stats=Stats())
+
+    async def enqueue(conn: Any, kind: str, body: Any) -> int:
+        return await outbox.enqueue(conn, KEY, kind, body)
+
+    async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        rig.purged.append(tuple(vms))
+        if rig.purge_answer is not None:
+            return await rig.purge_answer(vms)
+        return len(vms), 0
+
+    rig.wiper = Wiper(
+        pool=pool,
+        enqueue=enqueue,
+        roots=rig.roots,
+        archives=home / "github-archives",
+        blobs=home / "contexts" / "blobs",
+        purge=purge,
+        wall=lambda: clock[0],
+        log=rig.log,
+        stats=rig.stats,
+    )
+    try:
+        yield rig
+    finally:
+        await pool.close()
+
+
+def run(dsn: str, home: Path, body: Callable[[Rig], Awaitable[None]]) -> None:
+    async def main() -> None:
+        async with rig_for(dsn, home) as rig:
+            await body(rig)
+
+    asyncio.run(main())
+
+
+def wiper(rig: Rig) -> Wiper:
+    assert rig.wiper is not None
+    return rig.wiper
+
+
+# -- the artefacts of a task -------------------------------------------------------------------------------------------
+
+AT = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+COVERED = [
+    *("branch_keeper", "browser_session", "context_blob_use", "context_object", "context_pr_involvement"),
+    *("context_pr_link", "github_archive_use"),
+    *("context_session", "credit_pause", "git_tree", "github_selection", "golden_switch_hold", "mac", "mac_erase"),
+    *("mac_mirror", "merge_prep", "model_pause", "mode_driver", "moved_target", "operation", "operation_result"),
+    *("operator_binding", "operator_origin", "orchestrator", "orchestrator_state", "ping", "platform_prompt"),
+    *("pr_outcome", "profile_event", "prompt_delivery", "prompt_event", "prompt_withdrawal", "read_event", "session"),
+    *("session_profile", "subagent_instruction", "task_mode", "test_run", "turn_retry", "vm", "workspace_state"),
+    *("workvm", "workvm_mirror"),
+]
+"""Every table the artefacts of `store_task` fill."""
+NOT_PER_TASK = {
+    "access_limit": "a model access key's limit (own:<person>, operator:<file>, dfxkey:<key>)",
+    "billing_meter": "the runtime measured per workgroup VM",
+    "credential_cache": "a person's credential records",
+    "device_request": "a person's device requests (logins, checks)",
+    "dfx_key": "an organization's DFX key",
+    "dfx_key_issued": "the DFX keys issued by this device",
+    "github_default": "the default GitHub identity of an organization or workgroup",
+    "github_enablement": "the workgroups a GitHub identity is enabled for",
+    "github_identity_cache": "GitHub identity records",
+    "github_minted": "hashes of minted GitHub tokens",
+    "golden_switch": "a workgroup VM's move to a newer golden",
+    "golden_switch_attempt": "the attempts of that move",
+    "golden_switch_request": "an operator's request of that move",
+    "guest_cursor": "the journal position of a workgroup VM",
+    "inbox_cursor": "the inbox position of a scope",
+    "log_entry": "an organization's membership log",
+    "log_head": "an organization's membership log head",
+    "mac_box": "a dedicated Mac box of the device (its `host_key`); its Macs are rows of `mac`",
+    "mailbox_seen": "the mailbox records seen",
+    "outbox_held": "sealed items waiting for a newer key epoch (pushed and pruned by the retention)",
+    "read_refetch": "the scopes a wiped task's reads ask the hub for again, by a digest of the task ID (`refetch.tag`)",
+    "scope_key": "the keys of organizations, workgroups and persons",
+    "subscription_cache": "subscription records",
+    "subscription_renewal": "renewed subscription tokens owed to the hub",
+    "usage_pending": "usage owed to the hub: a precondition of the wipe (`usage`), never deleted before it is written",
+    "vm_broken": "a workgroup VM set aside",
+    "vm_cordon": "a workgroup VM closed for new sessions",
+    "vm_replace_request": "an operator's replacement of a workgroup VM",
+    "workgroup_settings": "a workgroup's settings",
+    "task_wipe": "the wipe's own row, deleted in the transaction that deletes the task's last rows",
+}
+
+
+SHARED_ARCHIVE = "c" * 64
+SHARED_BLOB = "ab" + "0" * 38
+
+
+def own_archive(ids: TaskIds) -> str:
+    return "a" * 62 + ids.suffix
+
+
+def own_blob(ids: TaskIds) -> str:
+    return "b" * 38 + ids.suffix
+
+
+def archive_path(home: Path, name: str) -> Path:
+    return home / "github-archives" / f"{name}.tar"
+
+
+def blob_path(home: Path, sha: str) -> Path:
+    return home / "contexts" / "blobs" / sha[:2] / sha
+
+
+async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
+    """Every kind of artefact of one task, rows and files; its sessions have ended and its VMs are gone."""
+    s = ids.suffix
+    statements: list[tuple[str, tuple[object, ...]]] = [
+        (
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state, depth, parent_id)"
+            " VALUES (%s, %s, %s, %s, %s, 'stopped', 0, NULL), (%s, %s, %s, %s, %s, 'failed', 1, %s)",
+            (
+                ids.main,
+                ids.task,
+                ids.org,
+                ids.wg,
+                f"vm-0000{s}01",
+                ids.child,
+                ids.task,
+                ids.org,
+                ids.wg,
+                f"vm-0000{s}01",
+                ids.main,
+            ),
+        ),
+        (
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result,"
+            " result_event_id, child_session_id) VALUES"
+            " (%s, %s, %s, %s, 'dfx.debug', 'succeeded', %s, %s, %s, NULL),"
+            " (%s, %s, %s, %s, 'test.run', 'failed', '{}', NULL, NULL, NULL),"
+            " (%s, %s, %s, %s, 'github.create_pull_request', 'succeeded', '{}', '{}', NULL, %s)",
+            (
+                ids.op_main,
+                ids.main,
+                ids.task,
+                ids.wg,
+                Jsonb({"table": "buy_crypto"}),
+                Jsonb({"rows": [{"id": 7}]}),
+                ids.result_event,
+                ids.op_child,
+                ids.child,
+                ids.task,
+                ids.wg,
+                ids.op_pull,
+                ids.main,
+                ids.task,
+                ids.wg,
+                ids.child,
+            ),
+        ),
+        (
+            "INSERT INTO runner.operation_result (operation_id, event_id, org_id, wg_id, author_sig, sealed)"
+            " VALUES (%s, %s, %s, %s, 'sig', '{}')",
+            (ids.op_main, ids.result_event, ids.org, ids.wg),
+        ),
+        (
+            "INSERT INTO runner.prompt_event (event_id, org_id, wg_id, task_id, scope_seq, author_sig, sealed)"
+            " VALUES (%s, %s, %s, %s, 1, 'sig', '{}')",
+            (ids.prompt, ids.org, ids.wg, ids.task),
+        ),
+        (
+            "INSERT INTO runner.prompt_delivery (event_id, session_id, state, task_id) VALUES (%s, %s, 'accepted', %s)",
+            (ids.prompt, ids.main, ids.task),
+        ),
+        ("INSERT INTO runner.prompt_withdrawal (event_id) VALUES (%s)", (ids.prompt,)),
+        (
+            "INSERT INTO runner.read_event (event_id, kind, org_id, scope, scope_id, scope_seq, task_id, ref,"
+            " author_id, ts, received_at, author_sig, sealed)"
+            " VALUES (%s, 'session.output', %s, 'wg', %s, 2, %s, %s, %s, 't', 't', 'sig', '{}')",
+            (ids.read, ids.org, ids.wg, ids.task, ids.main, ids.user),
+        ),
+        (
+            "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause) VALUES (%s, %s, 'retry')",
+            (ids.continuation, ids.main),
+        ),
+        (
+            "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, restored_object_id)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            (ids.main, ids.task, ids.org, ids.wg, ids.checkpoint),
+        ),
+        (
+            "INSERT INTO runner.context_object (object_id, task_id, session_id, org_id, wg_id, source, state,"
+            " manifest, sig, bytes, created_at, kind) VALUES"
+            " (%s, %s, %s, %s, %s, 'local', 'committed', '{}', 'sig', 10, %s, 'context'),"
+            " (%s, %s, %s, %s, %s, 'local', 'committed', '{}', 'sig', 10, %s, 'log')",
+            (
+                ids.checkpoint,
+                ids.task,
+                ids.main,
+                ids.org,
+                ids.wg,
+                AT,
+                ids.log,
+                ids.task,
+                ids.child,
+                ids.org,
+                ids.wg,
+                AT,
+            ),
+        ),
+        ("INSERT INTO runner.context_pr_link (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
+        ("INSERT INTO runner.context_pr_involvement (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
+        ("INSERT INTO runner.pr_outcome (operation_id, outcome) VALUES (%s, 'open')", (ids.op_pull,)),
+        (
+            "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, org_id, wg_id,"
+            " size, cpus, memory_mib, disk_gib, image, state, created_at, last_used_at, deleted_at, delete_reason)"
+            " VALUES (%s, %s, %s, 'session', %s, %s, %s, %s, %s, 'standard', 4, 8192, 50, 'img', 'deleted', %s, %s,"
+            " %s, 'task_closed')",
+            (f"wvm-0000{s}01", f"lima-{s}", int(s), ids.task, ids.main, ids.user, ids.org, ids.wg, AT, AT, AT),
+        ),
+        (
+            "INSERT INTO runner.workvm_mirror (workvm_id, session_id, root, manifest, updated_at)"
+            " VALUES (%s, %s, '/workspace', '{}', %s)",
+            (f"wvm-0000{s}01", ids.main, AT),
+        ),
+        (
+            "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind, command,"
+            " cwd, size, timeout_seconds, state, started_at) VALUES (%s, %s, %s, %s, %s, %s, 'unit', 'pytest', '.',"
+            " 'standard', 60, 'passed', %s)",
+            (f"tr-00000000{s}01", ids.op_child, ids.child, ids.task, ids.org, ids.wg, AT),
+        ),
+        (
+            "INSERT INTO runner.browser_session (browser_id, operation_id, session_id, task_id, org_id, wg_id, state,"
+            " idle_seconds, implicit, opened_at, last_call_at, closed_at, close_reason)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 'closed', 600, false, %s, %s, %s, 'task_closed')",
+            (f"br-00000000{s}01", ids.op_main, ids.main, ids.task, ids.org, ids.wg, AT, AT, AT),
+        ),
+        (
+            "INSERT INTO runner.mac_box (id, name, host, ssh_port, serial, model, chip, cpus, memory_gib, disk_gib,"
+            " erase_method, state, state_since, added_at)"
+            " VALUES (%s, %s, 'h', 22, 's', 'm', 'c', 8, 16, 256, 'mdm', 'free', %s, %s)",
+            (f"mb-0000{s}01", f"box-{s}", AT, AT),
+        ),
+        (
+            "INSERT INTO runner.mac (id, box_id, scope, task_id, requested_by, org_id, wg_id, purpose, account,"
+            " state, created_at, last_used_at, until, released_at, release_reason)"
+            " VALUES (%s, %s, 'task', %s, %s, %s, %s, 'build the app of the task', %s, 'released', %s, %s, %s, %s,"
+            " 'task_closed')",
+            (
+                f"mac-0000{s}01",
+                f"mb-0000{s}01",
+                ids.task,
+                ids.user,
+                ids.org,
+                ids.wg,
+                f"agent-0000{s}01",
+                AT,
+                AT,
+                AT,
+                AT,
+            ),
+        ),
+        (
+            "INSERT INTO runner.mac_mirror (mac_id, session_id, root, manifest, updated_at)"
+            " VALUES (%s, %s, '/workspace', '{}', %s)",
+            (f"mac-0000{s}01", ids.main, AT),
+        ),
+        (
+            "INSERT INTO runner.mac_erase (box_id, mac_id, method, started_at, ended_at, outcome, confirmed_at)"
+            " VALUES (%s, %s, 'mdm', %s, %s, 'erased', %s)",
+            (f"mb-0000{s}01", f"mac-0000{s}01", AT, AT, AT),
+        ),
+        (
+            "INSERT INTO runner.vm (id, lima_name, golden_version, wg_id, org_id, state, control_token_hash, cpus,"
+            " memory_mib, dedicated_task_id) VALUES (%s, %s, 'g', %s, %s, 'deleted', 'h', 4, 8192, %s)",
+            (f"vm-0000{s}02", f"vm-lima-{s}", ids.wg, ids.org, ids.task),
+        ),
+        (
+            "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, created_at)"
+            " VALUES (%s, %s, %s, %s)",
+            (ids.op_pull, ids.child, ids.main, AT),
+        ),
+        (
+            "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+            " VALUES (%s, 'overloaded', %s, %s)",
+            (ids.main, AT, AT),
+        ),
+        (
+            "INSERT INTO runner.ping (id, session_id, kind, ref) VALUES (%s, %s, 'operation.finished', %s)",
+            (ids.ping, ids.main, ids.op_main),
+        ),
+        (
+            "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at)"
+            " VALUES (%s, 'test', 1, %s, 'web', %s)",
+            (ids.task, ids.user, AT),
+        ),
+        (
+            "INSERT INTO runner.mode_driver (task_id, mode, step, counters, updated_at)"
+            " VALUES (%s, 'test', 'done', '{}', %s)",
+            (ids.task, AT),
+        ),
+        (
+            "INSERT INTO runner.merge_prep (id, session_id, repo, number, branch, head_sha, base_sha, merge_base_sha,"
+            " changed, conflicts, sides, markers, state)"
+            " VALUES (%s, %s, 'example-org/example-repo', 1, 'b', %s, %s, %s, '[]', '[]', '{}', '{}', 'pushed')",
+            (ids.merge, ids.main, SHA, SHA, SHA),
+        ),
+        (
+            "INSERT INTO runner.workspace_state (session_id, dir, digest) VALUES (%s, 'repos/a/b', %s)",
+            (ids.main, DIGEST),
+        ),
+        (
+            "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, files, pushed)"
+            " VALUES (%s, 'repos/a/b', %s, 'example-org/example-repo', '\\x00', true)",
+            (ids.main, SHA),
+        ),
+        (
+            "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome)"
+            " VALUES (%s, 'example-org/example-repo', 1, %s, %s, 'merged')",
+            (ids.main, SHA, SHA),
+        ),
+        (
+            "INSERT INTO runner.moved_target (session_id, message_id, final) VALUES (%s, 'm', true)",
+            (ids.main,),
+        ),
+        ("INSERT INTO runner.github_selection (session_id, task_id) VALUES (%s, %s)", (ids.main, ids.task)),
+        ("INSERT INTO runner.session_profile (session_id, created_at) VALUES (%s, %s)", (ids.main, AT)),
+        (
+            "INSERT INTO runner.model_pause (session_id, kind, interrupted, paused_at, from_access)"
+            " VALUES (%s, 'wait', false, %s, 'platform')",
+            (ids.main, AT),
+        ),
+        (
+            "INSERT INTO runner.credit_pause (session_id, org_id, interrupted, paused_at) VALUES (%s, %s, false, %s)",
+            (ids.child, ids.org, AT),
+        ),
+        ("INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, 'pool')", (ids.main,)),
+        ("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (ids.child,)),
+        (
+            "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+            " VALUES (%s, %s, 'ended', %s)",
+            (ids.main, ids.ping, AT),
+        ),
+        (
+            "INSERT INTO runner.orchestrator_state (session_id, pairing_id, owner_id, epoch, ct, vm_id, saved_at)"
+            " VALUES (%s, %s, %s, 1, '\\x00', 'vm-00000001', %s)",
+            (ids.main, ids.ping, ids.user, AT),
+        ),
+        (
+            "INSERT INTO runner.golden_switch_hold (vm_id, reason, session_key, since)"
+            " VALUES (%s, 'checkpoint_due', %s, %s)",
+            (f"vm-0000{s}01", ids.main, AT),
+        ),
+        (
+            "INSERT INTO runner.profile_event (kind, org_id, object_id, event_id, ts, author_sig, sealed, scope_id)"
+            " VALUES ('task.meta', %s, %s, %s, 't', 'sig', '{}', %s)",
+            (ids.org, ids.task, ids.meta_event, ids.wg),
+        ),
+        # the GitHub archives and blobs the task used: its own and the ones every task shares
+        (
+            "INSERT INTO runner.github_archive_use (name, task_id) VALUES (%s, %s), (%s, %s)",
+            (own_archive(ids), ids.task, SHARED_ARCHIVE, ids.task),
+        ),
+        (
+            "INSERT INTO runner.context_blob_use (sha, task_id) VALUES (%s, %s), (%s, %s)",
+            (own_blob(ids), ids.task, SHARED_BLOB, ids.task),
+        ),
+    ]
+    async with rig.pool.connection() as conn, conn.transaction():
+        for query, params in statements:
+            await conn.execute(query, params)
+    for path in (archive_path(home, own_archive(ids)), blob_path(home, own_blob(ids))):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"plain tar or sealed blob of the task " + ids.suffix.encode())
+    # the files: per-operation scratch (nested), the checkpoint cache, a link that must not be followed
+    scratch = home / "tmp" / f"op-{ids.op_main}" / "export"
+    scratch.mkdir(parents=True)
+    (scratch / "result.json").write_text(f'{{"rows": [{{"id": 7}}], "task": "{ids.task}"}}', encoding="utf-8")
+    (home / "tmp" / f"op-{ids.op_child}").write_bytes(b"x" * 100)
+    for object_id in (ids.checkpoint, ids.log):
+        (home / "contexts" / object_id).mkdir(parents=True)
+        (home / "contexts" / object_id / "0").write_bytes(b"sealed chunk")
+
+
+async def dump(rig: Rig) -> dict[str, list[str]]:
+    """`{table: the text of each row}` of every table of the schema `runner`."""
+    async with rig.pool.connection() as conn:
+        tables = await wipe.columns(conn)
+        found: dict[str, list[str]] = {}
+        for table in tables:
+            cursor = await conn.execute(sql.SQL("SELECT t::text FROM runner.{} t").format(sql.Identifier(table)))
+            found[table] = sorted(str(row[0]) for row in await cursor.fetchall())
+    return found
+
+
+def naming(rows: dict[str, list[str]], values: set[str]) -> dict[str, list[str]]:
+    """The rows that name one of `values`, per table (tables without such a row left out)."""
+    found = {table: [row for row in texts if any(value in row for value in values)] for table, texts in rows.items()}
+    return {table: texts for table, texts in found.items() if texts}
+
+
+def walk(home: Path) -> list[tuple[str, bytes]]:
+    """Every path below `home` with the content of each regular file (links are not followed)."""
+    found: list[tuple[str, bytes]] = []
+    for parent, dirs, files in os.walk(home):
+        for name in (*dirs, *files):
+            path = Path(parent, name)
+            content = path.read_bytes() if path.is_file() and not path.is_symlink() else b""
+            found.append((str(path), content))
+    return found
+
+
+async def store_both(rig: Rig, closed: TaskIds, kept: TaskIds, home: Path, outside: Path) -> Path:
+    """The artefacts of both tasks, a link out of the home, the shared blob store, a GitHub archive and an event of the
+    closed task held for a newer key epoch; returns the archive."""
+    await store_task(rig, closed, home)
+    await store_task(rig, kept, home)
+    (home / "tmp" / f"op-{closed.op_pull}").symlink_to(outside)  # removed, never followed
+    # a blob and a GitHub archive both tasks used: they stay (ADR-776 §4)
+    blob_path(home, SHARED_BLOB).parent.mkdir(parents=True, exist_ok=True)
+    blob_path(home, SHARED_BLOB).write_bytes(b"blob")
+    archive = archive_path(home, SHARED_ARCHIVE)
+    archive.write_bytes(b"plain tar of a commit")
+    # an event of the task held for a newer key epoch: it must still reach the hub
+    await rig.execute(
+        "INSERT INTO runner.outbox_held (scope, scope_id, item_kind, event_id, body_ct, created_at)"
+        " VALUES ('wg', %s, 'operation_transition', %s, '\\x00', %s)",
+        closed.wg,
+        closed.result_event,
+        AT,
+    )
+    # rows of the open task that refer to the closed one: a pending notice of a whiteboard entry of the closed task and
+    # a session restored from its checkpoint (a successor) - references, never the closed task's own rows
+    await rig.execute(
+        "INSERT INTO runner.ping (id, session_id, kind, level, ref) VALUES (%s, %s, 'whiteboard.entry', 'task', %s)",
+        kept.notice,
+        kept.main,
+        closed.task,
+    )
+    await rig.execute(
+        "UPDATE runner.context_session SET restored_object_id = %s WHERE session_id = %s", closed.checkpoint, kept.main
+    )
+    return archive
+
+
+def assert_nothing_left(
+    before: dict[str, list[str]], after: dict[str, list[str]], closed: TaskIds, kept: TaskIds
+) -> None:
+    """No table names the closed task but the held event, which stays as it was, and the open task's rows that refer
+    to it; the open task keeps every row."""
+    referring = {"ping": [closed.task], "context_session": [closed.checkpoint]}
+    for table, texts in after.items():
+        left = sorted(value for value in closed.own if any(value in text for text in texts))
+        if table == "outbox_held":  # the held event goes to the hub as it is
+            assert left == [closed.result_event]
+            continue
+        if table in referring:  # a reference of the open task's row, never a row of the closed task
+            assert left == referring[table], (table, left)
+            rows = [text for text in texts if any(value in text for value in left)]
+            assert len(rows) == 1, (table, rows)
+            assert kept.main in rows[0], (table, rows)
+            continue
+        assert left == [], f"runner.{table} still names the closed task: {left}"
+    assert after["outbox_held"] == before["outbox_held"]
+    kept_before = naming(before, kept.own)
+    assert naming(after, kept.own) == kept_before  # the open task keeps every row
+    assert sorted(set(COVERED) - set(kept_before) - {"mac_erase"}) == []  # each table held the open task too
+
+
+async def assert_caches(rig: Rig, home: Path, closed: TaskIds, kept: TaskIds) -> None:
+    """The archive and the blob only the closed task used went; the shared ones and the open task's stay, with the open
+    task's usage rows only."""
+    assert not archive_path(home, own_archive(closed)).exists()
+    assert not blob_path(home, own_blob(closed)).exists()
+    assert archive_path(home, SHARED_ARCHIVE).is_file()
+    assert blob_path(home, SHARED_BLOB).is_file()
+    assert archive_path(home, own_archive(kept)).is_file()
+    assert blob_path(home, own_blob(kept)).is_file()
+    assert await rig.rows("SELECT name, task_id::text FROM runner.github_archive_use ORDER BY name") == [
+        (own_archive(kept), kept.task),
+        (SHARED_ARCHIVE, kept.task),
+    ]
+    assert await rig.rows("SELECT sha, task_id::text FROM runner.context_blob_use ORDER BY sha") == [
+        (SHARED_BLOB, kept.task),
+        (own_blob(kept), kept.task),
+    ]
+
+
+def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    closed, kept = TaskIds(suffix="01"), TaskIds(suffix="02")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("not the runner's", encoding="utf-8")
+
+    async def body(rig: Rig) -> None:
+        archive = await store_both(rig, closed, kept, home, outside)
+        named = [path for path, _ in walk(home) if any(value in path for value in closed.own)]
+        sizes = sum(os.lstat(path).st_size for path in named if not stat.S_ISDIR(os.lstat(path).st_mode))
+        entries = len(named)
+        assert entries == 9  # two scratch entries (one nested), two cached objects with a chunk each, one link
+        # the archive and the blob only the closed task used go too
+        only_closed = [archive_path(home, own_archive(closed)), blob_path(home, own_blob(closed))]
+        entries += len(only_closed)
+        sizes += sum(path.stat().st_size for path in only_closed)
+        before = await dump(rig)
+
+        # both tasks' sessions ended before the close, so the desired state lists neither: the device learns the
+        # close from the hub (`sweep`), and the open task stays
+        asked: list[str] = []
+
+        async def ask(task_id: str) -> str | None:
+            asked.append(task_id)
+            return "closed" if task_id == closed.task else "open"
+
+        assert await wiper(rig).sweep(frozenset(), ask) == [closed.task]
+        assert sorted(asked) == sorted([closed.task, kept.task])
+        [row] = await wiper(rig).due(4)
+        assert await wiper(rig).attempt(row, frozenset()) == "done"
+
+        after = await dump(rig)
+        assert_nothing_left(before, after, closed, kept)
+        assert archive.read_bytes() == b"plain tar of a commit"
+        for path, content in walk(home):
+            assert not any(value in path for value in closed.own), path
+            assert not any(value.encode() in content for value in closed.own), path
+        assert (outside / "keep.txt").read_text(encoding="utf-8") == "not the runner's"
+        await assert_caches(rig, home, closed, kept)
+        assert (home / "tmp" / f"op-{kept.op_main}" / "export" / "result.json").is_file()
+        [purged] = rig.purged
+        assert sorted(purged) == sorted([(closed.main, "vm-00000101"), (closed.child, "vm-00000101")])
+        # the erase record of the Mac's box stays, without the link to the task's Mac
+        assert await rig.rows("SELECT mac_id FROM runner.mac_erase WHERE box_id = 'mb-00000101'") == [(None,)]
+        [audit] = await rig.audits()
+        rows = sum(
+            len(before[table]) - len(after[table])
+            for table in before
+            if table not in ("outbox", "read_refetch", "read_refetch_withdrawn")
+        )
+        assert len(after["outbox"]) == len(before["outbox"]) + 1  # the audit item
+        closed_rows = [
+            text
+            for table, texts in naming(before, closed.own).items()
+            if table != "outbox_held"
+            for text in texts
+            if not any(value in text for value in kept.own)  # the open task's rows that refer to the closed one stay
+        ]
+        assert rows == len(closed_rows)
+        assert audit["detail"]["rows"] == rows, audit["detail"]
+        assert audit == {
+            "action": "runner.task_wiped",
+            "result": "ok",
+            "task_id": closed.task,
+            "target_kind": "task",
+            "target_id": closed.task,
+            "detail": {
+                "rows": rows,
+                "entries": entries,
+                "bytes": sizes,
+                "guest": 2,
+                "guest_left": 0,
+                "attempts": 1,
+                "reason": None,
+            },
+        }
+        assert await rig.rows("SELECT * FROM runner.task_wipe") == []
+        # its read events and title go; a later read asks the hub for them again (by a digest, never the ID)
+        assert await rig.rows("SELECT scope_id::text, task_tag, from_seq, upto_seq FROM runner.read_refetch") == [
+            (closed.wg, refetch.tag(closed.task), 1, 2)
+        ]
+        # its withdrawn prompt stays out of a refetched chat: a digest of the event ID, never the ID
+        assert await rig.rows("SELECT event_tag FROM runner.read_refetch_withdrawn") == [
+            (projection.withdrawn_tag(closed.prompt),)
+        ]
+        assert rig.stats.wiped == 1
+        log = rig.log.getvalue()
+        assert f"runner.task_wipe learned task_id={closed.task} state=closed\n" in log
+        assert f"runner.task_wipe noted task_id={closed.task}\n" in log
+        assert kept.task not in log
+        assert f"runner.task_wipe done task_id={closed.task} rows={rows} entries={entries}" in log
+
+    run(store_dsn, home, body)
+
+
+def test_every_table_with_an_id_column_is_covered(store_dsn: str, tmp_path: Path) -> None:
+    """A table that can hold an ID of a task is either filled by `store_task` (and so proven wiped) or named here as
+    holding no task's data; a new table fails this test until it is one of them."""
+
+    async def body(rig: Rig) -> None:
+        async with rig.pool.connection() as conn:
+            tables = await wipe.columns(conn)
+        with_ids = {table for table, cols in tables.items() if wipe._id_columns(cols)}
+        assert with_ids - set(wipe.SKIPPED_TABLES) == (set(COVERED) | set(NOT_PER_TASK)) - set(wipe.SKIPPED_TABLES)
+        assert {"outbox_held", "task_wipe"} <= with_ids & set(wipe.SKIPPED_TABLES)
+        # every covered table is deleted by an owner column (`mac_erase` keeps its box and loses its link instead)
+        assert [table for table in COVERED if not wipe.owner_columns(tables[table])] == ["mac_erase"]
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+# -- preconditions -----------------------------------------------------------------------------------------------------
+
+LIVE: dict[str, str] = {
+    "session": "UPDATE runner.session SET state = 'working' WHERE id = %(main)s",
+    "workvm": "UPDATE runner.workvm SET state = 'running' WHERE task_id = %(task)s",
+    "vm": "UPDATE runner.vm SET state = 'running' WHERE dedicated_task_id = %(task)s",
+    "browser": "UPDATE runner.browser_session SET state = 'open', closed_at = NULL, close_reason = NULL"
+    " WHERE task_id = %(task)s",
+    "test_run": "UPDATE runner.test_run SET state = 'running' WHERE task_id = %(task)s",
+    # the erase after the release failed: its source never confirmed it
+    "mac": "UPDATE runner.mac_erase SET outcome = 'failed', confirmed_at = NULL WHERE box_id = 'mb-00000101'",
+    "operation": "UPDATE runner.operation SET state = 'executing' WHERE id = %(op_main)s",
+    "checkpoint": "UPDATE runner.context_session SET due_at = now() WHERE session_id = %(main)s",
+    "upload": "UPDATE runner.context_object SET state = 'sealed' WHERE object_id = %(checkpoint)s",
+    "usage": "INSERT INTO runner.usage_pending (session_id, item, first_wall) VALUES (%(child)s, '{}', 1)",
+    "pr_link": "UPDATE runner.context_pr_link SET state = 'pending' WHERE operation_id = %(op_pull)s",
+    "pr_involvement": "UPDATE runner.context_pr_involvement SET state = 'pending' WHERE operation_id = %(op_pull)s",
+}
+
+
+def test_every_precondition_is_tested() -> None:
+    assert [name for name, _ in wipe.GATES] == list(LIVE)
+
+
+@pytest.mark.parametrize("gate", list(LIVE))
+def test_a_wipe_waits_while_a_precondition_holds_and_fails_loudly_after_the_hold(
+    store_dsn: str, tmp_path: Path, gate: str
+) -> None:
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(LIVE[gate], vars(ids))
+        await wiper(rig).note([ids.task], [])
+        row = await rig.row(ids.task)
+        assert await wiper(rig).attempt(row, frozenset()) == "waiting"
+        waiting = await rig.row(ids.task)
+        assert (waiting.state, waiting.reason, waiting.attempts) == ("waiting", gate, 0)
+        assert waiting.next_at == rig.now() + timedelta(seconds=wipe.WAIT_S)
+        assert await wiper(rig).attempt(waiting, frozenset()) == "waiting"  # logged once per reason
+        assert rig.log.getvalue().count(f"runner.task_wipe waiting task_id={ids.task} reason={gate}\n") == 1
+        assert (home / "contexts" / ids.checkpoint).is_dir()  # nothing went
+        assert await rig.audits() == []
+        rig.advance(wipe.HOLD_MAX_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        failed = await rig.row(ids.task)
+        assert (failed.state, failed.reason, failed.attempts) == ("failed", f"held_{gate}", 1)
+        [audit] = await rig.audits()
+        assert (audit["result"], audit["detail"]["reason"], audit["detail"]["attempts"]) == (
+            "failed",
+            f"held_{gate}",
+            1,
+        )
+        assert rig.stats.failures == 1
+        assert f"runner.alert task_wipe_failed task_id={ids.task} attempts=1 reason=held_{gate}\n" in (
+            rig.log.getvalue()
+        )
+
+    run(store_dsn, home, body)
+
+
+def test_a_session_a_guest_still_holds_keeps_the_wipe_open_and_fails_loudly_after_the_hold(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """A guest that cannot purge yet (a stopped VM, an older guest, unacknowledged journal records) holds the attempt
+    before anything goes; held beyond `HOLD_MAX_S` it is a loud failure `held_guest`; once the guest purged (or the VM
+    was deleted) the wipe ends `ok` with nothing left."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    left = [1]
+
+    async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        return len(vms) - left[0], left[0]
+
+    async def body(rig: Rig) -> None:
+        rig.purge_answer = purge
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        waiting = await rig.row(ids.task)
+        assert (waiting.state, waiting.reason, waiting.attempts) == ("waiting", wipe.GUEST_GATE, 0)
+        assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(2,)]
+        assert (home / "contexts" / ids.checkpoint).is_dir()  # nothing went
+        assert await rig.audits() == []
+        rig.advance(wipe.HOLD_MAX_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        failed = await rig.row(ids.task)
+        assert (failed.state, failed.reason, failed.attempts) == ("failed", "held_guest", 1)
+        assert [item["detail"]["reason"] for item in await rig.audits()] == ["held_guest"]
+        assert f"runner.alert task_wipe_failed task_id={ids.task} attempts=1 reason=held_guest\n" in rig.log.getvalue()
+        left[0] = 0
+        rig.advance(wipe.RETRY_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        audit = (await rig.audits())[-1]
+        assert (audit["result"], audit["detail"]["guest"], audit["detail"]["guest_left"]) == ("ok", 2, 0)
+        assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(0,)]
+
+    run(store_dsn, home, body)
+
+
+@pytest.mark.parametrize("kind", ["context", "log"])
+def test_a_copy_the_hub_refused_holds_the_wipe_and_fails_loudly_after_the_hold(
+    store_dsn: str, tmp_path: Path, kind: str
+) -> None:
+    """A checkpoint or log the hub refused (quota, a hub without the route) is the only copy: it holds the wipe, which
+    fails loudly as `held_upload` after the hold and is retried - the copy is never deleted silently."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    object_id = ids.checkpoint if kind == "context" else ids.log
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await rig.execute("UPDATE runner.context_object SET state = 'refused' WHERE object_id = %s", object_id)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        assert (await rig.row(ids.task)).reason == "upload"
+        rig.advance(wipe.HOLD_MAX_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        assert (await rig.row(ids.task)).reason == "held_upload"
+        rig.advance(wipe.RETRY_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"  # retried, still held
+        assert (await rig.row(ids.task)).attempts == 2
+        assert (home / "contexts" / object_id / "0").read_bytes() == b"sealed chunk"
+        assert await rig.rows("SELECT state FROM runner.context_object WHERE object_id = %s", object_id) == [
+            ("refused",)
+        ]
+        assert rig.stats.failures == 2
+
+    run(store_dsn, home, body)
+
+
+def test_a_refused_checkpoint_the_hub_holds_a_newer_one_of_goes(store_dsn: str, tmp_path: Path) -> None:
+    """An older checkpoint the hub refused is not needed once the hub holds a newer one of the task: the wipe goes
+    on."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    older = uuid7()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await rig.execute(
+            "INSERT INTO runner.context_object (object_id, task_id, session_id, org_id, wg_id, source, state, manifest,"
+            " sig, bytes, created_at, kind) VALUES (%s, %s, %s, %s, %s, 'local', 'refused', '{}', 'sig', 10, %s,"
+            " 'context')",
+            older,
+            ids.task,
+            ids.main,
+            ids.org,
+            ids.wg,
+            AT - timedelta(hours=1),
+        )
+        (home / "contexts" / older).mkdir(parents=True)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        assert not (home / "contexts" / older).exists()
+        assert await rig.rows("SELECT count(*) FROM runner.context_object WHERE task_id = %s", ids.task) == [(0,)]
+
+    run(store_dsn, home, body)
+
+
+def test_a_task_the_desired_state_still_lists_waits(store_dsn: str, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset({ids.task})) == "waiting"
+        assert (await rig.row(ids.task)).reason == "listed"
+        assert rig.purged == []
+
+    run(store_dsn, home, body)
+
+
+# -- failure, retry, alert ---------------------------------------------------------------------------------------------
+
+
+def test_a_failed_wipe_is_loud_and_retried_until_it_succeeds(store_dsn: str, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    ids = TaskIds()
+    answers: list[BaseException | None] = [GuestUnreachable("control"), GuestUnreachable("control"), None]
+
+    async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        failure = answers.pop(0)
+        if failure is not None:
+            raise failure
+        return 1, 0
+
+    async def body(rig: Rig) -> None:
+        rig.purge_answer = purge
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        first = await rig.row(ids.task)
+        assert (first.state, first.reason, first.attempts) == ("failed", "guest_unreachable", 1)
+        assert first.next_at == rig.now() + timedelta(seconds=wipe.RETRY_S)
+        assert await wiper(rig).due(4) == []  # not before its time
+        rig.advance(wipe.RETRY_S)
+        [again] = await wiper(rig).due(4)
+        assert await wiper(rig).attempt(again, frozenset()) == "failed"
+        second = await rig.row(ids.task)
+        assert (second.attempts, second.next_at) == (2, rig.now() + timedelta(seconds=2 * wipe.RETRY_S))
+        assert [item["detail"]["reason"] for item in await rig.audits()] == ["guest_unreachable"]  # the same reason
+        rig.advance(2 * wipe.RETRY_S)
+        [last] = await wiper(rig).due(4)
+        assert await wiper(rig).attempt(last, frozenset()) == "done"
+        audits = await rig.audits()
+        assert [(item["result"], item["detail"]["attempts"]) for item in audits] == [("failed", 1), ("ok", 3)]
+        assert (audits[1]["detail"]["guest"], audits[1]["detail"]["guest_left"]) == (1, 0)
+        assert rig.stats.failures == 2
+        assert rig.stats.wiped == 1
+        assert rig.log.getvalue().count("runner.alert task_wipe_failed") == 2
+        assert await rig.rows("SELECT * FROM runner.task_wipe") == []
+
+    run(store_dsn, home, body)
+
+
+def test_a_file_that_cannot_be_removed_fails_the_attempt(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    original = shutil.rmtree
+
+    def refused(path: str) -> None:
+        raise PermissionError(errno.EACCES, "denied")
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        monkeypatch.setattr(shutil, "rmtree", refused)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        assert (await rig.row(ids.task)).reason == "eacces"
+        assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(2,)]
+        monkeypatch.setattr(shutil, "rmtree", original)
+        rig.advance(wipe.RETRY_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+
+    run(store_dsn, home, body)
+
+
+def test_files_left_after_the_removal_fail_the_attempt(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        monkeypatch.setattr(wipe, "remove_files", lambda roots, found: (0, 0))
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        assert (await rig.row(ids.task)).reason == "files_left"
+
+    run(store_dsn, home, body)
+
+
+def test_a_precondition_that_appears_during_the_attempt_deletes_nothing(store_dsn: str, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        async def late(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+            await rig.execute("UPDATE runner.operation SET state = 'received' WHERE id = %s", ids.op_main)
+            return 0, 0
+
+        rig.purge_answer = late
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        assert (await rig.row(ids.task)).reason == "operation"
+        assert await rig.rows("SELECT count(*) FROM runner.operation WHERE task_id = %s", ids.task) == [(3,)]
+
+    run(store_dsn, home, body)
+
+
+def test_a_task_reopened_during_the_attempt_keeps_its_rows(store_dsn: str, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        async def reopened(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+            await wiper(rig).note([], [ids.task])
+            return 0, 0
+
+        rig.purge_answer = reopened
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "reopened"
+        assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(2,)]
+        assert rig.stats.failures == 0
+        assert f"runner.task_wipe reopened task_id={ids.task}\n" in rig.log.getvalue()
+
+    run(store_dsn, home, body)
+
+
+def test_note_records_each_closed_task_once(store_dsn: str, tmp_path: Path) -> None:
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await wiper(rig).note([ids.task], [])
+        rig.advance(60)
+        await wiper(rig).note([ids.task], [ids.child])  # a task the device never recorded: nothing to drop
+        row = await rig.row(ids.task)
+        assert row.closed_at == datetime.fromtimestamp(WALL, UTC)
+        assert rig.log.getvalue().count("runner.task_wipe noted") == 1
+        assert "reopened" not in rig.log.getvalue()
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_an_unexpected_failure_is_named_by_a_closed_code(store_dsn: str, tmp_path: Path) -> None:
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        async def broken(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+            raise ValueError("no code")
+
+        rig.purge_answer = broken
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
+        assert (await rig.row(ids.task)).reason == "error"
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_codes_of_failures() -> None:
+    assert wipe.code_of(wipe.WipeFailed("files_left")) == "files_left"
+    assert wipe.code_of(RunnerError("store_unavailable")) == "store_unavailable"
+    assert wipe.code_of(OSError(errno.ENOSPC, "full")) == "enospc"
+    assert wipe.code_of(OSError("no number")) == "error"
+    assert wipe.code_of(KeyError("x")) == "error"
+    assert [wipe.retry_delay(n) for n in (0, 1, 2, 3, 20)] == [30.0, 30.0, 60.0, 120.0, wipe.RETRY_MAX_S]
+
+
+def test_the_ids_of_a_task_unite() -> None:
+    first = Ids(task="t", sessions=frozenset({"s1"}), vms=(("s1", "vm-1"),))
+    second = Ids(
+        task="t",
+        operations=frozenset({"o1"}),
+        objects=frozenset({"c1"}),
+        events=frozenset({"e1"}),
+        vms=(("s1", "vm-1"), ("s2", "vm-1")),
+    )
+    both = first.union(second)
+    assert both.all == frozenset({"t", "s1", "o1", "c1", "e1"})
+    assert both.vms == (("s1", "vm-1"), ("s2", "vm-1"))
+
+
+def test_the_files_of_missing_roots_are_none(tmp_path: Path) -> None:
+    ids = frozenset({uuid7()})
+    assert wipe.remove_files([tmp_path / "absent"], ids) == (0, 0)
+    assert wipe.files_naming([tmp_path / "absent"], ids) == []
+
+
+def test_the_stats_live_on_the_context() -> None:
+    context = type("Context", (), {})()
+    found = wipe.stats(context)
+    found.failures += 3
+    assert wipe.stats(context) is found
+    assert wipe.failures_total(context, 0) == 3
+
+
+def test_rows_naming_counts_the_rows_of_each_table(store_dsn: str, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        async with rig.pool.connection() as conn:
+            found = await wipe.rows_naming(conn, [ids.task])
+            assert found["session"] == 2
+            assert await wipe.rows_naming(conn, [uuid7()]) == {}
+
+    run(store_dsn, home, body)
+
+
+# -- tasks learned from the hub ----------------------------------------------------------------------------------------
+
+
+async def held_task(rig: Rig, *, object_only: bool = False) -> str:
+    """A task this device holds an ended session (or only a checkpoint) of, recorded for no wipe."""
+    task = uuid7()
+    if object_only:
+        await rig.execute(
+            "INSERT INTO runner.context_object (object_id, task_id, session_id, org_id, wg_id, source, state, manifest,"
+            " sig, bytes, created_at) VALUES (%s, %s, %s, %s, %s, 'fetched', 'committed', '{}', 's', 1, %s)",
+            uuid7(),
+            task,
+            uuid7(),
+            uuid7(),
+            uuid7(),
+            AT,
+        )
+    else:
+        await rig.execute(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, state) VALUES (%s, %s, %s, %s, 'stopped')",
+            uuid7(),
+            task,
+            uuid7(),
+            uuid7(),
+        )
+    return task
+
+
+def test_the_sweep_learns_closed_and_unreadable_tasks_without_a_listed_session(store_dsn: str, tmp_path: Path) -> None:
+    """A task whose sessions all ended before its close, a task of a workgroup the device was unassigned from (the hub
+    answers `404`, `gone`), a task closed before this change (rows from before, no record) and a task known only by
+    a checkpoint: each is recorded; an open task, one the hub cannot tell about, a listed one and one recorded
+    already are not."""
+
+    async def body(rig: Rig) -> None:
+        ended, unassigned, older, other_open, still_open, unknown, listed = [await held_task(rig) for _ in range(7)]
+        checkpoint_only = await held_task(rig, object_only=True)
+        recorded = await held_task(rig)
+        await wiper(rig).note([recorded], [])
+        answers = {
+            ended: "closed",
+            unassigned: "gone",
+            older: "closed",
+            other_open: "open",
+            checkpoint_only: "closed",
+            still_open: "open",
+            unknown: None,
+        }
+        asked: list[str] = []
+
+        async def ask(task_id: str) -> str | None:
+            asked.append(task_id)
+            return answers[task_id]
+
+        found = await wiper(rig).sweep(frozenset({listed}), ask)
+        assert sorted(found) == sorted([ended, unassigned, older, checkpoint_only])
+        assert sorted(asked) == sorted(answers)  # neither the listed nor the recorded task is asked about
+        rows = await rig.rows("SELECT task_id::text, learned FROM runner.task_wipe")
+        assert sorted(rows) == sorted(
+            [
+                (recorded, "closed"),
+                (ended, "closed"),
+                (unassigned, "gone"),
+                (older, "closed"),
+                (checkpoint_only, "closed"),
+            ]
+        )
+        assert f"runner.task_wipe learned task_id={unassigned} state=gone\n" in rig.log.getvalue()
+        assert await wiper(rig).sweep(frozenset(), ask) == []  # not again before SWEEP_S
+        assert len(asked) == len(answers)
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_the_sweep_asks_in_batches_and_goes_on_after_the_last_one(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wipe, "SWEEP_BATCH", 2)
+
+    async def body(rig: Rig) -> None:
+        tasks = sorted([await held_task(rig) for _ in range(3)])
+        asked: list[str] = []
+
+        async def ask(task_id: str) -> str | None:
+            asked.append(task_id)
+            return "open"
+
+        assert await wiper(rig).sweep(frozenset(), ask) == []
+        assert asked == tasks[:2]
+        assert wiper(rig).cursor == tasks[1]
+        rig.advance(wipe.SWEEP_S)
+        await wiper(rig).sweep(frozenset(), ask)
+        assert asked == tasks  # the rest, then from the start again
+        assert wiper(rig).cursor == ""
+        rig.advance(wipe.SWEEP_S)
+        await wiper(rig).sweep(frozenset(), ask)
+        assert asked == [*tasks, *tasks[:2]]
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+async def read_only_task(rig: Rig, *, chat: bool = True) -> str:
+    """A task that never ran on this device: only its chat (`read_event`) and its title and agent name
+    (`profile_event`) reached it through the inbox; `chat=False`: its title only."""
+    task, org, wg = uuid7(), uuid7(), uuid7()
+    if chat:
+        await rig.execute(
+            "INSERT INTO runner.read_event (event_id, kind, org_id, scope, scope_id, scope_seq, task_id, author_id, ts,"
+            " received_at, author_sig, sealed) VALUES (%s, 'prompt', %s, 'wg', %s, 1, %s, %s, 't', 't', 'sig', '{}')",
+            uuid7(),
+            org,
+            wg,
+            task,
+            uuid7(),
+        )
+        await rig.execute(
+            "INSERT INTO runner.profile_event (kind, org_id, object_id, event_id, ts, author_sig, sealed, scope_id,"
+            " scope_seq) VALUES ('task.agent_name', %s, %s, %s, 't', 'sig', '{}', %s, 2)",
+            org,
+            task,
+            uuid7(),
+            wg,
+        )
+    await rig.execute(
+        "INSERT INTO runner.profile_event (kind, org_id, object_id, event_id, ts, author_sig, sealed, scope_id)"
+        " VALUES ('task.meta', %s, %s, %s, 't', 'sig', '{}', %s)",
+        org,
+        task,
+        uuid7(),
+        wg,
+    )
+    return task
+
+
+def test_the_sweep_wipes_the_chat_and_title_of_a_closed_task_that_never_ran_here(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """A device keeps the chat, whiteboard, title and agent name of every task of the workgroups it serves (the inbox),
+    also of tasks that never ran on it: one sweep learns such a closed task and its wipe removes them; an open task's
+    rows stay, and a member's profile (`profile_event` of another kind) is never asked about."""
+
+    async def body(rig: Rig) -> None:
+        closed = await read_only_task(rig)
+        title_only = await read_only_task(rig, chat=False)
+        still_open = await read_only_task(rig)
+        member = uuid7()
+        await rig.execute(
+            "INSERT INTO runner.profile_event (kind, org_id, object_id, event_id, ts, author_sig, sealed, scope_id)"
+            " VALUES ('member.profile', %s, %s, %s, 't', 'sig', '{}', %s)",
+            uuid7(),
+            member,
+            uuid7(),
+            uuid7(),
+        )
+        asked: list[str] = []
+
+        async def ask(task_id: str) -> str | None:
+            asked.append(task_id)
+            return "open" if task_id == still_open else "closed"
+
+        assert sorted(await wiper(rig).sweep(frozenset(), ask)) == sorted([closed, title_only])
+        assert sorted(asked) == sorted([closed, title_only, still_open])  # never the member
+        for row in await wiper(rig).due(4):
+            assert await wiper(rig).attempt(row, frozenset()) == "done"
+        held = "SELECT count(*) FROM runner.read_event WHERE task_id = %s"
+        profiles = "SELECT count(*) FROM runner.profile_event WHERE object_id = %s"
+        for task in (closed, title_only):
+            assert await rig.rows(held, task) == [(0,)]
+            assert await rig.rows(profiles, task) == [(0,)]
+        assert await rig.rows(held, still_open) == [(1,)]
+        assert await rig.rows(profiles, still_open) == [(2,)]
+        assert await rig.rows(profiles, member) == [(1,)]
+        assert len(await rig.rows("SELECT * FROM runner.read_refetch")) == 2  # both are read from the hub again
+        assert len(await rig.audits()) == 2
+        # the open task is asked again in a later round, never twice in one
+        rig.advance(wipe.SWEEP_S)
+        assert await wiper(rig).sweep(frozenset(), ask) == []
+        assert asked.count(still_open) == 2
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_a_checkpoint_that_holds_the_blob_store_holds_the_wipe(store_dsn: str, tmp_path: Path) -> None:
+    """A checkpoint or restore holds the blob store's shared lock: the wipe removes no blob under it and waits."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        with (home / "contexts" / "blobs" / ".lock").open("a+b") as held:
+            fcntl.flock(held, fcntl.LOCK_SH)
+            assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        assert (await rig.row(ids.task)).reason == wipe.BLOB_GATE
+        assert blob_path(home, own_blob(ids)).is_file()
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        assert not blob_path(home, own_blob(ids)).exists()
+        assert not archive_path(home, own_archive(ids)).exists()
+
+    run(store_dsn, home, body)
+
+
+def test_without_a_blob_store_no_blob_is_removed(store_dsn: str, tmp_path: Path) -> None:
+    """No blob store when the wipe looks: a blob a checkpoint stores meanwhile is never removed; an archive that went
+    before is skipped."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        shutil.rmtree(home / "contexts" / "blobs")
+        archive_path(home, own_archive(ids)).unlink()  # trimmed before the wipe
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        assert await rig.rows("SELECT count(*) FROM runner.context_blob_use") == [(0,)]
+
+    run(store_dsn, home, body)
+
+
+def test_an_event_committed_between_the_mark_and_the_delete_stays(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read or profile event of the task committed after the mark read its scope's cursor but before the deletion
+    lies beyond the mark's `upto_seq`: a later read would not ask the hub for it, so it stays for a later round; the
+    events up to the mark and a title without a position go."""
+
+    async def body(rig: Rig) -> None:
+        task = await read_only_task(rig)
+        [(wg, org)] = await rig.rows(
+            "SELECT scope_id::text, org_id::text FROM runner.read_event WHERE task_id = %s", task
+        )
+        late = uuid7()
+        mark = refetch.mark
+
+        async def marked_then_late(conn: Any, task_id: str) -> int:
+            found = await mark(conn, task_id)
+            await rig.execute(
+                "INSERT INTO runner.read_event (event_id, kind, org_id, scope, scope_id, scope_seq, task_id, author_id,"
+                " ts, received_at, author_sig, sealed) VALUES (%s, 'prompt', %s, 'wg', %s, 5, %s, %s, 't', 't', 'sig',"
+                " '{}')",
+                late,
+                org,
+                wg,
+                task,
+                uuid7(),
+            )
+            await rig.execute(
+                "UPDATE runner.profile_event SET scope_seq = 6 WHERE object_id = %s AND kind = 'task.agent_name'", task
+            )
+            return found
+
+        monkeypatch.setattr(refetch, "mark", marked_then_late)
+        await wiper(rig).note([task], [])
+        assert await wiper(rig).attempt(await rig.row(task), frozenset()) == "done"
+        assert await rig.rows("SELECT upto_seq FROM runner.read_refetch WHERE task_tag = %s", refetch.tag(task)) == [
+            (2,)
+        ]
+        assert await rig.rows("SELECT event_id::text FROM runner.read_event WHERE task_id = %s", task) == [(late,)]
+        assert await rig.rows("SELECT kind, scope_seq FROM runner.profile_event WHERE object_id = %s", task) == [
+            ("task.agent_name", 6)
+        ]
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_the_audit_of_a_gone_task_names_it_only_as_its_target(store_dsn: str, tmp_path: Path) -> None:
+    """The hub refuses an audit item whose `task_id` the device may not read (`handlers_audit._scope`): the audits of a
+    task learned `gone` - its wipe and a failed attempt - carry no `task_id`, so the hub keeps them as rows of the
+    device with the target `task:<id>`; those of a closed task name it as their task."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    detail = {"rows": 0, "entries": 0, "bytes": 0, "guest": 0, "guest_left": 0, "attempts": 1, "reason": None}
+    assert wipe.audit_body(ids.task, "ok", detail, learned="closed") == {
+        "action": wipe.ACTION,
+        "result": "ok",
+        "task_id": ids.task,
+        "target_kind": "task",
+        "target_id": ids.task,
+        "detail": detail,
+    }
+    assert wipe.audit_body(ids.task, "ok", detail, learned="gone") == {
+        "action": wipe.ACTION,
+        "result": "ok",
+        "target_kind": "task",
+        "target_id": ids.task,
+        "detail": detail,
+    }
+    answers: list[BaseException | None] = [GuestUnreachable("control"), None]
+
+    async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        failure = answers.pop(0)
+        if failure is not None:
+            raise failure
+        return len(vms), 0
+
+    async def gone(task_id: str) -> str | None:
+        return "gone"
+
+    async def body(rig: Rig) -> None:
+        rig.purge_answer = purge
+        await store_task(rig, ids, home)
+        assert await wiper(rig).sweep(frozenset(), gone) == [ids.task]
+        [row] = await wiper(rig).due(4)
+        assert row.learned == "gone"
+        assert await wiper(rig).attempt(row, frozenset()) == "failed"
+        rig.advance(wipe.RETRY_S)
+        [again] = await wiper(rig).due(4)
+        assert await wiper(rig).attempt(again, frozenset()) == "done"
+        audits = await rig.audits()
+        assert [(item["result"], "task_id" in item, item["target_id"]) for item in audits] == [
+            ("failed", False, ids.task),
+            ("ok", False, ids.task),
+        ]
+        assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(0,)]
+
+    run(store_dsn, home, body)

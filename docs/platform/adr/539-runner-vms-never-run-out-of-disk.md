@@ -98,6 +98,11 @@ the full disk refuses to record (`_mark_stopped`) is kept in memory, and an ende
 as ended when the cleanup first sees it (written to its meta file once the disk takes it), so no ended session stays
 forever. A disk that stays short is logged (`disk short after cleanup: removed= not_saved=`).
 
+*Added by [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md): the ended sessions of a closed task go at once
+when the runner wipes the task (control action `purge`, with their rows in the journal database); the rules above
+remain for every other ended session. A guest the runner cannot ask (a stopped VM, an older golden) keeps the wipe of
+the task waiting until it can.*
+
 The guest's threshold (30 % of 20 GiB writable, about 7 GiB as the runner measures it) lies above the runner's minimum
 (5 GiB), so the guest frees space before the placement closes the VM; the runner's minimum is the line no new session
 crosses.

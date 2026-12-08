@@ -129,6 +129,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "store",
         "subagents",
         "sync",
+        "taskwipe",
         "terminal",
         "vm",
         "vnc",
