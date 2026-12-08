@@ -314,6 +314,9 @@ class Candidate:
     number: int
     fork: str = ""
     """The fork the pull request comes from (step 7); empty for a branch of the repository itself."""
+    task_id: str = field(default="", compare=False)
+    """The task of the link the conflict watch builds this for (`watch._paths`): the archives its merge takes are
+    recorded for that task (`archives.record_use`, ADR-776); empty where the caller passes the task itself."""
 
     def key(self) -> tuple[str, str, int]:
         return (self.session_id, self.repo.lower(), self.number)

@@ -239,7 +239,11 @@ def extra(context: Any, local: list[keeper.Candidate]) -> list[keeper.Candidate]
         if link.local or link.candidate_key in known:
             continue
         known.add(link.candidate_key)
-        found.append(keeper.Candidate(link.session_id, link.repo, link.number, kept.forks.get(link.candidate_key, "")))
+        found.append(
+            keeper.Candidate(
+                link.session_id, link.repo, link.number, kept.forks.get(link.candidate_key, ""), link.task_id
+            )
+        )
     return found
 
 
@@ -499,7 +503,9 @@ async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) 
         head = await merge_base.tree_files(client, item.repo, pull.head_sha)
         scratch = await bulkio.run(snapshot.fresh, env.context, name)
         try:
-            found = await keeper.compute(env.context, client, item.repo, pull, head, scratch=scratch)
+            found = await keeper.compute(
+                env.context, client, item.repo, pull, head, scratch=scratch, task_id=item.task_id or None
+            )
         finally:
             await bulkio.run(snapshot.remove, env.context, name)
     except keeper.Skip as skip:
@@ -1005,7 +1011,7 @@ async def _link_round(
             if found.state == CLEAN:
                 kept.clean_at[link.candidate_key] = datetime.now(UTC)
             if found.state == CONFLICT:
-                item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
+                item = keeper.Candidate(link.session_id, link.repo, link.number, fork, link.task_id)
                 await _deliver(
                     deliverer,
                     client=client,
@@ -1094,7 +1100,7 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
     _actor_now, acts = await _acting(env, link.session_id, sealed_actor)
     # the prompt ID of the keeper row of this conflict, as the round's own notice: whether the agent took it stays
     # readable when the head moves with the same files (`_accepted`)
-    item = keeper.Candidate(link.session_id, link.repo, link.number, found.fork)
+    item = keeper.Candidate(link.session_id, link.repo, link.number, found.fork, link.task_id)
     row = await _row(env, item, found.base_sha)
     # the text of the row's own notice when the round built it (`Found.text`): one prompt ID carries one text, which the
     # keeper or the watch hand again later (`_lost`); the sealed text only when the round built none
