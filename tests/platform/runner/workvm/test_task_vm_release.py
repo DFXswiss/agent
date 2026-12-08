@@ -1883,6 +1883,52 @@ def test_a_resume_cancelled_during_limactl_start_leaves_the_vm_stopped(
     assert states(world) == {"task": "running"}
 
 
+def test_a_resume_cancelled_during_the_update_to_running_keeps_the_vm_running(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #759: after a start that succeeded, a caller cancelled during the update of the row to `running`
+    left it `starting` with the instance running, and the next slot pass deleted the VM (`start_interrupted`). Now the
+    update is shielded: the cancel waits for the row to be `running` and is raised afterwards."""
+    update = records.update
+    updating, go = asyncio.Event(), asyncio.Event()
+
+    async def held(db: Any, workvm_id: str, **fields: Any) -> Any:
+        if fields.get("state") == "running" and "stopped_at" in fields:  # the update of `_start_stopped`
+            updating.set()
+            await go.wait()  # not committed yet when the cancel comes
+        return await update(db, workvm_id, **fields)
+
+    live_session(world, SESSION)  # the VM is needed: only the row left `starting` could delete it
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        monkeypatch.setattr(records, "update", held)
+        resuming = asyncio.ensure_future(vms.request(session(), {}))
+        try:
+            await asyncio.wait_for(updating.wait(), 10)
+            during = states(world)
+            resuming.cancel()
+            await asyncio.sleep(0.05)
+            waits = not resuming.done()  # the cancel waits for the update
+        finally:
+            go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await resuming
+        kept = states(world)
+        monkeypatch.setattr(records, "update", update)
+        await vms.slot_pass()
+        return vm_id, during, waits, kept, states(world), await vms.request(session(), {})
+
+    vm_id, during, waits, kept, after_pass, again = world.run(body)
+    assert during == {"task": "starting"}
+    assert waits
+    assert kept == {"task": "running"}
+    assert after_pass == {"task": "running"}
+    assert not any("start_interrupted" in line for line in world.logs)
+    assert not any(operation == "delete" for operation, _slot in world.calls)
+    assert again["workvm_id"] == vm_id
+
+
 def test_a_new_start_deletes_no_stopped_vm_for_its_disk_while_the_volume_is_away(world: World) -> None:
     """Review 1 of #759: the queue of a new start deleted the oldest stopped VM for its disk while the volume was
     away, where the deletion counts as done and the disk stays out of sight. The volume goes while a request the disk

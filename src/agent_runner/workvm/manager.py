@@ -2544,7 +2544,9 @@ class WorkVms:
         delete. So it does on every other exit of the start: a caller cancelled (or any unexpected error) during
         `limactl start` or the ready check puts the VM back to `stopped` with its disk, shielded and under the VM's
         lock it holds (`_start_cancelled`), and the cancel is raised once the row is back; a transient failure's put
-        back is shielded as well (`_keep_stopped`)."""
+        back is shielded as well (`_keep_stopped`). After a start that succeeded the update to `running` is shielded
+        too (`_to_the_end`): a caller cancelled during it waits for the row to be `running` and the cancel is raised
+        afterwards, so the slot pass never deletes a running instance whose row stayed `starting`."""
         evidence = self.evidence()
         missing = False
         async with self._lock(vm.id):
@@ -2563,8 +2565,9 @@ class WorkVms:
                 raise
             else:
                 self.resume_failures.pop(vm.id, None)
-                running = await records.update(
-                    self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now()
+                # shielded: a cancel waits for the row to be `running` (the instance runs) and is raised afterwards
+                running = await _to_the_end(
+                    records.update(self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now())
                 )
                 assert running is not None
                 await self._emit_state(running, "created")
@@ -4110,9 +4113,9 @@ def _scope_key(vm: WorkVm) -> tuple[str, str]:
     return ("session", str(vm.session_id)) if vm.scope == "session" else (vm.scope, vm.task_id)
 
 
-async def _to_the_end(coroutine: Awaitable[None]) -> None:
-    """Run `coroutine` to its end even when the calling task is cancelled meanwhile (shielded, as `delete`); a cancel
-    that arrived is raised once it has ended."""
+async def _to_the_end[T](coroutine: Awaitable[T]) -> T:
+    """Run `coroutine` to its end even when the calling task is cancelled meanwhile (shielded, as `delete`) and return
+    its value; a cancel that arrived is raised once it has ended."""
     future = asyncio.ensure_future(coroutine)
     cancelled = False
     while not future.done():
@@ -4122,7 +4125,7 @@ async def _to_the_end(coroutine: Awaitable[None]) -> None:
             cancelled = True
     if cancelled:
         raise asyncio.CancelledError
-    future.result()
+    return future.result()
 
 
 def _task_of(task_id: str) -> str | None:
