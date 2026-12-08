@@ -106,6 +106,30 @@ it. No test of this repository catches these mistakes. Each of these is a defect
 
 A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
 
+## A device decides nothing (E-68)
+
+This is a general rule of the owner ([KONZEPT E-68](docs/platform/KONZEPT.md#e-68),
+[ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)), in the owner's words: „Die einzelnen Geräte sind
+eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The
+device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller) and the guest agent
+(`src/agent_guest`). Each of these is a defect:
+
+- A change makes the device decide something the hub can decide: choose or rank (a VM, subscription, model, account,
+  device, golden, size), estimate a figure for a decision, fall back on another path or on a default of its own, retry
+  by a schedule or count of its own, admit or refuse work by a rule of its own, schedule work, elect a device for a
+  shared job, or apply a time limit or threshold that is policy - also when the name of the code does not show it and
+  the guard does not find it.
+- A change adds an entry to `tests/platform/runner_decisions.json` whose inventory item has the verdict `moves` or
+  `removed`, adds an item of that verdict to [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md),
+  or raises `OPEN_DECISIONS_CEILING`.
+- A change adds an entry with the verdict `stays` or with a reason that decides nothing (`transport`, `bound`,
+  `physics`, `format`, `crypto`, `test`) that does not meet ADR-820 §3 (a physical necessity of the device).
+- A change replaces a decision of the device by a silent default where the hub's value is missing, instead of a visible
+  failure (`decision_missing`, ADR-820 §4 and §5).
+
+Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
+the inventory, which move a decision to the hub and shrink the allow-list.
+
 ## Test coverage
 
 The rule [Complete test coverage is mandatory](CONTRIBUTING.md#complete-test-coverage-is-mandatory) is a hard requirement. Each of these is a defect:
