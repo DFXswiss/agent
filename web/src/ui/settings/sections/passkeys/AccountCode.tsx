@@ -17,10 +17,15 @@ export function AccountCode() {
   const [code, setCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
+    // a code computed after the section is gone sets nothing
+    let live = true;
     ownAccountCode(app.tasks).then(
-      (found) => setCode(found === null ? null : formatAccountCode(found)),
-      () => setCode(null),
+      (found) => live && setCode(found === null ? null : formatAccountCode(found)),
+      () => live && setCode(null),
     );
+    return () => {
+      live = false;
+    };
   }, [app, identity]);
   if (code === null) return null;
   return (

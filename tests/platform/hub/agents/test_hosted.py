@@ -15,10 +15,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.agents import hosted
 from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
 from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
 from agent_hub.profiles import store as profiles_store
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, Profile
 from agent_hub.sessions.transitions import apply
@@ -272,6 +274,13 @@ def hosted_scene(world: World, fleet: Fleet) -> Scene:
         scene.user.id,
         now,
     )
+    # the snapshot a hosted orchestrator's task gets at its creation (`tasks.service._profile_snapshot`)
+    execute(
+        world.hub,
+        "UPDATE hub.task SET agent_profile = %s WHERE id = %s",
+        Jsonb(BUILTIN[ORCHESTRATOR].as_json()),
+        scene.task,
+    )
     return scene
 
 
@@ -370,6 +379,35 @@ def test_the_hosted_agent_is_refused_every_other_write_at_the_hub(world: World, 
     assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
 
 
+def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World, fleet: Fleet) -> None:
+    """The limit comes from the profile of the agent's own task, which never changes, not from the rows of the hosted
+    orchestrators (`hosted_rows.ROWS`), of which `hub.hosted_orchestrator` names the newest task: the agent of the
+    closed task's session, still active while that session stops, keeps it."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    client = agent.client(scene.hub)
+    assert client.post(f"/v1/tasks/{scene.task}/close", json={}).status_code == 200
+    newer = body(scene.draft, scene.user)
+    assert create(scene.user, newer).status_code == 200
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator") == [(newer["task_id"],)]
+    assert rows(world.hub, "SELECT state FROM hub.session WHERE id = %s", scene.session) == [("stopping",)]
+    assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
+    refused(client.delete("/v1/me/agents"), 403, "forbidden")
+    refused(client.post(f"/v1/orgs/{scene.draft.id}/log", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    # the old task's profile stays as it is: the person gets the lock, the agent already the limit of its routes
+    for profile in ("development", None):
+        answer = scene.user.browser.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile})
+        refused(answer, 403, "forbidden", "orchestrator")
+        refused(client.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile}), 403, "forbidden")
+    # an ordinary task never gets the built-in profile by a change, so its agent keeps every route of its user
+    plain = build(world, fleet)
+    other = orchestrator_of(plain)
+    given = plain.user.browser.put(f"/v1/tasks/{plain.task}/agent-profile", json={"profile": ORCHESTRATOR})
+    refused(given, 403, "forbidden", "orchestrator")
+    assert rows(world.hub, "SELECT agent_profile FROM hub.task WHERE id = %s", plain.task) == [(None,)]
+    assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
+
+
 def test_closing_one_hosted_orchestrator_leaves_the_others(world: World, fleet: Fleet) -> None:
     """ADR-432 section 7: two hosted orchestrators of one user on the same device; closing the second one's task leaves
     the first one's agent active and the first one listed."""
@@ -408,7 +446,10 @@ def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, f
     with world.hub.pool.connection() as connection:
         assert not hosted.is_hosted_session(connection, uuid.UUID(new_id()))
         assert hosted.is_hosted_task(connection, uuid.UUID(scene.task))
-        hosted.locked(connection, uuid.UUID(new_id()))  # another task's profile may change
+        hosted.locked(connection, uuid.UUID(new_id()), "review")  # another task's profile may change
+        with pytest.raises(HubError) as refused_change:
+            hosted.locked(connection, uuid.UUID(new_id()), ORCHESTRATOR)  # never given by a change
+        assert refused_change.value.detail == {"reason": "orchestrator"}
 
 
 # --- the computed status (ADR-320 section 1a) -------------------------------------------------------------------------

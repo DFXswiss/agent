@@ -547,8 +547,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   navigation right below Orchestrator, on phones under "More", current on each of its pages, which are its
   sub-navigation (§12.1).
   **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
-  top of the page (ADR-091 §3c) has next to its range switch the switch "Preview as long as the range" ("Vorschau
-  gleich lang wie der Zeitraum"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
+  top of the page (ADR-091 §3c) has next to its range switch the switch "Preview" ("Vorschau", until 2026-12-07
+  "Preview as long as the range"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
   R – the course of the last R left of a line "now" in the middle, reaching the left end (the page reads one step
   more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
   days), "now" the hub's time of each read and ticks that never overlap –, on a light background with the caption
@@ -1913,7 +1913,10 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 - The settings form has the optional merge rules (passed verdicts of review sessions and their profile, approving
   GitHub reviews, green checks) and "separate duties"; all off by default, saved in `settings.workgroup`.
 - The task page shows the task's rights profile ("Every right (no profile)" without one); writers change or clear it
-  (`PUT /v1/tasks/{task}/agent-profile`; `409 peer_outdated` names the devices to update first).
+  (`PUT /v1/tasks/{task}/agent-profile`; `409 peer_outdated` names the devices to update first). The choices leave out
+  the built-in `orchestrator`, which only the hosted orchestrator's task gets at its creation, and a task with it shows
+  no change button; the hub refuses a change of a task with it or to it (`403 forbidden`, reason `orchestrator`,
+  ADR-320 section 3).
 
 ### 8.1 GitHub
 

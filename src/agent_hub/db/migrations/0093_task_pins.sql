@@ -1,4 +1,4 @@
--- 0092_task_pins: the tasks a person pinned to the top of the view "Who started whom" (ADR-715; 02-data-model.md
+-- 0093_task_pins: the tasks a person pinned to the top of the view "Who started whom" (ADR-715; 02-data-model.md
 -- section 2.4, 03-api.md section 4.6).
 --
 -- A pin is plaintext metadata - a user, a task, the task's organization and the time - stored centrally (rule E-50), so

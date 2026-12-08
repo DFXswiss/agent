@@ -1,14 +1,47 @@
-# Runbook: platform release (hub and every runner device, one command)
+# Runbook: platform release (hub and runner devices of an environment)
 
-Scope: shipping a commit of `develop` to the hub and every platform runner device
-([ADR-618](../adr/618-platform-release-in-minutes.md)). The hub comes first ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
-The release command lives with the hub stack in the operator's infrastructure repository and runs from a clean checkout
-of it on the operator's workstation; this repository holds the device side, `scripts/release/runner_update.py`, which
-the command fetches from the release commit itself.
+Scope: how a commit reaches the hub and the platform runner devices of one environment
+([ADR-758](../adr/758-three-environments-each-follows-its-branch.md), [ADR-618](../adr/618-platform-release-in-minutes.md)).
+There are three environments, and each follows one branch by itself: `develop` → DEV (`dev-agent.dfx.swiss`),
+`staging` → STG (`stg-agent.dfx.swiss`), `main` → production (`agent.dfx.swiss`). An environment runs commits of its
+branch only. The hub comes first ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+
+**A merge is the release.** Nobody starts one: on the host of each environment a timer reads the head of the
+environment's branch and, when the hub runs another commit, builds the hub image of that commit and switches to it
+(§0). Nothing waits for a person or an approval after the merge. A commit reaches `staging` and `main` only through
+the release pull requests `develop` -> `staging` and `staging` -> `main`, which only the release automation opens
+(`.github/workflows/auto-release-pr.yaml`); never open one by hand or from a session.
+
+The runner devices of an environment follow the commit its hub runs (ADR-758 section 6). The timer that makes a
+device do so by itself is not built yet: until it is, the devices are released with the release command of §1, which
+lives with the hub stack in the operator's infrastructure repository and fetches the device side,
+`scripts/release/runner_update.py`, from the release commit itself. It ships only the commit the environment's hub
+runs, to the devices of that environment.
+
+## 0. The hub's automatic release, step by step
+
+The host's timer runs these steps in this order for the head commit of the environment's branch; the running hub
+serves until step 4. A step that turns red ends the release. A commit that is at fault is marked on the host and not
+tried again - the next head of the branch is the next attempt; a red plan (step 2) is marked only when it repeats,
+and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.
+
+| # | Step | Red means |
+|---|---|---|
+| 1 | source and hub image of the commit, built beside the running hub | nothing changed; the commit is marked |
+| 2 | `agent-hub migrate --plan --list` from the new image (owner connection, read-only): `plan <applied> <pending>` and the pending versions | exit 1 with `failed <step>`; nothing changed. A broken connection can give `failed owner` or `failed checksum` once, so the commit is tried again on the next run and marked only when the same `failed <step>` repeats (then an alert). Where to look: `failed checksum` (the image lacks an applied migration, or a name or checksum differs) and `failed files` (the image's migration files): the commit, fixed by a new commit, never on the host; `failed config`: a variable of the host, or the new image's libpq is too old; `failed owner`: the owner connection or role, the host or the database |
+| 3 | only with a pending migration: a restore point, the physical copy of the running database (ADR-618 section 1) | nothing changed; the commit is not marked. A release with a pending migration never goes on without its restore point, in every environment |
+| 4 | stop the running hub (exactly one hub process per database) | the old hub keeps running: start nothing new |
+| 5 | `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction | `failed <step>`: rolled back, the schema is the old one. Start the previous image; no restore; the commit is marked. First read the plan again (`migrate --plan` of the new image): when nothing is pending any more, the connection broke during the commit and the migration is applied - then the way back is that of step 6 |
+| 6 | start the hub of the new image and check it (`GET /v1/health`, the checks of the stack) | the commit is marked. Without a migration in step 5: start the previous image on the same database. After an applied migration: restore the restore point of step 3, then start the previous image; writes since step 3 are lost. Never start the previous image without that restore: `agent-hub serve` does not read the schema version and would run on the newer schema |
+
+An environment whose release turned red keeps running its previous commit. Each environment has its own database,
+keys and registrations ([hub-operation.md §2](hub-operation.md#2-configuration-agent_hub_-fail-closed)): nothing of
+production is ever used in DEV or STG.
 
 ## 1. What one release does
 
-A release touches only the components whose files it changes (§1.1): publishing a commit does not mean the runners need
+The table shows the release command, which still names a hub column: where the hub of an environment releases by
+itself (§0), the command finds the hub on the commit already and its hub phases keep it. A release touches only the components whose files it changes (§1.1): publishing a commit does not mean the runners need
 a change. Each phase below runs only for what the plan names.
 
 | Phase | Hub | Runner devices |

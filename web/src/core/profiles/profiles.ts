@@ -17,6 +17,9 @@ export type Reach = (typeof REACHES)[number];
 /** The built-in roles (derived from the operation classes by the hub; `analysis`: ADR-097 section 2; `orchestrator`:
  *  the hosted orchestrator, ADR-320 section 3). */
 export const ROLES = ['read_only', 'development', 'security', 'review', 'merge', 'analysis', 'orchestrator'] as const;
+/** The built-in role only the creation of a hosted orchestrator gives a task (ADR-320 section 3): never a choice for a
+ *  task's profile (the hub refuses it, `403 forbidden` reason `orchestrator`). */
+export const HOSTED_ONLY = 'orchestrator';
 
 export interface AgentProfile {
   readonly name: string;
