@@ -1273,14 +1273,14 @@
   },
   "placement_invalid": {
     "en": {
-      "title": "VM not available",
-      "body": "This VM no longer runs for the workgroup on the chosen device.",
-      "action": "Choose another VM or “Any VM”."
+      "title": "Choice not available",
+      "body": "The chosen VM no longer runs for the workgroup on this device, or a platform operator closed the device for new sessions.",
+      "action": "Choose another device or VM, or let the platform choose a device automatically."
     },
     "de": {
-      "title": "VM nicht verfügbar",
-      "body": "Diese VM läuft auf dem gewählten Gerät nicht mehr für die Workgroup.",
-      "action": "Wähle eine andere VM oder „Beliebige VM“."
+      "title": "Auswahl nicht verfügbar",
+      "body": "Die gewählte VM läuft auf diesem Gerät nicht mehr für die Workgroup, oder ein Plattformbetreiber hat das Gerät für neue Sessions geschlossen.",
+      "action": "Wähle ein anderes Gerät oder eine andere VM, oder lass die Plattform automatisch ein Gerät wählen."
     }
   },
   "placement_offline": {

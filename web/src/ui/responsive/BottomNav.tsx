@@ -2,8 +2,9 @@
 // reachable with the thumb. Tasks opens the task overview of the active org (all readable workgroups, KOR-32), the
 // first page of the category "Tasks" (ADR-642), and is current on each of its pages. More opens a sheet with every
 // other item of the main navigation (the top level of the navigation tree, `useMenuLinks`: AI subscriptions, Community,
-// Organization, Monitoring, …; a category current on each of its pages), the settings and the security page; an
-// item's badge shows there and as a dot on More. Shown only with an active org (signed in).
+// Organization, Monitoring, Platform for the platform roles, …; a category current on each of its pages) and the
+// security page; the settings are the account entry of the header on every width (ADR-765). An item's badge shows there
+// and as a dot on More. Shown only with an active org (signed in).
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation } from 'react-router-dom';
@@ -25,18 +26,11 @@ function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: st
   const { t } = useI18n();
   const { pathname } = useLocation();
   // an item of the main navigation is current on every page of it, a category on each of its pages (`MenuLink.current`,
-  // ADR-642 section 2), as in the desktop navigation; the settings on each page of the account
+  // ADR-642 section 2), as in the desktop navigation
   const links = [
     ...useMenuLinks(entries, org)
       .filter((link) => !BAR_IDS.includes(link.id))
       .map(({ id, to, label, count, current }) => ({ id, to, label, count, current })),
-    {
-      id: 'settings',
-      to: '/settings',
-      label: t('shell.settings'),
-      count: 0,
-      current: pathname === '/settings' || pathname.startsWith('/settings/'),
-    },
     { id: 'security', to: '/security', label: t('security.nav'), count: 0, current: pathname === '/security' },
   ];
   return (

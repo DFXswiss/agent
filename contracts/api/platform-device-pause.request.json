@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-device-pause.request.json",
+  "title": "PUT /v1/platform/devices/{device}/pause request",
+  "description": "Close the device for new sessions (paused true, with the operator's reason) or open it again (paused false, without a reason); a reason with paused false or none with paused true is 400 request_invalid (03-api.md section 4.11, ADR-075 addendum 11).",
+  "type": "object",
+  "properties": {
+    "paused": {
+      "type": "boolean"
+    },
+    "reason": {
+      "$ref": "../common.json#/$defs/placement_pause_reason"
+    }
+  },
+  "required": [
+    "paused"
+  ],
+  "additionalProperties": false
+}

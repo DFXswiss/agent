@@ -4,8 +4,9 @@
 
 - **request** (`workvm.request` executor): the live VM of the scope is returned (`created:false`, started again when it
   was stopped); otherwise the formal limits are checked (size cap, per task / organization / owner), the request waits
-  FIFO for a free slot and RAM (at most `WORKVM_QUEUE_SECONDS`, then `timeout`, retryable, with its place and an
-  estimate; the place belongs to the task or session and is kept for the next request, `Place`), and a new VM is
+  FIFO for a free slot and RAM (at most `WORKVM_QUEUE_SECONDS`, then `timeout`, retryable, with the device's name, its
+  place and an estimate; the place belongs to the task or session and is kept for the next request, `Place`), and a
+  new VM is
   cloned from the slot's base of the ready work image and started (`.cpus`, `.memory`, `.disk`, `.ssh.localPort` = the
   slot's pinned port, `.dns` = Cloudflare's public resolvers, reached through the tunnel). It is ready when the job
   helper answers. A new VM keeps the person whose turn requested it (`triggered_by`, ADR-083 section 2): the operation's
@@ -104,6 +105,7 @@ import re
 import secrets
 import tempfile
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
@@ -144,6 +146,9 @@ POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
 QUEUE_POLL = 2.0
+ASK_AGAIN_S = 61.0
+"""A queue time-out asks for the next request after `WORKVM_QUEUE_SECONDS` and this much (`retry_after`): above the
+pipeline's 60 s, so the operation is never retried inside it (`operations.pipeline`)."""
 WAIT_LOG_S = 30.0
 """A waiting request logs why it waits when it starts waiting and then every this many seconds (`_log_wait`)."""
 CALL_MARGIN = 5.0
@@ -342,6 +347,9 @@ class Waiter:
     """The vCPUs of the size it asked for."""
     place: tuple[str, str] | None = None
     """The task or session whose place it holds (`Place`); None: a place of its own."""
+    org_id: str = NO_ID
+    """The organization of the request: its texts name this device as that organization knows it
+    (`Deps.device_name`)."""
     since: float = 0.0
     """Since when its place waits (the admission's clock): the queue is ordered by it."""
     reason: str | None = None
@@ -352,10 +360,13 @@ class Waiter:
 class Place:
     """The place of a task or session in the queue (2026-12-02, owner: under lasting load a request that timed out and
     came again went to the back each time - 34 waited, the oldest 26 minutes, so a task could never get its turn).
-    A time-out keeps it for `WORKVM_QUEUE_SECONDS` (`kept_until`): the next request of the task or session goes where
-    the first one stood. A request that comes while another one of the same task or session waits gets a place of its
-    own (`WorkVms._place`). The place ends when the request gets its VM or fails otherwise, when its session ends or
-    its task closes, or when nobody took it up within the kept time."""
+    A time-out keeps it (`kept_until`, `WorkVms._kept_seconds`) beyond the wait its answer asks for before the next
+    request (`retry_after`) by another `WORKVM_QUEUE_SECONDS` (2026-12-07: a place kept only as long as that wait was
+    gone when the session asked again): the next request of the task or session goes where the first one stood. A
+    request that comes while another one of the same task or session waits gets a place of its own (`WorkVms._place`).
+    The place ends when the request gets its VM or fails otherwise, when its session ends or its task closes, or when
+    nobody took it up within the kept time. An implicit start cancelled for a larger one hands it on (`_resized`); a
+    time-out of an implicit start answered later keeps it from that answer on (`_renew_place`)."""
 
     since: float
     """Since when it waits, on the admission's clock (the order of the queue and of the admission)."""
@@ -363,6 +374,12 @@ class Place:
     """Since when it waits, on the wall clock (`waited_s` of the log and of the answer)."""
     kept_until: datetime | None = None
     """None while a request of it waits; after a time-out, until when the next request finds it."""
+
+
+def _resized() -> bool:
+    """The request is the implicit start that `_implicit` cancels for a larger one of the same scope (ADR-390)."""
+    start = _START.get()
+    return start is not None and start.resized
 
 
 def _wait_target(waiter: Waiter) -> str:
@@ -491,6 +508,9 @@ class Deps:
     slow_start: Callable[[str, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
     """Raises the alarm of a request that waited longer than `SLOW_QUEUE_SECONDS` (work VM ID or `none`, seconds,
     what held it back)."""
+    device_name: Callable[[str], Awaitable[str | None]] = field(default_factory=lambda: _no_name)
+    """The name of this device in an organization (its ID): the label of its `device.profile`, as `list_members`
+    shows the device (`service.DeviceName`); None while it has none."""
 
 
 RUN_HEAD = 2048
@@ -676,6 +696,10 @@ async def _no_slow_start(_target: str, _seconds: int, _held_back: str) -> None:
     return None
 
 
+async def _no_name(_org_id: str) -> str | None:
+    return None
+
+
 class WorkVms:
     outdated: str | None = None
     """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""
@@ -812,6 +836,18 @@ class WorkVms:
             raise OperationFailed("workvm_unavailable", message=UNAVAILABLE.get(str(reason), NOT_READY))
         return image
 
+    async def _volume_back(self, *, wait: bool = True) -> None:
+        """Before the resume of a stopped VM (`_resume`): the volume of the slot homes waited for as `_ready_image`
+        waits (up to `VOLUME_WAIT`, not with `wait` False), else `workvm_unavailable` with `NO_VOLUME` - the VM stays
+        stopped with its disk: without the volume Lima finds no instance and the start would delete it."""
+        waited = 0.0
+        while await self.volume_away():
+            if not wait or waited >= VOLUME_WAIT:
+                self.deps.log("runner.workvm unavailable cause=volume")
+                raise OperationFailed("workvm_unavailable", message=NO_VOLUME)
+            await self.deps.sleep(VOLUME_POLL)
+            waited += VOLUME_POLL
+
     async def check_volume(self) -> bool:
         """Log once at the start of the task when the volume of the slot homes does not hang at its mount point
         (HOT-25): no work VM is offered until it does; `doctor` names it (`workvm_volume`)."""
@@ -830,7 +866,9 @@ class WorkVms:
         section 6.4). Not passes, and not held: the teardowns of one VM that its own event decides (a release, a pause
         or the end of its session, the end of its task, test run, login or CI job, a failed start or resize, a start
         that makes room); the instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan
-        once it is back.
+        once it is back. A start waits for the volume (`_ready_image`), and so does the resume of a stopped VM
+        (`_resume`, `_volume_back`): it gives no pool entry's slot back while the volume is away, and a start that
+        finds no instance deletes the VM only when it is gone (`_start_stopped`, `instance_gone`).
 
         This hold reads the cached answer (`Deps.volume_ok`): the round's `volume_pass` looked first in the round,
         before every other pass, and every deletion a pass decides because an instance or a job list is absent waits
@@ -1223,6 +1261,7 @@ class WorkVms:
             task_id=_task_of(session.task_id),
             cpus=SIZES[size][0],
             place=_place_key(session, scope),
+            org_id=session.org_id,
         )
 
         async def attempt() -> WorkVm | None:
@@ -1333,8 +1372,9 @@ class WorkVms:
         fewest active instances first, then to the older request.
 
         The place belongs to the task or session (`Place`, `waiter.place`): the waiter stands where the first request
-        of it stood, and a time-out keeps the place for the next request (its answer names the place and an estimate,
-        `_wait_text`); the place ends with the VM, another failure or the end of its session or task."""
+        of it stood, and a time-out keeps the place for the next request (its answer names the device, the place, an
+        estimate and the kept time, `_wait_text`); the place ends with the VM, another failure or the end of its
+        session or task."""
         place = self._place(waiter.place)
         waiter.since = place.since
         later = next((i for i, other in enumerate(self.queue) if other.since > waiter.since), len(self.queue))
@@ -1370,18 +1410,25 @@ class WorkVms:
                         logged = self.deps.now()
                         self._log_wait(waiter, turn, (logged - began).total_seconds())
                     if self.deps.now() >= deadline:
+                        # the name first: no await between the keep and the raise, so no request of the key takes the
+                        # kept place up before this one's `except` looks at it
+                        where = await self._device(waiter.org_id)
+                        waited_s = (self.deps.now() - began).total_seconds()
                         self._keep_place(waiter, place)
                         # retryable for the caller, never retried inside the operation: a retry after more than 60 s
                         # ends the pipeline's retries at once (`operations.pipeline`), also for a short queue time
                         raise OperationFailed(
-                            "timeout", retryable=True, retry_after=self.deps.settings.queue_seconds + 61.0,
-                            message=self._wait_text(waiter, (self.deps.now() - began).total_seconds()),
+                            "timeout", retryable=True, retry_after=self.deps.settings.queue_seconds + ASK_AGAIN_S,
+                            message=self._wait_text(waiter, waited_s, where),
                         )  # fmt: skip
                     await self._pause(released)
         except BaseException as error:
             # only the queue time-out above keeps the place; any other end - also a `timeout` that `attempt` raises for
-            # a slot taken meanwhile (`_insert`, `_from_pool`) - ends it (second review of bf842933)
-            if place.kept_until is None:
+            # a slot taken meanwhile (`_insert`, `_from_pool`) - ends it (second review of bf842933), except an implicit
+            # start cancelled for a larger one of its scope (`_implicit`): that one continues the place
+            if _resized():
+                self._keep_place(waiter, place)
+            elif place.kept_until is None:
                 self._end_place(waiter, place)
             await self._leave(waiter)
             if (waited := time.monotonic() - begun) > SLOW_QUEUE_SECONDS:  # a long wait that ended without a VM
@@ -1407,13 +1454,45 @@ class WorkVms:
         return fresh
 
     def _keep_place(self, waiter: Waiter, place: Place) -> None:
-        """A time-out keeps the request's place for `WORKVM_QUEUE_SECONDS` - the one of its key, or its own when the
-        key holds none (a parallel request whose key's place ended meanwhile)."""
+        """A time-out keeps the request's place for `_kept_seconds` - the one of its key, or its own when the key holds
+        none (a parallel request whose key's place ended meanwhile)."""
         key = waiter.place
         if key is None or self.places.get(key) not in (None, place):
             return  # the key's place belongs to another request of it that still waits
-        place.kept_until = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        place.kept_until = self.deps.now() + timedelta(seconds=self._kept_seconds())
         self.places[key] = place
+
+    def _kept_seconds(self) -> float:
+        """How long a time-out keeps the place: the wait its answer asks for before the next request (`retry_after`,
+        `WORKVM_QUEUE_SECONDS` + `ASK_AGAIN_S`) and another `WORKVM_QUEUE_SECONDS` for the session to come back - a
+        place kept only as long as that wait is gone when the session asks again after it (2026-12-07: five requests of
+        one session in 80 minutes, each at the back of a queue of 39 to 68). Bounded: a kept place holds nobody back
+        while nobody of it waits, and it ends when nobody took it up in that time."""
+        return 2 * self.deps.settings.queue_seconds + ASK_AGAIN_S
+
+    def _renew_place(self, key: tuple[str, str]) -> None:
+        """An implicit start that timed out while no call waited keeps its answer for the next call (`start_failed`):
+        that call is the first to tell the session, and the session waits from then on before it asks again. The place
+        of the start's scope (the implicit start's key is its place's key, `_start_key`, `_place_key`) is kept for
+        `_kept_seconds` from this answer on, once and only while it is still kept - an expired place stays gone."""
+        place = self.places.get(key)
+        now = self.deps.now()
+        if place is not None and place.kept_until is not None and place.kept_until > now:
+            place.kept_until = now + timedelta(seconds=self._kept_seconds())
+
+    async def _device(self, org_id: str) -> str:
+        """How the texts of a request of the organization `org_id` name this device: by the name that organization
+        gave it (`Deps.device_name`), else as "this device" (also when the name cannot be read: the answer never fails
+        for its name). The messages are printable ASCII (`output_workvm_starting.message`, the operation's message): a
+        label's accents are dropped (an accented letter keeps its base letter), another character outside ASCII is
+        left out and a control character becomes `?`; a label with nothing left is "this device"."""
+        try:
+            name = await self.deps.device_name(org_id)
+        except Exception as error:
+            self.deps.log(f"runner.workvm device_name_failed error={type(error).__name__}")
+            name = None
+        shown = _ascii(unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()).strip()
+        return f'the device "{shown}"' if shown else "this device"
 
     def _end_place(self, waiter: Waiter, place: Place) -> None:
         """The place ends: its VM came, or the request failed otherwise."""
@@ -1426,9 +1505,10 @@ class WorkVms:
         for key in [key for key in self.places if key[1] in ids]:
             del self.places[key]
 
-    def _wait_text(self, waiter: Waiter, waited_s: float) -> str:
-        """The answer of a request that waited `WORKVM_QUEUE_SECONDS` in vain: its place, how many wait, an honest
-        estimate from the admissions of the last half hour (`Admission.estimate_s`), and that the place is kept."""
+    def _wait_text(self, waiter: Waiter, waited_s: float, where: str) -> str:
+        """The answer of a request that waited `WORKVM_QUEUE_SECONDS` in vain on the device `where` (`_device`): its
+        place, how many wait, an honest estimate from the admissions of the last half hour (`Admission.estimate_s`),
+        and that the place is kept and for how long (`_kept_seconds`)."""
         ahead = [other for other in self.queue[: self.queue.index(waiter)] if not other.granted]
         place, waiting = len(ahead) + 1, sum(1 for other in self.queue if not other.granted)
         estimate, count, window = self.deps.admission.estimate_s(waiter.kind, place)
@@ -1440,9 +1520,10 @@ class WorkVms:
                 f" {_minutes(estimate)} - an estimate, not a promise"
             )
         return (
-            f"The device is busy: no work VM could start yet (waited {_minutes(waited_s)}). Place {place} of"
-            f" {waiting} in its queue; {outlook}. The place is kept for {_minutes(self.deps.settings.queue_seconds)}:"
-            " request again and the request continues from it instead of starting at the back."
+            f"{where[0].upper()}{where[1:]} is busy: no work VM could start yet (waited {_minutes(waited_s)})."
+            f" Place {place} of {waiting} in its queue; {outlook}. The place is kept for"
+            f" {_minutes(self._kept_seconds())}: request again within that time and the request continues from it"
+            " instead of starting at the back."
         )
 
     def _log_wait(self, waiter: Waiter, turn: bool, waited_s: float) -> None:
@@ -2355,17 +2436,20 @@ class WorkVms:
         self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason}")
         return True
 
-    async def _resume(self, vm: WorkVm) -> WorkVm | None:
+    async def _resume(self, vm: WorkVm, *, wait: bool = True) -> WorkVm | None:
         """Start a stopped VM again with its disk (what the session installed is still there) through the queue: in
         its own slot - the one whose Lima home holds its disk - once that slot is free and its RAM fits (a ready pool
         entry in that slot gives it back). The VM that is not stopped any more when its turn comes is returned as it
         is (None: deleted meanwhile); a VM that does not start is deleted (`failed`) and None returned (the caller gets
         a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
         `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
-        within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. The resume is a start in flight of the VM
+        within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. Before the queue it waits for the volume of
+        the slot homes as a new start does (`_volume_back`; `wait` False inside a tool call): `workvm_unavailable`
+        with `NO_VOLUME` while it stays away, the VM stopped with its disk. The resume is a start in flight of the VM
         (`_resuming`, `_held_by`) until it returns - also after it left the queue -, and a call counts itself in
         `calls` right after, without a wait between (`_call`)."""
         with self._resuming(vm.id):
+            await self._volume_back(wait=wait)
             return await self._resume_queued(vm)
 
     async def _resume_queued(self, vm: WorkVm) -> WorkVm | None:
@@ -2377,6 +2461,7 @@ class WorkVms:
             task_id=_task_of(vm.task_id),
             cpus=vm.cpus,
             place=("vm", vm.id),
+            org_id=vm.org_id,
         )
 
         async def attempt() -> WorkVm | None:
@@ -2393,8 +2478,10 @@ class WorkVms:
                     if fits:
                         await self.deps.admission.started(waiter.kind)  # it boots: the next one sees its cores taken
                         return current
-                if await self._drop_pooled_in(vm.slot) or await self._drop_one_pooled(
-                    free_mib=free, need_mib=vm.memory_mib, disk_short=False
+                # no pool entry goes while the volume is away: its deletion would count as done (`volume_away`)
+                if not await self.volume_away() and (
+                    await self._drop_pooled_in(vm.slot)
+                    or await self._drop_one_pooled(free_mib=free, need_mib=vm.memory_mib, disk_short=False)
                 ):
                     continue
                 if not enough and await self._make_room(vm.memory_mib, free):
@@ -2420,7 +2507,15 @@ class WorkVms:
     async def _start_stopped(self, vm: WorkVm) -> WorkVm | None:
         """Start the stopped VM in its slot. A start that failed for a transient reason (`START_REASON_TEXT`: the
         device was busy starting other VMs) leaves the VM stopped with its disk and raises `upstream_error`
-        (retryable, with the reason), at most `RESUME_KEEPS` times in a row (HOT-42); any other failure deletes it."""
+        (retryable, with the reason), at most `RESUME_KEEPS` times in a row (HOT-42). A start that found no instance
+        deletes it only when it is gone (`instance_gone`: a fresh look finds the volume in place and its slot listed
+        again lacks it); else - the volume went after `_resume` checked it, or a look failed - the VM is stopped again
+        with its disk and `workvm_unavailable` with `NO_VOLUME` raised. Any other failure deletes it. The look and the
+        second listing of `instance_gone` come after the VM's lock is left, as in the passes (`_relist`); the row stays
+        `starting` and the resume a start in flight (`_resuming`) meanwhile, and it goes back to `stopped` only from
+        `starting` (one conditional update)."""
+        evidence = self.evidence()
+        missing = False
         async with self._lock(vm.id):
             try:
                 await asyncio.to_thread(self.deps.lima_for(vm.slot).start, vm.lima_name)
@@ -2430,6 +2525,7 @@ class WorkVms:
                 self.deps.log(f"runner.workvm resume_failed workvm_id={vm.id} {failure(error)}")
                 if await self._keep_stopped(vm, error):
                     raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
+                missing = error.code == "lima_instance_missing"
             else:
                 self.resume_failures.pop(vm.id, None)
                 running = await records.update(
@@ -2439,6 +2535,9 @@ class WorkVms:
                 await self._emit_state(running, "created")
                 self.deps.log(f"runner.workvm resumed workvm_id={vm.id} slot={vm.slot}")
                 return running
+        if missing and not await self.instance_gone("resume", vm, evidence):
+            await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
+            raise OperationFailed("workvm_unavailable", message=NO_VOLUME)
         self.resume_failures.pop(vm.id, None)
         await self.delete(vm, reason="failed")
         return None
@@ -3256,7 +3355,7 @@ class WorkVms:
             if self.deps.exhausted(session.org_id):
                 raise CallFailed("unavailable", NO_CREDIT)
             try:
-                vm = await self._resume(vm)
+                vm = await self._resume(vm, wait=False)  # the guest waits less than `VOLUME_WAIT` (`_volume_back`)
             except OperationFailed as failed:
                 raise CallFailed("unavailable", f"The stopped work VM could not start yet: {failed.message}") from None
         start = self._in_flight(session, vm)
@@ -3341,6 +3440,7 @@ class WorkVms:
         if start is None:
             failed = self.start_failed.pop(key, None)
             if failed is not None:
+                self._renew_place(key)  # the session learns of the time-out only now
                 raise CallFailed("unavailable", str(failed.failure))
             start = self._begin(session, size, key)
         if previous is not None:  # it replaces a smaller VM, begun here or joined: its first job records `enlarged`
@@ -3352,7 +3452,7 @@ class WorkVms:
             if not done:
                 if not await current_guest(self.deps.db, session.vm_id, START_ANSWER):
                     raise CallFailed("unavailable", NOT_RUNNING)
-                answer = self._starting_answer(start)
+                answer = await self._starting_answer(session, start)
                 if choice is not None:
                     shown = resources.choose(
                         choice.need, SIZES, SIZE_ORDER, max_size=start.vm.size, floor=start.vm.size
@@ -3431,14 +3531,15 @@ class WorkVms:
         else:
             await self._emit_state(shape, "deleted", reason=reason)
 
-    def _starting_answer(self, start: Starting) -> dict[str, Any]:
+    async def _starting_answer(self, session: LocalSession, start: Starting) -> dict[str, Any]:
         """The answer of `workvm_exec` and `workvm_browse` while the start goes on (`mcp/objects.json#/$defs/
-        output_workvm_starting`)."""
+        output_workvm_starting`); a start that waits names its place and the device (`_device`)."""
         position, message = self._queue_position(start), STARTING
         waiting = self._waiting_place(start)
         if waiting is not None:
+            where = await self._device(session.org_id)
             estimate, count, window = self.deps.admission.estimate_s(WORK, waiting)
-            message += f" It waits at place {waiting} of the device's queue; " + (
+            message += f" It waits at place {waiting} in the queue of {where}; " + (
                 f"at the rate of the last {_minutes(window)} ({count} started) its turn comes in about"
                 f" {_minutes(estimate)}."
                 if estimate is not None
@@ -3670,6 +3771,26 @@ class WorkVms:
                 _empty_export(workspace)
             await bulkio.run(sync.merge_from_vm, workspace, packed, None, merged, only=name)
             await _import(env, session, root, merged)
+
+    async def pack_into(self, session: LocalSession, root: str, out: Path) -> None:
+        """Write the pack tar of `/workspace/ROOT` of the session's running VM to `out` (`workvm-job pack`, the format
+        of `workvm_sync from_vm`) for an operation that takes files from the VM (`cloudflare.pages_deploy`,
+        ADR-524); nothing reaches the workspace. `WorkVmError` `workvm_not_running` without a running VM,
+        `workvm_sync_too_large` (`sync.TOO_LARGE`, name `size_exceeded`) when the helper refuses the directory for its
+        entries or bytes (exit code `jobs.PACK_TOO_LARGE`) or the pack is larger than `SYNC_LIMIT`,
+        `workvm_sync_failed` when the helper fails otherwise."""
+        vm = await self._scoped_vm(session, self._own_scope(session))
+        if vm is None or vm.state != "running":
+            raise WorkVmError("workvm_not_running")
+        shell = self.deps.shell_for(vm)
+        result = await shell(
+            ["sudo", "-n", jobs.HELPER, "pack", root], stdin=None, timeout=SYNC_TIMEOUT, limit=SYNC_LIMIT, out=out
+        )
+        if result.truncated or result.returncode == jobs.PACK_TOO_LARGE:
+            raise WorkVmError(sync.TOO_LARGE, "size_exceeded")
+        if result.returncode != 0:
+            raise WorkVmError("workvm_sync_failed")
+        self.last_call[vm.id] = self.deps.now()
 
     async def _wait(self, vm: WorkVm, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
         job_id = str(arguments["job_id"])

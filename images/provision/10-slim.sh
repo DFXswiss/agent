@@ -26,6 +26,10 @@ if [ ${#purge[@]} -gt 0 ]; then
 fi
 # No automatic package update ever (HOT-60): masked, so no package turns them on again, and APT::Periodic off;
 # images/no-auto-updates-check.sh checks the built image (golden smoke step `updates`).
+# A masked unit that already runs stays active (unattended-upgrades.service does at the first boot of the cloud
+# image), and the check refuses an active unit: stop them first, as images/workvm/provision.sh does.
+systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service \
+  unattended-upgrades.service 2>/dev/null || true
 systemctl mask apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service \
   unattended-upgrades.service
 printf 'APT::Periodic::Update-Package-Lists "0";\nAPT::Periodic::Download-Upgradeable-Packages "0";\nAPT::Periodic::Unattended-Upgrade "0";\n' \

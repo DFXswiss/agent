@@ -1,17 +1,10 @@
 // Volume gate (ADR-086 §4): every header item for a user with 2 000 notifications, two orgs and the platform role
-// inviter, on the home screen of the volume org.
+// inviter, on the home screen of the volume org. The platform pages are no header items any more (ADR-765): their
+// routes are measured by their own specs.
 import { orgPath, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 
-export const COVERS = [
-  'header:bell',
-  'header:org-switcher',
-  'header:platform-invites',
-  'header:platform-fleet',
-  'header:credentials',
-  'header:billing',
-  'header:joined',
-];
+export const COVERS = ['header:bell', 'header:org-switcher', 'header:credentials', 'header:billing', 'header:joined'];
 
 test('header:bell', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -21,15 +14,6 @@ test('header:bell', async ({ volume }, info) => {
     primary: (page) => page.getByTestId('bell.link'),
   });
   const page = volume.page;
-  await measureHere(volume, info, Date.now(), {
-    id: 'header:platform-invites',
-    primary: () => page.getByTestId('shell.platform-invites'),
-  });
-  // the volume user holds the platform role inviter, which makes a platform admin
-  await measureHere(volume, info, Date.now(), {
-    id: 'header:platform-fleet',
-    primary: () => page.getByTestId('shell.platform-fleet'),
-  });
   // the credential toasts, the credit badge (only while billing is active) and the joined notice have no control of
   // their own: the header around them stays usable
   for (const id of ['header:billing', 'header:joined'])

@@ -13,6 +13,8 @@
   "types": {
     "browser.close": "run",
     "browser.open": "run",
+    "cloudflare.pages_deploy": "merge",
+    "cloudflare.pages_rollback": "merge",
     "dfx.debug": "read",
     "github.bundle": "read",
     "github.checkout": "read",

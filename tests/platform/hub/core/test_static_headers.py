@@ -21,9 +21,9 @@ from agent_hub.static_routes import SPA_ROUTES, asset_path
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
 
 EXPECTED_CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    "font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; "
-    "frame-ancestors 'none'"
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
+    "form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'"
 )
 EXPECTED_HEADERS = {
     "content-security-policy": EXPECTED_CSP,
@@ -72,6 +72,14 @@ def assert_security_headers(response: httpx.Response) -> None:
 
 def test_csp_constant_is_the_specified_one() -> None:
     assert EXPECTED_CSP == CSP
+
+
+def test_script_source_allows_only_same_origin_scripts_and_their_webassembly() -> None:
+    """ADR-019 as amended by ADR-563 section 11.2: `'wasm-unsafe-eval'` is the only exception of `script-src`."""
+    directives = dict(part.split(" ", 1) for part in CSP.split("; "))
+    assert directives["script-src"] == "'self' 'wasm-unsafe-eval'"
+    assert "'unsafe-inline'" not in CSP
+    assert "'unsafe-eval'" not in CSP.replace("'wasm-unsafe-eval'", "")
 
 
 def test_headers_on_every_response_type(web: HubHarness) -> None:
