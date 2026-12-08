@@ -1075,6 +1075,53 @@ def test_a_child_placed_here_takes_its_requested_model_and_starts_once_at_a_time
     run(rig, body)
 
 
+FLASH = "deepseek/deepseek-v4.1-flash-1017"
+PRO = "deepseek/deepseek-v4-pro"
+
+
+@pytest.mark.parametrize(
+    ("requested", "required", "expected"),
+    [
+        (None, False, PRO),  # neither a requested nor a task model: the parent's model the hub lists
+        (None, True, PRO),  # the task's model the hub lists, required, over the parent's
+        (FLASH, False, FLASH),  # a requested model wins over the parent's
+        (FLASH, True, FLASH),  # and over the task's
+    ],
+)
+def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
+    rig: Rig, requested: str | None, required: bool, expected: str
+) -> None:
+    """ADR-631 section 7 item 2, as a local child (`controller.child_desired`): the hub lists a child placed here with
+    the task's model (required) or else its parent's (`agent_hub.sessions.device_state`); a `model_id` of its
+    request wins and is required."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        child, request = uuid7(), uuid7()
+        params: dict[str, Any] = {"purpose": PURPOSE, "prompt": PROMPT}
+        if requested is not None:
+            params["model_id"] = requested
+        state(found)
+        event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
+        item = main_desired(
+            1,
+            session_id=child,
+            parent_session_id=ELSEWHERE_PARENT,
+            depth=1,
+            model_access_pref="platform",
+            model_id_pref=PRO,
+            model_required=required,
+        )
+        found.controller.remote.place(item, [remote.ChildPrompt(request, event, None)], known=False)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        await found.service.idle()
+        (created,) = [value for name, value in found.guest.calls if name == "create_session"]
+        assert created["model"]["model_id"] == expected
+
+    run(rig, body)
+
+
 def test_a_start_that_records_nothing_is_not_accepted_and_a_child_without_prompts_waits(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

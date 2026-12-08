@@ -6,7 +6,10 @@
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
   owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the task's model when one is chosen
   for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), then also `model_required: true` (the session runs
-  only on an access whose catalog allows it), else the owner's default model. A main session names
+  only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
+  parent runs on (`hub.session.model_id`, as the parent's device reported it), as a local child takes its parent's
+  model (`agent_runner.subagents.controller.child_desired`, ADR-631 section 7; not required, and a `model_id` of its
+  `subagent.request` still wins on its device), else the owner's default model. A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
@@ -57,6 +60,13 @@ from agent_hub.operations import remote
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
+PARENT_MODEL = (
+    "(SELECT p.model_id FROM hub.session p"
+    " WHERE p.id = s.parent_session_id AND p.device_id IS DISTINCT FROM s.device_id)"
+)
+"""SQL over a session `s`: the model its parent runs on when that parent runs on another device (a child placed
+elsewhere, `agent_hub.operations.remote.ELSEWHERE`), else NULL (module docstring)."""
+
 
 def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | None:
     row = request.connection.execute(
@@ -99,7 +109,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        " COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, u.model_id),"
+        f" COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, {PARENT_MODEL}, u.model_id),"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"

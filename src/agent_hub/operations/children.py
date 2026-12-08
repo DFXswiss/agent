@@ -1,9 +1,9 @@
 """Child sessions of accepted `subagent.request` operations (03-api.md section 9, 05-runner.md section 13, ADR-017).
 
 The hub creates the child in the registration's transaction, right after the decision `accepted`: a new session of the
-parent's task on the parent's device and - until the runner's transition names the VM it placed the child on, which
-may be another VM of the workgroup (ADR-075 addendum 9; `outbox.handlers_session`) - the parent's VM,
-`parent_session_id` = the requesting session, `origin_operation_id` = the
+parent's task on the parent's device (with `AGENT_HUB_CAPACITY_MOVE` on: the device below) and - until the runner's
+transition names the VM it placed the child on, which may be another VM of the workgroup (ADR-075 addendum 9;
+`outbox.handlers_session`) - the parent's VM, `parent_session_id` = the requesting session, `origin_operation_id` = the
 operation, `depth` = parent depth + 1, owner = the task owner, agent `claude-code`, state `requested` with its first
 transition. The trigger `session_agent_path` gives it its place below the main agent (`agent_path`, ADR-095 section 1;
 the caller's task lock serialises the ordinals). It writes the audit row `session.requested` (actor: the requesting
@@ -15,8 +15,9 @@ frame). The child's
 `github_identity` is the one the registration names, else the parent session's (ADR-078 section 3); its `triggered_by`
 is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapshot of the profile the request named
 (ADR-094 section 1; NULL: the child works with its parent's rights). The model of the child is chosen by the runner
-(the parent's access kind, or the `model_id` the runner allowed). The caller holds the task row (lock order of
-`agent_hub.sessions.taskstate`).
+(the parent's access kind, or the `model_id` the runner allowed); a child placed on another device is listed to its
+device with its task's model, else its parent's (`agent_hub.sessions.device_state`). The caller holds the task row
+(lock order of `agent_hub.sessions.taskstate`).
 
 Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (ADR-631 section 7) the child's device is chosen by
 `agent_hub.operations.placement.device_for` under the audit lock the registration holds, which books it there until

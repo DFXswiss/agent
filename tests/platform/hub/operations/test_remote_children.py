@@ -193,6 +193,38 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     assert task in {row[0] for row in ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", child)}
 
 
+def test_a_child_on_another_device_runs_on_its_parents_model_unless_its_task_has_one(ops: Ops, moving: None) -> None:
+    """ADR-631 section 7 item 2, as a local child (`agent_runner.subagents.controller.child_desired`): without a model
+    of its task the child's device lists it with the model its parent runs on, not required; with one, the task's
+    model, required; with neither the owner's default. A `model_id` of the request wins on the child's device
+    (`tests/platform/runner/subagents/test_remote.py`)."""
+    task, parent, _operation, child = _remote_child(ops)
+    owner = ops.desk.rows("SELECT owner_id FROM hub.session WHERE id = %s", parent)[0][0]
+    ops.desk.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
+        " VALUES (%s, 'platform', 'deepseek/deepseek-v4.1-flash-1017', 'en', now())"
+        " ON CONFLICT (user_id) DO UPDATE SET model_id = EXCLUDED.model_id",
+        owner,
+    )
+
+    def entry() -> dict[str, Any]:
+        listed = {item["session_id"]: item for item in _state(ops, ops.scene.other_device)["sessions"]}
+        return {key: listed[child].get(key) for key in ("model_id_pref", "model_required")}
+
+    # the parent has reported no model yet: the owner's default
+    assert entry() == {"model_id_pref": "deepseek/deepseek-v4.1-flash-1017", "model_required": None}
+    ops.desk.execute("UPDATE hub.session SET model_id = 'deepseek/deepseek-v4-pro' WHERE id = %s", parent)
+    assert entry() == {"model_id_pref": "deepseek/deepseek-v4-pro", "model_required": None}
+    ops.desk.execute("UPDATE hub.task SET model_id = 'claude-opus-5-5' WHERE id = %s", task)
+    assert entry() == {"model_id_pref": "claude-opus-5-5", "model_required": True}
+    # a child on its parent's device is listed as before (its device starts it with its parent's model itself)
+    ops.desk.execute("UPDATE hub.task SET model_id = NULL WHERE id = %s", task)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, child)
+    local = {item["session_id"]: item for item in _state(ops, ops.device)["sessions"]}
+    assert local[child]["model_id_pref"] == "deepseek/deepseek-v4.1-flash-1017"
+    assert "parent_elsewhere" not in local[child]
+
+
 def test_a_child_leaves_a_parents_device_without_room_even_when_it_is_not_short(ops: Ops, moving: None) -> None:
     _task, parent = ops.session()
     _capacity(ops, ops.device, children=0.5)

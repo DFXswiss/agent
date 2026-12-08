@@ -68,9 +68,15 @@ export function directorOrigin(env: NodeJS.ProcessEnv = process.env): string {
   return `http://127.0.0.1:${laneDirectorPort(env[LANE_VARIABLE] ?? 'main')}`;
 }
 
-/** The lanes a run needs: those of the projects named with `--project` (all without one or with a pattern); `main`
- *  always. Like Playwright, `--project` takes every following value up to the next option and names are matched
- *  without regard to case. */
+/**
+ * The projects of the time to interactive (`TIME_TO_INTERACTIVE` of playwright.config.ts, HOT-21 point 1): they depend
+ * on every other project, so naming one runs the whole suite before it, unless `--no-deps`.
+ */
+export const isAfterSuite = (project: string): boolean => /^performance(-|$)/i.test(project);
+
+/** The lanes a run needs: those of the projects named with `--project` (all without one, with a pattern or with a
+ *  project that runs after the suite, `isAfterSuite`, without `--no-deps`); `main` always. Like Playwright,
+ *  `--project` takes every following value up to the next option and names are matched without regard to case. */
 export function lanesOf(argv: readonly string[]): string[] {
   const named: string[] = [];
   let taking = false;
@@ -79,7 +85,8 @@ export function lanesOf(argv: readonly string[]): string[] {
     if (arg.startsWith('-')) taking = arg === '--project';
     else if (taking) named.push(arg);
   }
-  if (!named.length || named.some((project) => project.includes('*'))) return [...LANES];
+  const suite = !argv.includes('--no-deps') && named.some(isAfterSuite);
+  if (!named.length || suite || named.some((project) => project.includes('*'))) return [...LANES];
   const lower = named.map((project) => project.toLowerCase());
   return LANES.filter(
     (lane) => lane === 'main' || Object.keys(PROJECT_LANES).some((p) => PROJECT_LANES[p] === lane && lower.includes(p)),

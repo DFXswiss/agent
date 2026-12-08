@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/session-starts.request.json",
+  "title": "GET /v1/orgs/{org}/session-starts request",
+  "description": "query parameters (03-api.md section 4.6, ADR-715)",
+  "type": "object",
+  "properties": {
+    "task": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "only this task, whatever its state and age (the view of one task)"
+    }
+  },
+  "additionalProperties": false
+}

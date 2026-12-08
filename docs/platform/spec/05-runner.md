@@ -3301,7 +3301,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   answers `stopping`. A restarted parent's device pings such an end of the last hour again once it settled, with the
   same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
   (a turn is closed before its ping, so a daemon that stopped between the two sent none). The child's device starts a child listed with `parent_elsewhere` from its listed
-  request and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
+  request, on the model a local child takes (above): the `model_id` of its request, required, else the task's model
+  (its entry's `model_id_pref` with `model_required`), else its parent's, which the hub lists as its `model_id_pref`
+  (the model the parent's device reported for the parent, `agent_hub.sessions.device_state`), and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
   `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
   good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its
   `operation.params` are not on that device within the bounds of a missing request above (`timeout`) - it answers once

@@ -54,7 +54,10 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   // the overview is a link of its own: a reload unlocks again and shows it after the log is verified
   await visit(page, `/o/${user.org}/tasks`);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
-  await rows.first().click();
+  // the row's link, as a person taps it: a row below the fold renders its content (`content-visibility: auto`) only
+  // once scrolled into view, and a click on the bare row before that follows no link (the controls of ADR-455 put the
+  // first row below the fold of a phone)
+  await rows.first().getByRole('link').first().click();
   await expect(page.getByTestId('task.title')).toHaveText('Summarize the open invoices');
 });
 
@@ -135,7 +138,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await page.getByTestId('tasks.filter.reset').click();
   await expect(rows).toHaveCount(3);
-  await rows.filter({ hasText: 'Market report' }).click();
+  await rows.filter({ hasText: 'Market report' }).getByRole('link').first().click();
   await expect(page.getByTestId('task.title')).toHaveText('Market report for Switzerland');
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 });

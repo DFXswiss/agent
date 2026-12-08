@@ -126,7 +126,7 @@
               },
               "model_required": {
                 "type": "boolean",
-                "description": "model_id_pref is the model chosen for the task (ADR-641 section 2): the session runs only on an access whose catalog allows it, never silently on another model; absent or false: model_id_pref is the owner's default (settings.model_id), a preference"
+                "description": "model_id_pref is the model chosen for the task (ADR-641 section 2): the session runs only on an access whose catalog allows it, never silently on another model; absent or false: model_id_pref is a preference - for a child with parent_elsewhere the model its parent runs on (ADR-631 section 7, as a local child), else the owner's default (settings.model_id)"
               },
               "resume_from": {
                 "$ref": "../common.json#/$defs/uuid"
