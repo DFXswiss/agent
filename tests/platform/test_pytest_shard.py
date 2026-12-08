@@ -131,7 +131,7 @@ def test_one_shard_keeps_everything(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_committed_table() -> None:
     """The table names measured test files of `tests/platform` (paths as pytest names them under its pytest.ini) and
-    balances the twelve shards of a push to `develop`."""
+    balances the shards of a push to `develop`."""
     seconds = shard.load_seconds()
     platform = ROOT / "tests" / "platform"
     assert seconds
