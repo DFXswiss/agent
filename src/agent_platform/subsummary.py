@@ -28,8 +28,8 @@ tool's.
   (ADR-091 section 3d).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
   Workspace" as on the page: it is named by its label of `subscriptions list` (`shared_label`: `shared-` and the
-  last eight characters of its ID), never by its owner, and marked `shared`; `shared_truncated` (of `subscriptions
-  list`) says the hub listed - and counts - only the 100 most recently changed of them.
+  last eight characters of its ID), never by its owner, and marked `shared`; every one counts (the hub cuts none,
+  ADR-788 section 2 l).
 - `summary_lines(account, entries)`: the line of every category for `subscriptions list`.
 
 A malformed answer of the hub is `response_invalid`.
@@ -282,24 +282,21 @@ def summary_lines(account: Account, entries: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
-def _listed(account: Account) -> tuple[list[dict[str, Any]], bool]:
-    """The own records of `subscriptions list`, and its `shared_truncated`: the hub listed - and counts - only the 100
-    most recently changed subscriptions of other owners the user's sessions may use (ADR-703, ADR-086 section 2)."""
+def _listed(account: Account) -> list[dict[str, Any]]:
+    """The own records of `subscriptions list`."""
     # a module, not its names: `subscriptions` imports this module for the line of `subscriptions list`
     from agent_platform import subscriptions  # noqa: PLC0415
 
-    # the own records and the bound only: the names of the shared ones are not read (ADR-754, `named`)
-    found = subscriptions.overview(account, named=False)
-    entries: list[dict[str, Any]] = found["subscriptions"]
-    return entries, bool(found["shared_truncated"])
+    # the own records only: the names of the shared ones are not read (ADR-754, `named`)
+    entries: list[dict[str, Any]] = subscriptions.overview(account, named=False)["subscriptions"]
+    return entries
 
 
 def _summary(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if args.sort not in SORTS:
         raise PlatformError("invalid_argument", reason="sort")
-    entries, truncated = _listed(account)
-    found = overview(read(account, entries), entries, fable=args.fable, sort=args.sort)
-    return {**found, "shared_truncated": truncated}
+    entries = _listed(account)
+    return overview(read(account, entries), entries, fable=args.fable, sort=args.sort)
 
 
 def _text(ms: int) -> str:
@@ -327,14 +324,13 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     until = (now_ms() // (step * 1000) + 1) * step * 1000
     since = until - seconds * 1000
     span = {"since": _text(since), "until": _text(until), "step": str(step)}
-    entries, truncated = _listed(account)
+    entries = _listed(account)
     variant = _variant(read(account, entries, span), fable)
     course = variant.get("history")
     if not isinstance(course, dict):
         raise unverified("response_invalid")
     lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
     result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
-    result["shared_truncated"] = truncated
     if ahead:
         # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart
         # (its `ahead`, as long as the range; a written exception of `docs/platform/agent-parity.md`)
