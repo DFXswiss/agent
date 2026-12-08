@@ -4,6 +4,7 @@
 // removing a linked account as the record's next version, disconnecting, the hub's state of the bot, and the link of a Telegram account (`telegram.link {code_hash}` to the
 // device of the hosted orchestrator's main session).
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
@@ -25,6 +26,7 @@ import {
   readTelegram,
   removeAccount,
   startLink,
+  STATES,
 } from '../../../src/core/credentials/telegram';
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -477,5 +479,14 @@ describe('the link of a Telegram account', () => {
     await expect(startLink(t.context, stranger.id, 'ABCD2345')).rejects.toMatchObject({
       code: 'device_not_assigned',
     });
+  });
+});
+
+describe('the state list', () => {
+  it('equals the states of the contract of GET /v1/me/telegram', () => {
+    const schema = JSON.parse(
+      readFileSync(new URL('../../../../contracts/api/me-telegram-get.response.json', import.meta.url), 'utf8'),
+    ) as { $defs: { telegram: { properties: { state: { enum: string[] } } } } };
+    expect([...STATES]).toEqual(schema.$defs.telegram.properties.state.enum);
   });
 });

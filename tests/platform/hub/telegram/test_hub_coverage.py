@@ -145,3 +145,24 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
     text = "\n".join(found)
     for canary in CANARIES:
         assert canary not in text, canary
+
+
+def test_only_the_bot_constraint_is_bot_in_use(world: World, fleet: Fleet, bot: Bot, owner: Connection) -> None:
+    """A unique violation of a report that is not `BOT_CONSTRAINT` is no `bot_in_use`: it stays the database's error
+    (a test index, dropped again, stands in for any other unique index of the table)."""
+    bot.created()
+    other = Bot.build(world, fleet)
+    other.created()
+    owner_id, other_id = uuid.UUID(bot.user.id), uuid.UUID(other.user.id)
+
+    def two_reports(connection: Connection) -> None:
+        conflict, now = store.Report("conflict", 5, 0), bot.hub.clock()
+        store.report(connection, owner_id, uuid.UUID(bot.device.id), conflict, now)
+        store.report(connection, other_id, uuid.UUID(other.device.id), conflict, now)
+
+    owner.execute("CREATE UNIQUE INDEX telegram_test_refused ON hub.telegram_bot_use (refused) WHERE refused > 0")
+    try:
+        error = _raised(bot, two_reports, psycopg.errors.UniqueViolation)
+    finally:
+        owner.execute("DROP INDEX hub.telegram_test_refused")
+    assert cast(Any, error).diag.constraint_name == "telegram_test_refused"

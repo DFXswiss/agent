@@ -160,7 +160,9 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
                 " claimed = %s WHERE owner_id = %s AND removed_at IS NULL",
                 (new_state, new_refused, new_blocked, now if moved else state_at, device, claim, owner),
             )
-    except psycopg.errors.UniqueViolation:  # the update changes no key: only `BOT_CONSTRAINT` can refuse it
+    except psycopg.errors.UniqueViolation as error:  # the update changes no key: `BOT_CONSTRAINT` is the bot's claim
+        if error.diag.constraint_name != BOT_CONSTRAINT:
+            raise
         raise _in_use() from None
     return Outcome(changed=True, mismatch=mismatch)
 

@@ -51,8 +51,10 @@ def _use(writer: psycopg.Connection[Any], record_id: str, owner: str, bot_id: in
 
 
 def test_the_migration_follows_the_last_one_on_develop() -> None:
+    """The migration takes the number after its predecessor in the series (read from the list, not named here)."""
     stems = [item.stem for item in load_migrations()]
-    assert stems[stems.index(STEM) - 1] == "0095_device_presence_kept"
+    previous = stems[stems.index(STEM) - 1]
+    assert int(STEM[:4]) == int(previous[:4]) + 1
 
 
 def test_it_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_path: Path) -> None:

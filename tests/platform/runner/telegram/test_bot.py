@@ -4,13 +4,13 @@ token goes into the client only."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_hub.telegram import store as hub_store
-from agent_platform import credentials
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.telegram import bot, forms
 
@@ -72,12 +72,25 @@ def test_the_record_for_one_block(store_dsn: str, monkeypatch: pytest.MonkeyPatc
     run(store_dsn, monkeypatch, body)
 
 
+def _check_list(sql: str) -> tuple[str, ...]:
+    """The values of the first `CHECK (state IN (...))` of a migration."""
+    found = re.search(r"CHECK \(state IN \(([^)]*)\)\)", sql)
+    assert found is not None
+    return tuple(item.strip().strip("'") for item in found.group(1).split(","))
+
+
 def test_the_states_and_the_account_limit_are_defined_once() -> None:
-    """`forms.STATES` and `forms.MAX_ACCOUNTS` serve the runner and the tool; the hub keeps its own list (it imports no
-    runner code), and both equal the contracts."""
-    contracts = Path(__file__).resolve().parents[4] / "contracts"
-    status = json.loads((contracts / "api" / "me-telegram-get.response.json").read_text())
-    record = json.loads((contracts / "credentials" / "telegram_bot.json").read_text())
-    assert forms.STATES == hub_store.STATES == tuple(status["$defs"]["telegram"]["properties"]["state"]["enum"])
-    assert forms.MAX_ACCOUNTS == credentials.MAX_TELEGRAM_ACCOUNTS
-    assert record["properties"]["accounts"]["maxItems"] == forms.MAX_ACCOUNTS
+    """`forms.STATES` and `forms.MAX_ACCOUNTS` serve the runner and the tool; every copy a module cannot import is
+    compared with an independent source: the contracts, the state CHECKs of both migrations, the hub's own list (it
+    imports no runner code) and the web client's limit (its state list has a contract test of its own)."""
+    root = Path(__file__).resolve().parents[4]
+    status = json.loads((root / "contracts" / "api" / "me-telegram-get.response.json").read_text())
+    record = json.loads((root / "contracts" / "credentials" / "telegram_bot.json").read_text())
+    runner_sql = (root / "src" / "agent_runner" / "store" / "migrations" / "0076_telegram.sql").read_text()
+    hub_sql = (root / "src" / "agent_hub" / "db" / "migrations" / "0096_telegram_bot.sql").read_text()
+    states = tuple(status["$defs"]["telegram"]["properties"]["state"]["enum"])
+    assert forms.STATES == hub_store.STATES == states == _check_list(runner_sql) == _check_list(hub_sql)
+    web = (root / "web" / "src" / "core" / "credentials" / "telegram-body.ts").read_text()
+    limit = re.search(r"export const MAX_ACCOUNTS = ([0-9]+);", web)
+    assert limit is not None
+    assert forms.MAX_ACCOUNTS == record["properties"]["accounts"]["maxItems"] == int(limit.group(1))
