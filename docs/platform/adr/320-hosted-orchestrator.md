@@ -148,7 +148,7 @@ section changes: no operation, no tool, no route and no command of the model is 
 to Telegram itself, and connecting a bot or linking an account is its user's step in the web. That the runner of its
 device opens the bot token and handles the texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
 ("Deviation from E-62 / ADR-538 (open owner decision)"). Whether this channel agrees with E-57 (content-free messages
-to persons outside the platform) is pending the owner's E-57 decision (ADR-706, KONZEPT part D).
+to persons outside the platform) is pending the owner's [E-57](../KONZEPT.md#e-57) decision (ADR-706, [KONZEPT part D](../KONZEPT.md#d-offen)).
 
 The mode routes judge the orchestrator's agent as every agent inside a platform session
 ([ADR-098](098-working-modes.md) §3): switching off is open, switching on only for a mode its own task passes on

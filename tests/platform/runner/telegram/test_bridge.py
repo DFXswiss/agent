@@ -257,10 +257,11 @@ def test_a_wait_of_telegram_pauses_the_whole_bot(store_dsn: str, monkeypatch: py
         assert len(rig.bot.sent) == sent
         rig.env.clock.now += 4
         # a `429` of a fixed text: its update is kept `held` (no text lost to the pause), the batch ends there without
-        # moving the offset (so nothing is confirmed at Telegram), and the mirror waits
+        # moving the offset (so nothing is confirmed at Telegram), the poller waits for the pause (longer than
+        # `HOLD_S`), and the mirror waits
         rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=6)]
         rig.bot.updates = [voice(2), voice(3)]
-        assert await poll(rig, checked=checked) == bridge.HOLD_S
+        assert await poll(rig, checked=checked) == 6.0 > bridge.HOLD_S
         assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(2, store.HELD)]
         assert (await row(rig)).update_offset == 2
         assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 6.0

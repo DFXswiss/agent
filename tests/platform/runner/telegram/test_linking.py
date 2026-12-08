@@ -389,7 +389,7 @@ def test_a_link_unlinked_before_its_owed_notice_still_gets_the_notice(
         for _ in range(3):
             await poll(rig)
         assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
-        assert await states(rig) == {1: store.ANSWERED}
+        assert (await row(rig)).update_offset == 2  # settled and confirmed (its row is gone with the offset)
         assert await notices(rig) == [(NEW_USER,)]
 
     run(store_dsn, monkeypatch, body)
