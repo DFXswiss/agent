@@ -50,7 +50,6 @@
   "link.read-failed": "Der Stand der Verknüpfung konnte nicht gelesen werden ({reason}); er wird erneut gelesen.",
   "link.done": "Das Telegram-Konto ist verknüpft.",
   "link.expired": "Der Code ist abgelaufen, bevor der Bot ihn empfangen hat. Starte eine neue Verknüpfung.",
-  "link.invalid": "Der Bot hat zu oft falsche Codes empfangen. Starte eine neue Verknüpfung.",
   "link.failed": "Das Konto konnte nicht verknüpft werden: {reason}",
   "link.close": "Schliessen",
   "disconnect": "Bot trennen",

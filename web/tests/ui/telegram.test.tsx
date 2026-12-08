@@ -1,6 +1,6 @@
 // The settings section "Telegram" in jsdom: the notice on end-to-end encryption confirmed before the token form, an
 // invalid token and username refused, connecting (the token never in the DOM afterwards), another account's bot
-// (`bot_in_use`), the link of a Telegram account (done, expired, too many wrong codes, other failures, no hosted
+// (`bot_in_use`), the link of a Telegram account (done, expired, other failures with their reason, no hosted
 // orchestrator, no username, a refused start), removing a linked account, disconnecting, every state of the bot the hub
 // reports, a record that does not open, and a failed load in German. The token canary: the fake token never appears
 // in the DOM, the console, an error text, the store, the web storage or a request body after it was typed.
@@ -255,7 +255,7 @@ describe('TelegramView', () => {
     expect(screen.queryByTestId('tglink')).toBeNull();
   });
 
-  it('says when the code expired, when wrong codes ended the link and any other failure', async () => {
+  it('says when the code expired and any other failure with its reason', async () => {
     const { hub, d } = await page({
       seed: async (h, w) => {
         await linked(h, w);
@@ -276,11 +276,9 @@ describe('TelegramView', () => {
       'timeout',
       'The code expired before the bot received it. Start a new link.',
     ]);
-    expect(await run(1, () => d.respond(1, { step: 'failed', code: 'code_invalid' }))).toEqual([
-      'code_invalid',
-      'The bot received wrong codes too often. Start a new link.',
-    ]);
-    const [code, text] = await run(2, () => d.respond(2, { step: 'failed', code: 'busy' }));
+    // wrong codes never end the request (the device counts them per sender); a failure the device answers is the
+    // generic line with its reason
+    const [code, text] = await run(1, () => d.respond(1, { step: 'failed', code: 'busy' }));
     expect(code).toBe('busy');
     expect(text).toContain('The account could not be linked:');
     expect(hub.puts).toEqual([]);

@@ -50,7 +50,6 @@
   "link.read-failed": "The state of the link could not be read ({reason}); it is read again.",
   "link.done": "The Telegram account is linked.",
   "link.expired": "The code expired before the bot received it. Start a new link.",
-  "link.invalid": "The bot received wrong codes too often. Start a new link.",
   "link.failed": "The account could not be linked: {reason}",
   "link.close": "Close",
   "disconnect": "Disconnect the bot",

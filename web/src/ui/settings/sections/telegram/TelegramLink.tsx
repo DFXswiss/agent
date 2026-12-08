@@ -2,8 +2,8 @@
 // (`core/credentials/telegram.ts`). Without a running or paused hosted orchestrator the flow says so and points to the
 // page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
 // (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read),
-// `done` (the runner wrote the record with the account; the section reads it again), expired, too many wrong codes
-// (`code_invalid`) or another failure.
+// `done` (the runner wrote the record with the account; the section reads it again), expired (wrong codes never end the
+// request: the device counts them per Telegram sender) or another failure with its reason.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { checkProgress } from '../../../../core/credentials/login';
@@ -58,9 +58,7 @@ function Outcome({
   const text =
     progress.code === 'timeout'
       ? t('telegram-bot.link.expired')
-      : progress.code === 'code_invalid'
-        ? t('telegram-bot.link.invalid')
-        : t('telegram-bot.link.failed', { reason: reason(progress.code) });
+      : t('telegram-bot.link.failed', { reason: reason(progress.code) });
   return (
     <p role="alert" data-testid={`${ID}.failed`} data-code={progress.code}>
       {text}

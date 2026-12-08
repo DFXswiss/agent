@@ -2115,8 +2115,9 @@ and loaded lazily inside the page's `ChunkBoundary`:
   while it is running, connecting or paused (`03-api.md` §4.10); otherwise the section says that linking needs the
   orchestrator and links to the page "Orchestrator". It shows the code, the deep link `https://t.me/<bot>?start=<code>`
   (without a username: to send the code by hand) and the expiry the hub keeps for the request (`expires_at` of the
-  request, once read). The answer of the request says whether the account was linked, the code expired or wrong codes
-  ended it.
+  request, once read). The request ends only when the code matches or it expires (the device counts wrong codes per
+  Telegram sender); its answer says whether the account was linked, the code expired, or another failure with its
+  reason.
 - **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
   the record's next version without it. At most 10 accounts; then "Link a Telegram account" is not offered.
 - **Status.** `GET /v1/me/telegram`: the state the device reports (`unchecked`, `ok`, `token_revoked`, `conflict`,
