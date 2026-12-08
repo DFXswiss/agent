@@ -24,7 +24,17 @@ RESTING = ETC / "92-agent-test-resting"
 SHADOWED = "93-agent-test-shadowed"
 BROKEN = ETC / "94-agent-test-broken"
 EMPTIED = "95-agent-test-emptied"
-FILES = (GENERATOR, IDLE, RESTING, ETC / SHADOWED, RUN / SHADOWED, BROKEN, ETC / EMPTIED, RUN / EMPTIED, RUN / GENERATOR.name)
+FILES = (
+    GENERATOR,
+    IDLE,
+    RESTING,
+    ETC / SHADOWED,
+    RUN / SHADOWED,
+    BROKEN,
+    ETC / EMPTIED,
+    RUN / EMPTIED,
+    RUN / GENERATOR.name,
+)
 
 
 def _shown() -> str:
