@@ -65,11 +65,12 @@ runner log and the metrics.
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`): the record is
   fetched and verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
   organization that both the hub releases it for - `orgs` of its row, the one rule of the hub's list and of this
-  placement (ADR-788; a row without `orgs` is left out) - and its **sealed** `use` allows - `orgs` names it, or `pool`
-  and the owner holds the platform role `operator` while the organization may use the operator's pool by the rule of
-  the token files (`allows`: the verified platform log, without an entry there the environment list; before 2026-12-01
-  only the log, so an organization of the environment list waited on a used-up token file while the shared
-  subscriptions were free). A record without a token, without a use or that does not open is no entry. A session
+  placement (ADR-788; a row without valid `orgs` releases nothing) - and its **sealed** `use` allows - `orgs` names
+  it, or `pool` and the owner holds the platform role `operator` while the organization may use the operator's pool by
+  the rule of the token files (`allows`). The hub names an organization for the pool only while the verified platform
+  log grants it, so an organization the environment list alone grants gets the token files only (ADR-788 section 2 c,
+  which ends the widening of 2026-12-01). A record without a token, without a use or that does not open is no entry.
+  A session
   bound to an entry that is no longer released for its organization (`Pool.ended`: the hub's list no longer names the
   organization, or the sealed use no longer allows it) moves to another usable entry at its renewal; without one its
   access is withdrawn at once and it is paused or fails as a removed access (`model.gateways`, ADR-788 section 4) - it
@@ -273,6 +274,9 @@ class Pool:
     released: dict[str, frozenset[str]] | None = None
     """`sub-<record ID>` -> the organizations the hub releases it for (`orgs` of its row of `subscriptions.shared`,
     the one rule of list and placement, ADR-788); None while no desired state with that list was read."""
+    unknown: frozenset[str] = frozenset()
+    """`sub-<record ID>` listed in a row without valid `orgs` (a hub before ADR-788): released for no new session, and
+    no known end for a running one (`ended`)."""
 
     def __repr__(self) -> str:
         return f"Pool(files={sorted(self.files)!r}, shared={sorted(self.shared)!r}, problem={self.problem!r})"
@@ -299,18 +303,17 @@ class Pool:
         if org_id in use.orgs:
             return True
         state = self.platform()
-        # the organizations of the operator's pool are those of the token files (`allows`: the platform log, and
-        # without an entry there the environment list) - never fewer, so an organization the files serve is never
-        # left with the files only while the shared subscriptions of the pool are free (2026-12-01); the hub's list
-        # names only the organizations the platform log grants (`_listed`, ADR-788)
+        # the sealed use's pool by the rule of the token files (`allows`); which organizations the pool may serve at
+        # all is the hub's: its row names only organizations the platform log grants (`_listed`, ADR-788 section 2 c)
         return use.pool and state is not None and state.has_role(use.owner, OPERATOR_ROLE) and self.allows(org_id)
 
     def ended(self, name: str, org_id: str | None) -> bool:
         """The shared entry `name` is no longer released for a session of `org_id` (ADR-788 section 4): the hub's list,
         once read, does not release it for the organization, or its sealed use no longer allows it. A token file, an
-        entry that is still released but cannot be opened right now (a failed fetch, an expired token) and a pool
-        that has read no list yet are never ended: their sessions keep the existing rules."""
-        if not name.startswith(SHARED_PREFIX) or self.released is None:
+        entry that is still released but cannot be opened right now (a failed fetch, an expired token), an entry the
+        list names without valid `orgs` (`unknown`) and a pool that has read no list yet are never ended: their
+        sessions keep the existing rules."""
+        if not name.startswith(SHARED_PREFIX) or self.released is None or name in self.unknown:
             return False
         if not self._listed(name, org_id):
             return True
@@ -819,27 +822,26 @@ def _org_ids(value: object) -> frozenset[str] | None:
     return frozenset(value)
 
 
-def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str, frozenset[str]]] | None:
+def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str, frozenset[str] | None]] | None:
     """`(record ID, owner, organizations)` of `subscriptions.shared` of the desired state, None when the desired state
-    has no such list. Malformed rows are left out, and so is a row without `orgs` (a hub before ADR-788): the runner
-    never widens a release to organizations the hub did not name."""
+    has no such list. Malformed rows are left out; a row without valid `orgs` (a hub before ADR-788) has None for
+    them: the runner never widens a release to organizations the hub did not name (`refresh_shared`)."""
     section = None if desired is None else desired.get("subscriptions")
     rows = section.get("shared") if isinstance(section, Mapping) else None
     if not isinstance(rows, list):
         return None
-    found: list[tuple[str, str, frozenset[str]]] = []
+    found: list[tuple[str, str, frozenset[str] | None]] = []
     for row in rows:
         record = row.get("subscription_id") if isinstance(row, Mapping) else None
         owner = row.get("owner_id") if isinstance(row, Mapping) else None
-        orgs = _org_ids(row.get("orgs")) if isinstance(row, Mapping) else None
         if (
             isinstance(record, str)
             and isinstance(owner, str)
-            and orgs is not None
             and _UUID_RE.fullmatch(record)
             and _UUID_RE.fullmatch(owner)
         ):
-            found.append((record, owner, orgs))
+            assert isinstance(row, Mapping)  # a record ID was read from it
+            found.append((record, owner, _org_ids(row.get("orgs"))))
     return found
 
 
@@ -969,12 +971,16 @@ def _expired(pool: Pool, name: str) -> bool:
 async def refresh_shared(context: Any, pool: Pool) -> None:
     """The shared subscriptions of the desired state as entries of the pool, with the organizations the hub releases
     each for (`Pool.released`; module docstring)."""
-    listed = listed_shared(_desired(context))
-    pool.released = None if listed is None else {SHARED_PREFIX + record: orgs for record, _owner, orgs in listed}
+    found = listed_shared(_desired(context))
+    listed = found or []
+    released = {SHARED_PREFIX + record: orgs for record, _owner, orgs in listed if orgs is not None}
+    pool.released = None if found is None else released
+    # a row without `orgs` releases nothing: no entry for a new session, no known end for a running one (`ended`)
+    pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)
     kept = {
         SHARED_PREFIX + record_id
-        for record_id, owner, _orgs in listed or []
-        if await _shared_entry(context, pool, record_id, owner)
+        for record_id, owner, orgs in listed
+        if orgs is not None and await _shared_entry(context, pool, record_id, owner)
     }
     for name in [name for name in pool.shared if name not in kept]:
         del pool.shared[name]

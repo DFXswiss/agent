@@ -614,7 +614,7 @@
                   },
                   "orgs": {
                     "type": "array",
-                    "description": "ADR-788: the organizations the device serves whose sessions may use the subscription by the one rule of the list GET /v1/me/subscriptions and of the placement, sorted; the runner uses it only for a session of one of them (and only while the sealed use allows that organization as well) and leaves a row without it out",
+                    "description": "ADR-788: the organizations the device serves whose sessions may use the subscription by the one rule of the list GET /v1/me/subscriptions and of the placement, sorted; the runner uses it only for a session of one of them (and only while the sealed use allows that organization as well); a row without it releases nothing",
                     "items": {
                       "$ref": "../common.json#/$defs/uuid"
                     },

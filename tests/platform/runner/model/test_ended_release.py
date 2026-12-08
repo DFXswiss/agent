@@ -199,6 +199,11 @@ def test_a_still_released_entry_that_is_used_up_keeps_the_former_rules(
         await renew(found, sid)
         assert len(found.credentials()) == before
         assert sid not in access.provisions(found.context).withdrawn
+        # nor has a list of a hub before ADR-788, whose row names no organizations
+        found.pool.released, found.pool.unknown = {}, frozenset({SHARED})
+        await renew(found, sid)
+        assert len(found.credentials()) == before
+        assert sid not in access.provisions(found.context).withdrawn
 
     case(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1, model_access_pref=SUB)))
 

@@ -114,28 +114,34 @@ def test_a_shared_entry_serves_only_the_organizations_the_hub_releases_it_for() 
     assert not pool.ended("file", ORG)
 
 
-def test_the_shared_pool_serves_every_organization_the_token_files_serve(tmp_path: Path) -> None:
-    """2026-12-01: an organization that may use the token files only by the environment list (no entry in the platform
-    log) also gets the shared subscriptions of the pool - before, it was left with a used-up token file while ten
-    shared ones were free. `skipped` names why an entry is no choice."""
+def test_an_organization_of_the_environment_list_gets_the_token_files_only(tmp_path: Path) -> None:
+    """ADR-788 section 2 c: an organization that may use the token files only by the environment list (no entry in the
+    platform log) gets no shared subscription of the pool - the hub's list never shows it one, so the hub's row names
+    only organizations the log grants (2026-12-01 had given it the shared ones as well). Once the log grants it, the
+    hub names it and the shared subscriptions of the pool serve it. `skipped` names why an entry is no choice."""
     clock = Clock()
     directory = pool_dir(tmp_path)
     put(directory, "old-a", token(1))
     put(directory, "old-b", token(2))
     pool = Pool(directory=directory, orgs=frozenset({ORG}), clock=clock, wall=lambda: 5000.0)
     pool.scan()
-    add_shared(pool, "sub-p", pool_flag=True)
+    add_shared(pool, "sub-p", pool_flag=True, released=())  # the log grants nobody: the hub names nobody
     add_shared(pool, "sub-o", orgs=(OTHER,))
-    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {}))  # the log grants nobody
-    assert pool.allowed("old-a", ORG)
-    assert pool.allowed("sub-p", ORG)
-    assert not pool.allowed("sub-p", OTHER)  # neither in the log nor in the environment list
+    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {}))
+    assert pool.allowed("old-a", ORG)  # the token files by the environment list, as before
+    assert not pool.allowed("sub-p", ORG)
+    assert not pool.allowed("sub-p", OTHER)
     used_up = {"old-a"}
     pool.exhausted = lambda name: name in used_up
     pool.refuses = lambda name, model: name == "old-b" and model == "fable"
-    assert pool.choose(org_id=ORG, model="fable") == "sub-p"
-    assert pool.skipped(ORG, "fable") == {"old-a": "exhausted", "old-b": "refuses_model", "sub-o": "not_allowed"}
+    assert pool.choose(org_id=ORG, model="fable") is None
+    skipped = {"old-a": "exhausted", "old-b": "refuses_model", "sub-p": "not_allowed", "sub-o": "not_allowed"}
+    assert pool.skipped(ORG, "fable") == skipped
     assert pool.skipped(None) == {"old-a": "exhausted", "sub-p": "not_allowed", "sub-o": "not_allowed"}
+    # the log grants the organization: the hub names it, the shared subscription of the pool serves it
+    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {ORG: True}))
+    add_shared(pool, "sub-p", pool_flag=True, released=(ORG,))
+    assert pool.choose(org_id=ORG, model="fable") == "sub-p"
     # an entry of the log still wins over the list: revoked there, neither the files nor the shared pool serve it
     pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {ORG: False}))
     assert not pool.allowed("old-b", ORG)
@@ -182,7 +188,13 @@ def test_the_shared_rows_of_the_desired_state_and_a_sealed_use_are_checked() -> 
         "junk",
     ]
     found = operator.listed_shared({"subscriptions": {"api": 5, "shared": rows}})
-    assert found == [(record, ALICE, frozenset({ORG}))]
+    # a row without valid `orgs` is kept with None: it releases nothing, and it is no known end either
+    assert found == [
+        (record, ALICE, frozenset({ORG})),
+        (record, ALICE, None),
+        (record, ALICE, None),
+        (record, ALICE, None),
+    ]
     assert operator.listed_shared({"subscriptions": {"api": 5, "shared": []}}) == []  # a list without rows
     for desired in (None, {}, {"subscriptions": None}, {"subscriptions": {"shared": "x"}}):
         assert operator.listed_shared(desired) is None  # no list at all
@@ -200,8 +212,12 @@ def run(dsn: str, body: Body) -> None:
     asyncio.run(main())
 
 
-def listing(monkeypatch: pytest.MonkeyPatch, rows: list[tuple[str, str]], orgs: tuple[str, ...] = (ORG,)) -> None:
-    shared = [{"subscription_id": record, "owner_id": owner, "orgs": list(orgs)} for record, owner in rows]
+def listing(
+    monkeypatch: pytest.MonkeyPatch, rows: list[tuple[str, str]], orgs: tuple[str, ...] | None = (ORG,)
+) -> None:
+    """The desired state lists `rows`, each released for `orgs` (None: rows of a hub before ADR-788, without them)."""
+    named = {} if orgs is None else {"orgs": list(orgs)}
+    shared = [{"subscription_id": record, "owner_id": owner, **named} for record, owner in rows]
     desired = {"subscriptions": {"api": 5, "shared": shared}}
     monkeypatch.setattr(
         gateways, "running_service", lambda _context: SimpleNamespace(env=SimpleNamespace(desired=desired))
@@ -251,14 +267,41 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         # metrics and the operator's quota show token files only
         assert Sampler.operator(cast(Any, SimpleNamespace(context=context))) is None
         assert quota_operator.snapshot(context) is None
+        # no longer listed: no entry
+        listing(monkeypatch, [])
+        await operator.refresh_shared(context, pool)
+        assert pool.entries() == {}
+
+    run(store_dsn, body)
+
+
+def test_the_hubs_list_names_the_organizations_of_each_shared_subscription(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-788: `Pool.released` follows the rows' `orgs`; a row of a hub before ADR-788 releases nothing and is no
+    known end, and neither is a missing list."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        name = "sub-" + record
+        listing(monkeypatch, [(record, ALICE)])
+        pool = await operator.refreshed(context)
+        assert pool is not None
         assert pool.released == {name: frozenset({ORG})}
-        # ADR-788: the hub releases it for another organization only - its sealed use still names ORG, but no session
-        # of ORG gets it, and a session bound to it there has an ended release
+        # the hub releases it for another organization only - its sealed use still names ORG, but no session of ORG
+        # gets it, and a session bound to it there has an ended release
         listing(monkeypatch, [(record, ALICE)], orgs=(OTHER,))
         await operator.refresh_shared(context, pool)
         assert sorted(pool.entries()) == [name]
         assert await operator.pick(context, ORG) is None
         assert pool.ended(name, ORG)
+        # listed by a hub before ADR-788 (no `orgs`): no entry for a new session, but no known end of a running one
+        listing(monkeypatch, [(record, ALICE)], orgs=None)
+        await operator.refresh_shared(context, pool)
+        assert (pool.entries(), pool.released, pool.unknown) == ({}, {}, frozenset({name}))
+        assert await operator.pick(context, ORG) is None
+        assert not pool.ended(name, ORG)
         # no longer listed: no entry
         listing(monkeypatch, [])
         await operator.refresh_shared(context, pool)

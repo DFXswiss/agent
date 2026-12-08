@@ -53,8 +53,8 @@ A session's gateway holds the credential it was provisioned with at the start (`
   session (`working`, `idle`) gets a `switch` pause when another access kind is allowed now, or a `wait` pause while
   the accesses it may use are used up (as on an exhausted pool, ADR-081); `model.fallback` suspends it and continues
   it on the access it gets. A subagent, a session that is still starting and one without any access fail with
-  `model_access_unavailable`. A pool that has read no list yet, and an entry that is still released but cannot be
-  opened right now, keep the rules above.
+  `model_access_unavailable`. A pool that has read no list yet, an entry that is still released but cannot be opened
+  right now and an entry listed without `orgs` (a hub before ADR-788) keep the rules above.
 - **Refused access** (HOT-26): every provisioning of a running session (renewal, reprovisioning) is noted for
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
 - **Hand-over of a renewal** (`hand_over`, HOT-26, ADR-092 section 5): a renewal on this device puts the new token of

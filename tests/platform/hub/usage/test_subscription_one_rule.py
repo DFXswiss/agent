@@ -9,9 +9,11 @@ see listed through it."""
 from __future__ import annotations
 
 import secrets
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import b64u_encode
@@ -88,12 +90,12 @@ def _placed(meter: Meter, orgs: list[str], platform: PlatformState | None, org: 
 
 
 def _other_kind(meter: Meter, owner: Actor, org: str) -> str:
-    """A record of another kind (always the owner's one record of it) with a use mirror (no endpoint writes one; the
-    rule still leaves it out)."""
+    """A further record of another kind (a GitHub identity: not primary, as a further subscription) with a use mirror -
+    no endpoint writes one; only the rule's kind check leaves it out."""
     record = new_id()
     meter.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'anthropic_api_key', 1, 1, 'h', %s, %s, %s, %s, true)",
+        " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, 'h', %s, %s, %s, %s, false)",
         record,
         owner.id,
         secrets.token_bytes(32),
@@ -155,6 +157,23 @@ def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter)
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s", reader.id, org
     )
     assert _listed(writer) == _placed(meter, [org], platform, org) == {pooled}
+
+
+def test_the_lists_bound_is_said_and_cuts_no_release(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-788 section 2 l: the list names at most `MAX_SHARED` (ADR-086 section 2), the newest changes first, and says
+    `shared_truncated` when it cut more; the release - and with it the placement - is not cut by that bound."""
+    writer, reader, org = meter.scene.writer, meter.scene.reader, meter.desk.org
+    older = _record(meter, reader, primary=False)
+    _use(meter, older, reader, orgs=[org])
+    newer = _record(meter, reader, primary=False)
+    _use(meter, newer, reader, orgs=[org])
+    meter.execute(
+        "UPDATE hub.credential SET updated_at = %s WHERE id = %s", meter.hub.clock() + timedelta(seconds=1), newer
+    )
+    monkeypatch.setattr(shared, "MAX_SHARED", 1)
+    answer = writer.browser.get("/v1/me/subscriptions").json()
+    assert ([row["id"] for row in answer["shared"]], answer["shared_truncated"]) == ([newer], True)
+    assert _placed(meter, [org], None, org) == {older, newer}
 
 
 def test_an_organization_the_log_does_not_grant_gets_no_pool(meter: Meter) -> None:

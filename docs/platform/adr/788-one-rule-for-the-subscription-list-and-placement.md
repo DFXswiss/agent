@@ -35,7 +35,8 @@ nothing is widened; where the placement took a subscription the list left out, t
    - the model picker (`GET /v1/orgs/{org}/models`, `choice.shared_with`) with the task's organization;
    - the duplicate check (`accounts`) through the same membership condition (`shared.OWNER_IN_ORG`).
    So for a session of organization O the subscriptions the hub releases are exactly those the list shows every
-   member of O through O (or through the pool while O is granted). The runner (`operator.Pool.allowed`) uses a shared
+   member of O through O (or through the pool while O is granted) - up to the list's bound of 100, which the answer
+   says (§2 l). The runner (`operator.Pool.allowed`) uses a shared
    subscription for a session of O only when its row names O **and** its sealed use allows O.
 2. **Every difference found, and its decision.**
 
@@ -52,10 +53,11 @@ nothing is widened; where the placement took a subscription the list left out, t
    | i | The caller's own records: the list leaves them out of `shared`; the placement uses them for the owner's own sessions. | Kept: they are listed as the caller's own records. |
    | j | Sealed use and mirror: the runner checks the sealed use, the hub only the mirror (the owner's client writes both). | Kept (§3): the runner's check stays on top; a sealed use wider than the mirror is now bounded by the rows' `orgs`, a narrower one lists a subscription the runner refuses (ADR-703 §1). |
    | k | Usage attribution (`subscriptions.outbox`): a `usage` item is kept on a further record whose mirror names the session's organization or the pool. | Kept: it records what already ran - a turn that ended while a release ended must still be counted (E-66); it places nothing. |
+   | l | The list's bound: the list names at most 100 subscriptions of other owners, the newest changes first (`MAX_SHARED`, ADR-086 §2), and says `shared_truncated` when it cut more (the page notes it, the tool gives the flag); the release has no bound. | Kept: a bound of the presentation, not of the release - the answer says that more exist, so nothing usable is hidden without notice. Cutting the placement instead cannot follow it: the list's cut is per person over all of their organizations, the placement's per organization of a session. A person with more than 100 usable subscriptions of others is told so; whether the bound should rise is the owner's decision (ADR-086). |
 
 3. **The runner's own check of the sealed use stays** (ADR-090 §3: the runner trusts only the sealed body). It changes
    in one point: it is applied in addition to the hub's `orgs` (`Pool._listed` and `Pool._sealed`), so the hub can only
-   narrow a release, never widen it. A row without `orgs` (a hub before this change) is left out.
+   narrow a release, never widen it. A row without valid `orgs` (a hub before this change) releases nothing.
 4. **A running session whose subscription stops being released** (the owner leaves the organization, withdraws the
    release, the organization loses the pool's grant, the record is deleted, or the sealed use no longer names the
    organization): consistent with a withdrawn or exhausted subscription (ADR-090 §3, ADR-081 §4) and without a silent
@@ -69,12 +71,14 @@ nothing is widened; where the placement took a subscription the list left out, t
      it may use are used up, as on an exhausted pool; `model.fallback` suspends it and continues it with the sentence of
      its pause when an access is free. A subagent, a session still starting and a session without any access fail with
      `model_access_unavailable`, as for a withdrawn own access.
-   - Only a known end counts: a pool that has not read a list yet, and an entry still released that cannot be opened
-     right now (a failed fetch, an expired token), keep the existing rules (`Pool.ended`).
+   - Only a known end counts: a pool that has not read a list yet, an entry still released that cannot be opened
+     right now (a failed fetch, an expired token) and an entry the list names in a row without valid `orgs` (a hub
+     before this change, `Pool.unknown`) keep the existing rules (`Pool.ended`).
 5. **Roll-out.** Hub first (ADR-090 consequences): it sends `orgs` and `api` 5. A runner before this change ignores
    `orgs`; it already gets only records the rule releases for one of its organizations, so case (a) ends for it as
-   soon as the hub is updated, case (b) with the runner's update. A runner of this change towards an older hub uses no
-   shared subscription (rows without `orgs`) until the hub is updated - never more than released.
+   soon as the hub is updated, case (b) with the runner's update. A runner of this change towards an older hub places
+   no new session on a shared subscription (rows without `orgs`) until the hub is updated - never more than released
+   -, and a session already running on one keeps the former rules (no known end, §4).
 
 ## Consequences
 

@@ -2112,7 +2112,7 @@ with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged o
 **Shared subscriptions** (KOR-69, ADR-090 §3) join the pool as entries `sub-<record ID>`: the further subscriptions
 the desired state lists in `subscriptions.shared`, each fetched and verified like every record of its owner and used
 for a session only when its row's `orgs` names the session's organization (the hub's one rule of the list and the
-placement, ADR-788; a row without `orgs` is left out) and the record's **sealed** `use` allows it as well (`orgs`
+placement, ADR-788; a row without `orgs` releases nothing) and the record's **sealed** `use` allows it as well (`orgs`
 names it, or `pool` while the owner holds the platform role `operator` and the organization may use the operator's
 pool); a record without a token or a use is no entry. They follow the rules of the files
 (choice, binding, renewal at a new record version, blocks, deferrals, exhaustion; a session whose entry no longer
