@@ -140,6 +140,7 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
     "/v1/orgs/{org}/tasks/counts": "structural: seven counters and a total of the org's task dashboard (ADR-108)",
     "/v1/orgs/{org}/main-agents": "paged",
+    "/v1/orgs/{org}/session-starts": "capped:5000",  # agent_hub.sessions.starts: 200 tasks, 5000 sessions (ADR-715)
     "/v1/orgs/{org}/people/agents": "paged",
     "/v1/orgs/{org}/audit": "paged",
     "/v1/orgs/{org}/audit/verify": "structural: a summary of the chain",

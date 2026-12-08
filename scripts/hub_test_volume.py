@@ -642,7 +642,9 @@ class Seeder:
                     "",
                 ),
             ]
-            if index % 10 == 0:  # a second file right after the first: a file group
+            # a second file right after the first: a file group, every tenth round and the newest one, so the first
+            # window of the chat (about ten rounds) holds one whatever the number of kinds per round
+            if index % 10 == 0 or index == per_kind - 1:
                 kinds.insert(
                     3,
                     (
