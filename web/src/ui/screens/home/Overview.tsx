@@ -60,10 +60,9 @@ interface TileButtonProps {
   readonly count: number | null;
   readonly pressed: boolean;
   readonly onShow: (show: Tile) => void;
-  readonly note?: string | undefined;
 }
 
-function TileButton({ name, count, pressed, onShow, note }: TileButtonProps) {
+function TileButton({ name, count, pressed, onShow }: TileButtonProps) {
   const { t, locale } = useI18n();
   return (
     <button
@@ -82,11 +81,6 @@ function TileButton({ name, count, pressed, onShow, note }: TileButtonProps) {
       <span className="flex flex-col">
         <span className="font-medium">{t(`attention.overview.${name}`)}</span>
         <span className="text-sm text-gray-700">{t(`attention.overview.hint.${name}`)}</span>
-        {note !== undefined && (
-          <span className="text-sm text-gray-700" data-testid={`overview.count.${name}.note`}>
-            {note}
-          </span>
-        )}
       </span>
     </button>
   );

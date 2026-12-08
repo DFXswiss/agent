@@ -212,6 +212,9 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     t.client.on(`POST /v1/tasks/${TASK}/prompts`, () => {
       throw new HubError('rate_limited', 429);
     });
+    // the working session's line below the input: the mode, then how to interrupt, each set off by a dot
+    expect(screen.getByTestId('claude.status.interrupt')).toHaveTextContent(/^· esc to interrupt$/);
+    expect(screen.getByTestId('claude.status')).toHaveTextContent(/^⏵⏵ don't ask on · esc to interrupt · /);
     const prompt = screen.getByTestId('chat.composer.prompt');
     fireEvent.change(prompt, { target: { value: 'first\nsecond' } });
     expect(screen.getByTestId('terminal.input')).toHaveAttribute('data-rows', '2');
