@@ -11,6 +11,12 @@
 // - C7 no milliseconds, C8 no raw state word as the whole text of an element, C9 no UUID (full or shortened) in the
 //   visible text of `main` (a collapsed disclosure and `title` attributes are not visible text).
 //
+// A full-list sub-page (C4: the page a person opens on purpose with "show all n") is no landing page: it may be long
+// and list more than 10 items. The guard knows it from the page itself, never from a list of routes: the building
+// block `FullListPage` (`src/ui/calm/`) marks its root with `data-calm-page="full-list"`, and only that directory may
+// write the marker (`tests/scripts/calm-allow.test.ts`). Such a page is checked for C7, C8, C9 and C12 only and
+// recorded with `kind: 'full-list'`; every other route is a landing page.
+//
 // Like `layout-checks.ts`, each check returns readable problems instead of failing, so one run lists every problem of
 // every route. The figures of each view go to `test-results/.volume/calm.jsonl`; the allow-list and the verdict over a
 // run are in `calm-allow.ts`.
@@ -19,7 +25,15 @@ import { dirname } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { WEB_DIR } from '../fixtures/env.ts';
 import { horizontalOverflow } from '../helpers/layout-checks.ts';
-import { CALM_ALLOW, type CalmFigures, calmFailures, calmFile, type CalmRecord, type CalmSize } from './calm-allow.ts';
+import {
+  CALM_ALLOW,
+  type CalmFigures,
+  type CalmKind,
+  type CalmRecord,
+  type CalmSize,
+  calmFailures,
+  calmFile,
+} from './calm-allow.ts';
 
 /** The viewport of each size and its largest document height (C2). */
 export const CALM: Readonly<
@@ -32,6 +46,8 @@ export const CALM: Readonly<
 export const MAX_ROWS = 10;
 /** Boxes that may scroll sideways (C12): code, the terminal, Markdown and what a screen marks on purpose. */
 const SCROLL_OK = 'pre, .xterm, [data-testid="markdown"], [data-scroll-ok]';
+/** The root of a full-list sub-page (`FullListPage` of `src/ui/calm/`, C4). */
+export const FULL_LIST = '[data-calm-page="full-list"]';
 /** State words of the hub that a page must translate (C8). */
 const RAW_STATES = [
   'running',
@@ -58,6 +74,8 @@ const SAMPLES = 5;
 const CHECK_MS = 60_000;
 
 interface Raw {
+  /** The page shows a full-list sub-page (`FULL_LIST`, visible). */
+  readonly fullList: boolean;
   readonly height: number;
   readonly rows: number;
   readonly list: string | null;
@@ -70,7 +88,7 @@ interface Raw {
 }
 
 /** Reads the page as it is now (runs in the page: no reference to anything outside). */
-function read(input: { scrollOk: string; states: string[]; maxRows: number; samples: number }): Raw {
+function read(input: { scrollOk: string; fullList: string; states: string[]; maxRows: number; samples: number }): Raw {
   const main = document.querySelector<HTMLElement>('main') ?? document.body;
   const seen = new Map<Element, boolean>();
   const shown = (element: Element): boolean => {
@@ -139,6 +157,7 @@ function read(input: { scrollOk: string; states: string[]; maxRows: number; samp
   const some = (items: string[]): string[] =>
     items.length > input.samples ? [...items.slice(0, input.samples), `… ${items.length - input.samples} more`] : items;
   return {
+    fullList: [...document.querySelectorAll(input.fullList)].some((element) => shown(element)),
     height: document.documentElement.scrollHeight,
     rows,
     list,
@@ -150,13 +169,14 @@ function read(input: { scrollOk: string; states: string[]; maxRows: number; samp
   };
 }
 
-/** The readable problems of what a page showed at `size` (C2, C3, C12, C7, C8, C9; `sideways`: the document's
- *  `horizontalOverflow`). */
+/** The readable problems of what a page showed at `size` (`sideways`: the document's `horizontalOverflow`): C2, C3,
+ *  C12, C7, C8 and C9 of a landing page; a full-list sub-page (C4) may be long and list every item, so only C12, C7, C8
+ *  and C9 of it. */
 export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[] | null): string[] {
   const { width, height, max } = CALM[size];
   return [
-    ...(raw.height > max ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`] : []),
-    ...raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`),
+    ...(!raw.fullList && raw.height > max ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`] : []),
+    ...(raw.fullList ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),
     ...(sideways === null ? [] : [`C12 the document scrolls sideways at ${width} px: ${sideways.join(', ')}`]),
     ...raw.boxes.map((item) => `C12 box scrolls sideways: ${item}`),
     ...raw.milliseconds.map((item) => `C7 milliseconds ${item}`),
@@ -172,18 +192,20 @@ async function settled(page: Page): Promise<void> {
   );
 }
 
-/** The figures of the page at one size (the viewport stays at that size). */
-async function figuresAt(page: Page, size: CalmSize): Promise<CalmFigures> {
+/** The figures of the page at one size (the viewport stays at that size) and whether it is a full-list sub-page. */
+async function figuresAt(page: Page, size: CalmSize): Promise<CalmFigures & { readonly fullList: boolean }> {
   await page.setViewportSize({ width: CALM[size].width, height: CALM[size].height });
   await settled(page);
   const raw = await page.evaluate(read, {
     scrollOk: SCROLL_OK,
+    fullList: FULL_LIST,
     states: RAW_STATES,
     maxRows: MAX_ROWS,
     samples: SAMPLES,
   });
   const sideways = await horizontalOverflow(page);
   return {
+    fullList: raw.fullList,
     height: raw.height,
     rows: raw.rows,
     list: raw.list,
@@ -204,9 +226,17 @@ const unread = (reason: string): CalmFigures => ({ height: 0, rows: 0, list: nul
 export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id: string): Promise<string[]> {
   const own = page.viewportSize();
   const sizes: Partial<Record<CalmSize, CalmFigures>> = {};
+  // the page says what it is at each size (the marker is in both, or in neither); a view that could not be read
+  // counts as a landing page
+  let kind: CalmKind = 'landing';
+  const at = async (size: CalmSize) => {
+    const { fullList, ...figures } = await figuresAt(page, size);
+    if (fullList) kind = 'full-list';
+    sizes[size] = figures;
+  };
   const both = async () => {
-    sizes.desktop = await figuresAt(page, 'desktop');
-    sizes.phone = await figuresAt(page, 'phone');
+    await at('desktop');
+    await at('phone');
     if (own) {
       await page.setViewportSize(own);
       await settled(page);
@@ -228,6 +258,7 @@ export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id:
   const record: CalmRecord = {
     project: info.project.name,
     id,
+    kind,
     desktop: sizes.desktop ?? unread(failed ?? 'not checked'),
     phone: sizes.phone ?? unread(failed ?? 'not checked'),
     allowed: CALM_ALLOW[id]?.wp ?? null,
@@ -238,7 +269,7 @@ export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id:
   const figures = (size: CalmSize) => `${size} ${record[size].height} px, ${record[size].rows} rows`;
   const found = record.desktop.findings.length + record.phone.findings.length;
   console.log(
-    `ADR-796 ${record.project} ${id}: ${figures('desktop')}; ${figures('phone')}; ${found} findings` +
+    `ADR-796 ${record.project} ${id} (${record.kind}): ${figures('desktop')}; ${figures('phone')}; ${found} findings` +
       (record.allowed === null ? '' : ` (allowed: ${record.allowed})`),
   );
   return calmFailures(record);

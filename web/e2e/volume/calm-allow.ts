@@ -95,10 +95,18 @@ export interface CalmFigures {
   readonly findings: readonly string[];
 }
 
+/**
+ * What a checked page is, as the page itself says (`calm.ts`): a landing page, or a full-list sub-page (C4, the page a
+ * person opens on purpose with "show all n": the root of the building block `FullListPage` carries
+ * `data-calm-page="full-list"`), which may be long and list every item - C2 and C3 are not checked there.
+ */
+export type CalmKind = 'landing' | 'full-list';
+
 /** One checked view of one volume project (a line of `calm.jsonl`). */
 export interface CalmRecord {
   readonly project: string;
   readonly id: string;
+  readonly kind: CalmKind;
   readonly desktop: CalmFigures;
   readonly phone: CalmFigures;
   /** The work package of its allow-list entry, null for a route that must pass. */
@@ -152,7 +160,7 @@ const cell = (text: string, width: number): string => text.padEnd(width);
 
 /**
  * The table of a run: one line per project and view (a view checked several times: its tallest record), sorted by
- * view and project - heights at both sizes, the largest list, what scrolls sideways, the number of findings and the
+ * view and project - its kind (landing page or full-list sub-page), heights at both sizes, the largest list, what scrolls sideways, the number of findings and the
  * work package of an allow-listed route.
  */
 export function calmTable(records: readonly CalmRecord[]): string[] {
@@ -168,6 +176,7 @@ export function calmTable(records: readonly CalmRecord[]): string[] {
     .map((record) => [
       record.id,
       record.project,
+      record.kind,
       String(record.desktop.height),
       String(record.phone.height),
       String(Math.max(record.desktop.rows, record.phone.rows)),
@@ -175,7 +184,7 @@ export function calmTable(records: readonly CalmRecord[]): string[] {
       String(findingsOf(record).length),
       record.allowed ?? (findingsOf(record).length ? 'FAILS' : 'calm'),
     ]);
-  const head = ['view', 'project', 'desktop px', 'phone px', 'rows', 'sideways', 'findings', 'state'];
+  const head = ['view', 'project', 'kind', 'desktop px', 'phone px', 'rows', 'sideways', 'findings', 'state'];
   const widths = head.map((title, column) => Math.max(title.length, ...rows.map((row) => row[column]!.length)));
   return [head, ...rows].map((row) =>
     row
