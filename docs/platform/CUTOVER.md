@@ -37,7 +37,8 @@ infrastructure repository and its operator notes, never to this public document.
 - **One step at a time.** Every step in §6 names who does it, what must hold before, how it is checked and how it is
   rolled back. A failed check stops the cutover at that step; the rollback of that step is applied, not improvised.
 - **Zero knowledge holds in production as in the tests.** The hub device never holds the platform root key, user
-  content or credentials of users ([ADR-003](adr/003-zero-knowledge-hub.md)); the runner device processes plaintext of
+  content or credentials of users ([ADR-003](adr/003-zero-knowledge-hub.md)), except the query text of a `loki.query`
+  and its result in memory while the hub relays it ([ADR-775](adr/775-production-logs-through-the-hub.md)); the runner device processes plaintext of
   the workgroups it serves and is trusted with it ([00 §3](spec/00-overview.md#3-trust-boundaries)).
 - **Legacy stays untouched**: no legacy module, configuration or legacy runner installation is changed by the
   cutover ([ADR-001](adr/001-platform-packages-and-coexistence.md)).

@@ -17,6 +17,9 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
 - **The hub coordinates, it does not read** ([ADR-002](adr/002-hub-as-coordinator.md)): it authenticates, enforces
   rights from a signed membership log, stores ciphertext and the metadata listed in
   [04 §7](spec/04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive), schedules devices and fans out changes.
+  One exception ([ADR-775](adr/775-production-logs-through-the-hub.md)): the hub sees the parameters of a
+  `loki.query`, queries the log store of the production logs with its own read login, stores the query text and
+  relays the result in memory only.
 - **Users trust the execution device that serves their workgroup**, not the hub. Browsers and runners encrypt,
   decrypt and verify; keys never leave them unwrapped ([ADR-006](adr/006-passkey-prf-key-management.md),
   [ADR-007](adr/007-devices-receive-org-key.md)). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule
@@ -61,7 +64,7 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
 | B3 hub ↔ internet | hub | signed requests, passkey ceremonies, rate limits, input limits, strict CSP |
 | B4 runner host ↔ VM | runner host | only the host initiates connections (Lima-forwarded socket); the VM never holds device or scope keys (target of ADR-538 §4a, step P7: the guest holds in memory, for the current boot, the session keys of its own sessions that the central executor seals to its boot key, never a workgroup or organization key) |
 | B5 guest agent ↔ session | guest agent | managed settings + hooks, and the OS sandbox; sessions reach only `127.0.0.1:7700` with a peer-bound token |
-| B6 execution device ↔ outside services | execution device | TLS, scoped credentials (GitHub App, OpenRouter key guardrail), formal operation checks; target of ADR-538: the central executor holds this side, not the runner device of the platform |
+| B6 execution device ↔ outside services | execution device | TLS, scoped credentials (GitHub App, OpenRouter key guardrail), formal operation checks; target of ADR-538: the central executor holds this side, not the runner device of the platform; exception ADR-775: towards the log store of the production logs the hub is the inner side, with its own read login |
 
 Where each check happens: [00 §3.1](spec/00-overview.md#31-where-each-check-happens-binding); threat model and
 residual risks: [04 §9](spec/04-crypto.md#9-threat-model).
