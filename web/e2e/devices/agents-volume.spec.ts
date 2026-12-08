@@ -3,10 +3,11 @@
 // the DOM; a person's agents too, paged while scrolling ("Show later" / "Load more"), never a full list. The user's
 // own 2 000 agents are created through the API (sealed titles, real tasks); the 300 further people own one open task
 // each, written by the director (`seedPeople`). Every measurement is printed (`KOR-52 …`).
-import { devices, type Locator, type Page, type Request } from '@playwright/test';
+import { devices, type Locator, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { seedPeople } from '../helpers/director.ts';
 import { freshUser } from '../helpers/tasks.ts';
+import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
 import { visit } from '../helpers/whiteboard.ts';
 
@@ -26,19 +27,8 @@ const BURST = 400;
 const RATE = 7;
 const CHUNK = 50;
 
-/** The page's title pulls in flight (`GET …/events?kinds=task.meta…`, `core/tasks/list.ts` `titles`). */
-const titlePulls = new WeakMap<Page, Set<Request>>();
-const isTitlePull = (request: Request) => /\/events\?(.*&)?kinds=task\.meta(&|$)/.test(request.url());
-
 async function instrument(page: Page): Promise<void> {
-  const pulls = new Set<Request>();
-  titlePulls.set(page, pulls);
-  page.on('request', (request) => {
-    if (isTitlePull(request)) pulls.add(request);
-  });
-  const done = (request: Request) => pulls.delete(request);
-  page.on('requestfinished', done);
-  page.on('requestfailed', done);
+  watchTitlePulls(page);
   await page.addInitScript(() => {
     const w = window as unknown as { __long: { start: number; duration: number }[] };
     w.__long = [];
@@ -73,19 +63,9 @@ async function createAll(api: PageUser, org: string, wg: string): Promise<void> 
 const number = (list: Locator, name: string) =>
   list.evaluate((node, key) => Number((node as HTMLElement).dataset[key]), name);
 
-/**
- * The quiet window starts once everything is shown, the titles of the shown rows too: a list pulls them `TITLES_MS`
- * after its window rests and verifies a page of title events in one task (about 200 ms at slowdown 1.0), which is
- * loading, not idle work. So the window starts when no title pull is in flight and the page painted after the last.
- */
+/** The quiet window starts once everything is shown, the titles of the shown rows too (`titlesSettled`). */
 async function quiet(page: Page, label: string): Promise<void> {
-  // past the rest of the window (`TITLES_MS`, 500 ms): its rows are rendered and their pull has started
-  await page.waitForTimeout(1000);
-  await expect.poll(() => titlePulls.get(page)!.size, { timeout: 60_000 }).toBe(0);
-  // two frames: the answer of the last pull is read (a task before the frames)
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))),
-  );
+  await titlesSettled(page);
   const start = await probe(page, 0);
   await page.waitForTimeout(2000);
   const end = await probe(page, start.now);
