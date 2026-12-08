@@ -19,8 +19,8 @@ keine knappheit, wenn es irgendwo zu überlastungen kommt dann ist es ein bug". 
 
 ### Observed
 
-- 2026-12-07, 21:00-21:56 UTC, and 2026-12-08, 08:00-08:57 UTC: the `core` quota of the one GitHub account (5 000 per
-  hour) every `github.*` type of the DFX organization acts with, was 0. Tasks could not push, open pull requests,
+- 2026-12-07, 21:00-21:56 UTC, and 2026-12-08, 08:00-08:57 UTC: the `core` quota of TaprootFreakAI (5 000 per hour),
+  the account every `github.*` type of the DFX organization acts with, was 0. Tasks could not push, open pull requests,
   read checks or post review comments for up to an hour. On 2026-12-08 at 09:31 UTC `core` was at 412 of 5 000 again
   (reset 09:56), `graphql` untouched at 5 000; this pull request's own first checkout waited from 09:34 to 09:57.
 - Operations that expired instead of waiting: on 2026-12-07 operations held for the quota ended `expired` with
@@ -55,7 +55,7 @@ hour before each exhaustion:
 | others (`merge_base`, `rebase`, `create_branch`, `list_reviews`, `merge`, ...) | 36 | 77 |
 | **all `github.*`** (every final state) | **1 669** | **1 352** |
 
-Runner log of the central executor's device for 09:00-09:59 UTC (from the task's brief): 226 keeper rounds, 136 commit phases, 67
+Runner log of device dfx500 for 09:00-09:59 UTC (from the task's brief): 226 keeper rounds, 136 commit phases, 67
 bundles, 39 checkouts, 15 merge bases, 132 quota reports; about ten tasks open, most of them waiting for CI.
 
 What one operation costs in counted `core` requests, from the code paths and counted against the GitHub double (the
