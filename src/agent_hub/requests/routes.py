@@ -80,11 +80,15 @@ def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> li
     """The body items of `GET /v1/me/devices`."""
     items = eligible_devices(connection, user)
     ids = sorted({str(item.device_id) for item in items})
-    seen = dict(
-        connection.execute(
-            "SELECT device_id, last_heartbeat_at FROM hub.device_presence WHERE device_id = ANY(%s::uuid[])", (ids,)
+    # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
+    presence = {
+        row[0]: (row[1], bool(row[2]))
+        for row in connection.execute(
+            "SELECT device_id, last_heartbeat_at, disconnected_at IS NULL FROM hub.device_presence"
+            " WHERE device_id = ANY(%s::uuid[])",
+            (ids,),
         ).fetchall()
-    )
+    }
     announced = dict(
         connection.execute("SELECT id, features FROM hub.device WHERE id = ANY(%s::uuid[])", (ids,)).fetchall()
     )
@@ -95,8 +99,10 @@ def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> li
             "kind": item.kind,
             "org_id": str(item.org_id),
             "wg_ids": [str(wg) for wg in item.wg_ids],
-            "online": item.device_id in seen and seen[item.device_id] > online_after,
-            "last_seen_at": format_time(seen[item.device_id]) if item.device_id in seen else None,
+            "online": item.device_id in presence
+            and presence[item.device_id][1]
+            and presence[item.device_id][0] > online_after,
+            "last_seen_at": format_time(presence[item.device_id][0]) if item.device_id in presence else None,
             "features": sorted(announced.get(item.device_id, [])),
             "can": purposes.can(announced.get(item.device_id, [])),
         }

@@ -255,13 +255,30 @@ describe('platform overview of devices and VMs', () => {
     expect(within(other).getByTestId('platform-fleet.device.online')).toHaveTextContent('Offline');
     expect(within(other).queryByTestId('platform-fleet.device.reachable')).toBeNull();
     expect(within(other).getByTestId('platform-fleet.device.capacity-low')).toBeVisible();
-    expect(within(other).getByTestId('platform-fleet.device.last-seen')).toHaveTextContent('Never connected');
+    expect(within(other).getByTestId('platform-fleet.device.last-seen')).toHaveTextContent('Never seen');
     expect(within(other).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('– of 24 cores');
     expect(within(other).getByTestId('platform-fleet.device.orgs')).toHaveTextContent('Belongs to');
     expect(within(other).getByTestId('platform-fleet.org')).toHaveTextContent('Private – Grace Hopper');
     // no task, no title, no text of another org is read: the only hub reads are the overview and the own org's names
     const reads = w.client.calls.map((call) => call.target);
     expect(reads.filter((target) => target.includes('/tasks'))).toEqual([]);
+  });
+
+  it('shows an offline device with the last contact time the hub kept, never "Never seen"', async () => {
+    const w = await orgWorld();
+    role(w, 'operator');
+    w.client.on('GET /v1/platform/fleet', () => ({
+      devices: [deviceJson({ org_ids: [], online: false, last_seen_at: '2026-11-21T11:58:00.000Z' })],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 0 },
+    }));
+    mount(w, at, '/platform/fleet');
+    const device = await screen.findByTestId('platform-fleet.device');
+    expect(within(device).getByTestId('platform-fleet.device.online')).toHaveTextContent('Offline');
+    const seen = within(device).getByTestId('platform-fleet.device.last-seen');
+    expect(seen).toHaveTextContent('Last seen');
+    expect(seen).not.toHaveTextContent('Never seen');
   });
 
   it('shows a device without its cores and with an unreachable newest sample', async () => {

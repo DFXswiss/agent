@@ -49,14 +49,18 @@ def sweep(desk: Desk) -> int:
     return failover.sweep(context(desk))
 
 
+LIVE = "SELECT 1 FROM hub.device_presence WHERE device_id = %s AND disconnected_at IS NULL"
+"""A presence row of a connection that has not ended (an ended row stays with the last contact time)."""
+
+
 def fail(desk: Desk, device: Actor, seconds: int = FAILOVER) -> None:
-    """The device stops sending heartbeats: the expiry deletes its presence (`offline_since` = then), and `seconds`
+    """The device stops sending heartbeats: the expiry ends its presence (`offline_since` = then), and `seconds`
     pass; the other devices that were online keep reporting."""
     window = context(desk).config.device_online_seconds
     others = [
         other
         for other in (desk.scene.device, desk.scene.other_device)
-        if other.id != device.id and desk.rows("SELECT 1 FROM hub.device_presence WHERE device_id = %s", other.id)
+        if other.id != device.id and desk.rows(LIVE, other.id)
     ]
     desk.hub.clock.advance(window + 1)
     for other in others:
@@ -109,7 +113,7 @@ def working(desk: Desk, device: Actor | None = None) -> tuple[str, str]:
     task is created and comes back afterwards."""
     chosen = device or desk.scene.device
     other = desk.scene.other_device if chosen.id == desk.scene.device.id else desk.scene.device
-    present = bool(desk.rows("SELECT 1 FROM hub.device_presence WHERE device_id = %s", other.id))
+    present = bool(desk.rows(LIVE, other.id))
     desk.offline(other)
     task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working", device=chosen)
@@ -266,7 +270,7 @@ def test_a_session_of_a_dfx_device_moves_to_any_candidate(two: Desk) -> None:
 
 
 def test_an_own_device_without_another_own_device_waits(two: Desk) -> None:
-    two.execute("DELETE FROM hub.device_presence WHERE device_id = %s", two.scene.other_device.id)
+    two.offline(two.scene.other_device)
     two.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", two.scene.other_device.id)
     task, _lost = working(two)
     fail(two, two.scene.device)

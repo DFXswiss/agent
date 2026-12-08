@@ -40,9 +40,12 @@ def test_online_window_and_expiry(hub: HubHarness, emitted: Emitted) -> None:
     assert emitted == [("device.presence", {"device_id": stale, "online": 0})]
     rows = hub.app.state.hub.pool.connection
     with rows() as connection:
-        remaining = connection.execute("SELECT device_id FROM hub.device_presence").fetchall()
+        remaining = connection.execute(
+            "SELECT device_id, disconnected_at FROM hub.device_presence ORDER BY disconnected_at NULLS FIRST"
+        ).fetchall()
         audit = connection.execute("SELECT action, device_id, detail FROM hub.audit ORDER BY seq").fetchall()
-    assert remaining == [(fresh,)]
+    # the expired row stays with its last heartbeat, marked as ended (test_presence_kept.py)
+    assert remaining == [(fresh, None), (stale, hub.clock())]
     assert audit == [("device.disconnect", stale, {"channel": "ws"})]
     hub.clock.advance(1)
     assert expire_presence(context) == [str(fresh)]

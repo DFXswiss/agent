@@ -154,6 +154,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("connected_at", TS),
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
+        ("disconnected_at", TS),  # migration 0095_device_presence_kept: when the row's connection ended
     ],
     # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
     "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
@@ -529,11 +530,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
         ("github_identity", U),  # KOR-47, migration 0022
         ("triggered_by", U),
-        ("handed_to", U),  # ADR-631 section 8, migration 0095_handed_runs: a test run handed to another device
+        ("handed_to", U),  # ADR-631 section 8, migration 0096_handed_runs: a test run handed to another device
         ("handed_object", U),
         ("handed_mib", INT),
     ],
-    # ADR-631 section 8, migration 0095_handed_runs: CI checks handed to a device with room
+    # ADR-631 section 8, migration 0096_handed_runs: CI checks handed to a device with room
     "ci_handover": [
         ("id", U),
         ("org_id", U),
@@ -1226,8 +1227,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     ).fetchall()
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
-    # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051)
+    # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
+    # presence rows, also against the previous hub code (migration 0095_device_presence_kept)
     assert functions == [
+        ("device_presence_kept",),
         ("prune_browser",),
         ("prune_terminal",),
         ("refuse_change",),
@@ -1336,7 +1339,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
-        # 0095_handed_runs (ADR-631 section 8): the runs and checks booked on a device
+        # 0096_handed_runs (ADR-631 section 8): the runs and checks booked on a device
         ("operation", "(handed_to) WHERE (handed_to IS NOT NULL)"),
         ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
@@ -1406,8 +1409,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("context_object", "state", ["uploading", "complete"]),
-        ("context_object", "kind", ["context", "log", "workspace"]),  # workspace: ADR-631, 0095_handed_runs
-        ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0095_handed_runs
+        ("context_object", "kind", ["context", "log", "workspace"]),  # workspace: ADR-631, 0096_handed_runs
+        ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0096_handed_runs
         ("ci_handover", "cancel", ["superseded", "closed", "stopped"]),
         ("attachment_object", "state", ["uploading", "complete"]),
         ("vm", "state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]),
@@ -1589,7 +1592,15 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
     assert database_acl is not None
     assert not re.search(r"[{,]=", database_acl[0])
     assert f"{migrated_db.writer_role}=c/" in database_acl[0]
-    functions = ("refuse_change", "task_number", "session_agent_path", "task_status", "prune_terminal", "prune_browser")
+    functions = (
+        "refuse_change",
+        "task_number",
+        "session_agent_path",
+        "task_status",
+        "prune_terminal",
+        "prune_browser",
+        "device_presence_kept",
+    )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
         assert function_acl is not None
