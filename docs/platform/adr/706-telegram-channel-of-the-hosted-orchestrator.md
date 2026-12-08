@@ -117,7 +117,11 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   counts the wrong codes of at most 1000 senders; any further sender is barred at once (bounded memory). An answered
   request never links again. A code sent by a group, a channel or a bot never links. A `/start` without a code from an
 account that is already linked is no link attempt: it is settled without an answer and counts neither as a wrong code
-nor as `refused`. After a link the runner ends the
+nor as `refused`; any other `/start` of a linked account that links nothing (a wrong code, a barred sender, no open
+request) is settled without an answer and never counted `refused`, while a wrong code still counts as a miss of that
+sender. The end-to-end notice is recorded only after Telegram took it: a notice refused for the bot's pause goes at
+the next pass, one that failed otherwise goes at the account's next link (so the notice is the one fixed text that can
+arrive twice: after a crash between Telegram's answer and that record, at the account's next link). After a link the runner ends the
   batch of updates it is handling: the rest is judged at the next pass with the record that names the new account; the
   runner keeps the version it wrote and polls again only once it holds that version (it fetches the record first and
   waits while the fetch fails). The account is added only to a record of the bot that received the `/start`.
@@ -187,7 +191,8 @@ nor as `refused`. After a link the runner ends the
   `answered`) and confirms its `getUpdates` offset only once it is settled – for a prompt, after the hub accepted it.
   An update that waits for the orchestrator (`held`: a resume, a start, a guest not ready yet) stops the batch and is
   offered again a few seconds later; after 60 passes (about five minutes) the chat gets the fixed text that the message
-  was not delivered. That hold is the serving device's: while the newest main session of the orchestrator has no
+  was not delivered - or, when any hand-over of the update had an unknown outcome (`unknown` on its row), that it may
+  not have arrived; this holds for every hold, also `orchestrator_starting`. That hold is the serving device's: while the newest main session of the orchestrator has no
   device, no device serves the bot, nothing polls and Telegram itself keeps the update (at most 24 hours, Telegram's
   own limit) until a device serves it again.
   An unknown outcome (a timeout, a lost answer, the guest's `503 unavailable`, or an update found `delivering` after
@@ -220,7 +225,10 @@ nor as `refused`. After a link the runner ends the
   hour (`sync.outbox.prune`). A send that fails with `429`, `5xx`, a timeout or an unreachable Telegram stays pending
   and is retried until its draft is gone; an answer whose draft is gone before it went out is lost for Telegram – the
   web conversation is the record – but never silently for a chat that had a pending row: that row is marked failed and
-  the chat gets one fixed text per gap that some answers could not be delivered there and are in the web. Where no row
+  the chat gets one fixed text per gap that some answers could not be delivered there and are in the web. Gap texts go
+  chat by chat: a chat's rows are failed right before its text goes; while the bot's pause holds the pass stops and
+  the rest stays `pending`, and a gap text refused with `429` puts that chat's rows back to `pending`, so the next pass
+  after the pause sends it. Where no row
   exists, no such text can be sent and the web conversation is the only record: answers written while the bot was
   stopped (`token_revoked`, `mismatch`) and no row was created, and answers not yet sent when the main session moved
   to another device or was replaced by a newer one.
@@ -240,7 +248,11 @@ nor as `refused`. After a link the runner ends the
   written, §3). A sender who is not linked, a group, a channel or a bot gets no answer at all (counted `refused`).
 - Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: the
   clients of one bot share one pause (in the runner's memory, per owner and bot), none of them calls Telegram
-  meanwhile, and the poller ends its batch before the next update; `401` – state `token_revoked` (no polling, no sending
+  meanwhile, and the poller ends its batch before the next update. The pause loses no fixed text: while it holds, an
+  update that would get one is kept (`held`) and a `/start` is not compared; a text refused with `429`, or refused
+  before any request for a pause set meanwhile, was not delivered, so its update or gap rows are kept and the text goes
+  once after the pause - only these refusals are sent again, a timeout or a server error may have delivered the text,
+  which is never sent again (at most once); `401` – state `token_revoked` (no polling, no sending
   until the record changes); `403` on a chat – that message `blocked` for that chat (counted); `400` on a send – that
   message failed for that chat; `409` (another consumer of the same token) – state `conflict` with backoff; `5xx` and
   timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`

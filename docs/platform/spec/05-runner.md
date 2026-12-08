@@ -3634,7 +3634,11 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `failed` `credential_missing` at once; an unreachable hub or another refusal proves no absence and keeps it open.
      A `/start` without a code from an account that is already linked is no link attempt: it is settled `answered`
      without an answer, never a wrong code and never `refused` (a stranger's bare `/start` still counts as a wrong
-     code of an open request).
+     code of an open request); any other `/start` of a linked account that links nothing is settled without an
+     answer and never counted `refused` (a wrong code still counts as that sender's miss). A `/start` is not compared
+     while the bot's pause holds; a link-failed text or a notice refused for the pause keeps the update, and the next
+     pass sends that text without comparing again. The notice is recorded (`telegram_notice`) only after Telegram took
+     it.
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
      or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
      bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing
@@ -3678,7 +3682,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well. A chat
    gets the messages written from its `linked_at` on. The mirror sends only with the cached record whose version
    `getMe` confirmed (`telegram_poll.confirmed_version` and `record_id`), and a pass during the bot's pause (item 5)
-   returns the remaining wait before it reads or sends anything. The text is read at send time from the session's local event
+   returns the remaining wait before it reads or sends anything. The gap rows of a chat are failed right before its
+   gap text goes; while the pause holds they stay `pending`, and a `429` on the gap text puts them back to `pending` as
+   they were. The text is read at send time from the session's local event
    drafts (`sync.outbox`). `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
    one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged.
    `telegram_out` holds only the message ID, the chat, the state and how many parts went out (stored after each
@@ -3698,8 +3704,11 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    `409` on a poll (another consumer of the token) → state `conflict` with backoff; `5xx`, timeouts, an unreachable
    Telegram and answers of the wrong form → backoff (`unreachable` on a poll). A send that fails with `429`, `5xx`, a
    timeout or an unreachable Telegram stays `pending` and is retried with backoff until its draft is gone (item 4: then
-   `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. A fixed text is
-   sent once, best effort.
+   `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. `send_fixed`
+   answers `sent`, `later` (`rate_limited`: not delivered, kept for a later pass) or `dropped` (any other failure, not
+   tried again; a `403` counts a blocked chat); fixed texts are stored before they are sent, so each goes at most once
+   and none is lost to a pause - but the end-to-end notice, recorded after the send, which a crash between Telegram's
+   answer and its record sends again at the account's next link.
 6. Status: `PUT /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}`, with every state the record it
    belongs to (`record_id`, `record_version`: the row's, which for `ok` is `telegram_poll.confirmed_version`) and with
    `ok` also the `bot_id` `getMe` confirmed (`03-api.md` §6.1; the hub refuses a status of another record or an older
