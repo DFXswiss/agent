@@ -23,7 +23,8 @@ so a `bot_id` named without its token never keeps the bot from its owner:
 - `report(...)`: `PUT /v1/device/telegram/{owner}` - `state`, `state_at` (when the state was last set), the counters,
   the reporting device and the claim (`CLAIMING`, `RELEASING`); an `Outcome` that says whether the row changed (an
   unchanged report writes nothing), whether the state, the claim or the device changed (only that is audited; a change
-  of the device with the device and counters the row held before, so another device's counting afresh loses nothing)
+  of the device, and a lower counter of the same device - a reset of its local store -, with the device and counters
+  the row held before, so no stored count is replaced without history)
   and whether the report named another bot (stored as `mismatch`). A report `ok` while another owner's row claims the
   bot is `409 id_conflict` (`bot_in_use`), one checked with another record or an older version of it than the stored
   one (`hub.credential.version` of the row's `credential_id`) `409 version_conflict` (`record_outdated`); both write
@@ -158,12 +159,15 @@ class Report:
 class Outcome:
     """What `report` did: `changed` whether the row changed (an unchanged report writes nothing and is not audited),
     `mismatch` whether the report named another `bot_id` than the row's (the report is refused afterwards), `audited`
-    whether the state, the claim or the reporting device changed (a change of the counters alone is stored without a
-    `telegram.status` row: a stranger who writes to the bot raises `refused` on every pass), `previous` when another
-    device than the one of the row's last report reports: that device and the counters the row held
-    (`previous_device_id`, `previous_refused`, `previous_blocked`) - another device counts afresh, so the audit row
-    keeps the former device's counters the report overwrote (E-66); None for the row's first report (no device, no
-    count before it)."""
+    whether the state, the claim or the reporting device changed or a counter of the same device went down (higher
+    counters of the same device alone are stored without a `telegram.status` row: a stranger who writes to the bot
+    raises `refused` on every pass), `previous` the device of
+    the row's last report and the counters the row held (`previous_device_id`, `previous_refused`,
+    `previous_blocked`) when the report overwrites counts that its own values do not contain - another device reports
+    (it counts afresh), or the same device reports a lower `refused` or `blocked` (a reset of its local store; its
+    counters otherwise only grow) - so the audit row keeps what the report replaced (E-66; both cases audited, also
+    when nothing else changed); None for the row's first report (no device, no count before it) and for a report of
+    the same device whose counters did not go down (a higher count contains the stored one: no row)."""
 
     changed: bool
     mismatch: bool = False
@@ -211,7 +215,9 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
         if error.diag.constraint_name != BOT_CONSTRAINT:
             raise
         raise _in_use() from None
-    if reporter is None or reporter == device:  # before the first report the row holds no device and no count
+    # the same device's counters only grow; a lower one is a reset of its local store and replaces the stored count
+    reset = reporter == device and (new_refused < refused or new_blocked < blocked)
+    if reporter is None or (reporter == device and not reset):  # before the first report: no device, no count
         return Outcome(changed=True, mismatch=mismatch, audited=moved or (reporter, bool(claimed)) != (device, claim))
     previous = {"previous_device_id": str(reporter), "previous_refused": refused, "previous_blocked": blocked}
     return Outcome(changed=True, mismatch=mismatch, audited=True, previous=previous)

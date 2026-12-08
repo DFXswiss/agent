@@ -312,6 +312,34 @@ def test_another_device_keeps_the_former_counters_in_the_audit(bot: Bot) -> None
     assert audits(bot)[2][5] == {"state": "unreachable", "refused": 1, "blocked": 0, "claimed": True}
 
 
+def test_a_reset_of_the_devices_counters_keeps_the_former_ones_in_the_audit(bot: Bot) -> None:
+    """E-66: a device's counters only grow, so a higher count of the same device contains the stored one and writes no
+    row. A lower `refused` or `blocked` of the same device (a reset of its local store) replaces counts it does not
+    contain: its `telegram.status` row keeps that device and the counters the row held (`previous_*`), also when
+    nothing else changed."""
+    bot.created()
+    assert bot.status("ok", 0, 0).status_code == 200
+    first = {"state": "ok", "refused": 0, "blocked": 0, "claimed": True}
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 5, 2).status_code == 200  # higher: stored, no row
+    assert [row[5] for row in audits(bot)] == [first]
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 1, 2).status_code == 200  # `refused` went down
+    assert bot.stored()[0][3:5] == (1, 2)
+    reset = {"state": "ok", "refused": 1, "blocked": 2, "claimed": True}
+    previous = {"previous_device_id": bot.device.id, "previous_refused": 5, "previous_blocked": 2}
+    assert audits(bot)[1:] == [("device", bot.device.id, bot.device.id, "user", bot.user.id, {**reset, **previous})]
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 3, 2).status_code == 200  # higher again: no row
+    assert len(audits(bot)) == 2
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 3, 0).status_code == 200  # `blocked` went down
+    lowered = {"state": "ok", "refused": 3, "blocked": 0, "claimed": True}
+    kept = {"previous_device_id": bot.device.id, "previous_refused": 3, "previous_blocked": 2}
+    assert audits(bot)[2][5] == {**lowered, **kept}
+    assert results(bot) == ["ok", "ok", "ok"]
+
+
 def test_ok_names_the_record_version_it_checked(bot: Bot) -> None:
     """With `ok` the device names the record and version its `getMe` checked. An older version than the stored one,
     or another record, is `409 version_conflict` with reason `record_outdated` and the stored version as `expected`,
