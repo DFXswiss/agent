@@ -2127,6 +2127,22 @@ default: only the kinds whose catalog allows it are tried. Chosen kind and model
 subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
 settings and the task's consent (§10.7, ADR-081).
 
+**One model and provider family per session** (ADR-791): the first resolution of a session binds it to the family of
+the access it chose - `claude` (the owner's own subscription and API key, the operator's pool and the shared
+subscriptions) or `openrouter` (`platform`) - and to its model (`runner.session.bound_family`/`bound_model_id`,
+runner migration `0076_session_model_binding`; the hub stores the same from the first transition, `binding` of the
+device state). Every later resolution of the session - a resume, a move after a used-up access, a probe of the
+reconcile step `model_fallback`, a successor after a failure on another device (the hub's `binding`) - walks only the
+kinds of that family (those of the preference, else all of the family in the order of `auto`) and runs the bound model
+as a required model (the family default when none is bound), whatever the preference, the fallback settings or the
+task's consent say. Without an access of its family a session waits like any session on a used-up access (a release
+time) or fails `model_access_unavailable`; DFX access is never the fallback of a session bound to `claude`, and no
+subscription serves a session bound to `openrouter`. A session served across families - a binding whose model its
+family does not serve (refused at the resolution), a binding of another family than the session's access, or a `400`
+of its gateway for a model of the other family (`model.usage`) - fails `model_not_allowed` and its guest session is
+stopped, also while it is `suspended` (`model.gateways.misbound`, run before every renewal); a prompt then starts the
+task again in a new session with its own binding.
+
 ### 10.2 Gateway (`/model/…` in `agent-guest-api`)
 
 - Accepts only the session token (header `Authorization: Bearer` or `x-api-key`), maps to the session's
@@ -2285,7 +2301,12 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   state does not list yet – a subagent starts right after its `subagent.request`, before the hub names it in
   `sessions` – takes the owner's preference, `fallback` and `model_consent` from its parent's entry, else from an entry
   of the same task and owner (HOT-31): a subagent and a resumed session cross to `dfx` exactly when their main session
-  does, and never start on an access known to be used up while another allowed one is free.
+  does, and never start on an access known to be used up while another allowed one is free. **Only inside the
+  session's provider family** (ADR-791, §10.1): the crossing rules decide among the accesses of the family a session
+  is bound to - from the owner's own subscription to the organization's pool, both `claude`; a session bound to
+  `claude` is never moved, paused towards or continued on `platform`, and a session bound to `openrouter` never on a
+  subscription. A session's first resolution, which binds it, follows these rules across both families; the DFX choice
+  of a wait (`dfx_choice`) counts only accesses of the session's family.
 - **Required model** (HOT-31, ADR-641 §2). `sessions[].model_required` (optional, default false; anything but a
   boolean fails the step) marks `model_id_pref` as the model chosen for the task: the session takes only the steps
   whose catalog allows it, never another model; no step that serves it fails a main session
