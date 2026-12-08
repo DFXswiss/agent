@@ -33,10 +33,13 @@ async def children(conn: AsyncConnection[Any]) -> list[LocalSession]:
 
 
 async def in_flight(conn: AsyncConnection[Any], task_id: str) -> int:
-    """Accepted `subagent.request` operations of the task whose child is not a local session yet."""
+    """Accepted `subagent.request` operations of the task whose child is not a local session yet. A child the hub placed
+    on another device is left out: it never gets a local session, and its `runner.remote_child` row, written at the
+    hub's decision, counts it already (`counts`) while `Remote.start` waits."""
     cur = await conn.execute(
         "SELECT count(*) FROM runner.operation o WHERE o.task_id = %s AND o.type = %s AND o.state = ANY(%s)"
-        " AND NOT EXISTS (SELECT 1 FROM runner.session s WHERE s.id = o.child_session_id)",
+        " AND NOT EXISTS (SELECT 1 FROM runner.session s WHERE s.id = o.child_session_id)"
+        " AND NOT EXISTS (SELECT 1 FROM runner.remote_child r WHERE r.session_id = o.child_session_id)",
         (task_id, OP_TYPE, list(IN_FLIGHT)),
     )
     row = await cur.fetchone()

@@ -1269,6 +1269,38 @@ def test_a_request_waits_for_the_start_and_fails_with_the_reason_of_a_child_that
     run(rig, body)
 
 
+def test_a_remote_start_in_flight_counts_its_child_once(rig: Rig) -> None:
+    """Review 2 of #675: while `Remote.start` waits, the request is `executing` and its child has a
+    `runner.remote_child` row but never a `runner.session` row; `store.counts` counts it once (`in_flight` leaves it
+    out), so the limit check of a further request (`op_prechecks.limits`) does not see it twice."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        state(found, remote_children=[listed(child, parent, "requested")])
+        elsewhere = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+        started = asyncio.ensure_future(found.subagent(parent, child=child, decision=elsewhere))
+
+        async def waiting() -> bool:
+            rows = await env.rows("SELECT count(*) FROM runner.remote_child WHERE session_id = %s", child)
+            return rows == [(1,)] and bool(found.env.clock.sleeps)
+
+        await until(waiting, "the remote start waiting")
+        request = await env.rows("SELECT state FROM runner.operation WHERE child_session_id = %s", child)
+        assert request == [("executing",)]
+        async with env.pool.connection() as conn:
+            assert await store.in_flight(conn, TASK) == 0
+            assert await store.counts(conn, TASK) == (1, 1)
+        state(found, remote_children=[listed(child, parent, "agent_starting")])
+        op = await started
+        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        async with env.pool.connection() as conn:
+            assert await store.counts(conn, TASK) == (1, 1)
+
+    run(rig, body)
+
+
 def test_a_placed_child_whose_request_never_arrives_fails_after_the_bound(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
