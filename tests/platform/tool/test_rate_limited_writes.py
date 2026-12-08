@@ -124,6 +124,23 @@ def test_add_names_the_record_whose_write_failed_after_it_may_have_taken_effect(
     assert list(state_of(hub).records) == [stored]
 
 
+def test_a_written_record_whose_login_the_hub_refused_is_named(tool: Tool, hub: HubFake, account: User) -> None:
+    """The record is written, the hub refuses its login (verified, nothing sent): the failure names the record and the
+    command that sends its login, no request; that command logs it in without a second record."""
+    parallel_device(tool, hub, account)
+    hub.hooks[REQUESTS] = refused(1, (403, {"error": "forbidden"}))
+    failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden"), failed
+    [record] = state_of(hub).records
+    assert failed["subscription_id"] == record
+    assert failed["resume"] == f"agent-platform subscriptions login --id {record}"
+    assert "request_id" not in failed
+    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    resumed = tool.run(*failed["resume"].split()[1:], "--wait", "0")[1]
+    assert resumed["subscription_id"] == record, resumed
+    assert list(state_of(hub).records) == [record]
+
+
 def test_a_record_whose_write_the_hub_refused_is_not_named(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -373,7 +373,8 @@ edit` sets missing ones) -, `topic_id` (the topic `task capture --new-topic` wro
 `topic create` and `task edit --new-topic` name as well when their write may have taken effect; the repetition takes `--topic <topic_id>` instead of `--new-topic`, after `topic create --org <org_id> --name <name>
 --topic <topic_id>`, which writes the topic under that ID when its write was lost and gives an existing one the same
 name again), `subscription_id`, `request_id` and `resume`, the command built from the IDs of this run
-(`next` stays the fixed text of the error code). Other writes name nothing: a repeated `task prompt` after such a
+(`next` stays the fixed text of the error code). Other writes name nothing beyond the `request_id` every device
+request names when it may exist (`devicereq.submit`): a repeated `task prompt` after such a
 failure may post the prompt twice, so the caller reads `task show` first.
 
 ### 8.4 Commands
