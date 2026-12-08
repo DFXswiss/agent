@@ -136,9 +136,9 @@ task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`, default 0 since the
 `AGENT_HUB_CONTEXT_KEEP` (default 1 complete
 checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older ones are deleted when a newer one completes, never one pinned for a successor), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
-`session.context_refused {reason, scope, limit, used, requested}` and, in the same transaction, deletes the chunks the
-refused upload stored before - the object by that device while `uploading`, never a complete one (ADR-111 addendum
-2026-12-08, part D); the runner keeps the local copy and a restore on the same device uses it), uploads without a new
+`session.context_refused {reason, scope, limit, used, requested}`, the runner keeps the local copy and a restore on
+the same device uses it; what a refused upload stored stays until the 6 h expiry below, ADR-111 addendum 2026-12-08
+part D), uploads without a new
 chunk for 6 h are removed by a job. Runner: workspace limit `context_workspace_bytes`
 (default 4 GiB), transcript limit `context_transcript_bytes` (default 4 GiB). Reaching a limit gives a clear message
 (audit row, metric, log line), never a silent loss of older checkpoints.

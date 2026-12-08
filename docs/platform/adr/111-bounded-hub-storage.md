@@ -195,14 +195,13 @@ again, and gigabytes on the hub are a defect. Three changes:
 - **C. The object limit defaults to 32 MiB.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB
   before), the value the production hub runs with. A larger checkpoint is refused as before (`413 quota_exceeded`,
   scope `object`); the runner keeps its local copy and reports it (ADR-072 §6).
-- **D. A refused upload goes at once.** A larger checkpoint is refused only at the chunk that crosses the limit, so
-  every refusal left up to the limit in `hub.context_chunk` until `contexts.expire` removed it six hours later, and a
-  session above the limit tries again every ten minutes under a new object (measured 2026-12-08: 376 refusals in
-  four hours left 11 GB). The transaction that writes the audit row `session.context_refused` now also deletes the
-  refused upload: the object of that ID by the calling device in state `uploading`, its chunks by cascade
-  (`agent_hub.contexts.store.record_refusal`). A complete checkpoint and another device's object are never touched;
-  the runner never completes a refused object (it ends it `refused` and keeps its local copy). Response and audit
-  row are unchanged.
+- **D. A refused upload stays until `contexts.expire`.** A larger checkpoint is refused only at the chunk that
+  crosses the limit, so every refusal leaves up to the limit in `hub.context_chunk` until `contexts.expire` removes
+  it six hours later, as for every interrupted upload (measured 2026-12-08: 376 refusals in four hours left 11 GB
+  under the old limit). Deleting a refused upload at the refusal is a deletion by the hub under
+  [E-66](../KONZEPT.md#e-66) that the owner has not decided ([KONZEPT part D](../KONZEPT.md#d-offen); E-67 decides
+  only the checkpoints of closed tasks), so `agent_hub.contexts.store.record_refusal` writes the audit row
+  `session.context_refused` and deletes nothing; the 32 MiB limit of C bounds what one refusal leaves.
 
 No migration, no change of the hub API, the runner or the contracts. Stored backlog: the next passes of the job delete
 the checkpoints of every task closed before (in batches of 500 per hour), or the operator runs
