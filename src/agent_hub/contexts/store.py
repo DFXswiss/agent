@@ -8,11 +8,16 @@ device under the same object ID is `409 id_conflict`. A chunk is stored once: th
 `replayed: true`, other bytes at a stored index (or any chunk after the commit) `409 id_conflict`. A sealed chunk is
 at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` (`413 size_exceeded`). Quotas
 (`413 quota_exceeded` with `detail.quota {scope, limit, used}`): the sealed bytes of one checkpoint stay within
-`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (a log is bounded by the runner's log limit and its organisation quota, not by
-this one; ADR-111 addendum 2026-12-08 part C), those of every checkpoint of the organisation within
+`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (those of one log within `AGENT_HUB_LOG_MAX_OBJECT_BYTES`; the refusal names the
+limit that applied), those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
-requested}` (actor the device, result `denied`) in a transaction of its own, after the refused one was rolled back.
+requested}` (actor the device, result `denied`) in a transaction of its own, after the refused one was rolled back,
+and removes in it the chunks the refused upload stored before: the object of that ID by the calling device while it is
+`uploading` (a complete checkpoint or another device's object is never touched). The runner never completes a refused
+object (it ends it `refused` and keeps its local copy), so these chunks would only hold the disk until `contexts.expire`
+six hours later (ADR-111 addendum 2026-12-08, rule E-67: a checkpoint above the object limit - 32 MiB by default -
+never holds the disk).
 
 **Commit** (`POST /v1/device/contexts/{object}/commit` `{manifest, sig}`, same rights; exactly ADR-072 section 3): the
 object must exist (`404`) and belong to the calling device (`403`); the manifest has the format of
@@ -163,6 +168,9 @@ class Limits:
     log_org_bytes: int = 0
     """The sealed bytes of every log of the organisation (`AGENT_HUB_LOG_ORG_BYTES`, ADR-080 section 3): logs have a
     quota of their own, so they never crowd out the checkpoints a resume needs."""
+    log_max_object_bytes: int = 0
+    """The sealed bytes of one log (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, ADR-080 section 3): `max_object_bytes` bounds a
+    checkpoint only, so its 32 MiB never cut a log."""
 
 
 @dataclass(frozen=True)
@@ -225,7 +233,13 @@ class QuotaRefused(HubError):
 
 
 def record_refusal(connection: Connection, device: UUID, refused: QuotaRefused, now: datetime) -> None:
-    """The audit row of a refused chunk (module docstring); its own transaction, the refused one is rolled back."""
+    """The audit row of a refused chunk (module docstring); its own transaction, the refused one is rolled back. The
+    chunks the upload stored before are removed at once (their object, by cascade): the runner never completes a
+    refused object, and they would hold their disk space until `contexts.expire` six hours later."""
+    connection.execute(
+        "DELETE FROM hub.context_object WHERE id = %s AND author_id = %s AND state = 'uploading'",
+        (refused.object_id, device),
+    )
     session = refused.session
     append_audit(
         connection,
@@ -287,10 +301,9 @@ def put_chunk(
         return True
     if row[2] != "uploading":
         raise HubError("id_conflict")
-    if kind == "context" and row[3] + len(ct) > limits.max_object_bytes:
-        raise QuotaRefused(
-            session, object_id, scope="object", limit=limits.max_object_bytes, used=int(row[3]), requested=len(ct)
-        )
+    object_limit = limits.max_object_bytes if kind == "context" else limits.log_max_object_bytes
+    if row[3] + len(ct) > object_limit:
+        raise QuotaRefused(session, object_id, scope="object", limit=object_limit, used=int(row[3]), requested=len(ct))
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
     used = int(
         cast(

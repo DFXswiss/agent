@@ -48,10 +48,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
         "context_object": (
             "retention",
-            "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; a closed task's checkpoints at the next pass after"
-            " the close (AGENT_HUB_CONTEXT_CLOSED_DAYS, 0) and its logs after AGENT_HUB_LOG_CLOSED_DAYS (30) days"
-            " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
-            " (contexts.expire)",
+            "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; checkpoints of closed tasks at the next pass"
+            " (AGENT_HUB_CONTEXT_CLOSED_DAYS, 0), their logs after AGENT_HUB_LOG_CLOSED_DAYS (30)"
+            " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; a refused upload at the refusal;"
+            " uploads without a chunk for 6 h (contexts.expire)",
         ),
         "context_chunk": ("retention", "the chunks of context_object (cascade)"),
         "context_start_failure": (

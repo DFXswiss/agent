@@ -51,6 +51,7 @@ def test_complete_configuration() -> None:
     assert (config.context_closed_days, config.log_closed_days) == (0, 30)
     assert config.log_keep == 500
     assert config.log_org_bytes == 100 * 1024**3
+    assert config.log_max_object_bytes == 8 * 1024**3  # a log keeps the object limit it had before the 32 MiB
     assert config.platform_budget_usd_per_org_day is None
     assert config.model_catalog.platform_default == "deepseek/deepseek-v4.1-flash-1017"
     assert config.signer().key_id == "hub-test"
@@ -69,6 +70,7 @@ def test_optional_values(tmp_path: Path) -> None:
             AGENT_HUB_CONTEXT_ORG_BYTES="9007199254740991",
             AGENT_HUB_LOG_KEEP="999999",
             AGENT_HUB_LOG_ORG_BYTES="1",
+            AGENT_HUB_LOG_MAX_OBJECT_BYTES="268435456",
             AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY="12.5",
             AGENT_HUB_HOST="localhost",
         )
@@ -80,6 +82,7 @@ def test_optional_values(tmp_path: Path) -> None:
     assert config.context_keep == 5
     assert config.context_org_bytes == 2**53 - 1
     assert (config.log_keep, config.log_org_bytes) == (999_999, 1)
+    assert config.log_max_object_bytes == 256 * 1024**2
     assert config.platform_budget_usd_per_org_day == Decimal("12.5")
     assert config.bind_host == "localhost"
 
@@ -206,6 +209,9 @@ def test_owner_database_is_forbidden_in_the_hub_process(value: str) -> None:
         ("AGENT_HUB_LOG_KEEP", "0", "from 1 to 999999"),
         ("AGENT_HUB_LOG_KEEP", "1000000", "from 1 to 999999"),
         ("AGENT_HUB_LOG_ORG_BYTES", "0", "from 1 to 9007199254740991"),
+        ("AGENT_HUB_LOG_MAX_OBJECT_BYTES", "0", "from 1 to 9007199254740991"),
+        ("AGENT_HUB_LOG_MAX_OBJECT_BYTES", "256MiB", "from 1 to 9007199254740991"),
+        ("AGENT_HUB_LOG_MAX_OBJECT_BYTES", "9007199254740992", "from 1 to 9007199254740991"),
         ("AGENT_HUB_CAPACITY_REFUSALS", "0", "from 1 to 1000"),
         ("AGENT_HUB_REFUSAL_HOLD_SECONDS", "86401", "from 0 to 86400"),
         ("AGENT_HUB_DEVICE_FAILOVER_SECONDS", "86401", "from 1 to 86400"),

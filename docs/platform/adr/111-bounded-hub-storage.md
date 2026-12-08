@@ -175,14 +175,14 @@ largest checkpoint (1585 MiB) was 95 % Claude Code's `file-history/<id>/` (1.5 G
 each edit). The checkpoints of closed tasks were 30 GB, kept 30 days by section 1; the object limit was 8 GiB, so
 nothing stopped such a checkpoint. The owner's rule ([E-67](../KONZEPT.md#e-67)): the hub is an orchestrator
 of cloud sessions and holds what is relevant for that work; what GitHub holds or is stored already is not stored
-again, and gigabytes on the hub are a defect. Four changes:
+again, and gigabytes on the hub are a defect. Three changes:
 
 - **A. The guest no longer exports `file-history`.** `agent_guest.contexts.export_context` leaves out
   `file-history/<claude_session_id>/` (it changes ADR-072 §2). The copies Claude Code keeps before each edit are no
   part of the conversation; the files themselves are in the workspace (whose checkpoint part holds only what git does
   not, section 1) or on GitHub. The resume needs only the conversation file (the spike of ADR-072 §2); what a restored
-  session lacks is Claude Code's rewind of file edits made before the restore. The guest's `stage` still accepts
-  `transcript/file-history/<id>/`, so an older checkpoint restores as before.
+  session lacks is Claude Code's rewind of file edits made before the restore. The guest's `stage` still accepts `transcript/file-history/<id>/`, so
+  an older checkpoint restores as before.
 - **B. The checkpoints of a closed task go at once; the logs keep their 30 days.** `AGENT_HUB_CONTEXT_CLOSED_DAYS`
   applies to checkpoints only and defaults to **0** (0 to 3650): the next hourly pass of `storage.context_retention`
   after the close deletes them (the owner decided this for closed tasks on 2026-12-08). A prompt to a closed task then
@@ -192,24 +192,26 @@ again, and gigabytes on the hub are a defect. Four changes:
   `agent-hub storage-cleanup` run both, each delete repeats its condition in the same statement and locks the task
   row for share (a reopening meanwhile keeps the objects). The cleanup's `--closed-days` (now 0 to 3650) is for
   checkpoints only. The job's log line names the kind (`storage.context_retention kind=… objects=… bytes=…`).
-- **C. The object limit defaults to 32 MiB.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB
-  before), the value the production hub runs with. A larger checkpoint is refused as before (`413 quota_exceeded`,
-  scope `object`); the runner keeps its local copy and reports it (ADR-072 §6). The limit applies to checkpoints
-  only: a log (ADR-080) stays bounded by the runner's `AGENT_RUNNER_LOG_MAX_MIB` (256 MiB) and by
-  `AGENT_HUB_LOG_ORG_BYTES`, as before, when the 8 GiB object limit never reached it.
-- **D. A refused upload stays until `contexts.expire`.** A larger checkpoint is refused only at the chunk that
-  crosses the limit, so every refusal leaves up to the limit in `hub.context_chunk` until `contexts.expire` removes
-  it six hours later, as for every interrupted upload (measured 2026-12-08: 376 refusals in four hours left 11 GB
-  under the old limit). Deleting a refused upload at the refusal is a deletion by the hub under
-  [E-66](../KONZEPT.md#e-66) that the owner has not decided ([KONZEPT part D](../KONZEPT.md#d-offen); E-67 decides
-  only the checkpoints of closed tasks), so `agent_hub.contexts.store.record_refusal` writes the audit row
-  `session.context_refused` and deletes nothing; the 32 MiB limit of C bounds what one refusal leaves.
+- **C. The object limit of a checkpoint defaults to 32 MiB.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to
+  33554432 (8 GiB before), the value the production hub runs with. A larger checkpoint is refused as before
+  (`413 quota_exceeded`, scope `object`); the runner keeps its local copy and reports it (ADR-072 §6). The limit
+  bounds checkpoints only: a log (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit
+  `AGENT_HUB_LOG_MAX_OBJECT_BYTES` (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names
+  the limit that applied.
+- **D. A refused upload goes at once.** A larger checkpoint is refused only at the chunk that crosses the limit, so
+  every refusal left up to the limit in `hub.context_chunk` until `contexts.expire` removed it six hours later, and a
+  session above the limit tries again every ten minutes under a new object (measured 2026-12-08: 376 refusals in
+  four hours left 11 GB). The transaction that writes the audit row `session.context_refused` now also deletes the
+  refused upload: the object of that ID by the calling device in state `uploading`, its chunks by cascade
+  (`agent_hub.contexts.store.record_refusal`). A complete checkpoint and another device's object are never touched;
+  the runner never completes a refused object (it ends it `refused` and keeps its local copy). Response and audit
+  row are unchanged.
 
-No migration, no change of the hub API or the contracts. The runner changes with A: it leaves
-`transcript/file-history/**` out of every archive before it seals it, also an older guest's (`gitpart.HISTORY`,
-ADR-072 addendum 2026-12-08). Stored backlog: the next passes of the job delete the checkpoints of every task closed
-before (in batches of 500 per hour), or the operator runs `agent-hub storage-cleanup --phase contexts` and then
-`agent-hub storage-reclaim` (runbook [hub-storage](../runbooks/hub-storage.md)).
+No migration and no change of the hub API or the contracts; the guest and the runner leave the file history out
+(ADR-072 addendum 2026-12-08). Stored backlog: the next passes of the job delete
+the checkpoints of every task closed before (in batches of 500 per hour), or the operator runs
+`agent-hub storage-cleanup --phase contexts` and then `agent-hub storage-reclaim` (runbook
+[hub-storage](../runbooks/hub-storage.md)).
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
