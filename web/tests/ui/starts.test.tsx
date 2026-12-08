@@ -2,7 +2,7 @@
 // fake hub - the tree over several levels from one request (no request per session), the header with the time of the
 // data and the sessions per model, the creators, a pin stored at the hub that orders the tasks also in another
 // browser, the live update when a session starts (in a listed task at once, in a new task by one new read, at most
-// once every 30 seconds), an orchestrator outside the tree, the notes of a cut answer, failures, and the tab "Sessions"
+// once per window of the monitoring overview), an orchestrator outside the tree, the notes of a cut answer, failures, and the tab "Sessions"
 // of a task as the tree of that one task with its link to the organization's.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore, type Store } from '../../src/core/store';
+import { RELOAD_MS } from '../../src/core/store/slices/monitoring';
 import { setIdentity, setSession } from '../../src/core/store/slices/me';
 import { addKeys, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -63,17 +64,22 @@ class Hub {
   clock = 200;
   /** How far the browser's clock moves while a read runs (milliseconds). */
   tick = 0;
-  /** What happens in the browser while the next read runs (once). */
-  during: (() => void) | null = null;
+  /** What happens in the browser while a read runs, by the number of that read (1 is the first). */
+  during: ((read: number) => void) | null = null;
+  /** The next read fails with this (once). */
+  failNext: HubError | null = null;
+  reads = 0;
 
   constructor(readonly t: TaskWorld) {}
 
   serve(client: FakeClient): void {
     client.on(`GET /v1/orgs/${this.t.org}/session-starts`, (_body, target) => {
+      this.reads += 1;
       this.t.clock.now += this.tick;
-      const during = this.during;
-      this.during = null;
-      during?.();
+      this.during?.(this.reads);
+      const once = this.failNext;
+      this.failNext = null;
+      if (once !== null) throw once;
       if (this.failure !== null) throw this.failure;
       const only = new URLSearchParams(target.split('?')[1] ?? '').get('task');
       const tasks = this.tasks
@@ -310,10 +316,12 @@ describe('who started whom', () => {
     expect(screen.getByText('Level 5')).toBeTruthy();
     expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 8 sessions$/);
     expect(starts(t.client, t)).toHaveLength(1);
-    // a session of a task the read did not list (created after it): one new read brings the task
+    // a session of a task the read did not list (created after it): one new read brings the task, once the window of
+    // the monitoring overview has passed since the last read
     const T4 = '0190f000-0000-7000-8000-000000000104';
     hub.tasks.push({ task: taskRow(t, { task_id: T4, number: 4 }), creator: null });
     hub.sessions.push(node(250, T4, null));
+    t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, row(250, T4, null), [], t.clock.now));
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
     await waitFor(() => expect(nodes().map((item) => item.dataset.key)).toContain(sid(250)));
@@ -321,46 +329,49 @@ describe('who started whom', () => {
     expect(screen.getAllByTestId('starts.origin').at(-1)!.textContent).toContain('Creator not recorded');
   });
 
-  it('reads again for new tasks at most once every 30 seconds', async () => {
+  it('reads again for new tasks at most once per window of the monitoring overview', async () => {
     const { t } = await setup();
     mount(t);
     await waitFor(() => expect(nodes()).toHaveLength(9));
     const unlisted = (n: number, task: string) =>
       sessionRow(t, { session_id: sid(n), task_id: task, created_at: at(n) }) as unknown as SessionRow;
-    // the session below is in the store when the next read is sent: once that read is in, it stops asking
+    // the window has passed since the first read; the session below is in the store when the next read is sent: once
+    // that read is in, it stops asking
+    t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, unlisted(250, '0190f000-0000-7000-8000-000000000104'), [], t.clock.now));
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
-    // still unlisted after the read (e.g. beyond the hub's 200 tasks); a later new task waits for the 30 seconds
+    // still unlisted after the read (e.g. beyond the hub's 200 tasks); a later new task waits for the window
     act(() => putSession(t.store, unlisted(450, '0190f000-0000-7000-8000-000000000105'), [], t.clock.now));
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect(starts(t.client, t)).toHaveLength(2);
   });
 
-  it('asks again after a read that failed or that a new task outran, every 30 seconds', async () => {
+  it('asks again after a read that failed or that a new task outran', async () => {
     const { t, hub } = await setup();
     mount(t);
     await waitFor(() => expect(nodes()).toHaveLength(9));
-    // 30 s pass per read; the sessions below are of tasks no answer lists (beyond the hub's limit, say)
-    hub.tick = 30_000;
-    hub.failure = new HubError('unavailable', 503);
+    // a window passes per read; the sessions below are of tasks no answer lists (beyond the hub's limit, say)
+    hub.tick = RELOAD_MS;
+    hub.failNext = new HubError('unavailable', 503);
     const unlisted = (n: number, second: number) =>
       sessionRow(t, {
         session_id: sid(n),
         task_id: `0190f000-0000-7000-8000-${(0x200 + n).toString(16).padStart(12, '0')}`,
         created_at: at(second),
       }) as unknown as SessionRow;
+    // while the third read runs, a session of a new task arrives that started before the answer's time (it committed
+    // just after the hub's snapshot)
+    hub.during = (read) => {
+      if (read === 3) act(() => putSession(t.store, unlisted(460, 100), [], t.clock.now));
+    };
+    t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, unlisted(450, 150), [], t.clock.now));
-    // the read fails: the page says so and asks again by itself
-    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
-    await waitFor(() => expect(screen.getByTestId('starts.error')).toBeTruthy());
-    hub.failure = null;
-    // while that read runs, a session of a new task arrives that started before the answer's time (it committed just
-    // after the hub's snapshot): it asks again, as 30 s passed since the last read
-    hub.during = () => act(() => putSession(t.store, unlisted(460, 100), [], t.clock.now));
-    await waitFor(() => expect(starts(t.client, t)).toHaveLength(3), { timeout: 4000 });
-    hub.tick = 0; // from here no time passes
+    // the second read fails and the page asks again by itself; the third one is outrun by the new session and asks
+    // once more; the fourth holds every session of the store
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(4), { timeout: 4000 });
+    expect(hub.reads).toBe(4);
     // every session was in the store when the last read was sent: nothing asks any more
+    hub.tick = 0;
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect(starts(t.client, t)).toHaveLength(4);
   }, 20_000);

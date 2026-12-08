@@ -41,8 +41,9 @@ shows where sessions run (devices, VMs). None of them shows the start relation a
    Every session shows its short ID, its model (colour and name), its start time and how many it started.
 4. **Live.** The page keeps the read and adds the sessions of the `session` frames of the listed tasks (the `tasks`
    slice), also a changed model of a session it has; a session of a task the read did not list that arrives after
-   the read was sent (what the browser held then, not a time, decides) reads the tree again after two seconds, at
-   most once every 30 seconds, also after a failed read – one request, never one per session.
+   the read was sent (what the browser held then, not a time, decides) reads the tree again at most once
+   per window of the monitoring overview after the last read (`RELOAD_MS`, 15 seconds, the same schedule the overview
+   uses for entities it does not list yet), also after a failed read – one request, never one per session.
 5. **Pin.** `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
    `0092_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
    (rule E-50); a pin is personal and changes nothing for others.

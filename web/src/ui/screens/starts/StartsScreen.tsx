@@ -7,15 +7,16 @@
 //
 // Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`); live: the sessions the live channel brings for
 // the listed tasks join the tree at once, a session of a task the read did not list (a task created since) reads the
-// tree again after `RELOAD_MS`, at most once every `RELOAD_EVERY_MS` (one request, never one per session). A pin is
+// tree again at most once per `RELOAD_MS` of the monitoring overview (one request, never one per session). A pin is
 // stored on the hub for the person (E-50) and the tree is read again. The rows go through `WindowedList`
 // (`starts.tree`), memoized on their content.
 import '../../../core/i18n/lazy/starts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
 import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
+import { RELOAD_MS } from '../../../core/store/slices/monitoring';
 import {
   dataTime,
   flattenStarts,
@@ -45,11 +46,6 @@ import { WindowedList } from '../../lists/WindowedList';
 import { NoName, personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
-
-/** A session of a task the read did not list reads the tree again after this long (several arrive together). */
-export const RELOAD_MS = 2000;
-/** Such reads happen at most this often. */
-export const RELOAD_EVERY_MS = 30_000;
 
 /** Rows shown at first, added per move, rendered at most. */
 export const WINDOW = 100;
@@ -249,28 +245,28 @@ const attributes = (item: Item) => ({
 });
 
 /**
- * Reads the tree once per org, and again on `reload()`; a newer read replaces an older one. `settled` counts the reads
- * that ended, with an answer or a failure.
+ * Reads the tree once per org, and again on `reload()`; a newer read replaces an older one. `loadedAt` is when the last
+ * read that ended (with an answer or a failure) was sent (client clock), null before.
  */
 function useStarts(org: string) {
   const { app } = useAppEnv();
   const [state, setState] = useState<{
     readonly status: Status;
     readonly starts: Starts | null;
-    readonly settled: number;
-  }>({ status: { kind: 'loading' }, starts: null, settled: 0 });
+    readonly loadedAt: number | null;
+  }>({ status: { kind: 'loading' }, starts: null, loadedAt: null });
   const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
+    const sentAt = app.tasks.now();
     loadStarts(app.tasks, org).then(
-      (starts) =>
-        live && setState((previous) => ({ status: { kind: 'ready' }, starts, settled: previous.settled + 1 })),
+      (starts) => live && setState({ status: { kind: 'ready' }, starts, loadedAt: sentAt }),
       (failure: unknown) =>
         live &&
         setState((previous) => ({
           ...previous,
           status: { kind: 'error', code: sendErrorCode(failure) },
-          settled: previous.settled + 1,
+          loadedAt: sentAt,
         })),
     );
     return () => {
@@ -282,26 +278,19 @@ function useStarts(org: string) {
 }
 
 /**
- * Reads the tree again `RELOAD_MS` after a session of a task the read did not list arrived, at most once every
- * `RELOAD_EVERY_MS` (an organization with more tasks than the read lists starts sessions in unlisted tasks all the
- * time); each read takes in the sessions the store held when it was sent, so a session that is still unlisted
- * afterwards does not ask again. The timer
- * is set again after every read that ended (`settled`): a session that arrived while a read ran, or a read that failed,
- * asks again, never more often than that.
+ * Reads the tree again for a session of a task the read did not list, at most once per `RELOAD_MS` after the last read
+ * was sent - the window and the schedule of the monitoring overview for entities it does not list yet
+ * (`core/store/slices/monitoring.ts`, `useLive` of `ui/screens/monitoring/view.tsx`); an organization with more tasks
+ * than the read lists starts sessions in unlisted tasks all the time. Each read takes in the sessions the store held
+ * when it was sent, so a session that is still unlisted afterwards does not ask again; every read that ended (also a
+ * failed one) sets the timer again, so a session that arrived while a read ran, or a failed read, asks again.
  */
-function useReadAgain(stale: boolean, settled: number, reload: () => void, now: () => number) {
-  const last = useRef(Number.NEGATIVE_INFINITY);
+function useReadAgain(stale: boolean, loadedAt: number | null, reload: () => void, now: () => number) {
   useEffect(() => {
-    if (!stale) return;
-    const timer = setTimeout(
-      () => {
-        last.current = now();
-        reload();
-      },
-      Math.max(RELOAD_MS, last.current + RELOAD_EVERY_MS - now()),
-    );
+    if (!stale || loadedAt === null) return;
+    const timer = setTimeout(reload, Math.max(0, loadedAt + RELOAD_MS - now()));
     return () => clearTimeout(timer);
-  }, [stale, settled, reload, now]);
+  }, [stale, loadedAt, reload, now]);
 }
 
 export function StartsScreen() {
@@ -310,7 +299,7 @@ export function StartsScreen() {
   const { t, locale, error } = useI18n();
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const { status, starts, settled, reload } = useStarts(org);
+  const { status, starts, loadedAt, reload } = useStarts(org);
   const [pinning, setPinning] = useState<{ readonly task: string | null; readonly code: string | null }>({
     task: null,
     code: null,
@@ -318,7 +307,7 @@ export function StartsScreen() {
   const sessions = useStore((store) => store.tasks.sessions, app.store);
   const live = useMemo(() => (starts === null ? [] : liveSessions(starts, sessions)), [starts, sessions]);
   // a session of a task the read did not list (a task created since): read again
-  useReadAgain(starts !== null && unknownTask(starts, org, sessions), settled, reload, app.tasks.now);
+  useReadAgain(starts !== null && unknownTask(starts, org, sessions), loadedAt, reload, app.tasks.now);
   const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
   useTitles(rows);
   const info = useRowInfo(rows);

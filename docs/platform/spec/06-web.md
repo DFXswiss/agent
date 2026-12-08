@@ -1461,8 +1461,8 @@ titles come from the event reader as in the task lists). The order is the hub's:
 the latest activity. A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
 holds in every browser; the top nodes follow the best placed task each holds, also below an orchestrator. Live: the
 `session` frames of the listed tasks join the tree at once (a new session, or a changed model of a shown one); a session of a task the read did not list that reached the
-browser after the read was sent (a task created since) reads the tree again after two seconds, at most once every 30
-seconds, also after a read that failed. The rows are a windowed list
+browser after the read was sent (a task created since) reads the tree again at most once per window of the
+monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also after a read that failed. The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level). The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
 to the task. View type of the UI health report: `starts`.
