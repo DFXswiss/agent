@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-pin-put.request.json",
+  "title": "PUT /v1/tasks/{task}/pin request",
+  "description": "Body of PUT /v1/tasks/{task}/pin (ADR-715): empty; the caller pins the task to the top of the view \"Who started whom\".",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

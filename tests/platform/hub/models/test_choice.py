@@ -10,14 +10,14 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
-from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import choice, quotas
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import window
 
@@ -253,11 +253,22 @@ def test_subscriptions_shared_with_the_organization_count(keys: Keys) -> None:
 
 
 def test_a_subscription_shared_with_the_operators_pool_counts_once_granted(keys: Keys) -> None:
+    """ADR-788: the picker follows the one rule of the list and the placement - the pool flag counts only while the
+    organization is granted the pool and the owner holds the platform role `operator`."""
     later = keys.hub.clock() + timedelta(days=2)
     used_up = [window("weekly:Fable", 100, format_time(later))]
-    _further(keys, keys.bill.scene.reader.id, orgs=[], pool=True, windows=used_up, read=True)
+    reader = keys.bill.scene.reader.id
+    _further(keys, reader, orgs=[], pool=True, windows=used_up, read=True)
     assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "no_access", None)
-    _grant_operator_subscriptions(keys)
+    # granted, but the owner is no operator: the list never shows it, so it is no entry of the pool here either
+    log = PlatformLog()
+    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
+    log.add("org_operator_subscriptions", org=keys.org, granted=True)
+    insert_platform_entries(keys.hub.pool, log.entries, keys.hub.clock())
+    assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "no_access", None)
+    # the owner holds the role: its used-up week of Fable counts
+    log.add("role_grant", subject=reader, role="operator")
+    insert_platform_entries(keys.hub.pool, log.entries[2:], keys.hub.clock(), first=2)
     assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "quota_used_up", format_time(later))
     assert _access(_models(keys), "claude-opus-4-8")["operator"] == (True, None, None)
 

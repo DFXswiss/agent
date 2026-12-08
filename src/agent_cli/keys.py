@@ -15,8 +15,6 @@ import json
 import os
 import re
 import secrets
-import shlex
-import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -31,8 +29,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
-
-from .store import StoreError
 
 ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")
 TIME_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -230,16 +226,6 @@ def _ensure_home(agent_home: Path) -> None:
         return
     agent_home.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(agent_home, 0o700)
-
-
-def check_private_file(path: Path, info: os.stat_result) -> None:
-    """Refuse a secret file that is not a regular file of the current user or that grants any group or other bit."""
-    if not stat.S_ISREG(info.st_mode):
-        raise StoreError(f"{path} is not a regular file")
-    if info.st_uid != os.geteuid():
-        raise StoreError(f"{path} belongs to another user")
-    if info.st_mode & 0o077:
-        raise StoreError(f"{path} grants group or other permissions; run chmod 600 {shlex.quote(str(path))}")
 
 
 def keys_directory(agent_home: Path) -> Path:
