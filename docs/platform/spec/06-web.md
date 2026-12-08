@@ -2166,11 +2166,15 @@ and loaded lazily inside the page's `ChunkBoundary`:
   stores it with `PUT /v1/me/credentials/telegram_bot` (`bot_id` in plaintext beside it). The hub's `409 id_conflict`
   with `detail.reason` `bot_in_use` (a reason, not an error code of its own) means the bot is connected to another
   account; the section shows it in the shared failure line "could not be connected: {reason}" with its own reason
-  sentence. The field is cleared after every attempt and the token is never shown again.
+  sentence. The field is cleared after every attempt and the token is never shown again. A new token of the same bot
+  (the same `bot_id`) keeps the linked accounts of the stored record when it opens; another bot, or a record that does
+  not open, starts without accounts (the agent tool's `telegram connect` applies the same rule).
 - **Bot.** A connected bot shows its ID, its username and when the notice was confirmed. "Disconnect the bot" asks one
   confirmation and deletes the record (`deleteCredential`, `DELETE /v1/me/credentials/telegram_bot`). A record that
   does not open is shown as not verifiable with its code, next to the form to connect the bot again and "Disconnect
-  the bot".
+  the bot"; the same form is shown while the status is `token_revoked` or `mismatch`, whose texts ask to connect the
+  bot again. In the list of credentials an unverifiable `telegram_bot` record points to this section, where it is
+  managed, instead of asking to delete and store it again.
 - **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters) and sends `telegram.link`
   with its hash to the device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
   also when closed) while it is running, connecting or paused (`03-api.md` §4.10); otherwise the section says that linking needs the
