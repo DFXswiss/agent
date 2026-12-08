@@ -172,11 +172,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "dfx_key": ("entity", "one per DFX key of an org"),
         "mailbox_use": ("entity", "one per released mailbox"),
         "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
-        "telegram_bot_use": (
-            "entity",
-            "one per telegram_bot record and bot a user stored (at most one not removed per user); never deleted or"
-            " overwritten: a removed record's or a replaced bot's row is marked removed_at (E-66)",
-        ),
         "pr_link": ("entity", "one per pull request of a task"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
@@ -201,6 +196,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
+        "telegram_bot_use": (
+            "record",
+            "one row per telegram_bot record and bot a user stored, kept by decision (E-66): a removed record's or a"
+            " replaced bot's row stays, marked removed_at, and is never removed - it grows with each bot change of a"
+            " user; only the row not removed (at most one per user) follows the status reports",
+        ),
         "membership_entry": ("record", "the membership logs (append-only)"),
         "platform_entry": ("record", "the platform log (append-only)"),
         "task_transition": ("record", "the state changes of a task"),
