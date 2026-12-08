@@ -433,10 +433,11 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   refuses a local CI report whose run started before that comment. Only the release pull request of a repository's
   release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
   hold, because each of its commits was reviewed in its own pull request.
-- DFXswiss/agent holds its own GitHub Actions checks the same way (its ADR-692): until that comment exists, the check
-  `review 1` and the jobs of the run fail with "waiting for the defect-free Review 1 comment of this head". Such a
-  failure is no defect of the change: post the Review 1 comment, and the workflow `platform-review-hold` starts the
-  run again by itself.
+- DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823): a draft without the label `CI` runs only the
+  light checks (lint, format, types); the jobs that test something are skipped - no failure, no defect of the change -
+  until the pull request carries the label `CI` or is ready for review. Post the defect-free Review 1 comment: the
+  workflow `platform-review-hold` then sets `CI` and starts the held run again by itself; from then on every push runs
+  the heavy checks, and a new head cancels the runs of the old one. Do not re-run a held run yourself.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository

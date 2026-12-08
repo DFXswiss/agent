@@ -308,10 +308,12 @@ MANDATORY = [
     "Review 2 may run in parallel to the full suite or after it.",
     "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
     "The A38 guard refuses a local CI report whose run started before that comment.",
-    # ADR-692: DFXswiss/agent holds its own GitHub Actions checks until that comment; a held run is no defect
-    "DFXswiss/agent holds its own GitHub Actions checks the same way (its ADR-692)",
-    "Such a failure is no defect of the change: post the Review 1 comment, and the workflow `platform-review-hold`"
-    " starts the run again by itself.",
+    # ADR-823: DFXswiss/agent holds its heavy GitHub Actions checks until the label CI or ready for review; the Review 1
+    # comment sets the label; a held run skips its heavy jobs and is no defect
+    "DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823)",
+    "the jobs that test something are skipped - no failure, no defect of the change -",
+    "workflow `platform-review-hold` then sets `CI` and starts the held run again by itself",
+    "a new head cancels the runs of the old one.",
 ]
 FORBIDDEN = [
     "say so in your answer",

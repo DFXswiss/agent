@@ -198,17 +198,22 @@
     {
       "workflow": ".github/workflows/test.yml",
       "job": "review-1",
-      "reason": "Hold of a pull request run until the defect-free Review 1 comment of its head (ADR-692): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the jobs behind it run only when it passes."
+      "reason": "Trigger of the heavy jobs of a pull request run (ADR-823, amending ADR-692): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the heavy jobs behind it start only when the pull request carries the label CI, is ready for review or has the defect-free Review 1 comment of its head."
     },
     {
       "workflow": ".github/workflows/platform-review-hold.yml",
       "job": "release",
-      "reason": "Release of the pull request runs held for Review 1 (ADR-692): runs scripts/review_hold.py of the default branch on review comments, on a schedule and by hand, and re-runs a held run once the defect-free Review 1 comment of its head exists; checks out no pull request code and tests nothing."
+      "reason": "Release of the pull request runs held for their trigger (ADR-823, amending ADR-692): runs scripts/review_hold.py of the default branch on review comments, on the label CI, on ready for review, on a schedule and by hand, sets the label CI once the defect-free Review 1 comment of the head exists and re-runs a held run once the trigger is met; checks out no pull request code and tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "review-1",
-      "reason": "Hold of a pull request run until the defect-free Review 1 comment of its head (ADR-692): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the jobs behind it run only when it passes."
+      "reason": "Trigger of the heavy jobs of a pull request run (ADR-823, amending ADR-692): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the heavy jobs behind it start only when the pull request carries the label CI, is ready for review or has the defect-free Review 1 comment of its head."
+    },
+    {
+      "workflow": ".github/workflows/platform-web.yml",
+      "job": "review-1",
+      "reason": "Trigger of the job web of a pull request run (ADR-823): runs scripts/review_hold.py of the default branch with the read-only token and tests nothing; the job web starts only when the pull request carries the label CI, is ready for review or has the defect-free Review 1 comment of its head."
     }
   ]
 }
