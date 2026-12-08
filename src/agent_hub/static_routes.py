@@ -56,6 +56,7 @@ SPA_ROUTES = (
     "/o/{org}/workgroups",
     "/o/{org}/pulls",
     "/o/{org}/w/{wg}/pulls",
+    "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
     "/o/{org}/devices",
     "/o/{org}/monitoring",
