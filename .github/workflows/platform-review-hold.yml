@@ -10,12 +10,18 @@
 #
 # Every run of this workflow, also one whose job is skipped, leaves a check run on the default branch's tip, the head of
 # the release pull request. It therefore has no `workflow_run` trigger (the completion of every suite run would add one
-# there) and only the comment, the schedule and a dispatch start it.
+# there) and only the comment, a commit status, the schedule and a dispatch start it.
+#
+# ADR-817: a head the platform CI checks is held until the platform's `agent/ci` of the head is `success`; that status
+# (`status` event, context `agent/ci`, state `success`) releases its held runs, which then pass without their suites.
+# Who posted it is checked by the release from the head's statuses, never taken from the event. Other statuses (the
+# guard's, `agent/migrations`, any other state) start a run whose job is skipped and takes no runner.
 name: platform-review-hold
 
 on:
   issue_comment:
     types: [created, edited]
+  status:
   schedule:
     - cron: '7,37 * * * *'
   workflow_dispatch:
@@ -35,13 +41,16 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+  statuses: read
 
 jobs:
   release:
-    # Only a review comment on a pull request can release anything; any other comment starts no job.
+    # Only a review comment on a pull request or the platform CI's `agent/ci` success can release anything; any other
+    # comment or status starts no job.
     if: >-
-      ${{ github.event_name != 'issue_comment' || (github.event.issue.pull_request
-      && contains(github.event.comment.body, 'A38-REVIEW:v1')) }}
+      ${{ (github.event_name != 'issue_comment' || (github.event.issue.pull_request
+      && contains(github.event.comment.body, 'A38-REVIEW:v1')))
+      && (github.event_name != 'status' || (github.event.context == 'agent/ci' && github.event.state == 'success')) }}
     # No concurrency group: a pending run that a newer one replaced would end cancelled, and every run carries the
     # default branch's tip, the head of the release pull request. Two releases of the same head are harmless: the second
     # finds the run already started again (scripts/review_hold.py `_restarted`).

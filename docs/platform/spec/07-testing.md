@@ -435,12 +435,13 @@ release pull requests `develop` -> `staging` and `staging` -> `main`
 is not active are not held.
 
 A head the platform CI checks is not tested on GitHub ([ADR-817](../adr/817-ci-never-queues-for-hours.md), built
-switched off): when the newest `agent/ci` status of the head was created by the app that `CONFIG.platform_ci` of
-`scripts/review_hold.py` names, the gate answers `delegated`, the suites' jobs and install steps are skipped and the
-deciding jobs pass; the CI controller runs the same suites from `.agent/ci.json` (`scripts/agent_ci_check.py`) in CI
-VMs after the same Review 1 hold, and the guard waits for `agent/ci` before Ready. A fork's pull request is never
-delegated. The release sweep of `platform-review-hold.yml` cancels the queued and running runs whose head is the head
-of no open pull request.
+switched off): the CI controller runs the same suites from `.agent/ci.json` (`scripts/agent_ci_check.py`) in CI VMs
+after the same Review 1 hold. When the newest `agent/ci` status of a head of this repository's own branches was
+created by the app that `CONFIG.platform_ci` of `scripts/review_hold.py` names, the gate holds the run until that
+status is `success`, and `platform-review-hold.yml` re-runs the held runs on it; the gate then answers `delegated`, the
+suites' jobs and install steps are skipped and the deciding jobs pass. A fork's head is never delegated. The release
+sweep of `platform-review-hold.yml` cancels the queued and running runs whose head is the head of no open pull
+request.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static` and `platform-web` only for changes of their

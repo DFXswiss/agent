@@ -32,11 +32,11 @@
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
 # review gate.
 #
-# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it) is not tested here: the
-# job `review 1` answers `delegated`, the shards, the guest tests and the docs job are skipped and `combine` passes
-# without them; the guard's lifecycle waits for `agent/ci` instead (every commit status that is not `success` blocks
-# Ready). A fork's pull request is never delegated: the platform CI serves only pull requests a session of the platform
-# created (spec 16 D-12), so fork code never runs on the platform's hardware.
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it) is held like a head
+# without Review 1 until that status is `success`; then the job `review 1` answers `delegated`, the shards, the guest
+# tests and the docs job are skipped and `combine` passes without them, since the platform ran the same suite. Only a
+# head of this repository's own branches is delegated; a fork's head is tested here, and the platform CI never runs
+# a pull request a person opened (spec 16 D-12).
 name: platform-runner
 
 # staging and main are the branches of the STG and production environments (ADR-758): their release pull requests and
@@ -364,9 +364,9 @@ jobs:
         run: |
           echo "scope: ${{ needs.scope.result }}"
           exit 1
-      - name: The platform CI checks this head
+      - name: The platform CI passed this head
         if: needs.review-1.outputs.delegated == 'true'
-        run: echo "The platform CI runs the platform suite of this head; the guard waits for its status agent/ci (ADR-817)."
+        run: echo "The platform CI ran the platform suite of this head and passed it (agent/ci success, ADR-817)."
       - name: Documentation only, its tests passed
         if: >-
           needs.scope.outputs.code == 'false' && needs.review-1.outputs.delegated != 'true'

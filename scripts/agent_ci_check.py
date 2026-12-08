@@ -237,12 +237,20 @@ def legacy_needed(files: Sequence[str]) -> bool:
 
 
 def tools(steps: Steps, suite: str) -> None:
-    """Module docstring step 3: only what the suite needs."""
+    """Module docstring step 3: only what the suite needs. The legacy suite's container tests (`A38_TEST_DOCKER`) need
+    the account in the group `docker`; the workspace belongs to it after the installs, which write into it as root
+    (the editable install's metadata, the OPAQUE binding's build)."""
     steps(
         ["bash", "-c", f"id -u {USER} >/dev/null 2>&1 || useradd --create-home --shell /bin/bash {USER}"],
         what=f"account {USER}",
     )
+    if suite == "legacy":
+        steps(["usermod", "-aG", "docker", USER], what=f"{USER} may use docker")
+    _install(steps, suite)
     steps(["chown", "-R", f"{USER}:{USER}", str(ROOT)], what="the workspace belongs to ci")
+
+
+def _install(steps: Steps, suite: str) -> None:
     if suite in ("platform", "legacy"):
         steps(["apt-get", "-qq", "update"], what="apt-get update")
         steps(

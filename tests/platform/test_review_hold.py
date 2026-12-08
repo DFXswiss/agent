@@ -354,14 +354,31 @@ def status(*, context: str = "agent/ci", login: str = APP, kind: str = "Bot", st
     return {"context": context, "state": state, "creator": {"login": login, "type": kind, "id": 99}}
 
 
-def test_a_head_the_platform_ci_checks_is_delegated_with_one_read() -> None:
-    """The `agent/ci` status of the app on the head: the platform CI checks it, whatever its state; the gate passes
-    without reading the release workflow, the pull request or its comments."""
-    for state in ("pending", "success", "failure", "error"):
+def test_a_head_the_platform_ci_passed_is_delegated_and_one_it_checks_is_held() -> None:
+    """The app's `agent/ci` on the head: `success` delegates, every other state holds the run like a head without
+    Review 1 - so no required check is green before the platform passed the head. One read either way."""
+    for state, decision in (
+        ("success", (True, hold.DELEGATED)),
+        ("pending", (False, hold.PLATFORM.format(state="pending"))),
+        ("failure", (False, hold.PLATFORM.format(state="failure"))),
+        ("error", (False, hold.PLATFORM.format(state="error"))),
+    ):
         github = GitHub()
         github.set(STATUSES, 200, [status(context="agent/migrations", login="x"), status(state=state)])
-        assert hold.gate(github.api, DELEGATING, event()) == (True, hold.DELEGATED)
+        assert hold.gate(github.api, DELEGATING, event()) == decision
         assert github.calls == [f"GET {STATUSES}"]
+    github = GitHub()
+    github.set(STATUSES, 200, [{"context": "agent/ci", "state": None, "creator": {"login": APP, "type": "Bot"}}])
+    assert hold.gate(github.api, DELEGATING, event()) == (False, hold.PLATFORM.format(state="unknown"))
+
+
+def test_a_forks_head_is_never_delegated() -> None:
+    """ADR-817: only a head of this repository's own branches; a fork's head - also one a session opened from its
+    account's fork - is gated and tested on GitHub, and its statuses are not even read."""
+    github = GitHub(comments=[comment(review_body())], head_repo=FORK)
+    github.set(STATUSES, 200, [status(state="success")])
+    assert hold.gate(github.api, DELEGATING, event(head_repo=FORK)) == (True, hold.RELEASED)
+    assert f"GET {STATUSES}" not in github.calls
 
 
 @pytest.mark.parametrize(
@@ -373,7 +390,8 @@ def test_a_head_the_platform_ci_checks_is_delegated_with_one_read() -> None:
         ([status(login="someone")], "agent/ci of a person"),
         ([status(login=APP, kind="User")], "an account that only carries the app's name"),
         ([status(login="other-app[bot]")], "agent/ci of another app"),
-        ([status(login="someone"), status()], "the newest agent/ci is another account's"),
+        ([status(login="someone", state="success"), status(state="pending")], "the newest agent/ci is another's"),
+        ([status(login="someone", state="success")], "a person's success alone"),
         ([{"context": "agent/ci", "state": "success", "creator": None}], "no creator"),
         ([{"context": "agent/ci", "state": "success"}], "no creator at all"),
     ],
@@ -428,6 +446,30 @@ def released(runs: list[dict[str, Any]], **kwargs: Any) -> GitHub:
 def held_jobs(github: GitHub, run_id: int, step: str | None = "failure") -> None:
     github.set(f"/repos/{REPO}/actions/runs/{run_id}/jobs?filter=latest&per_page=100", 200, jobs(step))
     github.set(f"/repos/{REPO}/actions/runs/{run_id}", 200, run(run_id, TEST))
+
+
+def test_a_delegated_head_is_released_by_the_platforms_success_and_only_by_it() -> None:
+    """ADR-817: while the app's `agent/ci` is not `success` nothing is re-run (no attempt is spent); its success
+    re-runs the held runs without asking for the Review 1 comment (the platform held for it); a person's status or a
+    fork's head goes the way of every other head (the Review 1 comment)."""
+    github = GitHub()  # no Review 1 comment at all
+    github.set(RUNS, 200, {"total_count": 1, "workflow_runs": [run(2, TEST)]})
+    held_jobs(github, 2)
+    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
+    for state in ("pending", "failure"):
+        github.set(STATUSES, 200, [status(state=state)])
+        assert hold.release_pull(github.api(), DELEGATING, repo=REPO, number=NUMBER) == []
+    assert not any("/comments" in call for call in github.calls)
+    github.set(STATUSES, 200, [status(state="success")])
+    assert hold.release_pull(github.api(), DELEGATING, repo=REPO, number=NUMBER) == ["rerun:2"]
+    assert not any("/comments" in call for call in github.calls)
+    # a person's success is no release: without a Review 1 comment nothing runs
+    github.set(STATUSES, 200, [status(login="someone", state="success"), status(state="pending")])
+    assert hold.release_pull(github.api(), DELEGATING, repo=REPO, number=NUMBER) == []
+    # without the switch the statuses are not read
+    calls = len(github.calls)
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
+    assert not any("/statuses" in call for call in github.calls[calls:])
 
 
 def test_the_release_re_runs_the_held_runs_of_the_reviewed_head() -> None:
@@ -614,6 +656,12 @@ def test_the_sweep_cancels_the_runs_of_heads_no_open_pull_request_has() -> None:
     """ADR-817: a closed pull request's queued and running runs of the held workflows and of the guard's event signal
     are cancelled; a run of an open pull request's current head, a push and another workflow are left alone."""
     github = sweep_github([], [])
+    readable = [
+        {"number": 7, "head": {"sha": HEAD}, "user": {"id": AUTHOR}},
+        {"number": 8, "head": {"sha": OLD}, "user": {"id": AUTHOR}},
+    ]
+    unreadable = github.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"]
+    github.set(f"/repos/{REPO}/pulls?state=open&per_page=100", 200, readable)
     closed = "f" * 40
     github.set(
         STALE.format(status="queued"),
@@ -634,7 +682,14 @@ def test_the_sweep_cancels_the_runs_of_heads_no_open_pull_request_has() -> None:
     github.set(
         f"/repos/{REPO}/actions/runs/32/cancel", 409, {"message": "Cannot cancel a workflow run that is completed."}
     )
+    github.calls.clear()
     assert hold.stale_runs(github.api(), hold.CONFIG, REPO) == [31, 32]
+    # the runs before the open pull requests: a push between the reads finds its new head among the open ones
+    assert [call.split("?")[0] for call in github.calls] == [
+        f"GET /repos/{REPO}/actions/runs",
+        f"GET /repos/{REPO}/actions/runs",
+        f"GET /repos/{REPO}/pulls",
+    ]
     result = hold.release(github.api(), hold.CONFIG, event_name="schedule", payload={}, repo=REPO)
     assert result == {"ok": True, "writes": ["cancel:31", "cancel:32:ended"], "errors": []}
     dry = hold.release(github.api(), hold.CONFIG, event_name="schedule", payload={}, repo=REPO, dry_run=True)
@@ -656,10 +711,43 @@ def test_the_sweep_cancels_the_runs_of_heads_no_open_pull_request_has() -> None:
     assert hold.release(github.api(), hold.CONFIG, event_name="schedule", payload={}, repo=REPO)["errors"][
         0
     ].startswith("stale runs: ")
+    # an open pull request that cannot be read (pull request 12 of the fixture has no author): nothing is cancelled,
+    # its runs could be the current head's
+    github.set(STALE.format(status="queued"), 200, {"workflow_runs": [run(31, TEST, sha=closed, status="queued")]})
+    github.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"] = unreadable
+    with pytest.raises(hold.HoldError, match="an open pull request is unreadable"):
+        hold.stale_runs(github.api(), hold.CONFIG, REPO)
     # without the event signal configured only the held workflows count
+    github.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"] = (200, [], {})
+    github.set(STALE.format(status="in_progress"), 200, {"workflow_runs": []})
     plain = dataclasses.replace(hold.CONFIG, event_workflow="")
     github.set(STALE.format(status="queued"), 200, {"workflow_runs": [run(32, hold.CONFIG.event_workflow, sha=closed)]})
     assert hold.stale_runs(github.api(), plain, REPO) == []
+
+
+def test_the_sweep_names_a_delegated_head_the_platform_passed() -> None:
+    """ADR-817: a held head without a Review 1 comment of its own is named once the app's `agent/ci` is `success` (a
+    missed status event); a fork's head is not asked, and statuses it cannot read name the pull request for its
+    release to report."""
+    github = sweep_github([run(4, WEB, sha="c" * 40), run(5, TEST, sha="d" * 40)], [])
+    github.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"] = (
+        200,
+        [
+            {"number": 11, "head": {"sha": "c" * 40, "repo": {"full_name": REPO}}, "user": {"id": AUTHOR}},
+            {"number": 13, "head": {"sha": "d" * 40, "repo": {"full_name": FORK}}, "user": {"id": AUTHOR}},
+        ],
+        {},
+    )
+    github.set(f"/repos/{REPO}/issues/13/comments?per_page=100", 200, [])
+    statuses = f"/repos/{REPO}/commits/{'c' * 40}/statuses?per_page=100"
+    github.set(statuses, 200, [status(state="pending")])
+    assert hold.sweep_numbers(github.api(), DELEGATING, REPO) == []
+    github.set(statuses, 200, [status(state="success")])
+    assert hold.sweep_numbers(github.api(), DELEGATING, REPO) == [11]
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []  # switched off: no status is read
+    github.set(statuses, 200, ["not an object"])
+    assert hold.sweep_numbers(github.api(), DELEGATING, REPO) == [11]
+    assert not any(f"/commits/{'d' * 40}/statuses" in call for call in github.calls)
 
 
 def test_the_sweep_names_open_pull_requests_whose_held_head_has_a_candidate_review_1() -> None:
@@ -737,6 +825,13 @@ def test_the_sweep_releases_at_most_sweep_pulls_and_reads_at_most_sweep_checks()
         ("workflow_dispatch", {}, []),
         ("schedule", {}, [7]),
         ("push", {}, []),
+        # ADR-817: the platform CI's agent/ci success names the open pull requests of that head; who posted it is
+        # checked by their release
+        ("status", {"context": "agent/ci", "state": "success", "sha": OLD}, [8]),
+        ("status", {"context": "agent/ci", "state": "success", "sha": "f" * 40}, []),
+        ("status", {"context": "agent/ci", "state": "pending", "sha": HEAD}, []),
+        ("status", {"context": "agent/migrations", "state": "success", "sha": HEAD}, []),
+        ("status", {"context": "agent/ci", "state": "success", "sha": None}, []),
     ],
 )
 def test_each_release_event_names_the_pull_requests_it_may_release(
@@ -773,7 +868,11 @@ def test_one_pull_request_that_fails_does_not_stop_the_others() -> None:
     assert result == {
         "ok": False,
         "writes": ["rerun:2"],
-        "errors": ["#8: GitHub API not found (404) for /repos/o/r/pulls/8"],
+        # the fixture's open pull requests 10 and 12 cannot be read: the sweep cancels no run (ADR-817)
+        "errors": [
+            "#8: GitHub API not found (404) for /repos/o/r/pulls/8",
+            "stale runs: an open pull request is unreadable",
+        ],
     }
     assert hold.release(github.api(), OFF, event_name="schedule", payload={}, repo=REPO) == {
         "ok": True,
@@ -820,7 +919,13 @@ def test_the_gate_command_names_a_delegated_head_in_its_output(
 ) -> None:
     """`delegated=true` in `$GITHUB_OUTPUT`, which the job `review 1` passes on; a held or released head writes none."""
     github = GitHub()
-    github.set(STATUSES, 200, [status()])
+    github.set(STATUSES, 200, [status(state="pending")])
+    factory_ = lambda token: GitHubApi(token, request_fn=github.request)  # noqa: E731
+    assert hold.main(["gate"], env=gate_env(tmp_path), api_factory=factory_, config=DELEGATING) == 1
+    held = hold.PLATFORM.format(state="pending")
+    assert f"::error title=review 1::{held}" in capsys.readouterr().out
+    assert held in (tmp_path / "summary.md").read_text(encoding="utf-8")
+    github.set(STATUSES, 200, [status(state="success")])
     factory = lambda token: GitHubApi(token, request_fn=github.request)  # noqa: E731
     output = tmp_path / "output"
     env = gate_env(tmp_path, GITHUB_OUTPUT=str(output))
@@ -968,9 +1073,16 @@ def test_the_release_workflow_starts_on_comments_and_its_schedule_and_checks_out
     release = workflow(hold.CONFIG.release_workflow)
     # no workflow_run: every run, also a skipped one, leaves a check run on the head of the release pull request, and
     # the completion of every suite run would add one
-    assert set(release[True]) == {"issue_comment", "schedule", "workflow_dispatch"}
+    # `status` (ADR-817): the platform CI's agent/ci success releases a delegated head
+    assert set(release[True]) == {"issue_comment", "status", "schedule", "workflow_dispatch"}
     assert release[True]["schedule"] == [{"cron": "7,37 * * * *"}]
-    assert release["permissions"] == {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
+    assert release["permissions"] == {
+        "actions": "write",
+        "contents": "read",
+        "issues": "read",
+        "pull-requests": "read",
+        "statuses": "read",
+    }
     (job,) = release["jobs"].values()
     # no concurrency group: a replaced pending run would end cancelled on the head of the release pull request
     assert "concurrency" not in job
@@ -992,13 +1104,17 @@ def test_the_release_workflow_starts_on_comments_and_its_schedule_and_checks_out
         ("issue_comment", {"issue": {}, "comment": {"body": review_body()}}, False),
         ("schedule", {}, True),
         ("workflow_dispatch", {}, True),
+        ("status", {"context": "agent/ci", "state": "success"}, True),
+        ("status", {"context": "agent/ci", "state": "pending"}, False),
+        ("status", {"context": "agent/migrations", "state": "success"}, False),
+        ("status", {"context": "dfx pr guard", "state": "failure"}, False),
     ],
 )
 def test_the_release_job_starts_only_for_what_can_release(
     event_name: str, github_event: dict[str, Any], starts: bool
 ) -> None:
     (job,) = workflow(hold.CONFIG.release_workflow)["jobs"].values()
-    text = job["if"].strip()
+    text = " ".join(job["if"].split())
     assert text.startswith("${{")
     assert text.endswith("}}")
     text = text[3:-2]
@@ -1007,12 +1123,14 @@ def test_the_release_job_starts_only_for_what_can_release(
         repr("A38-REVIEW:v1" in str(github_event.get("comment", {}).get("body", ""))),
         text,
     )
+    for key in ("context", "state"):
+        text = text.replace(f"github.event.{key}", repr(str(github_event.get(key, ""))))
     text = text.replace("github.event_name", repr(event_name))
     text = text.replace(
         "github.event.issue.pull_request", repr(bool(github_event.get("issue", {}).get("pull_request") is not None))
     )
     text = text.replace("&&", " and ").replace("||", " or ")
-    assert re.fullmatch(r"[\sA-Za-z0-9_'=!():-]*", text), text
+    assert re.fullmatch(r"[\sA-Za-z0-9_'=!():/-]*", text), text
     assert eval(text, {"__builtins__": {}}, {}) is starts  # the alphabet above leaves only literals and operators
 
 
@@ -1218,7 +1336,7 @@ def steps_that_run(path: str, job: str, outputs: Mapping[tuple[str, str], str]) 
 @pytest.mark.parametrize("scope", sorted(SCOPES))
 @pytest.mark.parametrize("path", hold.CONFIG.workflows)
 def test_a_delegated_head_runs_no_suite_and_its_deciding_job_passes(path: str, scope: str) -> None:
-    """ADR-817: the platform CI checks the head. No test, install or checkout of the pull request runs here; only the
+    """ADR-817: the platform CI passed the head. No test, install or checkout of the pull request runs here; only the
     jobs that read the change (`scope`, `plan`), the gate and the deciding job run, and the deciding job passes."""
     outputs = {**SCOPES[scope], ("review-1", "delegated"): "true"}
     ran = play(path, event_name="pull_request", review_1="success", outputs=outputs)
@@ -1229,7 +1347,7 @@ def test_a_delegated_head_runs_no_suite_and_its_deciding_job_passes(path: str, s
     gate = ("Sources of the review hold (default branch)", "review 1")
     for job in {deciding, "review-1"} & set(workflow(path)["jobs"]):
         for step in steps_that_run(path, job, outputs):
-            assert step in gate or step.startswith(("The platform CI checks this head", "The scope of")), (path, step)
+            assert step in gate or step.startswith(("The platform CI passed this head", "The scope of")), (path, step)
     # held runs and released runs that are not delegated keep every check as before (the other tests of this module)
     assert play(path, event_name="pull_request", review_1="success", outputs=SCOPES[scope]) == play(
         path, event_name="pull_request", review_1="success", outputs={**SCOPES[scope], ("review-1", "delegated"): ""}
@@ -1329,11 +1447,10 @@ def test_the_guard_lifecycle_refuses_a_held_head_and_accepts_the_released_one() 
     assert state("success", release_run="failure") == []
     assert state("success", release_run="cancelled") == []
     assert hold.CONFIG.release_workflow in lifecycle["ignored_workflows"]
-    # ADR-817: a delegated head passes every GitHub check without its suites; the guard waits for the platform CI's
-    # status, which only `success` turns green (the newest status of the context counts)
+    # ADR-817: a head is delegated only once the app's agent/ci is success; then every GitHub check passes without its
+    # suites. Before that the gate holds it, which the held case above covers. A status another account posts later is
+    # one more status of the head: anything but success blocks Ready.
     delegated = {**FULL, ("review-1", "delegated"): "true"}
-    for agent_ci in ("pending", "failure", "error"):
-        assert state("success", outputs=delegated, statuses=[status(state=agent_ci)]) == [
-            f"CI status not green: agent/ci ({agent_ci})"
-        ]
     assert state("success", outputs=delegated, statuses=[status(state="success"), status(state="pending")]) == []
+    late = [status(login="someone", state="failure"), status(state="success")]
+    assert state("success", outputs=delegated, statuses=late) == ["CI status not green: agent/ci (failure)"]

@@ -305,6 +305,9 @@ def test_the_legacy_suite_runs_like_test_yml(root: Path) -> None:
         "coverage report (fail_under)",
         "timing tests",
     ]
+    assert done.index("ci may use docker") < done.index("legacy suite")  # A38_TEST_DOCKER
+    # the workspace belongs to ci after every install that wrote into it as root
+    assert done.index("the workspace belongs to ci") > done.index("pip install .[test]")
     pip = recorder.ran[done.index("pip install .[test]")][0]
     assert pip[-3:] == ["-e", ".[test]", "pytest-xdist>=3.8"]
     suite = recorder.ran[done.index("legacy suite")][0]
