@@ -1,5 +1,5 @@
 {
-  "ceiling": 27,
+  "ceiling": 25,
   "names": {
     "agent_guest.catalog": {
       "ModelPolicy.within_budget": "GU-10"
@@ -51,8 +51,5 @@
       "budget": "MQ-40"
     }
   },
-  "settings": {
-    "MODEL_CATALOG": "MI-09",
-    "OPERATOR_SUBSCRIPTION_ORGS": "MQ-24"
-  }
+  "settings": {}
 }

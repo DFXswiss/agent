@@ -26,14 +26,14 @@
 - `src/agent_guest/hooks.py` | GU-14, GU-19
 - `src/agent_guest/journal.py` | GU-21
 - `src/agent_guest/limits.py` | GU-26
-- `src/agent_guest/mcp.py` | GU-07
+- `src/agent_guest/mcp.py` | AG-01, AG-02, GU-07
 - `src/agent_guest/memory.py` | none - own process memory
 - `src/agent_guest/metrics.py` | none - measures and reports
-- `src/agent_guest/orchestrator.py` | GU-28
+- `src/agent_guest/orchestrator.py` | GU-28, RV-07
 - `src/agent_guest/peer.py` | none - socket owner lookup
 - `src/agent_guest/pings.py` | none - stores hub pings
 - `src/agent_guest/policy.py` | GU-01, GU-02, GU-04, GU-05
-- `src/agent_guest/profiler.py` | none - carries out request
+- `src/agent_guest/profiler.py` | RV-11
 - `src/agent_guest/profiles.py` | GU-03, GU-06
 - `src/agent_guest/prompts.py` | GU-18
 - `src/agent_guest/registry.py` | none - module discovery only
@@ -41,18 +41,18 @@
 - `src/agent_guest/scanner.py` | GU-26
 - `src/agent_guest/schema.py` | none - schema validator only
 - `src/agent_guest/server.py` | GU-14
-- `src/agent_guest/sessions.py` | GU-15, GU-20, GU-24, GU-25, GU-30
+- `src/agent_guest/sessions.py` | GU-15, GU-20, GU-24, GU-25, GU-30, RV-08
 - `src/agent_guest/state.py` | none - carries out assignment
 - `src/agent_guest/ticker.py` | none - thread scheduling mechanic
 - `src/agent_guest/tmux.py` | none - tmux mechanics
 - `src/agent_guest/toolsready.py` | none - records a fact
-- `src/agent_guest/transcript.py` | GU-26
+- `src/agent_guest/transcript.py` | AG-04, GU-26
 - `src/agent_guest/waiting.py` | GU-23
 - `src/agent_guest/sandbox/__init__.py` | none - empty file
 - `src/agent_guest/sandbox/landlock.py` | none - own kernel enforcement
 - `src/agent_guest/sandbox/probe.py` | none - self-test probe
 - `src/agent_guest/sandbox/selftest.py` | none - self-test, reports
-- `src/agent_guest/sandbox/settings.py` | GU-01, GU-04
+- `src/agent_guest/sandbox/settings.py` | GU-01, GU-04, GU-19
 - `src/agent_guest/sandbox/unit.py` | GU-25
 - `src/agent_guest/control_routes/__init__.py` | none - empty file
 - `src/agent_guest/control_routes/assign.py` | none - carries out assignment
@@ -66,11 +66,11 @@
 - `src/agent_guest/control_routes/hook_summary.py` | GU-26
 - `src/agent_guest/control_routes/hooks.py` | GU-02, GU-03, GU-05
 - `src/agent_guest/control_routes/journal.py` | none - journal transport
-- `src/agent_guest/control_routes/journal_checkpoint.py` | none - own disk flush
+- `src/agent_guest/control_routes/journal_checkpoint.py` | AG-03
 - `src/agent_guest/control_routes/metrics.py` | none - reports metrics
 - `src/agent_guest/control_routes/notice.py` | none - hands out notice
 - `src/agent_guest/control_routes/orchestrator.py` | GU-28
-- `src/agent_guest/control_routes/pending.py` | GU-06
+- `src/agent_guest/control_routes/pending.py` | AG-01, GU-06
 - `src/agent_guest/control_routes/pings.py` | none - stores hub pings
 - `src/agent_guest/control_routes/profile.py` | none - carries out request
 - `src/agent_guest/control_routes/prompts.py` | GU-18
@@ -92,8 +92,8 @@
 - `src/agent_guest/hook_addons/notice.py` | none - hands out notice
 - `src/agent_guest/hook_addons/pings.py` | none - hands out notice
 - `src/agent_guest/mcp_tools/__init__.py` | none - empty file
-- `src/agent_guest/mcp_tools/_forward/__init__.py` | none - forwarding and waits
-- `src/agent_guest/mcp_tools/request_operation.py` | GU-06, GU-22
+- `src/agent_guest/mcp_tools/_forward/__init__.py` | AG-01
+- `src/agent_guest/mcp_tools/request_operation.py` | AG-01, GU-06, GU-22
 - `src/agent_guest/mcp_tools/dfx_debug.py` | GU-06
 - `src/agent_guest/mcp_tools/get_notifications.py` | none - reads stored pings
 - `src/agent_guest/mcp_tools/get_operation.py` | none - forwards a read
@@ -495,14 +495,14 @@
 
 ### GU-28  Hosting of the user's orchestrator tool: admission and end
 - where: `src/agent_guest/orchestrator.py` `Orchestrator.keys` (366), `ended` (489), `check` (506), `_reload_when_idle` (427), `relay` (457)
-- names: `agent_guest.orchestrator:Orchestrator.keys`, `agent_guest.orchestrator:Orchestrator.ended`, `agent_guest.orchestrator:Orchestrator.check`, `agent_guest.orchestrator:Orchestrator._reload_when_idle`, `agent_guest.orchestrator:RELOAD_MAX_SECONDS`, `agent_guest.orchestrator:RELAY_WAIT_SECONDS`, `agent_guest.orchestrator:RUNNING_STATES`, `agent_guest.orchestrator:PAUSED_STATES`, `agent_guest.orchestrator:STATE_MAX_BYTES`
+- names: `agent_guest.orchestrator:Orchestrator.keys`, `agent_guest.orchestrator:Orchestrator._reload_when_idle`, `agent_guest.orchestrator:RELOAD_MAX_SECONDS`, `agent_guest.orchestrator:RELAY_WAIT_SECONDS`, `agent_guest.orchestrator:RUNNING_STATES`, `agent_guest.orchestrator:PAUSED_STATES`, `agent_guest.orchestrator:STATE_MAX_BYTES`
 - kind: admit, local-state, schedule
-- decides: one orchestrator per VM, only for a running main session; that a stale record of another session is ended on the spot; that the tool is stopped and its key deleted when the session is stopped or failed, or when a control process starts and the session does not run; when the agent is reloaded with the second tool server (once idle, for at most 24 h).
+- decides: one orchestrator per VM, only for a running main session; that a stale record of another session is ended on the spot; when the agent is reloaded with the second tool server (once idle, for at most 24 h).
 - inputs: the guest's session states, the record in `guest_meta`.
 - hub knows today: the pairing (the hub keeps the hosted orchestrator of a suspended session, per the docstring); not the guest's decision to delete the key.
 - two devices differ: the guest deletes the key although the hub still counts the pairing as live (or the reverse); the person must pair again.
 - verdict: stays
-- why: the key exists only inside this VM under its own account, so only the guest can remove it, and "one per VM" follows from the single state directory. Unsure about `check` and `ended`: they act on the guest's own view of the session; a work package for the hosted orchestrator should have the runner order the end (the route `orchestrator/end` exists) and keep the guest's own end as the safety case.
+- why: the key exists only inside this VM under its own account, so only the guest can create and remove it; "one per VM" follows from the single state directory, and only the guest sees the moment its agent is idle. Ending the pairing from the guest's own view of the session was split off as RV-07 by Review 2.
 - adr538: P4 (moves the state across a VM switch to the central executor; the admission and end rules are not named there)
 - risk: low
 
@@ -515,20 +515,20 @@
 - hub knows today: nothing.
 - two devices differ: a golden whose unit file lacks the peer table runs without the token binding; a TEST_MODE golden in production would run with open guards.
 - verdict: stays
-- why: both are properties of the image, checked inside the VM. For the plan: the hub should refuse to place sessions on a VM whose golden reports `test_mode`, and the binding should be on by default (off only by an explicit test value), so an omission fails closed.
+- why: both are properties of the image, read inside the VM; the hub names the image (WP-02), so nothing of this item moves. Two proposals for the plan that are no moves: the guest stand should report `test_mode` and whether the token binding is on, so the hub can refuse to place sessions on such a VM; and the binding should be on unless an explicit test value switches it off, so an omission fails closed. Reworded by Review 2.
 - adr538: none
 - risk: low
 
 ### GU-30  Session identity conflicts and the session user's UID
-- where: `src/agent_guest/sessions.py` `SessionManager.create` (460), `free_uid` (337), `SessionManager.reattach` (1181)
-- names: `agent_guest.sessions:SessionManager.create`, `agent_guest.sessions:_identity`, `agent_guest.sessions:free_uid`, `agent_guest.sessions:UID_RANGE`, `agent_guest.sessions:SessionManager.reattach`
+- where: `src/agent_guest/sessions.py` `SessionManager.create` (460), `free_uid` (337)
+- names: `agent_guest.sessions:SessionManager.create`, `agent_guest.sessions:_identity`, `agent_guest.sessions:free_uid`, `agent_guest.sessions:UID_RANGE`
 - kind: choose, admit
-- decides: the lowest free UID of 20000-29999; that a repeated create with other values is `id_conflict` and one for an ended session `state_conflict`; that after a restart of the control process a `sandbox_ready` session whose start was lost fails `agent_start_failed`.
+- decides: the lowest free UID of 20000-29999; that a repeated create with other values is `id_conflict` and one for an ended session `state_conflict`.
 - inputs: the VM's user database, the session's stored identity.
 - hub knows today: the outcome (state, reason).
 - two devices differ: none that matters; UIDs are local to a VM.
 - verdict: stays
-- why: the UID and the idempotency of its own control routes are the VM's own resources. The reason given after a lost start feeds the hub's mapping of GU-15 and should move with it.
+- why: the UID and the idempotency of its own control routes are the VM's own resources. The reason given after a lost start was split off as RV-08 by Review 2.
 - adr538: none
 - risk: low
 

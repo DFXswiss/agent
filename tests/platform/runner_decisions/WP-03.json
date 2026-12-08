@@ -1,11 +1,12 @@
 {
-  "ceiling": 15,
+  "ceiling": 16,
   "names": {
     "agent_runner.workvm.image": {
       "KEEP_READY": "WV-28"
     },
     "agent_runner.workvm.manager": {
       "ASK_AGAIN_S": "WV-09",
+      "BROWSE_TIMEOUT": "RV-10",
       "CAPTURE_TIMEOUT": "WV-27",
       "HEALTH_TIMEOUT": "WV-44",
       "POOL_HEALTH_TIMEOUT": "WV-16",

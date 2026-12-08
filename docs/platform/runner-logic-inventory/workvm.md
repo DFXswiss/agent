@@ -6,10 +6,10 @@
 - `src/agent_runner/workvm/accounts.py` | WV-29
 - `src/agent_runner/workvm/billing_vms.py` | WV-36
 - `src/agent_runner/workvm/browser.py` | WV-01, WV-17, WV-30, WV-31, WV-32, WV-33, WV-34
-- `src/agent_runner/workvm/browser_helper.py` | none - checks untrusted VM answers
-- `src/agent_runner/workvm/browser_live.py` | WV-32, WV-35
+- `src/agent_runner/workvm/browser_helper.py` | RV-12
+- `src/agent_runner/workvm/browser_live.py` | RV-12, WV-32, WV-35
 - `src/agent_runner/workvm/browser_records.py` | none - store rows only
-- `src/agent_runner/workvm/capacity.py` | WV-13, WV-14
+- `src/agent_runner/workvm/capacity.py` | RV-02, WV-13, WV-14
 - `src/agent_runner/workvm/cli.py` | WV-28, WV-29
 - `src/agent_runner/workvm/executors.py` | none - forwards registered operations
 - `src/agent_runner/workvm/firewall.py` | WV-20, WV-21
@@ -18,7 +18,7 @@
 - `src/agent_runner/workvm/image.py` | WV-28
 - `src/agent_runner/workvm/jobs.py` | none - checks untrusted VM answers
 - `src/agent_runner/workvm/journal.py` | WV-40, WV-41
-- `src/agent_runner/workvm/manager.py` | WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44
+- `src/agent_runner/workvm/manager.py` | RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44
 - `src/agent_runner/workvm/op_prechecks.py` | WV-38, WV-39
 - `src/agent_runner/workvm/public_ci.py` | WV-38
 - `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24
@@ -192,15 +192,15 @@
 - risk: high
 
 ### WV-13  Pressure pass and reclaim for workgroup VMs
-- where: `src/agent_runner/workvm/manager.py` `WorkVms.pressure_pass` (1692); `capacity.py` `reclaim` (37)
-- names: `agent_runner.workvm.manager:WorkVms.pressure_pass`, `agent_runner.workvm.capacity:reclaim`, `agent_runner.workvm.capacity:RECLAIM`
-- kind: measure-decide, schedule
-- decides: stops idle work VMs when the host's really free memory falls below the reserve, or when a workgroup VM needs room.
+- where: `src/agent_runner/workvm/manager.py` `WorkVms.pressure_pass` (1692)
+- names: `agent_runner.workvm.manager:WorkVms.pressure_pass`
+- kind: measure-decide
+- decides: that idle work VMs are stopped when the host's really free memory falls below the reserve.
 - inputs: measured host memory, the idle ranking of WV-12.
 - hub knows today: the outcome through later capacity reports.
 - two devices differ: with other reserves, VMs are stopped at different loads.
 - verdict: stays
-- why: protecting the host from running out of memory is a physical interlock only the device can time; it must report every stop it makes, and the victim order should follow what the hub sends for WV-12. Unsure: the choice of victim is policy; only the trigger is physics.
+- why: protecting the host from running out of memory is a physical interlock only the device can time; it reports every stop. Which VM gives way is WV-12 (`give_way`, moves): under pressure the device stops VMs in the order the hub sent. Giving room to a workgroup VM was split off as RV-02 by Review 2.
 - adr538: none
 - risk: medium
 
@@ -466,22 +466,22 @@
 
 ### WV-34  Upload and transfer size limits
 - where: `src/agent_runner/workvm/browser.py` `UPLOAD_BYTES` (101), `Browsers._upload` (528); `manager.py` `SYNC_LIMIT` (173); `sync.py` `MAX_BYTES` (83), `MAX_ENTRIES` (82)
-- names: `agent_runner.workvm.browser:UPLOAD_BYTES`, `agent_runner.workvm.manager:SYNC_LIMIT`, `agent_runner.workvm.sync:MAX_BYTES`, `agent_runner.workvm.sync:MAX_ENTRIES`, `agent_runner.workvm.manager:BROWSE_TIMEOUT`
+- names: `agent_runner.workvm.browser:UPLOAD_BYTES`, `agent_runner.workvm.manager:SYNC_LIMIT`, `agent_runner.workvm.sync:MAX_BYTES`, `agent_runner.workvm.sync:MAX_ENTRIES`
 - kind: threshold
-- decides: 100 MiB per browser upload, 512 MiB and 100000 entries per workspace transfer, 120 s per `workvm_browse` page.
+- decides: 100 MiB per browser upload, 512 MiB and 100000 entries per workspace transfer.
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: only between runner versions.
 - verdict: stays
-- why: they bound the device's scratch disk and memory and mirror the guest's own import limits. Unsure: they are also product limits; if they are to be tunable they belong in the order.
+- why: they bound the device's scratch disk and memory and equal the guest's own import limits (`agent_guest.files:MAX_IMPORT_BYTES`), so they are the ceiling of the transfer format, the same on every device. A lower product limit would be a field of the order; these stay as the device's ceiling. The page time limit was split off as RV-10 by Review 2.
 - adr538: none
 - risk: low
 
 ### WV-35  Live picture rate and give-up
 - where: `src/agent_runner/workvm/browser_live.py` `LiveStreams._pace` (174), `LiveStreams._post` (225), `LiveStreams._stream` (154)
-- names: `agent_runner.workvm.browser_live:LiveStreams._pace`, `agent_runner.workvm.browser_live:MAX_FPS`, `agent_runner.workvm.browser_live:GIVE_UP_SECONDS`, `agent_runner.workvm.browser_live:KEEPALIVE_SECONDS`, `agent_runner.workvm.browser_live:DEFAULT_KBPS`, `agent_runner.config:Config.browser_live_max_kbps`, `agent_runner.workvm.browser_helper:STREAM_QUALITY`
+- names: `agent_runner.workvm.browser_live:LiveStreams._pace`, `agent_runner.workvm.browser_live:GIVE_UP_SECONDS`, `agent_runner.workvm.browser_live:KEEPALIVE_SECONDS`
 - kind: threshold, local-state
-- decides: the frame rate (at most 5 fps), the byte budget as `min(hub kbps, BROWSER_LIVE_MAX_KBPS)`, the JPEG quality and width, and giving up after 30 s without a successful post.
+- decides: the byte budget as `min(hub kbps, BROWSER_LIVE_MAX_KBPS)`, the keepalive post every 10 s, and giving up after 30 s without a successful post; the frame rate, quality, width and the starting rate are RV-12.
 - inputs: the hub's `{until, kbps}` answer, the device setting.
 - hub knows today: it decides the lease and the wished kbps (`src/agent_hub/stream/browser.py`); it does not know the device's cap.
 - two devices differ: other picture quality for viewers.
@@ -564,7 +564,7 @@
 - hub knows today: nothing.
 - two devices differ: only between versions.
 - verdict: stays
-- why: it bounds the daemon's own tasks and processes against a guest that floods it, and it refuses loudly. Unsure: as a product limit it would be a hub parameter.
+- why: it bounds the daemon's own tasks and processes against a guest that floods it, and it refuses loudly. It counts calls in flight, with no time window, so it is no product limit; a product limit on calls would be a rate the hub holds. The refusal should be reported to the hub as an event. Reworded by Review 2.
 - adr538: none
 - risk: low
 

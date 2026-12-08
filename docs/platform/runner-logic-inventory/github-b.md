@@ -27,7 +27,7 @@
 - `src/agent_runner/github/revoke.py` | GB-34
 - `src/agent_runner/github/selection.py` | GB-35
 - `src/agent_runner/github/signing.py` | none - cryptography and formatting
-- `src/agent_runner/github/snapshot.py` | GB-37, GB-38
+- `src/agent_runner/github/snapshot.py` | GB-37, GB-38, RV-06
 - `src/agent_runner/github/tarsafe.py` | GB-39
 - `src/agent_runner/github/tasks.py` | GB-12, GB-40
 - `src/agent_runner/github/text_gate.py` | GB-41, GB-43
@@ -519,15 +519,15 @@
 - risk: medium
 
 ### GB-38  Scratch directories of operations
-- where: `src/agent_runner/github/snapshot.py` `fresh`, `remove`, `sweep` (85-119)
-- names: `agent_runner.github.snapshot:sweep`, `agent_runner.github.snapshot:fresh`, `agent_runner.github.snapshot:remove`, `agent_runner.github.snapshot:SCRATCH_MAX_AGE_S`
-- kind: threshold, schedule
-- decides: that a scratch directory older than 2 h is removed, before every new snapshot or checkout.
+- where: `src/agent_runner/github/snapshot.py` `fresh`, `remove` (85-102)
+- names: `agent_runner.github.snapshot:fresh`, `agent_runner.github.snapshot:remove`
+- kind: local-state
+- decides: that an operation works in an empty scratch directory of its own and removes it when it ends.
 - inputs: file times on the device's disk.
 - hub knows today: nothing.
 - two devices differ: none beyond the device's own disk; the 2 h are tied to the pipeline's waiting times (10 min, 30 min), so a longer hold decided elsewhere must not exceed it.
 - verdict: stays
-- why: housekeeping of the device's own disk; only the device can do it. The value should follow from the hub's hold times rather than be a second constant.
+- why: creating and removing the scratch of an operation it executes is mechanics of the device's own disk. The age-based sweep was split off as RV-06 by Review 2.
 - adr538: none (the scratch of the GitHub executors leaves with P4)
 - risk: low
 

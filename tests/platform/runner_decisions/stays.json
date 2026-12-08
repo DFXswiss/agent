@@ -47,9 +47,6 @@
       "PENDING_SECONDS": "GU-21",
       "RETENTION_SECONDS": "GU-21"
     },
-    "agent_guest.mcp": {
-      "REPORT_ATTEMPTS": "AG-02"
-    },
     "agent_guest.orchestrator": {
       "RELAY_WAIT_SECONDS": "GU-28",
       "RELOAD_MAX_SECONDS": "GU-28",
@@ -114,7 +111,6 @@
     },
     "agent_runner.doctor.checks": {
       "LOGIN_VERSION_TIMEOUT_S": "MI-40",
-      "MAX_SKEW_S": "MI-40",
       "check_service_throttle": "MI-40"
     },
     "agent_runner.files": {
@@ -122,9 +118,6 @@
       "CHECK_S": "MI-15",
       "REARM_SHARE": "MI-15",
       "RESERVE_FACTOR": "MI-15"
-    },
-    "agent_runner.github.snapshot": {
-      "SCRATCH_MAX_AGE_S": "GB-38"
     },
     "agent_runner.inbox.pull": {
       "PERIOD_S": "AR-01"
@@ -215,7 +208,6 @@
       "SupervisorPolicy.backoff": "SE-07"
     },
     "agent_runner.sync.lease": {
-      "DEFAULT_FAILOVER_SECONDS": "CT-31",
       "MAX_FAILOVER_SECONDS": "CT-31"
     },
     "agent_runner.sync.outbox": {
@@ -250,7 +242,6 @@
       "WATCH_SECONDS": "WV-21"
     },
     "agent_runner.workvm.manager": {
-      "BROWSE_TIMEOUT": "WV-34",
       "VOLUME_POLL": "WV-19",
       "WorkVms._free_slot": "WV-11"
     },

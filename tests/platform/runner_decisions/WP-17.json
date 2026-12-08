@@ -1,6 +1,9 @@
 {
-  "ceiling": 2,
+  "ceiling": 3,
   "names": {
+    "agent_runner.sync.lease": {
+      "DEFAULT_FAILOVER_SECONDS": "RV-01"
+    },
     "agent_runner.sync.push": {
       "WAITING_REMIND_S": "CT-29"
     },

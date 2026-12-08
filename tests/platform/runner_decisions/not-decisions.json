@@ -62,7 +62,6 @@
       "TOOL_TIMEOUT_SECONDS": "transport"
     },
     "agent_guest.profiler": {
-      "DEFAULT_SECONDS": "format",
       "GRACE_SECONDS": "physics",
       "MAX_SECONDS": "bound"
     },

@@ -63,6 +63,9 @@ NOT_A_DECISION = {
 }
 """Reasons why a name the scan flags decides nothing (the file `not-decisions.json`)."""
 NOT_DECISIONS_FILE = "not-decisions"
+SETTINGS_OWNERS = ("WP-00", "WP-32")
+"""The work packages that remove runner settings from `config.py` (work-packages.md, first paragraph): a setting of a
+moved or removed item is listed in the file of one of them, or in the file of its own item's package."""
 STAYS_FILE = "stays"
 
 FUNCTION_WORDS = re.compile(
@@ -315,8 +318,17 @@ def file_problems(
         elif stem == STAYS_FILE:
             problems += [f"{stem}: {value} is no item that stays" for value in values if items.get(value) != "stays"]
         elif stem in packages:
-            wrong = [value for value in values if value not in packages[stem] or items.get(value) == "stays"]
+            names = [value for entries in _names_of(document).values() for value in entries.values()]
+            wrong = [value for value in names if value not in packages[stem] or items.get(value) == "stays"]
             problems += [f"{stem}: {value} is no moved or removed item of {stem}" for value in wrong]
+            settings = list(_settings_of(document).values())
+            owner = stem in SETTINGS_OWNERS
+            wrong = [
+                value
+                for value in settings
+                if items.get(value) not in {"moves", "removed"} or not (owner or value in packages[stem])
+            ]
+            problems += [f"{stem}: setting of {value} belongs to no file of {stem}" for value in wrong]
             if document.get("ceiling") != len(values):
                 problems.append(f"{stem}: {len(values)} entries, ceiling {document.get('ceiling')}")
     return problems
@@ -531,20 +543,25 @@ def test_the_inventory_tables_parse() -> None:
 
 def test_the_allow_list_rules_find_every_break(tmp_path: Path) -> None:
     items = {"WV-01": "moves", "WV-02": "stays", "WV-03": "removed", "WV-04": "moves"}
-    packages = {"WP-01": {"WV-01", "WV-03"}, "WP-02": {"WV-04"}}
+    packages = {"WP-00": set(), "WP-01": {"WV-01", "WV-03"}, "WP-02": {"WV-04"}}
     documents: dict[str, dict[str, object]] = {
         "not-decisions": {"names": {"m": {"A_S": "transport", "B_S": "WV-01"}}},
         "stays": {"names": {"m": {"C_S": "WV-02", "D_S": "WV-01"}}, "settings": {"HOME": "WV-02"}},
         "WP-01": {"ceiling": 3, "names": {"m": {"E_S": "WV-01", "F_S": "WV-04"}}, "settings": {"VM_CPUS": "WV-03"}},
         "WP-09": {"ceiling": 0},
+        "WP-00": {"ceiling": 2, "settings": {"VM_DISK_GIB": "WV-04", "VM_IDLE_SECONDS": "WV-02"}},
+        "WP-02": {"ceiling": 1, "settings": {"VM_PREFIX": "WV-01"}},
     }
     assert file_problems(documents, items, packages) == [
         "WP-09.json: no such work package",
-        "WP-02.json missing",
         "not-decisions: WV-01 is no reason",
         "stays: WV-01 is no item that stays",
         "WP-01: WV-04 is no moved or removed item of WP-01",
+        "WP-00: setting of WV-02 belongs to no file of WP-00",
+        "WP-02: setting of WV-01 belongs to no file of WP-02",
     ]
+    del documents["WP-02"]
+    assert "WP-02.json missing" in file_problems(documents, items, packages)
     documents["WP-01"]["ceiling"] = 4
     assert "WP-01: 3 entries, ceiling 4" in file_problems(documents, items, packages)
     listed, twice = merged({"a": {"names": {"m": {"A_S": "x"}}}, "b": {"names": {"m": {"A_S": "y"}}, "settings": {}}})

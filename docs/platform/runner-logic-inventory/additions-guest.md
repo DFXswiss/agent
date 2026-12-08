@@ -32,8 +32,8 @@
 - inputs: the answer of the control process on the local socket; constants of the guest version.
 - hub knows today: nothing of the repetition; only the outcome of GU-16 (`guest.error tools_unavailable`, the final state).
 - two devices differ: a guest with another count gives up earlier or later while its control process starts again, so the same start ends in a restart of the agent on one golden and not on another.
-- verdict: stays
-- why: both ends of the report are processes of the same VM and the agent program lists its tools only once per run, so only the guest can repeat it. The count belongs to the start policy of GU-16 and should follow the wait the hub sends there (repeat for as long as that wait runs) instead of a number of its own.
+- verdict: moves
+- why: number and pause of the repetition are part of the start policy of GU-16: the guest repeats the report for as long as the tools wait runs that the hub sends with the session start, and `REPORT_ATTEMPTS` goes; the guest keeps the mechanic (calling the control process on the local socket). Changed from `stays` by Review 2.
 - adr538: none
 - risk: low
 

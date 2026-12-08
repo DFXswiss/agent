@@ -1,5 +1,5 @@
 {
-  "ceiling": 7,
+  "ceiling": 5,
   "names": {
     "agent_runner.mac.manager": {
       "DEFAULT_DURATION_MINUTES": "VM-43",
@@ -13,8 +13,5 @@
       "INTERVAL": "VM-45"
     }
   },
-  "settings": {
-    "MAC_MDM_COMMAND": "VM-50",
-    "MAC_OPERATORS": "MI-12"
-  }
+  "settings": {}
 }

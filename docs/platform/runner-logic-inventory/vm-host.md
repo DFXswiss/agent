@@ -7,7 +7,7 @@
 `src/agent_runner/vm/demand.py` | VM-31
 `src/agent_runner/vm/room.py` | VM-12, VM-13
 `src/agent_runner/vm/pool.py` | VM-14, VM-17, VM-19, VM-20, VM-21, VM-22, VM-23
-`src/agent_runner/vm/lifecycle.py` | VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29
+`src/agent_runner/vm/lifecycle.py` | VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29, VM-35
 `src/agent_runner/vm/tasks.py` | VM-24, VM-25, VM-31, VM-37
 `src/agent_runner/vm/reconcile.py` | VM-33
 `src/agent_runner/vm/heartbeat.py` | none - reports capacity only
@@ -25,7 +25,7 @@
 `src/agent_runner/vm/cli_pool.py` | none - status display only
 `src/agent_runner/vm/uninstall.py` | none - operator removes instances
 `src/agent_runner/mac/__init__.py` | none - docstring only
-`src/agent_runner/mac/manager.py` | VM-41, VM-42, VM-43, VM-44, VM-45, VM-46, VM-47, VM-48, VM-49
+`src/agent_runner/mac/manager.py` | RV-04, VM-41, VM-42, VM-43, VM-44, VM-45, VM-46, VM-47, VM-48, VM-49
 `src/agent_runner/mac/capacity.py` | none - reports counters only
 `src/agent_runner/mac/billing_vms.py` | VM-53
 `src/agent_runner/mac/box.py` | none - SSH transport, parsing
@@ -659,14 +659,14 @@
 
 ### VM-47  Which Mac a tool call with `target: "mac"` reaches
 - where: `src/agent_runner/mac/manager.py` `Macs.mac_of` (794), `Macs.call` (763)
-- names: `agent_runner.mac.manager:Macs.mac_of`, `agent_runner.mac.manager:Macs.call`
+- names: `agent_runner.mac.manager:Macs.call`
 - kind: choose, policy-check
-- decides: a subagent only its own session Mac; a main session its own, else the task's.
+- decides: that a tool call with `target: "mac"` is resolved from the session that carried it, never from its arguments.
 - inputs: local session row, `runner.mac`.
 - hub knows today: nothing of the resolution.
 - two devices differ: only by release.
 - verdict: stays
-- why: the device resolves the target from the session that carried the call and never from arguments, which protects a box from a forged call; the rule itself is a rights rule that the hub should own and send with the allocation. Unsure.
+- why: resolving from the carrying session protects a box from a forged call (a check that protects the device). The rule which session may use which Mac was split off as RV-04 by Review 2.
 - adr538: none (the content of `mac.*` is outside P7)
 - risk: low
 

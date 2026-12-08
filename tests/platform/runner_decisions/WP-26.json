@@ -1,5 +1,5 @@
 {
-  "ceiling": 12,
+  "ceiling": 9,
   "names": {
     "agent_runner.github.app": {
       "INSTALLATION_TTL_S": "GA-05",
@@ -23,9 +23,5 @@
       "_task_choice": "GB-35"
     }
   },
-  "settings": {
-    "OPERATOR_GITHUB_ORG": "GA-26",
-    "OPERATOR_GITHUB_TOKEN_FILE": "GA-26",
-    "OPERATOR_GITHUB_USERS": "GA-26"
-  }
+  "settings": {}
 }

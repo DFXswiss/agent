@@ -106,7 +106,11 @@ be carried out.
   new decision); a listed name the scan no longer finds fails as well (a stale entry), so the lists shrink with every
   move.
 - Each package file holds exactly as many entries as its `ceiling`, which may only go down. Each work package edits
-  only its own file, so parallel packages never touch the same file or line of the guard. The one exception to "only
+  only its own file, so parallel packages never touch the same file or line of the guard. A runner setting of a moved
+  or removed item is listed in `WP-00.json`, the package that removes deciding settings from `config.py`, or in
+  `WP-32.json` for the credential settings section 6 of ADR-538 refuses at the strip (or in the file of its own item's
+  package); no other package edits `config.py`. Where an item's name lies in a file another package owns, the item's
+  package edits it after the owner's package is merged (`work-packages.md` lists every such pair). The one exception to "only
   down" is a decision that exists on the base branch already and that the inventory missed: recording it raises the
   ceiling of its package, and the change names the base commit where it exists and adds nothing else to the device.
 - Every module of section 1 has a line in the inventory's module table (an item or `none - <reason>`), and that line

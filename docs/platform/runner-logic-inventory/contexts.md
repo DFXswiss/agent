@@ -22,12 +22,12 @@
 `src/agent_runner/contexts/store.py` | CT-01, CT-04, CT-05, CT-12, CT-15, CT-16, CT-21, CT-22
 `src/agent_runner/contexts/vm_retire.py` | CT-05
 `src/agent_runner/sync/__init__.py` | none - empty file
-`src/agent_runner/sync/hints.py` | none - dispatch and logging
+`src/agent_runner/sync/hints.py` | SE-30
 `src/agent_runner/sync/backoff.py` | none - transport reconnect backoff
 `src/agent_runner/sync/extensions.py` | none - registry discovery only
 `src/agent_runner/sync/codes.py` | none - copied closed lists
 `src/agent_runner/sync/http.py` | none - signing, verification, transport
-`src/agent_runner/sync/lease.py` | CT-31
+`src/agent_runner/sync/lease.py` | CT-31, RV-01
 `src/agent_runner/sync/outbox.py` | CT-26, CT-27, CT-28, CT-29, CT-30
 `src/agent_runner/sync/shutdown.py` | none - flush on stop
 `src/agent_runner/sync/tasks.py` | CT-28
@@ -36,7 +36,7 @@
 `src/agent_runner/sync/push.py` | CT-25, CT-26, CT-27, CT-29
 `src/agent_runner/sync/runtime.py` | none - wiring only
 `src/agent_runner/sync/seal.py` | CT-10
-`src/agent_runner/sync/ws.py` | CT-32
+`src/agent_runner/sync/ws.py` | AR-02, CT-32
 `src/agent_runner/store/__init__.py` | none - empty file
 `src/agent_runner/store/cluster.py` | CT-33
 `src/agent_runner/store/migrate.py` | none - own schema migration
@@ -50,7 +50,7 @@
 `src/agent_runner/metrics/outbox.py` | CT-36
 `src/agent_runner/metrics/sampler.py` | CT-34, CT-35, CT-37
 `src/agent_runner/metrics/probes.py` | none - runs probe commands
-`src/agent_runner/metrics/tasks.py` | none - sampling cadence only
+`src/agent_runner/metrics/tasks.py` | AR-03
 `src/agent_runner/metrics/memory.py` | CT-34
 `src/agent_runner/metrics/session.py` | none - measuring and reporting
 `src/agent_runner/metrics/loopwatch.py` | none - watches own process
@@ -176,7 +176,7 @@
 - risk: medium
 
 ### CT-08  What a checkpoint leaves out (git-held files, rebuildable directories)
-- where: `src/agent_runner/contexts/gitpart.py` `HISTORY` (67), `REBUILDABLE` (69), `_scan` (297), `_rebuildable` (327), `_decide` (337), `reduce` (392); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (269)
+- where: `src/agent_runner/contexts/gitpart.py` `HISTORY` (67), `REBUILDABLE` (69), `_scan` (307), `_rebuildable` (343), `_decide` (353), `reduce` (408); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (269)
 - names: `agent_runner.contexts.gitpart:REBUILDABLE`, `agent_runner.contexts.gitpart:HISTORY`, `agent_runner.contexts.gitpart:_rebuildable`, `agent_runner.contexts.gitpart:_decide`, `agent_runner.contexts.gitpart:reduce`, `agent_runner.contexts.gittree:bases`
 - kind: policy-check, choose
 - decides: which files are not stored in a checkpoint: files equal to the pushed commit, untracked directories named `node_modules`, `.venv`, `__pycache__` and five more, and - since develop d20d3fd (#797), for every archive, also one without a base - the agent program's file history (`HISTORY`, `transcript/file-history/`).
@@ -189,7 +189,7 @@
 - risk: medium
 
 ### CT-09  Device-local blob store and the "pending repository" fallback at restore
-- where: `src/agent_runner/contexts/gitpart.py` `Blobs.evict` (202), `expand` (563), `_expand` (585), `_moved` (624); `src/agent_runner/contexts/env.py` `ContextEnv.blobs` (66)
+- where: `src/agent_runner/contexts/gitpart.py` `Blobs.evict` (209), `expand` (579), `_expand` (601), `_moved` (640); `src/agent_runner/contexts/env.py` `ContextEnv.blobs` (66)
 - names: `agent_runner.contexts.gitpart:Blobs`, `agent_runner.contexts.gitpart:Blobs.evict`, `agent_runner.contexts.gitpart:expand`, `agent_runner.contexts.gitpart:PENDING`, `agent_runner.contexts.gitpart:Expanded.pending`, `agent_runner.contexts.env:ContextEnv.blobs`
 - kind: fallback, local-state, threshold
 - decides: that committed files left out of a checkpoint are restored only from this device's own encrypted copies, and that a repository with a missing copy is restored as "pending" (changes under `restore-pending/`, the agent must check out itself).
@@ -476,14 +476,14 @@
 
 ### CT-31  Lease of the work VM tools when the hub is silent
 - where: `src/agent_runner/sync/lease.py` `failover_seconds` (27), `held` (35)
-- names: `agent_runner.sync.lease:held`, `agent_runner.sync.lease:failover_seconds`, `agent_runner.sync.lease:DEFAULT_FAILOVER_SECONDS`, `agent_runner.sync.lease:MAX_FAILOVER_SECONDS`
-- kind: admit, measure-decide, fallback
-- decides: that `workvm_exec` and `workvm_browse` are refused when the last verified hub answer is older than the failover time; 300 s when the hub sent none or a malformed one.
+- names: `agent_runner.sync.lease:held`, `agent_runner.sync.lease:MAX_FAILOVER_SECONDS`
+- kind: admit, measure-decide
+- decides: that `workvm_exec` and `workvm_browse` are refused when the last verified hub answer is older than the failover time the hub sent.
 - inputs: `HubClient.contact`, the desired state's `failover_seconds`, the wall clock.
 - hub knows today: the hub owns the value (`AGENT_HUB_DEVICE_FAILOVER_SECONDS`; `src/agent_hub/device/state.py`, `src/agent_hub/failover/sweep.py`) and may omit it.
 - two devices differ: with the local default a cut-off device goes on acting outside for sessions the hub already moved (hub time shorter than 300 s), or stops too early.
 - verdict: stays
-- why: only the device can stop itself when it cannot reach the hub (a safety interlock that refuses loudly); the local default should go: the hub always sends the value.
+- why: only the device can stop itself when it cannot reach the hub (a safety interlock that refuses loudly); `MAX_FAILOVER_SECONDS` only checks the form of the hub's value. The local default was split off as RV-01 by Review 2.
 - adr538: none
 - risk: medium
 

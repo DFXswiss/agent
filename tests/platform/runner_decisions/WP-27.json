@@ -1,5 +1,5 @@
 {
-  "ceiling": 7,
+  "ceiling": 8,
   "names": {
     "agent_runner.github.app_form": {
       "JWT_AHEAD_S": "GA-22",
@@ -17,6 +17,9 @@
     "agent_runner.github.pulls": {
       "OWN_SKEW_S": "GB-24",
       "RESULT_BUDGET": "GB-17"
+    },
+    "agent_runner.github.snapshot": {
+      "SCRATCH_MAX_AGE_S": "RV-06"
     }
   },
   "settings": {}

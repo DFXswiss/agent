@@ -18,10 +18,10 @@
 - `src/agent_runner/ci/setup.py` | MQ-17
 - `src/agent_runner/ci/tasks.py` | MQ-15, MQ-16
 - `src/agent_runner/model/__init__.py` | none - empty file
-- `src/agent_runner/model/access.py` | MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-40, MQ-43, MQ-44
+- `src/agent_runner/model/access.py` | MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-38, MQ-40, MQ-43, MQ-44
 - `src/agent_runner/model/catalog.py` | MQ-30, MQ-31
 - `src/agent_runner/model/dfxkey.py` | MQ-41
-- `src/agent_runner/model/exhaustion.py` | MQ-28
+- `src/agent_runner/model/exhaustion.py` | MQ-28, MQ-48
 - `src/agent_runner/model/fallback.py` | MQ-34, MQ-35, MQ-36
 - `src/agent_runner/model/gateways.py` | MQ-29, MQ-38, MQ-39, MQ-40, MQ-51
 - `src/agent_runner/model/hosted.py` | MQ-42
@@ -33,7 +33,7 @@
 - `src/agent_runner/model/policy.py` | MQ-22, MQ-44
 - `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40
 - `src/agent_runner/model/reconcile.py` | MQ-34, MQ-38
-- `src/agent_runner/model/retry.py` | MQ-35, MQ-37
+- `src/agent_runner/model/retry.py` | AD-01, MQ-35, MQ-37
 - `src/agent_runner/model/revocation.py` | MQ-32, MQ-36
 - `src/agent_runner/model/selection.py` | MQ-21, MQ-30
 - `src/agent_runner/model/served.py` | MQ-46

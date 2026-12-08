@@ -34,8 +34,8 @@ covers; decisions the inventory names in its notes as kept on purpose (for examp
 - inputs: the device's own `runner.vm` row of the session's VM, the guest's answer to the control action `stop`, the moves' memory for the end fields.
 - hub knows today: the outcome (the transitions `stopping` and `stopped`); not whether the guest confirmed the stop or the device concluded it from its VM row, and not why a session stays `stopping`.
 - two devices differ: no different end state; a device with a stale VM row reports `stopped` for a session whose agent may still run, and a session on a device whose guest never answers stays `stopping` without a time limit.
-- verdict: stays
-- why: the stop itself is the hub's order and only the device sees its VM; the conclusion "no running VM, so stopped" is the same kind of inference as SE-16 and should travel as a fact (`confirmed by guest` or `VM absent`) in the transition, and the unbounded `stopping` should get the hub's time limit. Unsure whether that part should be an own item of SE-16's work package.
+- verdict: moves
+- why: the device carries out the stop and reports the fact it saw (`confirmed by guest`, `guest does not know the session`, `VM absent`, `guest refused`, `guest unreachable`) in the transition; the hub derives `stopped` from it with the table of SE-16 and bounds `stopping` with its own time limit and what follows it. Changed from `stays` by Review 2.
 - adr538: none
 - risk: low
 

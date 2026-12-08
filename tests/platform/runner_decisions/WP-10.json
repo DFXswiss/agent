@@ -1,5 +1,5 @@
 {
-  "ceiling": 19,
+  "ceiling": 20,
   "names": {
     "agent_guest.config": {
       "MAX_TOOLS_SECONDS": "GU-16"
@@ -18,7 +18,8 @@
       "FLAG_MINUTES": "GU-22"
     },
     "agent_guest.mcp": {
-      "QUERY_WAIT_SECONDS": "AG-01"
+      "QUERY_WAIT_SECONDS": "AG-01",
+      "REPORT_ATTEMPTS": "AG-02"
     },
     "agent_guest.mcp_tools._forward.__init__": {
       "MAX_WAIT_SECONDS": "AG-01",

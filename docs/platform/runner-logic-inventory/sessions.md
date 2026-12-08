@@ -14,7 +14,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/sessions/clip.py` | SE-22
 - `src/agent_runner/sessions/consume.py` | SE-24
 - `src/agent_runner/sessions/consumers.py` | none - verified event storage
-- `src/agent_runner/sessions/desired.py` | none - parsing hub answer
+- `src/agent_runner/sessions/desired.py` | SE-08
 - `src/agent_runner/sessions/env.py` | none - collaborator bundle
 - `src/agent_runner/sessions/events.py` | SE-13
 - `src/agent_runner/sessions/extensions.py` | none - registry discovery only
@@ -32,7 +32,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/sessions/records.py` | SE-18
 - `src/agent_runner/sessions/service.py` | SE-14, SE-15, SE-16
 - `src/agent_runner/sessions/start.py` | SE-08, SE-09, SE-10, SE-11, SE-12, SE-13, SE-24
-- `src/agent_runner/sessions/stop.py` | none - carries out stop
+- `src/agent_runner/sessions/stop.py` | AS-02
 - `src/agent_runner/sessions/tasks.py` | none - task wiring only
 - `src/agent_runner/subagents/__init__.py` | none - empty
 - `src/agent_runner/subagents/controller.py` | SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59
@@ -45,14 +45,14 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/subagents/op_prechecks.py` | SE-54
 - `src/agent_runner/subagents/query_tools.py` | none - tool wiring only
 - `src/agent_runner/subagents/reconcile.py` | none - step wiring only
-- `src/agent_runner/subagents/results.py` | none - derives result text
+- `src/agent_runner/subagents/results.py` | AS-01
 - `src/agent_runner/subagents/rules.py` | SE-11, SE-55
 - `src/agent_runner/subagents/session_request.py` | none - amender wiring only
 - `src/agent_runner/subagents/session_state.py` | none - bookkeeping of turns
-- `src/agent_runner/subagents/store.py` | SE-54
+- `src/agent_runner/subagents/store.py` | AR-04, SE-54
 - `src/agent_runner/subagents/target_checks.py` | SE-40
 - `src/agent_runner/subagents/tasks.py` | none - task wiring only
-- `src/agent_runner/subagents/turns.py` | SE-27, SE-31, SE-56, SE-57, SE-58
+- `src/agent_runner/subagents/turns.py` | RV-09, SE-27, SE-31, SE-56, SE-57, SE-58
 - `src/agent_runner/subagents/vm_retire.py` | SE-58
 - `src/agent_runner/prompts/__init__.py` | none - empty
 - `src/agent_runner/prompts/attachments.py` | none - crypto and transport
@@ -65,7 +65,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/prompts/reconcile.py` | none - step wiring only
 - `src/agent_runner/prompts/release.py` | SE-33, SE-34
 - `src/agent_runner/prompts/resume.py` | SE-35, SE-36, SE-37, SE-38
-- `src/agent_runner/prompts/retention.py` | none - own store housekeeping
+- `src/agent_runner/prompts/retention.py` | MI-19
 - `src/agent_runner/prompts/session_prompt.py` | none - wiring only
 - `src/agent_runner/prompts/session_state.py` | SE-13
 - `src/agent_runner/prompts/speaker.py` | SE-12, SE-32
@@ -852,14 +852,14 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-57  Order in which instructions reach a subagent
 - where: `src/agent_runner/subagents/turns.py` `Turns.instruct`, `_hand_over` (182-262); `src/agent_runner/subagents/instructions.py` `ahead`, `LIVE`
-- names: agent_runner.subagents.turns:Turns.instruct, agent_runner.subagents.turns:Turns._hand_over, agent_runner.subagents.turns:HANDABLE, agent_runner.subagents.turns:TASK_LOCK, agent_runner.subagents.turns:WAIT_S, agent_runner.subagents.instructions:ahead, agent_runner.subagents.instructions:LIVE
+- names: `agent_runner.subagents.turns:Turns.instruct`, `agent_runner.subagents.turns:Turns._hand_over`, `agent_runner.subagents.turns:HANDABLE`, `agent_runner.subagents.turns:WAIT_S`, `agent_runner.subagents.instructions:ahead`, `agent_runner.subagents.instructions:LIVE`
 - kind: schedule
-- decides: that instructions are handed over one per turn in the order their operations were created, that a suspended child is resumed first (placement: SE-35), and that only one child of a task resumes at a time.
+- decides: that instructions are handed over one per turn in the order their operations were created, and that a suspended child is resumed first (placement: SE-35).
 - inputs: local instruction rows, the child's state, a lock per task.
 - hub knows today: each `subagent.instruct` as an accepted operation and its result; not the queue.
 - two devices differ: no outcome differs; the order is fixed by the operations' creation times.
 - verdict: stays
-- why: the device carries out operations the hub accepted, in their order, on its own VM, at the moment only it can see (the child's turn ended). Unsure about the one-resume-per-task lock: it is a local brake on placement work and would go with SE-35.
+- why: the device carries out operations the hub accepted, in their order, on its own VM, at the moment only it can see (the child's turn ended). The one-resume-per-task lock was split off as RV-09 by Review 2.
 - adr538: none
 - risk: low
 

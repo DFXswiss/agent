@@ -5,7 +5,7 @@
 - `src/agent_runner/__init__.py` | none - version constant only
 - `src/agent_runner/__main__.py` | none - entry point only
 - `src/agent_runner/cli.py` | MI-10
-- `src/agent_runner/config.py` | MI-01, MI-02, MI-03, MI-04, MI-05, MI-06, MI-07, MI-08, MI-09, MI-10, MI-11, MI-12, MI-13, MI-14
+- `src/agent_runner/config.py` | AM-01, CR-27, CR-28, CR-29, CT-37, GA-15, GA-26, MI-01, MI-02, MI-03, MI-04, MI-05, MI-06, MI-07, MI-08, MI-09, MI-10, MI-11, MI-12, MI-13, MI-14, MQ-24, VM-50
 - `src/agent_runner/errors.py` | none - error type only
 - `src/agent_runner/encoding.py` | none - base64url coding only
 - `src/agent_runner/files.py` | MI-15
@@ -17,7 +17,7 @@
 - `src/agent_runner/inbox/dispatch.py` | none - consumer registry only
 - `src/agent_runner/inbox/hints.py` | none - wakes pull loop
 - `src/agent_runner/inbox/tasks.py` | none - starts pull loop
-- `src/agent_runner/inbox/pull.py` | MI-16
+- `src/agent_runner/inbox/pull.py` | AR-01, MI-16
 - `src/agent_runner/pings/__init__.py` | none - empty file
 - `src/agent_runner/pings/reconcile.py` | none - stores hub's pings (the scope filter to own live sessions is carrying out)
 - `src/agent_runner/pings/journal.py` | none - records delivery, audits
@@ -57,7 +57,7 @@
 - `src/agent_runner/reviews/op_prechecks.py` | MI-33
 - `src/agent_runner/reviews/store.py` | MI-33
 - `src/agent_runner/session_api/__init__.py` | none - docstring only
-- `src/agent_runner/session_api/journal.py` | none - audits guest records
+- `src/agent_runner/session_api/journal.py` | AS-03
 - `src/agent_runner/install/__init__.py` | none - docstring only
 - `src/agent_runner/install/admin.py` | none - fixed administrator script
 - `src/agent_runner/install/build.py` | none - release build tool (runs at the release operator, not in the daemon)
@@ -74,7 +74,7 @@
 - `src/agent_runner/install/system.py` | none - host calls (`RUN_TIMEOUT_S`, `FETCH_TIMEOUT_S` are transport)
 - `src/agent_runner/install/update.py` | MI-35
 - `src/agent_runner/doctor/__init__.py` | none - empty file
-- `src/agent_runner/doctor/checks.py` | MI-40, MI-41
+- `src/agent_runner/doctor/checks.py` | MI-40, MI-41, RV-05
 - `src/agent_runner/doctor/cli.py` | MI-40, MI-41
 - `src/agent_runner/selfcheck/__init__.py` | none - docstring only
 - `src/agent_runner/selfcheck/check.py` | MI-42
@@ -324,14 +324,14 @@
 
 ### MI-19  When and what the device prunes from its store
 - where: `src/agent_runner/retention/tasks.py` `run_retention` (57), `prune_all` (42), `PRUNERS` (29)
-- names: `agent_runner.retention.tasks:INTERVAL_S`, `agent_runner.retention.tasks:PRUNERS`, `agent_runner.retention.tasks:prune_all`
+- names: `agent_runner.retention.tasks:INTERVAL_S`, `agent_runner.retention.tasks:PRUNERS`, `agent_runner.retention.tasks:prune_all`, `agent_runner.prompts.retention:RETAIN_S`
 - kind: schedule, threshold
-- decides: Every 10 minutes: acknowledged outbox items older than an hour, prompt events final for a day, merge preparations older than seven days and git trees untouched for 30 days are deleted (the periods are constants of the modules it calls, outside this group).
+- decides: every 10 minutes the device runs its four pruners in batches, and prompt events whose delivery is final for a day are deleted (their delivery rows stay).
 - inputs: The device's clock and its own rows.
 - hub knows today: nothing.
 - two devices differ: Mostly invisible; the one-hour outbox window bounds how long a subagent result can still be read locally, and the seven days bound a prepared merge.
 - verdict: stays
-- why: Bounding its own disk is the device's job. Unsure about the periods: where they limit a function (subagent results, a prepared merge) they are policy and should be sent by the hub; the work package of those modules must decide.
+- why: bounding its own disk is the device's job. The periods that limit a function are not in this item: the outbox hour is CT-28, the seven days of a merge preparation GB-03 (removed with P4), the 30 days of a git tree CT-24 (removed with P4). The prompt-event day limits no function: the delivery row stays and a later routing answers the final state. Reworded by Review 2.
 - adr538: none (P4 removes the merge preparation from the runner)
 - risk: low
 
@@ -344,7 +344,7 @@
 - hub knows today: The outcome when a pairing is registered or not; a skip or refusal and its reason are log lines only (`orchestrator_skipped`, `handover_refused`). The hub lists the items and so decides first which session is a candidate.
 - two devices differ: A device with an older log copy skips a session another would accept; the user sees an orchestrator that never becomes ready without a reason at the hub.
 - verdict: stays
-- why: The device signs the key registration with its device key and hands a person's sealed handover into a VM; it must verify what it vouches for against its own verified log (zero trust, the module says "the hub is untrusted"). The reason of a skip should be reported to the hub.
+- why: The device signs the key registration with its device key and hands a person's sealed handover into a VM; it must verify what it vouches for against its own verified log (zero trust, the module says "the hub is untrusted"). The reason of a skip should be reported to the hub. The rule `private_refusal` it reaches through `orchestrator/work.py` is RV-03 (moves, Review 2).
 - adr538: P4 (the orchestrator's state moves) and P7 touch the area; the check itself is not moved
 - risk: medium
 
@@ -383,7 +383,7 @@
 - hub knows today: nothing of a refusal (`relay_refused reason=busy` is a log line).
 - two devices differ: Only when the constants change between releases.
 - verdict: stays
-- why: These bound the device's memory and sockets while it carries bytes (transport mechanics). Unsure about the 16: if it is meant as a rate limit of the orchestrator it is policy and belongs to the hub, which already rate-limits its routes.
+- why: these bound the device's memory and sockets while it carries bytes (transport mechanics). The 16 counts relays in flight for one session, each holding up to 2 MiB of body and 8 MiB of answer, with no time window: it is no rate limit; the hub rate-limits its own routes. The refusal `busy` should be reported to the hub as an event (reporting, not a decision). Reworded by Review 2.
 - adr538: none
 - risk: low
 
@@ -597,14 +597,14 @@
 
 ### MI-40  The doctor's verdicts stay on the device
 - where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
-- names: `agent_runner.doctor.checks:MAX_SKEW_S`, `agent_runner.doctor.checks:MIN_LANDLOCK_ABI`, `agent_runner.doctor.checks:CREDENTIAL_SETTINGS`, `agent_runner.doctor.checks:CREDENTIAL_TABLES`, `agent_runner.doctor.checks:LOGIN_PROGRAMS`, `agent_runner.doctor.checks:check_hardware_only`, `agent_runner.doctor.checks:check_workvm_queue`, `agent_runner.doctor.checks:check_guest_stand`, `agent_runner.doctor.cli:cmd_doctor`, `agent_runner.doctor.cli:cmd_status`
+- names: `agent_runner.doctor.checks:MIN_LANDLOCK_ABI`, `agent_runner.doctor.checks:CREDENTIAL_SETTINGS`, `agent_runner.doctor.checks:CREDENTIAL_TABLES`, `agent_runner.doctor.checks:LOGIN_PROGRAMS`, `agent_runner.doctor.checks:check_hardware_only`, `agent_runner.doctor.cli:cmd_doctor`, `agent_runner.doctor.cli:cmd_status`
 - kind: measure-decide, threshold
-- decides: Nothing the daemon acts on: it measures the host, store, images, clock skew (5 s), queue (60 s), open files and what of a credential function is left (`hardware_only`), and prints ok, warn or fail to the person at the terminal.
+- decides: nothing the daemon acts on: it measures the host, store, images, open files and what of a credential function is left (`hardware_only`), and prints the result to the person at the terminal.
 - inputs: The device's own state, one signed `GET /v1/device/state`.
 - hub knows today: nothing of the results.
 - two devices differ: A device that fails a check (clock skew, boundary watcher down, `hardware_only`) keeps receiving work, because nobody but the person at the terminal sees it.
 - verdict: stays
-- why: Measuring and reporting the device's own state is the device's part. The gap is that the report ends at the terminal: a later package should send the same facts to the hub so that the hub decides whether the device gets work; the thresholds then live there. `check_login_cli`, `check_operator_subscriptions` and `check_operator_github` go with P6.
+- why: measuring and reporting the device's own state is the device's part; `MIN_LANDLOCK_ABI` and the credential lists are requirements of the release itself. The verdict thresholds for clock skew, queue age and guest stand were split off as RV-05 by Review 2. `check_login_cli`, `check_operator_subscriptions` and `check_operator_github` go with P6.
 - adr538: P0 added `hardware_only`; P6 removes `login_cli` and lets `hardware_only` fail
 - risk: medium
 

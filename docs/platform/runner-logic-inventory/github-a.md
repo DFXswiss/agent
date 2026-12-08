@@ -4,10 +4,10 @@
 
 - `src/agent_runner/github/__init__.py` | none - empty file
 - `src/agent_runner/github/a38.py` | GA-01
-- `src/agent_runner/github/access.py` | none - delegates only (identity of GA-30, write routing of GA-29; it maps GitHub failures to result codes)
+- `src/agent_runner/github/access.py` | GA-30, GA-29
 - `src/agent_runner/github/actions.py` | GA-02, GA-03
 - `src/agent_runner/github/app.py` | GA-04, GA-05
-- `src/agent_runner/github/app_form.py` | none - parsing and JWT signing (the JWT's `iat`/`exp` come from the device clock, see GA-22)
+- `src/agent_runner/github/app_form.py` | GA-22
 - `src/agent_runner/github/archives.py` | GA-06
 - `src/agent_runner/github/artefacts.py` | GA-07
 - `src/agent_runner/github/branches.py` | GA-08

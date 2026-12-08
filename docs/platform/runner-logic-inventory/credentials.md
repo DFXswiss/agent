@@ -27,7 +27,7 @@
 `src/agent_runner/login/unattended.py` | CR-23
 `src/agent_runner/dfxkeys/__init__.py` | none - docstring only
 `src/agent_runner/dfxkeys/issuer.py` | CR-27, CR-28, CR-29, CR-30, CR-31
-`src/agent_runner/dfxkeys/openrouter.py` | none - provider transport client (`MAX_PAGES` 100 is a paging bound; CR-31 reads again when the listing ends)
+`src/agent_runner/dfxkeys/openrouter.py` | CR-31
 `src/agent_runner/dfxkeys/reconcile.py` | CR-27
 `src/agent_runner/dfxkeys/tasks.py` | CR-30
 `src/agent_runner/dfxdebug/__init__.py` | none - docstring only
@@ -56,7 +56,7 @@
 `src/agent_runner/cfpages/op_prechecks.py` | CR-43
 `src/agent_runner/orgs/__init__.py` | none - empty package marker
 `src/agent_runner/orgs/audit.py` | none - reports refusals only
-`src/agent_runner/orgs/book.py` | CR-47, CR-48, CR-49
+`src/agent_runner/orgs/book.py` | CR-47, CR-48, CR-49, RV-03
 `src/agent_runner/orgs/db.py` | none - store session helper
 `src/agent_runner/orgs/keys.py` | CR-50
 `src/agent_runner/platformjoin/__init__.py` | none - docstring only
@@ -68,7 +68,7 @@
 `src/agent_runner/enroll/cli.py` | CR-54
 `src/agent_runner/enroll/org.py` | CR-54
 `src/agent_runner/enroll/platform.py` | CR-54
-`src/agent_runner/identity.py` | none - identity files, key generation (`DEVICE_KINDS`: see CR-54)
+`src/agent_runner/identity.py` | CR-54
 `src/agent_runner/registry.py` | none - extension discovery only (the reconcile step order is a code constant, the same on every device of one release)
 `src/agent_runner/crypto/__init__.py` | none - docstring only
 `src/agent_runner/crypto/accesskey.py` | none - format and signatures
@@ -93,7 +93,7 @@
 `src/agent_runner/crypto/keys.py` | none - key formats, verification
 `src/agent_runner/crypto/method.py` | none - signed text only
 `src/agent_runner/crypto/opaque.py` | none - OPAQUE protocol wrapper
-`src/agent_runner/crypto/platformkey.py` | none - cryptography only (who may wrap is in CR-52, CR-53)
+`src/agent_runner/crypto/platformkey.py` | CR-52, CR-53
 `src/agent_runner/crypto/prnotice.py` | none - sealed notice format
 `src/agent_runner/crypto/recovery.py` | none - code and proof format
 `src/agent_runner/crypto/request.py` | none - envelope format
@@ -748,15 +748,15 @@
 
 ### CR-49  Rights questions answered from the device's log copy
 - where: `src/agent_runner/orgs/book.py` `OrgBook.author_may_write` (267), `OrgBook.assigned_at` (272), `OrgBook.pull_scopes` (252), `OrgBook.assignments` (241), `user_member` (404), `private_refusal` (411)
-- names: `agent_runner.orgs.book:OrgBook.author_may_write`, `agent_runner.orgs.book:OrgBook.assigned_at`, `agent_runner.orgs.book:OrgBook.pull_scopes`, `agent_runner.orgs.book:OrgBook.assignments`, `agent_runner.orgs.book:OrgBook.support_roster`, `agent_runner.orgs.book:user_member`, `agent_runner.orgs.book:private_refusal`
-- kind: policy-check, choose
-- decides: whether a prompt's author may write, which scopes the device pulls, and whether an org is the private org of its sole user (the gate of the main orchestrator's keys and of the hosted orchestrator's model access; callers `orchestrator/work.py`, `model/hosted.py`).
+- names: `agent_runner.orgs.book:OrgBook.author_may_write`, `agent_runner.orgs.book:OrgBook.assigned_at`, `agent_runner.orgs.book:OrgBook.pull_scopes`, `agent_runner.orgs.book:OrgBook.assignments`, `agent_runner.orgs.book:OrgBook.support_roster`
+- kind: policy-check
+- decides: whether a prompt's author may write and which scopes the device pulls, from its verified log copy.
 - inputs: the verified logs.
 - hub knows today: the hub decides the same rights with its copy (`agent_hub/log/state.py`); the scheduler chooses the device.
 - two devices differ: a device behind on the log accepts a prompt of a person who lost write access, or still treats an org as private.
 - verdict: stays
-- why: `author_may_write`, `assigned_at` and `pull_scopes` are reader verification that protects the device from the hub (zero trust); the exception inside this item is `private_refusal` and `user_member`, business rules used to grant model access and orchestrator keys, which should move to the party that issues that access (central executor).
-- adr538: P7 for the verification of prompts; none for `private_refusal`
+- why: `author_may_write`, `assigned_at` and `pull_scopes` are reader verification that protects the device from the hub (zero trust). The business rules `private_refusal` and `user_member` were split off as RV-03 by Review 2.
+- adr538: P7
 - risk: high
 
 ### CR-50  Which scope keys the device keeps and seals under

@@ -1,5 +1,5 @@
 {
-  "ceiling": 14,
+  "ceiling": 9,
   "names": {
     "agent_runner.github.client": {
       "GitHubClient._admit": "GA-12",
@@ -15,11 +15,5 @@
       "WINDOW_S": "GB-28"
     }
   },
-  "settings": {
-    "GITHUB_API_URL": "GA-15",
-    "GITHUB_APP_SLUG": "GA-15",
-    "GITHUB_CLIENT_ID": "GA-15",
-    "GITHUB_OAUTH_CLIENT_ID": "GA-15",
-    "GITHUB_WEB_URL": "GA-15"
-  }
+  "settings": {}
 }

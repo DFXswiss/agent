@@ -1,6 +1,12 @@
 {
-  "ceiling": 4,
+  "ceiling": 5,
   "names": {
+    "agent_guest.profiler": {
+      "DEFAULT_SECONDS": "RV-11"
+    },
+    "agent_runner.doctor.checks": {
+      "MAX_SKEW_S": "RV-05"
+    },
     "agent_runner.metrics.memory": {
       "OOM_WINDOW_S": "CT-34",
       "TIGHT_FACTOR": "CT-34"
@@ -9,7 +15,5 @@
       "INTERVAL_S": "AR-03"
     }
   },
-  "settings": {
-    "OPERATOR_SUBSCRIPTION_DIR": "CT-37"
-  }
+  "settings": {}
 }
