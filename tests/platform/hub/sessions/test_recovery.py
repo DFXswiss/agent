@@ -362,6 +362,33 @@ def test_the_hubs_other_attempts_neither_count_nor_break_the_row(desk: Desk) -> 
         assert recovery.attempt_number(connection, UUID(new_id())) == 1  # a task without sessions
 
 
+def test_the_conflict_watchs_start_takes_over_and_neither_counts_nor_breaks_the_row(desk: Desk) -> None:
+    """ADR-608 (review 1 round 10): the session the conflict watch starts (`platform_branch`) takes over the prompts
+    its predecessor did not deliver, like HOT-51's attempt, and HOT-51's count of attempts goes on across it - the
+    watch and HOT-51 never restart a task in turn without end."""
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from agent_hub.sessions.taskstate import lock_task  # noqa: PLC0415
+
+    task, first = desk.started()
+    desk.transition(first, "failed", "agent_start_failed")
+    assert mains(desk, task)[-1]["recovery_attempt"] == 1
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        assert watch._start(connection, row, now=desk.hub.clock(), online_seconds=60, effects=Effects()) == "started"
+    started = mains(desk, task)[-1]
+    assert started["first_reason"] == "platform_branch"
+    assert pending(desk, task, started["id"]) == prompt_ids(desk, task)
+    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    online(desk)
+    place(desk)
+    device = placed(desk, started["id"])
+    desk.walk(started["id"], "vm_assigning", device=device)
+    desk.transition(started["id"], "failed", "sandbox_failed", device=device)
+    assert mains(desk, task)[-1]["recovery_attempt"] == 2
+
+
 def test_a_person_who_writes_ends_the_wait(desk: Desk) -> None:
     task, first = desk.started()
     desk.transition(first, "failed", "delivery_failed")

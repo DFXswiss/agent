@@ -6,6 +6,7 @@
 | `GET /v1/device/contexts/{object}`, `GET /v1/device/contexts/{object}/chunks/{index}` | `device:wg` |
 | `POST /v1/device/pr-links` | `device:session` |
 | `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (spec 16 section 18.6) | `device:wg` |
+| `GET /v1/device/pr-watch`, `POST /v1/device/pr-watch` (ADR-608, `agent_hub.contexts.watch`) | `device:wg` |
 | `GET /v1/tasks/{task}/contexts` | `task:read` |
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
@@ -37,7 +38,7 @@ from uuid import UUID
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub.contexts import involvement, store
+from agent_hub.contexts import involvement, store, watch
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
@@ -63,6 +64,8 @@ Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
 """b64u of the 284 bytes of a sealed link body (04-crypto.md section 4.11a)."""
+Notice = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,24000}$")]
+"""b64u of a sealed conflict notice (04-crypto.md section 4.11b; its exact length is the device's)."""
 
 
 class ChunkRequest(BaseModel):
@@ -90,6 +93,26 @@ class PrLinkRequest(BaseModel):
     epoch: int = Field(ge=1, le=MAX_EPOCH)
     tag: Tag
     sealed: Sealed | None = None
+
+
+class WatchItem(BaseModel):
+    """One item of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    wg_id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    state: Literal["clean", "conflict", "checking", "merged", "closed"]
+    conflict_key: Tag | None = None
+    told_session_id: Uuid7 | None = None
+    notice: Notice | None = None
+
+
+class WatchRequest(BaseModel):
+    """Body of `POST /v1/device/pr-watch`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[WatchItem] = Field(min_length=1, max_length=watch.ITEMS_MAX)
 
 
 class LinkRequest(BaseModel):
@@ -294,6 +317,35 @@ async def get_device_pr_link(
     )
 
 
+@router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
+async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    return await _device_work(context, principal, watch.assigned, read=True)
+
+
+# 100 items with a sealed notice of 21883 characters each are about 2.2 MB: the batch limit, not the default 1 MiB
+@router.post("/v1/device/pr-watch", auth="device", right="device:wg", max_body=EVENT_BATCH_BYTES)
+async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRequest) -> dict[str, Any]:
+    now, effects, online = context.clock(), Effects(), context.config.device_online_seconds
+    items = [
+        watch.Item(item.wg_id, item.epoch, item.tag, item.state, item.conflict_key, item.told_session_id, item.notice)
+        for item in body.items
+    ]
+    for index, item in enumerate(items):
+        if (item.state == "conflict") != (item.conflict_key is not None):
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
+        if item.state != "conflict" and (item.notice is not None or item.told_session_id is not None):
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/state"]})
+    answer = await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: watch.report(
+            connection, view, device, items, now=now, online_seconds=online, effects=effects
+        ),
+    )
+    effects.flush()
+    return answer
+
+
 def _task_contexts(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
@@ -347,7 +399,10 @@ async def get_task_log_chunk(
 def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return store.pr_link(connection, wg, epoch, tag)
+        found = store.pr_link(connection, wg, epoch, tag)
+        # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
+        found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=context.clock()).get((epoch, tag))
+        return found
 
 
 def _link_path(wg: str, epoch: str, tag: str) -> tuple[UUID, int, str]:
@@ -377,7 +432,7 @@ def _pr_links(
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
-        return store.list_links(connection, wg, task_id=task_id, cursor=cursor, limit=limit)
+        return store.list_links(connection, wg, task_id=task_id, cursor=cursor, limit=limit, now=context.clock())
 
 
 @router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
@@ -473,7 +528,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
 def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return involvement.read(connection, wg, epoch, tag)
+        return involvement.read(connection, wg, epoch, tag, now=context.clock())
 
 
 @router.get(

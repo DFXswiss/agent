@@ -1692,6 +1692,23 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
   newest checkpoint (§6.6) instead of failing `vm_start_failed`.
+- Task's model changed (ADR-641 §3): a main session whose entry requires a model (`model_required`) other than the one
+  it runs on is suspended as above at once, without waiting for `SESSION_IDLE_SECONDS`, with the same exceptions (an
+  open prompt, the main orchestrator's session, an attached terminal); a prompt that reaches it `idle` first suspends
+  and then resumes it. The resume takes the new model (`--resume` with the new `--model`, the same conversation). A
+  `working` session finishes its turn on its model; a suspend the guest refused is not repeated at once for the same
+  model while the session stays idle (the prompt goes to it on its model; the idle rule applies), while one that did not
+  reach the guest (its VM does not run, or the guest did not answer) is tried again by the idle rule's next round or
+  the next prompt. A cleared task
+  model (back to the person's default, not required) applies from the next turn the same way: only when the session's
+  last resolution on this daemon was made with a required model (the task's) and its entry is no longer required, and
+  the session's access kind would resolve the person's default to another model than it runs (the catalog's choice
+  for that kind, the operator pool as `subscription`, Claude Code's default without `--model` included); the resume
+  stores exactly that model, so it never repeats. A changed personal default (`PUT /v1/me/settings`: the entry's
+  preference changes, never required) never switches a running session; it applies at the session's next start or
+  resume. A session whose last resolution this daemon does not know (resolved before a restart) keeps its model until
+  its next resume. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
+  task's model as a required model (ADR-641).
 - Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
   over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
   (60 s); the delivery resumes the session for the instruction and hands it over first. The wake of a working mode's
@@ -2104,9 +2121,11 @@ allows its organization moves to another one at its renewal). Without `OPERATOR_
 alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the
-hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: owner's `model_id` if allowed for the access kind
-in the catalog, else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription:
-Claude Code default, no `--model`). Chosen kind and model are reported in `session_transition`. Exhausted
+hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: the `model_id_pref`
+of the session's entry (the task's model, else the owner's `model_id`) if allowed for the access kind in the catalog,
+else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
+no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
+default: only the kinds whose catalog allows it are tried. Chosen kind and model are reported in `session_transition`. Exhausted
 subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
 settings and the task's consent (§10.7, ADR-081).
 
@@ -2269,10 +2288,25 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `sessions` – takes the owner's preference, `fallback` and `model_consent` from its parent's entry, else from an entry
   of the same task and owner (HOT-31): a subagent and a resumed session cross to `dfx` exactly when their main session
   does, and never start on an access known to be used up while another allowed one is free.
+- **Required model** (HOT-31, ADR-641 §2). `sessions[].model_required` (optional, default false; anything but a
+  boolean fails the step) marks `model_id_pref` as the model chosen for the task: the session takes only the steps
+  whose catalog allows it, never another model; no step that serves it fails a main session
+  `model_access_unavailable`, a used-up one is a wait. A session not listed yet takes the task's model of the entry
+  it takes its preference from. A subagent's own `model_id` is required the same way.
 - **Exhaustion** (subscriptions only; access key `own:<owner_id>` or `operator:<file name>`). Trigger: a gateway
   `usage` record with status `429`. Readable quota: the runner reads the usage endpoint with the same token at once
   (at most once per access per 60 s); exhausted when `five_hour` or `seven_day` reports `used_percent >= 100` with
-  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count). A read the endpoint
+  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count for the access as a
+  whole). A session with a required model also counts the week of that model's family (ADR-641 §6): an own
+  subscription or operator file whose latest reading shows a `weekly:<name>` window naming the family word
+  (`fable`, `opus`, `sonnet`, `haiku`) that the model ID names too at `used_percent >= 100` with `resets_at` in the
+  future - or without a known `resets_at`: then released at the reading's `fetched_at` plus `PROBE_S` (900 s), the
+  time the runner uses for an unknown release, and a newer reading that still shows it used up blocks again from its
+  own `fetched_at` - is skipped for that model - nothing is marked - and the latest such release is its release time
+  in the wait (a used-up file: the later of both). A running session on such an access (a required model: the task's
+  or a subagent's own) is handled as on a used-up access (Order, Wait and §10.7 steps of `model_fallback`: another
+  operator file with that week left by its renewal, else moved, paused or waiting until that release), because
+  Claude Code would change the model itself. Sessions without a required model count the whole windows only. A read the endpoint
   does not answer (another status, its own `429` too, a malformed document, a transport error) is repeated by the step
   `model_fallback` until it is answered or 900 s passed since the first unanswered read; every read keeps the wait the
   endpoint demands (after its own `429` `max(Retry-After, 300 s)` as in §10.6, else 60 s). Not readable, or
@@ -2748,6 +2782,32 @@ merge commit; the IDs come from the time of the round or one above every ID of t
 requests that share one, skip every ID another open pull request has, and never pass 14 digits (ADR-504 §6). On a
 repair branch (ADR-504 §7) it renames nothing in the repaired series and its notice ends with the repair sentence.
 
+**The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper. `GET
+/v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
+linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
+the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. A new conflict - a base tip without a keeper
+row, a new head whose conflicting files differ or are not named (a fork's, or not computed here), or a conflict that
+comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
+or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
+turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
+until the turn ends and tells the agent at its next tool answer (#498); for a `failed` or `stopped` session the notice
+is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of
+the open task where ADR-608 §3 allows it. The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
+device are handed over the same way. A conflict the hub reports as told (`told_key`) is not told again. A pull request
+a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main
+session only and told by
+the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
+notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
+merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
+a time (`watch.PARALLEL`). A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
+same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not
+count: that conflict was fixed and came back). An idle or suspended session the keeper skips (no person of its last turn who still writes
+in the workgroup, or a head branch protected in the workgroup) is told by the watch; a notice counts as told once the
+session's agent took it (its platform prompt accepted), and a session that ends before leaves the conflict untold, so it
+is sealed for the hub; a notice acts for the person of the last turn, else for the person sealed into
+a notice the hub relays for the link. A link the device could not read or open is reported `checking`, so it goes
+behind the others in the hub's order.
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
@@ -2929,7 +2989,7 @@ Pipeline for every `request_operation`:
    pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
-   upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
+   upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, never for a commit), narrowed to what the
@@ -3159,10 +3219,13 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   nothing ties it to its parent's VM. New sandbox,
   `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
-  model of the parent. A given `model_id` must be in the catalog of some access kind (`model_not_allowed`) and is then
-  required: the child takes only an access whose catalog allows it (a DeepSeek model: `platform`), under the same
-  class rules; when no allowed access serves it, the operation fails before the start with `model_not_allowed` (or
-  `budget_exceeded`) and a sentence naming the reason. A resumed child keeps its requested model (HOT-31). Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
+  model of the task when it has one (ADR-641 §2: `model_id_pref` of the parent's entry with `model_required`, later
+  the child's own entry; then required as below), else of the parent. A given `model_id` must be in the catalog of
+  some access kind (`model_not_allowed`) and is then required: the child takes only an access whose catalog allows it
+  (a DeepSeek model: `platform`), under the same class rules; when no allowed access serves it, the operation fails
+  before the start with `model_not_allowed` (or `budget_exceeded`) and a sentence naming the reason - the same for
+  the task's model. A resumed child keeps its requested model (HOT-31); one without a requested model takes the task's
+  model of its entry. Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
   <task>; answer each instruction of your main agent with your last message of that turn; you keep running and
   receive further instructions until your main agent stops you; you may request further subagents only via

@@ -14,6 +14,9 @@ sections 1, 5 and 6).
   state names it - takes them from the entry of its parent, else of another session of the same task and owner
   (`kin`): the values are the owner's and the task's, the same for each of their sessions (HOT-31).
 - `preference(desired, ...)`: the owner's access preference from such an entry, for the same sessions.
+- `task_model(desired, ...)`: the model chosen for the task (`model_id_pref` of such an entry with `model_required`,
+  ADR-641 section 2), for the same sessions: a subagent that names no model of its own and a session the hub does not
+  list run on it as a required model.
 """
 
 from __future__ import annotations
@@ -92,6 +95,23 @@ def preference(
     found = kin(desired, task_id=task_id, owner_id=owner_id, parent_id=parent_id)
     value = None if found is None else found.get("model_access_pref")
     return value if isinstance(value, str) and value in PREFERENCES else None
+
+
+MODEL_MAX = 128
+"""The longest `model_id_pref` the desired state may carry (`sessions.desired.parse`)."""
+
+
+def task_model(
+    desired: Mapping[str, Any] | None, *, task_id: str, owner_id: str, parent_id: str | None = None
+) -> str | None:
+    """The model chosen for the task from an entry of the same task and owner (`kin`): its `model_id_pref` when the
+    entry marks it required (`model_required` true, ADR-641 section 2), None without such an entry - the session then
+    keeps its own model as before."""
+    found = kin(desired, task_id=task_id, owner_id=owner_id, parent_id=parent_id)
+    if found is None or found.get("model_required") is not True:
+        return None
+    value = found.get("model_id_pref")
+    return value if isinstance(value, str) and 0 < len(value) <= MODEL_MAX else None
 
 
 def settings(

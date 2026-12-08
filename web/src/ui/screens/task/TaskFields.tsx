@@ -32,6 +32,7 @@ import {
   taskUrgency,
 } from '../../../core/tasks/tickets';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { taskAction } from '../../../core/tasks/details';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
@@ -279,7 +280,8 @@ export function TaskFields({
       {/* kept per task and topic: a new topic (or task) starts with no draft, editor or dialog of the old one */}
       <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} />
       <TaskLinks key={row.task_id} row={row} writer={writer} />
-      {row.main_session_id === null && row.state !== 'closed' && (
+      {/* the hub's `start_agent` (an open task without a main session; contracts/changes/TASK-SESSION-FACTS.md) */}
+      {taskAction(row, 'start_agent') && (
         <StartAgent row={row} writer={writer} title={meta.title} description={meta.description} />
       )}
     </section>

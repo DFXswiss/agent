@@ -35,9 +35,8 @@ describe('deviceFailure', () => {
     );
   });
 
-  it('no longer reports an ended session as interrupted', () => {
-    for (const state of ['stopped', 'failed'])
-      expect(deviceFailure(entry({ state, interrupted_at: SINCE }))).toBeNull();
+  it('no longer reports an ended session as interrupted: the hub sends its interrupted_at null', () => {
+    for (const state of ['stopped', 'failed']) expect(deviceFailure(entry({ state, interrupted_at: null }))).toBeNull();
   });
 
   it('ignores a malformed time or session ID', () => {
@@ -49,7 +48,7 @@ describe('deviceFailure', () => {
 
   it('reports the lost session a session continues, also while it is interrupted itself', () => {
     expect(deviceFailure(entry({ failover_of: LOST }))).toEqual({ interruptedAt: null, failoverOf: LOST, cut: false });
-    expect(deviceFailure(entry({ state: 'stopped', interrupted_at: SINCE, failover_of: LOST }))).toEqual({
+    expect(deviceFailure(entry({ state: 'stopped', interrupted_at: null, failover_of: LOST }))).toEqual({
       interruptedAt: null,
       failoverOf: LOST,
       cut: false,
