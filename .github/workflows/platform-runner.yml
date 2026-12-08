@@ -25,7 +25,7 @@
 # through other modules, the top-level tests always, in as few shards as they need; it gates the coverage of the modules
 # it changed, each of which must be in the run's coverage data, and runs the Linux guest tests only when the guest, the
 # images or what uses them changed (else they are skipped, held or not). A change it cannot classify, and every push,
-# runs all twelve shards, the guest tests and the whole gate. Like `scope`, `plan` reads only the change and tests
+# runs all nineteen shards, the guest tests and the whole gate. Like `scope`, `plan` reads only the change and tests
 # nothing, so a held run starts it too.
 #
 # A fork's pull request runs here on GitHub-hosted runners, with the read-only token of `permissions` below and no
@@ -175,11 +175,13 @@ jobs:
     # all, plus about 2.5 minutes of setup): with twelve shards several jobs passed 7 minutes on 4 December. The limit is
     # 9 minutes, under ten; the measured seconds per test file go to the job summary (scripts/pytest_shard.py) so the
     # shard count can be lowered to what the measurements allow. A run held for Review 1 skips the shards. A pull
-    # request runs the targets of `plan` in its shard count, a push all of tests/platform in twelve.
+    # request runs the targets of `plan` in its shard count, a push all of tests/platform in nineteen. The image is
+    # pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
+    # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages.
     needs: [review-1, scope, plan]
     if: needs.scope.outputs.code != 'false'
     name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 9
     strategy:
       fail-fast: false

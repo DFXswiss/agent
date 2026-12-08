@@ -533,7 +533,7 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform device pause --device <device_id> --reason "maintenance"  # no new sessions there; running ones go on (operators)
+agent-platform device pause --device <device_id> --reason "hardware maintenance"  # no new sessions there; running ones go on (operators)
 agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
@@ -902,7 +902,7 @@ agent-platform org skills set --org <org_id> [--wg <wg_id>] --repo example-org/t
 agent-platform org skills clear --org <org_id> [--wg <wg_id>]    # admins; --wg removes only that workgroup's override
 ```
 
-Organization skills (ADR-433, rule E-67): an admin names a GitHub repository of the team's Claude Code skills, a branch
+Organization skills (ADR-433, rule E-68): an admin names a GitHub repository of the team's Claude Code skills, a branch
 or a full commit SHA and the path of its manifest `{"version": 1, "skills": ["<dir>", ...]}`; `--wg` sets an override
 for one workgroup. There is no default: without a setting no session gets skills. Every session of the organization -
 main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
@@ -998,7 +998,7 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 **Cloudflare Pages**
 
 ```sh
-printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <name> --release <wg_id>
+printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <project> --release <wg_id>
 ```
 
 The API token of a Cloudflare account for Pages deployments (ADR-524): a token with only the permission "Cloudflare
@@ -1278,6 +1278,17 @@ agent-platform audit --org <org_id> --on-behalf-of <user_id>         # what agen
 
 Renaming needs write access to the task's workgroup; the name is encrypted like the title (1-80 characters, one line).
 Two main agents may have the same name; the handle tells them apart.
+
+**Who started whom.** One read gives the start tree of every session you may read in an organization: who created each
+task (a person, an agent, or the orchestrator session itself), the task's main session, and every subagent below the
+session that started it, each with its short ID, model, start time and how many it started; also the number of
+sessions per model. No content of a session is part of it. A pin puts a task first, for you on every device.
+
+```sh
+agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
+agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
+agent-platform task unpin --task <task_id>
+```
 
 ## 5. When something does not work
 

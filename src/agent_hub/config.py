@@ -51,6 +51,7 @@ CONTEXT_KEEP = "AGENT_HUB_CONTEXT_KEEP"
 CONTEXT_ORG_BYTES = "AGENT_HUB_CONTEXT_ORG_BYTES"
 LOG_KEEP = "AGENT_HUB_LOG_KEEP"
 LOG_ORG_BYTES = "AGENT_HUB_LOG_ORG_BYTES"
+LOG_MAX_OBJECT_BYTES = "AGENT_HUB_LOG_MAX_OBJECT_BYTES"
 ATTACHMENT_ORG_BYTES = "AGENT_HUB_ATTACHMENT_ORG_BYTES"
 CAPACITY_REFUSALS = "AGENT_HUB_CAPACITY_REFUSALS"
 REFUSAL_HOLD_SECONDS = "AGENT_HUB_REFUSAL_HOLD_SECONDS"
@@ -86,6 +87,7 @@ KNOWN_VARIABLES = frozenset(
         CONTEXT_ORG_BYTES,
         LOG_KEEP,
         LOG_ORG_BYTES,
+        LOG_MAX_OBJECT_BYTES,
         ATTACHMENT_ORG_BYTES,
         CAPACITY_REFUSALS,
         REFUSAL_HOLD_SECONDS,
@@ -115,19 +117,24 @@ DEFAULT_DEVICE_FAILOVER_SECONDS = 300
 MAX_DEVICE_FAILOVER_SECONDS = 86400
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_CATALOG_BYTES = 1024 * 1024
+MIB = 1024**2
 GIB = 1024**3
-DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 8 * GIB
+DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 32 * MIB
+"""A checkpoint holds the conversation, not copies of files (ADR-111 addendum 2026-12-08, rule E-67)."""
 DEFAULT_CONTEXT_KEEP = 1
 """Only the newest complete checkpoint of a task is needed to continue it (HOT-37, ADR-111 section 1)."""
 MAX_CONTEXT_KEEP = 1000
 DEFAULT_CONTEXT_CLOSED_DAYS = 30
-"""Days a closed task keeps its checkpoint (ADR-111 section 1)."""
+"""Days a closed task keeps its checkpoints and logs (ADR-111 section 1)."""
 MAX_CONTEXT_CLOSED_DAYS = 3650
 DEFAULT_CONTEXT_ORG_BYTES = 200 * GIB
 DEFAULT_LOG_KEEP = 500
 """Complete logs kept per task (ADR-080 section 3)."""
 MAX_LOG_KEEP = 999_999
 DEFAULT_LOG_ORG_BYTES = 100 * GIB
+DEFAULT_LOG_MAX_OBJECT_BYTES = 8 * GIB
+"""The sealed bytes of one log: the object limit logs had before the checkpoints got 32 MiB (ADR-111 addendum
+2026-12-08), so the limit of a checkpoint never cuts a log."""
 DEFAULT_ATTACHMENT_ORG_BYTES = 50 * GIB
 """The sealed bytes of every attachment of prompts of one organisation (ADR-109 section 3)."""
 MAX_CONTEXT_BYTES = 2**53 - 1
@@ -280,6 +287,9 @@ class HubConfig:
     """`AGENT_HUB_LOG_KEEP`: complete logs kept per task; older ones are deleted on a commit (ADR-080 section 3)."""
     log_org_bytes: int = DEFAULT_LOG_ORG_BYTES
     """`AGENT_HUB_LOG_ORG_BYTES`: the sealed log bytes of all tasks of one organisation (apart from the checkpoints)."""
+    log_max_object_bytes: int = DEFAULT_LOG_MAX_OBJECT_BYTES
+    """`AGENT_HUB_LOG_MAX_OBJECT_BYTES`: the sealed bytes of one log (ADR-080 section 3); a log is not held to the
+    limit of a checkpoint (`context_max_object_bytes`)."""
     attachment_org_bytes: int = DEFAULT_ATTACHMENT_ORG_BYTES
     """`AGENT_HUB_ATTACHMENT_ORG_BYTES`: the sealed bytes of every attachment of prompts of one organisation (ADR-109
     section 3)."""
@@ -298,7 +308,8 @@ class HubConfig:
     retired: tuple[str, ...] = ()
     """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
     context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
-    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints (ADR-111 section 1)."""
+    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints and logs (ADR-111
+    section 1; default 30)."""
     modes_test: bool = False
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
 
@@ -676,6 +687,9 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         ),
         log_keep=_bounded_int(environ, LOG_KEEP, DEFAULT_LOG_KEEP, _SECONDS_RE, MAX_LOG_KEEP),
         log_org_bytes=_bounded_int(environ, LOG_ORG_BYTES, DEFAULT_LOG_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES),
+        log_max_object_bytes=_bounded_int(
+            environ, LOG_MAX_OBJECT_BYTES, DEFAULT_LOG_MAX_OBJECT_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
+        ),
         attachment_org_bytes=_bounded_int(
             environ, ATTACHMENT_ORG_BYTES, DEFAULT_ATTACHMENT_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
         ),

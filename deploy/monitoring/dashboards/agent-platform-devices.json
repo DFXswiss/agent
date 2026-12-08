@@ -1009,7 +1009,7 @@
     {
       "id": 16,
       "title": "GitHub requests by type of work (15 min)",
-      "description": "Requests counted against the quota per type of work (operation type, keeper, other) and endpoint; not_modified and cached requests cost nothing (HOT-52).",
+      "description": "Requests counted against the quota per type of work (operation type, keeper, outcomes, other) and endpoint; not_modified, cached, fresh and coalesced requests cost nothing (HOT-52, ADR-798).",
       "type": "timeseries",
       "gridPos": {
         "h": 8,

@@ -112,8 +112,8 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-6-b3"></a>`agent.dfx.swiss` muss auch auf dem Smartphone den aktuellen Zustand und zeitlich präzise Ereignisse anzeigen.
 - <a id="k-6-b4"></a>Jede Aktion, Änderung und Ausführung wird nachvollziehbar protokolliert: Akteur, Zeitpunkt, Task, Session, Workgroup, Gerät, Ziel, Ergebnis und Änderungen.
 - <a id="k-6-b5"></a>Vorgeschlagenes technisches Prinzip: **Append-only Event-Log** mit Wiederholung nach Verbindungsunterbrüchen; absolute verzögerungsfreie Netzwerksynchronisierung ist nicht garantierbar.
-- <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen. (Geändert durch [E-43](#e-43): am 2026-11-27 zur Ansicht „Claude Code“, am 2026-12-02 zum Task selbst, Tab „Details“: „wenn ich sage gib mir den link zum task dann will ich den task, nicht claude code“ – „nein, ich will dass es der default der plattform so macht“.)
-- <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**. Prompts werden nur über die Standardansicht eingegeben. (Seit [E-43](#e-43) über das eine Eingabefeld der Ansicht „Claude Code“ oder des Chats; die Standardansicht ist seit 2026-12-02 der Tab „Details“, der kein Eingabefeld hat.)
+- <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen.
+- <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**. Prompts werden nur über die Standardansicht eingegeben.
 
 <a id="k-7"></a>
 
@@ -1975,7 +1975,33 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-67"></a>
 
-### E-67 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
+### E-67 – Der Hub speichert, was er braucht, nichts doppelt, und löscht nichts
+
+- **Datum:** 2026-12-08
+- **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
+  was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code). Ein Kontext-Checkpoint
+  ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät. Protokolle behalten
+  ihre eigene Grenze. Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden. Code, der
+  Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
+- **Wortlaut:** „Alles, was der Hub macht, muss grundsätzlich gespeichert werden … Aber nichts soll doppelt
+  gespeichert werden. Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein. Wenn etwas schon in der
+  Datenbank ist, muss es nicht nochmal gespeichert werden. Alles soll gespeichert werden. Nichts soll doppelt
+  gespeichert sein.“ – und auf die Frage, ob der Hub die Checkpoints einer abgeschlossenen Aufgabe sofort löschen
+  soll: „wir löschen nichts!“ – präzisiert: „Manuelles Löschen zum Aufräumen ist erlaubt. Der Code selber, der löscht
+  nichts. Wir bauen keinen Code, der Dinge löscht. Wenn du mal aufräumen musst, weil da Müll rumliegt, dann mach das.“
+- **Bezug:** [E-66](#e-66) bleibt unverändert, ebenso ihre offenen Abweichungen ([Offene Abweichungen](#d-offen)).
+  Folgt der Regel „nur, was git nicht hält“ vom 30. November ([ADR-111](adr/111-bounded-hub-storage.md)). Gemessene
+  Ursache: Kontext-Checkpoints waren 78 von 99 GB der Hub-Datenbank, der grösste (1585 MiB) zu 95 % Claude Codes
+  `file-history` (Kopien der Dateien vor jeder Bearbeitung).
+- **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
+  nicht mehr, und der Runner lässt sie aus dem Archiv eines älteren Gasts weg; ein Checkpoint ist höchstens 32 MiB
+  gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
+  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+
+<a id="e-68"></a>
+
+### E-68 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
 
 - **Datum:** 2026-12-02
 - **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,

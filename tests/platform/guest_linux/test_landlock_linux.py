@@ -2,7 +2,11 @@
 
 The launcher runs as a script (exactly like in the session unit) or, to observe the restricted process from the
 inside, through a small driver that installs the same plan and then tries the operations. The driver may write
-coverage data into the checkout (an extra --rw path), everything else is the session ruleset.
+coverage data into the checkout (an extra --rw path) and read the standard library of its own interpreter (an extra
+--ro path), everything else is the session ruleset. The driver runs on the interpreter of the test run, which on the
+GitHub runner lies outside the session's read-only paths (/opt/hostedtoolcache): Python loads standard library
+modules lazily, for example the idna codec on the first ``getaddrinfo`` of a connect, and without that path the
+connect would fail with Landlock's EACCES on reading the module instead of on the connect itself.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 import textwrap
 from pathlib import Path
 
@@ -84,11 +89,16 @@ def launcher_args(sessions: ThrowawaySessions, guest: Guest, *extra: str) -> lis
     return ["--session-dir", session_dir, "--exec", guest.claude, "--connect", "7700", *extra]
 
 
+def driver_paths() -> list[str]:
+    """The driver's own paths: coverage data into the checkout, the standard library of its interpreter."""
+    return ["--rw", str(Path.cwd()), "--ro", sysconfig.get_path("stdlib")]
+
+
 def drive(
     guest: Guest, args: list[str], ops: dict[str, tuple[str, object]], second_layer: list[str] | None = None
 ) -> dict[str, str]:
-    """Run the driver with coverage data allowed into the checkout; returns the observed outcomes."""
-    argv = [*args, "--rw", str(Path.cwd()), "--", guest.claude]
+    """Run the driver with its own paths (driver_paths); returns the observed outcomes."""
+    argv = [*args, *driver_paths(), "--", guest.claude]
     payload = json.dumps({"ops": ops, "second_layer": second_layer or []})
     env = {**os.environ, "PYTHONPATH": str(SRC)}
     result = subprocess.run(
@@ -200,7 +210,7 @@ def test_second_layer_drops_the_interpreter(sessions: ThrowawaySessions, guest: 
         "claude": ("run", [guest.claude, "x"]),
     }
     assert drive(guest, args, ops) == {"python": "ok", "claude": "ok"}
-    session = [*launcher_args(sessions, guest), "--rw", str(Path.cwd()), "--", guest.claude]
+    session = [*launcher_args(sessions, guest), *driver_paths(), "--", guest.claude]
     assert drive(guest, args, ops, second_layer=session) == {"python": "errno:EACCES", "claude": "ok"}
 
 

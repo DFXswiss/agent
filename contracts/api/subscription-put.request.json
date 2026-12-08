@@ -13,7 +13,7 @@
     },
     "use": {
       "type": "object",
-      "description": "the plaintext mirror of the use sealed in the record (ADR-090 section 3): the hub lists the subscription to the devices serving these organizations (or, with pool, to platform devices); the runner acts on the sealed use only. Absent: the mirror stays as it is.",
+      "description": "the plaintext mirror of the use sealed in the record (ADR-090 section 3): the one rule of the list and the placement (ADR-788, agent_hub.subscriptions.shared.released_in) reads it - an organization named here counts only while the owner is an active member of it, the pool only while the owner holds the platform role operator and the platform log grants it -; the hub lists the subscription to the devices serving such organizations (or, with pool, to platform devices) with the organizations it is released for, and the runner uses it only for those and only while the sealed use allows them as well. Absent: the mirror stays as it is.",
       "properties": {
         "pool": {
           "type": "boolean"

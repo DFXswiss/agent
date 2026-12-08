@@ -1098,11 +1098,11 @@ def test_a_program_path_with_umlauts_reaches_terminal_as_it_is(tmp_path: Path) -
     """AppleScript string literals know no `\\uXXXX`: the Terminal command keeps non-ASCII characters as they are."""
     mac = Mac(tmp_path, tty=False, present={window.OSASCRIPT})
     local = mac.make()
-    local.program = "/Users/zoë/Programme/agent-platform"
+    local.program = "/opt/zoë/Programme/agent-platform"
     window.window_url(local, LINK)
     script = mac.calls[0][2]
     assert script == (
-        'tell application "Terminal" to do script "\'/Users/zoë/Programme/agent-platform\' window open'
+        'tell application "Terminal" to do script "\'/opt/zoë/Programme/agent-platform\' window open'
         f' {LINK_TASK} --session {CHILD}"'
     )
     assert "\\u" not in script

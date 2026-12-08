@@ -4666,6 +4666,116 @@
       "description": "ordinals joined by dots: the first among the task's depth-1 sessions, each further one among its parent's children (ADR-095 section 1)",
       "pattern": "^[1-9][0-9]{0,8}(\\.[1-9][0-9]{0,8})*$"
     },
+    "start_session": {
+      "type": "object",
+      "description": "one node of the start tree (ADR-715): a session with its task, the session that started it (null for a main session), its model (null while none is known) and its start time - structure only",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "parent_session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "session_id",
+        "task_id",
+        "parent_session_id",
+        "model_id",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "start_creator": {
+      "type": "object",
+      "description": "who created a task (ADR-715): for a task a session captured with person.request the person it acted for (`user`, the task's owner) with the asking session; else the author of its first task.meta written by a user or an agent - a person (`user`) or an agent account (`agent`) with the session it is bound to as main orchestrator; `session` only when the caller reads it (null otherwise)",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "agent"
+          ]
+        },
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/start_session"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "start_task": {
+      "type": "object",
+      "description": "one task of the start tree (ADR-715): its row, the caller's pin (null without one) and its creator (null when the hub knows none)",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/task_row"
+        },
+        "pinned_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "creator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/start_creator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task",
+        "pinned_at",
+        "creator"
+      ],
+      "additionalProperties": false
+    },
     "agent_item": {
       "type": "object",
       "description": "one main agent of a person (ADR-095 section 5): its task and attention record (null while the hub has none)",
