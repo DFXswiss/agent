@@ -240,10 +240,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the devices assigned to one workgroup (administrative assignments, as GET ' +
       '/v1/workgroups/{wg}) and of the live VMs of one device (bounded by its VM limit)',
   },
-  'src/ui/screens/devices/DevicesScreen.tsx': {
+  'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
-      "the capacity details of one device (closed list of fields) and its live VMs (bounded by the device's VM limit)",
+      'the capacity details of one device (closed list of fields) and its measured facts (network, uptime, prepared ' +
+      'VMs: at most three)',
   },
   'src/ui/browser/BrowserTab.tsx': {
     count: 2,
