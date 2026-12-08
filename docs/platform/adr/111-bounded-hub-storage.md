@@ -196,7 +196,7 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
    read-only mount in the hub's container suffices); the job `storage.textfile` writes its size, free bytes and used
    ratio into `agent_hub.prom`. Rules `agent-hub-data-volume-warning` (above 80 % for 10 minutes) and
    `agent-hub-data-volume-critical` (above 90 % for 5 minutes).
-5. **Autovacuum of the checkpoint tables** (hub migration `0096_context_chunk_autovacuum`): scale factor 0.02 and
+5. **Autovacuum of the checkpoint tables** (hub migration `0097_context_chunk_autovacuum`): scale factor 0.02 and
    threshold 1000 on `context_chunk`, its TOAST table and `context_object`, cost limit 2000 on the chunks. Storage
    parameters only: no rewrite, no `VACUUM FULL`, a lock that blocks neither reads nor writes.
 

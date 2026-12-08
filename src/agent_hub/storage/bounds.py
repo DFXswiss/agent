@@ -159,6 +159,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
         "task_link": ("entity", "one per link between two tasks; goes with its tasks (ADR-455)"),
+        "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),

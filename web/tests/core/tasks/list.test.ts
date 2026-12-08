@@ -442,4 +442,25 @@ describe('directory and titles', () => {
     expect(targets[1]).toBe(eventsTarget(t.wg, { kinds: ['task.meta'] }, { before: 31 }, PAGE_MAX));
     expect(targets[2]).toBe(eventsTarget(t.wg, { kinds: ['task.meta'] }, { before: 77 }, PAGE_MAX));
   });
+
+  it('reads a page once per call when the store evicts its own events again', async () => {
+    const t = await taskWorld();
+    const rows = [taskRow(t, { task_id: 't1' })] as TaskRow[];
+    const key = pagesKey(titleList(t.org, t.wg));
+    const targets: string[] = [];
+    // the page's events evict each other in a full store: the cursor comes back to the page just read
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+      targets.push(target);
+      return { events: [], next_before: 40, head: 100 };
+    });
+    t.context.ingest.mockImplementation(async () => {
+      setPage(t.store, key, { before: 81 });
+    });
+    setPage(t.store, key, { status: 'ready', list: { scope: t.wg, query: { kinds: ['task.meta'] } }, before: 81 });
+    await titles(t.context, rows);
+    expect(targets).toEqual([eventsTarget(t.wg, { kinds: ['task.meta'] }, { before: 81 }, PAGE_MAX)]);
+    // a later call reads the page again (an evicted title is read again), once
+    await titles(t.context, rows);
+    expect(targets).toHaveLength(2);
+  });
 });
