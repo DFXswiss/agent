@@ -2487,7 +2487,9 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `dfx_key_usage {key_ref, org_id, device_id, spent_micro_usd, at}` and sets `limit = spent + min(headroom_usd,
   AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (5))`. A new key's limit and every raise above the highest limit counted for
   the key count against `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500) per UTC day of the issuer (`sync_state`
-  `dfx_key_granted`; a raise counts before the change): beyond it a request is refused and a raise takes only what is
+  `dfx_key_granted`; a raise counts before the change, and a lowered key raised back counts nothing; the highest
+  limit counted for a key is known per daemon, so after a restart a raise counts above the key's limit at the
+  provider): beyond it a request is refused and a raise takes only what is
   left, until the next day. Each platform device with the management key is an issuer with its own bounds.
   `disabled` switches the key off at the provider, `revoke` reads the final spend, reports it and deletes the key. The
   credit pause of ADR-062 §6 acts on an org device's `platform` sessions; sessions on own access there are never
