@@ -2174,6 +2174,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "model_not_allowed",
                     ],
                 }
             ],
@@ -2295,6 +2296,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "model_not_allowed",
                     ],
                 }
             ],
@@ -2342,6 +2344,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "model_not_allowed",
                     ],
                 }
             ],

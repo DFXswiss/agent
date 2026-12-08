@@ -140,6 +140,9 @@ class Provisions:
     model from its next turn; a clear that needs no switch is recorded as resolved with the entry's preference
     (`prompts.deliver.Deliverer._new_model`, ADR-641 section 3). Unknown after a restart of the daemon - such a session
     then keeps its model until its next resume."""
+    refused: set[str] = field(default_factory=set)
+    """Sessions whose gateway refused a model of another provider family (`model.usage`, ADR-791 section 5): the
+    renewal ends them with `model_not_allowed` (`model.gateways.misbound`)."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -286,6 +289,63 @@ PROBE_KEY = "probe"
 DFX_STEPS = frozenset({OPERATOR, "platform"})
 KIND_OF = {"subscription": "subscription", "api_key": "api_key", OPERATOR: OPERATOR, "platform": "platform"}
 """The access value of the audit `session.model_switched` of each label (the operator's pool as `operator`)."""
+CLAUDE, OPENROUTER = "claude", "openrouter"
+FAMILY_OF = {"subscription": CLAUDE, "api_key": CLAUDE, OPERATOR: CLAUDE, "platform": OPENROUTER}
+"""The provider family of each step, label and access kind (ADR-791): the owner's subscription and API key and the
+organization's subscriptions are `claude`, DFX access over OpenRouter (`platform`) is `openrouter`."""
+KINDS_OF = {CLAUDE: ("subscription", "api_key"), OPENROUTER: ("platform",)}
+"""The catalog access kinds of each family."""
+NOT_ALLOWED = "model_not_allowed"
+"""The failure reason of a session whose model its access does not serve: a binding whose model its family does not
+serve (a session served across families before ADR-791), or a provider refusal of a model of another family."""
+BINDING_SQL = "SELECT bound_family, bound_model_id FROM runner.session WHERE id = %s"
+
+
+def family_serves(catalog: Any, family: str, model: str | None) -> bool:
+    """`model` is one the catalog allows for an access kind of `family` (None: the family's default, always)."""
+    return model is None or any(model in catalog.policy(kind).allowed for kind in KINDS_OF[family])
+
+
+def foreign(catalog: Any, family: str, model: object) -> bool:
+    """`model` is a model of another family than `family`: the catalog allows it only for access kinds of others."""
+    if not isinstance(model, str) or family_serves(catalog, family, model):
+        return False
+    return any(family_serves(catalog, other, model) for other in KINDS_OF if other != family)
+
+
+def family_kinds(kinds: tuple[str, ...], family: str) -> tuple[str, ...]:
+    """The access kinds a session bound to `family` walks: those of the owner's preference in that family, else -
+    the preference changed to another family after the session was bound - every kind of the family in the order of
+    `auto`. The other family's kinds are never walked, so they neither serve the session nor put the owner into the
+    cost class `own` for it (a session bound to DFX access is on it already: no crossing)."""
+    kept = tuple(kind for kind in kinds if FAMILY_OF[kind] == family)
+    return kept or tuple(kind for kind in selection.AUTO_ORDER if FAMILY_OF[kind] == family)
+
+
+async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
+    """`(family, model)` the session is bound to (ADR-791): what its first resolution on this device stored
+    (`runner.session.bound_family`/`bound_model_id`), else the hub's binding (`Desired.bound_family`, also that of a
+    session it continues on this device after a failure elsewhere); `(None, None)` while it is not bound."""
+    if env.context is not None:
+        async with store_session(env.context.pool) as conn:
+            row = await (await conn.execute(BINDING_SQL, (desired.session_id,))).fetchone()
+        if row is not None and row[0] is not None:
+            return row[0], row[1]
+    return desired.bound_family, desired.bound_model_id
+
+
+async def bound(env: Any, desired: Desired) -> Desired:
+    """The session as its walk serves it (ADR-791): a bound session runs only on its family and on its bound model -
+    the model as a required model, the family's default (no model) for none -, whatever its preferences say; an
+    unbound one as its entry says. A binding whose model its family does not serve is refused (`NOT_ALLOWED`)."""
+    family, model = await binding(env, desired)
+    if family is None:
+        return desired
+    if not family_serves(env.catalog, family, model):
+        raise AccessRefused(NOT_ALLOWED)
+    return replace(
+        desired, bound_family=family, bound_model_id=model, model_id_pref=model, model_required=model is not None
+    )
 
 
 @dataclass
@@ -472,8 +532,11 @@ async def _offered(env: Any, desired: Desired, step: str) -> bool:
 
 
 def serves(env: Any, desired: Desired, step: str) -> bool:
-    """The access of `step` may run the session's model: always, unless the model is required
+    """The access of `step` may run the session's model: never when the step is of another provider family than the
+    one the session is bound to (`Desired.bound_family`, ADR-791); else always, unless the model is required
     (`Desired.model_required`) and the catalog does not allow it for the step's access kind."""
+    if desired.bound_family is not None and FAMILY_OF[step] != desired.bound_family:
+        return False
     if not desired.model_required:
         return True
     kind = "subscription" if step == OPERATOR else step
@@ -529,11 +592,15 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     """The steps of the preference (`plan`) in order, skipping used-up accesses; a step after the owner's own
     credential that is a `dfx` step only with the crossing rule (`policy.Settings.crossing`), `platform` after a
     used-up pool only with `operator_to_platform` (module docstring of `model.fallback`). `probe` changes nothing
-    (no binding, no budget refusal)."""
+    (no binding, no budget refusal). A bound session walks only the steps of its family, on its bound model (`bound`,
+    `family_kinds`, ADR-791)."""
     try:
         kinds = selection.order(desired.model_access_pref)
     except RunnerError:
         raise AccessRefused(UNAVAILABLE) from None
+    desired = await bound(env, desired)
+    if desired.bound_family is not None:
+        kinds = family_kinds(kinds, desired.bound_family)
     base = selection.Request(
         preference=desired.model_access_pref,
         model_pref=desired.model_id_pref,
@@ -626,7 +693,7 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
         provisions(env.context).withdrawn.discard(desired.session_id)
         if resolved.stamp.operator is None:
             await operator.unbind(env.context, desired.session_id)
-        await _remember(env, desired.session_id, resolved.label, resolved.key)
+        await _remember(env, desired.session_id, resolved)
         await _audit(env, desired, previous, resolved, found.unusable, removed=previous_missing(previous, found))
         if resolved.wait is not None:
             await hold(env, desired, resolved)
@@ -641,13 +708,18 @@ def previous_missing(previous: tuple[str, str | None, str | None] | None, found:
 LABEL_SQL = "SELECT model_label, model_key FROM runner.session WHERE id = %s"
 
 
-async def _remember(env: Any, session_id: str, label: str, key: str | None) -> None:
+async def _remember(env: Any, session_id: str, resolved: Resolved) -> None:
     """Keep the label and the access key of the access the session resolved to (`runner.session.model_label`,
     `model_key`): they survive a pause, a restart of the daemon and a binding the renewal dropped, so the next
-    resolution knows what the session ran on and whether that was used up."""
+    resolution knows what the session ran on and whether that was used up. The first resolution also binds the session
+    to the family of that access and to its model (`bound_family`, `bound_model_id`, ADR-791); a bound session keeps
+    its binding (the walk served it from that family and on that model)."""
+    family = FAMILY_OF[resolved.label]
     async with store_session(env.context.pool) as conn:
         await conn.execute(
-            "UPDATE runner.session SET model_label = %s, model_key = %s WHERE id = %s", (label, key, session_id)
+            "UPDATE runner.session SET model_label = %s, model_key = %s, bound_family = COALESCE(bound_family, %s),"
+            " bound_model_id = CASE WHEN bound_family IS NULL THEN %s ELSE bound_model_id END WHERE id = %s",
+            (resolved.label, resolved.key, family, resolved.choice.model_id, session_id),
         )
 
 

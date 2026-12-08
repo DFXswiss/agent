@@ -24,6 +24,7 @@
     "stalled",
     "local_unreachable",
     "local_session_removed",
-    "device_short"
+    "device_short",
+    "model_not_allowed"
   ]
 }

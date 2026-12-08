@@ -128,6 +128,10 @@
                 "type": "boolean",
                 "description": "model_id_pref is the model chosen for the task (ADR-641 section 2): the session runs only on an access whose catalog allows it, never silently on another model; absent or false: model_id_pref is the owner's default (settings.model_id), a preference"
               },
+              "binding": {
+                "$ref": "../common.json#/$defs/model_binding",
+                "description": "ADR-791: the provider family and model the session is bound to (its own, else that of the session it continues after a device failure or a failed attempt, failover_of); the runner serves it only from that family and on that model; absent while the session is not bound"
+              },
               "resume_from": {
                 "$ref": "../common.json#/$defs/uuid"
               },

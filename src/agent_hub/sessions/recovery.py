@@ -98,7 +98,8 @@ CAUSES = frozenset(
 )
 """Session failure reasons the platform is responsible for (`contracts/enums/session-failure-reasons.json`). Not
 here: what a person or the organization decides or must change (`prompt_refused`, `runtime_exceeded`,
-`budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`), what has its own next attempt
+`budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`, `model_not_allowed`: a new session is
+needed for another model, ADR-791), what has its own next attempt
 (`capacity_exhausted`, `device_failed`) and `oom` (the work of the session itself)."""
 CUT_REASONS = frozenset({"device_restart", "vm_lost"})
 """Reasons with which the runner ends a running turn because the session's VM stopped or vanished under it

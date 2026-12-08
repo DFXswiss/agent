@@ -317,7 +317,8 @@
         "stalled",
         "local_unreachable",
         "local_session_removed",
-        "device_short"
+        "device_short",
+        "model_not_allowed"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -438,6 +439,39 @@
     "model_id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+    },
+    "model_family": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "openrouter"
+      ],
+      "description": "ADR-791: the provider family that may serve a session - claude: the owner's own subscription or API key and the organization's subscriptions (model access subscription, api_key); openrouter: DFX access over OpenRouter (model access platform)"
+    },
+    "model_binding": {
+      "type": "object",
+      "required": [
+        "family",
+        "model_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "family": {
+          "$ref": "#/$defs/model_family"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the model the session was started on; null: the family's default model"
+        }
+      },
+      "description": "ADR-791: the model and provider family a session is bound to for its whole lifetime"
     },
     "version_text": {
       "type": "string",

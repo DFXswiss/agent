@@ -25,6 +25,11 @@ A session's gateway holds the credential it was provisioned with at the start (`
   `platform` need no crossing rule): it gets a `switch` pause without `until` (`model.pauses`), its prompts are held,
   and the reconcile step `model_fallback` pauses it and resumes it on that access with the removal sentence. Without
   such an access, for a subagent and for a session that is still starting it fails as before.
+- **Served across families** (ADR-791 section 5): before a renewal, and for a `suspended` session at every run, a
+  session whose gateway refused a model of another provider family (`model.usage`), or whose binding names another
+  family than its access or a model its family does not serve (a session served across families before the binding
+  existed), fails with `model_not_allowed` (with its `session.status` event) and its guest session is stopped, so it
+  never stays idle swallowing prompts; a new prompt starts a new session of the task.
 - Renewal and withdrawal of one session run under one lock (`Provisions.lock`) and a withdrawn session is never
   renewed again, so a renewal that decrypted the old record before the purge cannot put it back afterwards (until a
   resume resolved its access anew, `model.access.resolve`).
@@ -85,6 +90,9 @@ from agent_runner.vm import records as vm_records
 LIVE = frozenset({"sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "resuming"})
 # a resume provisions the session itself (with a possibly different kind): it is withdrawn, never renewed
 RENEWED = LIVE - {"resuming"}
+CHECKED = RENEWED | {"suspended"}
+"""States whose binding the renewal checks (ADR-791 section 5): the renewed ones, and a paused session that would only
+show its wrong binding at its next resume."""
 MOVABLE = frozenset({"working", "idle"})
 """States in which a session whose own record was deleted is moved instead of failed (`model.fallback` pauses only
 these)."""
@@ -269,10 +277,44 @@ async def _moved(env: SessionEnv, session: LocalSession) -> bool:
     return True
 
 
+async def misbound(env: SessionEnv, session: LocalSession) -> bool:
+    """The session is served across provider families (ADR-791 section 5): its gateway refused a model of another
+    family (`access.Provisions.refused`, `model.usage`), or its binding names another family than its access, or a
+    model its family does not serve (a session served across families before the binding existed)."""
+    if session.id in provisions(env.context).refused:
+        return True
+    family, model = await access.binding(env, desired_of(env, session))
+    if family is None:
+        return False
+    return access.FAMILY_OF[str(session.model_access)] != family or not access.family_serves(env.catalog, family, model)
+
+
+async def _ended_misbound(env: SessionEnv, session: LocalSession) -> bool:
+    """End a session served across families visibly: `failed` with `model_not_allowed` and its guest session stopped,
+    never an idle session that swallows prompts; True when it was such a session. The caller holds its lock."""
+    if not await misbound(env, session):
+        return False
+    provisions(env.context).withdrawn.add(session.id)
+    async with env.transaction() as conn:
+        moved = await fail(conn, env.outbox, session.id, access.NOT_ALLOWED, at=env.at())
+    _line(env, f"model_not_allowed session_id={session.id} access={session.model_access}")
+    if moved is not None:
+        await stop_guest(env, session.id)
+    return True
+
+
+async def check_binding(env: SessionEnv, session: LocalSession) -> None:
+    """`_ended_misbound` for a session that holds no credential now (`suspended`), under its lock."""
+    found = provisions(env.context)
+    async with found.lock(session.id):
+        if session.id not in found.withdrawn:
+            await _ended_misbound(env, session)
+
+
 async def refresh(env: SessionEnv, session: LocalSession) -> None:
     found = provisions(env.context)
     async with found.lock(session.id):
-        if session.id in found.withdrawn:
+        if session.id in found.withdrawn or await _ended_misbound(env, session):
             return
         wanted = await target(env, session)
         if wanted is None:
@@ -313,12 +355,13 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     """Renew or withdraw the credential of every live session; the state kept for other sessions is dropped. A
     session whose start runs (`busy`) is renewed - or withdrawn when its record was deleted meanwhile - on the first
     run after its start ended."""
-    live = await live_sessions(env, busy, RENEWED)
+    live = await live_sessions(env, busy, CHECKED)
     found = provisions(env.context)
     keep = {s.id for s in await live_sessions(env, set())} | busy
     for kept in (found.stamps, found.models):
         for stale in [sid for sid in kept if sid not in keep]:
             del kept[stale]
+    found.refused &= keep | {s.id for s in live}
     done_at = reprovisions(env.context).done_at
     for stale in [sid for sid in done_at if sid not in keep]:
         del done_at[stale]
@@ -328,7 +371,7 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     await operator.prune(env.context, keep)
     for session in live:
         try:
-            await refresh(env, session)
+            await (refresh if session.state in RENEWED else check_binding)(env, session)
         except Exception as exc:
             _line(env, f"refresh_failed session_id={session.id} error={type(exc).__name__}")
 

@@ -114,6 +114,8 @@ SPEC_SESSION_FAILURES = (
     " local_session_removed"
     # ADR-631 section 3 (contracts/changes/ADR-631.md): the device released the session so that its task moves
     " device_short"
+    # ADR-791 section 5 (contracts/changes/ADR-791.md): the session was served across provider families
+    " model_not_allowed"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
