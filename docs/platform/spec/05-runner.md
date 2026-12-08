@@ -3065,13 +3065,14 @@ permission), any write of the daemon to the repository ends that, and a `GET` al
 and URL is joined.
 GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) addendum 1, `github.events`, platform devices only): the
 daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute; each event ends
-exactly the kept answers it can change (the checks of its commit, its pull request, or - a `push` - the whole
-repository) and wakes the waits for the checks of its commit; while the feed names a hook of the repository's owner
-(three minutes after its last answer) the repository, the checks of a commit and a pull request whose mergeability
-GitHub computed are answered from the kept answer for 10 min (the slow fallback), and a `push` or `pull_request`
+exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
+waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
+(three minutes after its last answer) the repository and the checks of a commit are answered from the kept answer for
+10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
 event starts the branch keeper's next round early (at least 15 s after the last). `github.get_checks` with
 `wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
-fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `timed_out` or `restart` (a drain began;
+fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
+time still finds none), `timed_out` or `restart` (a drain began;
 checked at least every 30 s).
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with

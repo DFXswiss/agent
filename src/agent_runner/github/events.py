@@ -13,19 +13,20 @@ goes on from the same `after`.
 
 **Liveness**: each answer names the GitHub owners whose hooks are active; those whose hook GitHub delivered to at least
 once (`last_delivery_at`: a hook not yet set up at GitHub, or with a wrong secret, never is) count as live until
-`LIVE_S` after the answer (`quota.ResponseCache.set_live`). While live, the fresh windows of the repository, the checks
-of a commit and a pull request are `quota.FRESH_LIVE_S` (10 minutes, the slow fallback); once the feed stops answering
-they fall back to ADR-798's windows within `LIVE_S`.
+`LIVE_S` after the answer (`quota.ResponseCache.set_live`). While live, the fresh windows of the repository and of the
+checks of a commit are `quota.FRESH_LIVE_S` (10 minutes, the slow fallback); once the feed stops answering they fall
+back to ADR-798's windows within `LIVE_S`. A pull request gets no fresh window (its `mergeable_state` changes with every
+check of its head, and no event names the pull request reliably).
 
 **Routing an event** (`apply`): it ends exactly the kept answers it can change (`quota.ResponseCache.touch`) and wakes
 the waits for the checks of its commit (`Waiters`):
 
 - `check_run` `created`, `rerequested`, or `completed` with a conclusion that is no success; `check_suite` and
-  `workflow_run` (every action); `status`: ends the checks of its commit (and its pull request), wakes their waits;
+  `workflow_run` (every action); `status`: ends the checks of its commit, wakes their waits;
 - `check_run` otherwise (`in_progress`, `completed` with `success`, `neutral`, `skipped`): nothing - the state of the
   commit's checks stays what it was;
-- `pull_request`, `pull_request_review`, `issue_comment` on a pull request: ends that pull request;
-- `push`: ends everything of the repository (its tip moved: every pull request's mergeability may change).
+- `push`: ends everything of the repository (the repository's own answer changes with every push);
+- `pull_request`, `pull_request_review`, `issue_comment`: nothing is kept fresh that they change.
 
 So the one state a session reads (`merge.checks_state`: pending, failure, success) is never older than the event that
 changed it; the single runs' details may lag by up to the window. `push` and `pull_request` events also start the
@@ -63,7 +64,6 @@ MAX_PAGES = 20
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 RUN_TOUCH_ACTIONS = frozenset({"created", "rerequested"})
 CHECK_EVENTS = frozenset({"check_suite", "workflow_run", "status"})
-PULL_EVENTS = frozenset({"pull_request", "pull_request_review", "issue_comment"})
 
 
 @dataclass
@@ -136,25 +136,17 @@ def apply(cache: quota.ResponseCache, waiters: Waiters, item: Mapping[str, Any])
         return False, False
     path = repo_path(repo)
     sha = item.get("head_sha") if isinstance(item.get("head_sha"), str) else None
-    found = item.get("number")
-    number = found if isinstance(found, int) and not isinstance(found, bool) else None
     action, state = item.get("action"), item.get("state")
     if event == "push":
         cache.touch(path)
         return False, True
-    if event in PULL_EVENTS:
-        if number is not None:
-            cache.touch(path, f"pull:{number}")
-        return False, event == "pull_request"
     checks = event in CHECK_EVENTS or (
         event == "check_run"
         and (action in RUN_TOUCH_ACTIONS or (action == "completed" and state not in GOOD_CONCLUSIONS))
     )
     if not checks or sha is None:
-        return False, False
+        return False, event == "pull_request"
     cache.touch(path, f"sha:{sha}")
-    if number is not None:
-        cache.touch(path, f"pull:{number}")
     waiters.changes[path] = waiters.changed(path) + 1
     return waiters.wake((path, sha)) > 0, False
 

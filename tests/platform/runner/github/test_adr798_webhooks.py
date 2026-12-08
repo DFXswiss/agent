@@ -76,7 +76,7 @@ def test_an_event_ends_exactly_the_answers_it_can_change() -> None:
     cache, waiters = quota.ResponseCache(), events.Waiters()
     repo = gh.repository(Repo("octo-org", "hello", 1, 2, "Organization", False, "main", None, 0))
     sha, number = "c" * 40, 1
-    scope, pull = f"sha:{sha}", f"pull:{number}"
+    scope = f"sha:{sha}"
 
     def gen(name: str | None) -> tuple[int, int]:
         return cache.touched(PATH, name)
@@ -99,10 +99,9 @@ def test_an_event_ends_exactly_the_answers_it_can_change() -> None:
     assert events.apply(cache, waiters, run_item("in_progress", "in_progress", None)) == (False, False)
     assert gen(scope) == before
     assert not waiting.is_set()
-    # a new run, a failed run: the commit's checks and its pull request end, the wait wakes
+    # a new run, a failed run: the commit's checks end, the wait wakes
     assert events.apply(cache, waiters, run_item("created", "queued", None)) == (True, False)
     assert gen(scope) != before
-    assert gen(pull) != (0, 0)
     assert waiting.is_set()
     for event, payload in (
         ("check_suite", {"action": "completed", "check_suite": {"head_sha": sha, "conclusion": "success"}, **repo}),
@@ -115,13 +114,12 @@ def test_an_event_ends_exactly_the_answers_it_can_change() -> None:
     failed = gen(scope)
     events.apply(cache, waiters, run_item("completed", "completed", "failure"))
     assert gen(scope) != failed
-    # a pull request's events end that pull request only; a push ends the whole repository
+    # a pull request's events end nothing kept (a pull request is never fresh) and start the keeper's round;
+    # a push ends the whole repository
     other = gen("sha:" + "d" * 40)
-    pulled = gen(pull)
     assert events.apply(
         cache, waiters, item("pull_request", {"action": "edited", "pull_request": {"number": number}, **repo})
     ) == (False, True)
-    assert gen(pull) != pulled
     assert gen("sha:" + "d" * 40) == other
     assert events.apply(
         cache, waiters, item("issue_comment", {"action": "created", "issue": {"number": 9}, **repo})
@@ -140,12 +138,13 @@ def test_fresh_windows_grow_only_while_the_owner_s_webhooks_are_live() -> None:
     checks, pull = f"{PATH}/commits/{'a' * 40}/check-runs", f"{PATH}/pulls/7"
     assert quota.fresh_for("GET", PATH, "other") == quota.FRESH_REPO_S
     assert quota.fresh_for("GET", checks, "other") == quota.FRESH_CHECKS_S
-    assert quota.fresh_for("GET", pull, "other") == 0.0
-    for path in (PATH, checks, pull):
+    for path in (PATH, checks):
         assert quota.fresh_for("GET", path, "other", live=True) == quota.FRESH_LIVE_S
-    assert quota.fresh_for("GET", pull, "github.merge", live=True) == 0.0
-    assert quota.fresh_for("GET", f"{PATH}/pulls", "other", live=True) == 0.0
-    assert (quota.scope_of(checks), quota.scope_of(pull), quota.scope_of(PATH)) == (f"sha:{'a' * 40}", "pull:7", None)
+    # Review 1: a pull request's mergeable_state changes with every check of its head - never fresh, live or not
+    assert quota.fresh_for("GET", pull, "other") == 0.0
+    assert quota.fresh_for("GET", pull, "other", live=True) == 0.0
+    assert quota.fresh_for("GET", checks, "github.merge", live=True) == 0.0
+    assert (quota.scope_of(checks), quota.scope_of(pull), quota.scope_of(PATH)) == (f"sha:{'a' * 40}", None, None)
     cache = quota.ResponseCache()
     assert not cache.is_live(PATH, 100.0)
     assert not cache.is_live(None, 100.0)
@@ -154,12 +153,6 @@ def test_fresh_windows_grow_only_while_the_owner_s_webhooks_are_live() -> None:
     assert cache.is_live(PATH, 100.0)
     assert not cache.is_live(PATH, 200.0)
     assert not cache.is_live("/repos/x/y", 100.0)
-    # a pull request's answer stays fresh only once GitHub computed whether it merges
-    assert quota.keeps(pull, b'{"mergeable": true}')
-    assert quota.keeps(pull, b'{"mergeable": false}')
-    assert not quota.keeps(pull, b'{"mergeable": null}')
-    assert not quota.keeps(pull, b"[]")
-    assert not quota.keeps(pull, b"x")
 
 
 def test_the_counted_scopes_are_bounded_and_a_dropped_one_stays_stale(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -519,6 +512,47 @@ def test_without_deliveries_the_fallback_still_answers(store_dsn: str, github: G
             assert (found["state"], found["wait_ended"]) == ("failure", "finished")
             assert found["waited_seconds"] == quota.FRESH_LIVE_S  # the slow fallback poll found it
             assert daemon.github_settings.meter.webhooks == {"woken_poll": 1}
+        finally:
+            await daemon.pool.close()
+
+    asyncio.run(body())
+
+
+def test_a_wait_right_after_the_push_waits_for_the_first_check(store_dsn: str, github: GitHub) -> None:
+    """Review 1: right after a push GitHub has not created a suite yet (`none`); the wait goes on until the checks come
+    and finish - or, without any check after the fallback time, answers `no_checks`."""
+    sha, repo = head(github), hello(github)
+
+    async def body() -> None:
+        virtual = Virtual(github.clock)
+        daemon = await daemon_of(store_dsn, github, virtual, live=True)
+        start = github.clock()
+        try:
+            task = asyncio.ensure_future(wait_checks(daemon, "s1", sha, 1800))
+            feed = events.feed_for(daemon)
+
+            def created() -> None:
+                repo.check_runs.append(CheckRun(1, "test", sha, "queued", None))
+                payload = gh.check_run(repo, repo.check_runs[-1], "created", int(github.clock()))
+                events.apply(daemon.github_settings.cache, feed.waiters, item("check_run", payload))
+
+            def finish() -> None:
+                repo.check_runs[-1] = CheckRun(1, "test", sha, "completed", "success")
+                payload = gh.check_suite(repo, sha, "completed", int(github.clock()), conclusion="success")
+                events.apply(daemon.github_settings.cache, feed.waiters, item("check_suite", payload))
+
+            await virtual.drive([task], [(start + 20, created), (start + 200, finish)], start + 1800)
+            found = task.result()
+            assert (found["state"], found["wait_ended"], found["waited_seconds"]) == ("success", "finished", 200)
+            assert daemon.github_settings.meter.webhooks == {"woken_event": 2}
+            # a commit that runs no CI: no check after the fallback time
+            other = head(github, "topic")
+            alone = asyncio.ensure_future(wait_checks(daemon, "s2", other, 1800))
+            begun = github.clock()
+            await virtual.drive([alone], [], begun + 1800)
+            found = alone.result()
+            assert (found["state"], found["wait_ended"]) == ("none", "no_checks")
+            assert found["waited_seconds"] == quota.FRESH_LIVE_S
         finally:
             await daemon.pool.close()
 

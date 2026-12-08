@@ -94,9 +94,10 @@ UNFRESH_KINDS = frozenset({"github.merge"})
 FRESH_REPO_S = 300.0
 FRESH_CHECKS_S = 60.0
 FRESH_LIVE_S = 600.0
-"""The fresh window of the repository, the checks of a commit and a pull request while GitHub's webhooks of the
-repository's owner are live (ADR-798 A1.4): every event that can change such an answer ends it, so the window is
-only the slow fallback for a delivery that never came."""
+"""The fresh window of the repository and of the checks of a commit while GitHub's webhooks of the repository's owner
+are live (ADR-798 A1.4): every event that can change such an answer ends it (a push the repository's, a check run,
+check suite, workflow run or status of the commit its checks), so the window is only the slow fallback for a delivery
+that never came."""
 CACHE_BYTES = 256 * 1024 * 1024
 CACHE_ENTRY_BYTES = 32 * 1024 * 1024
 EVENT_KEYS = 100_000
@@ -110,7 +111,6 @@ _IMMUTABLE_RE = re.compile(rf"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|com
 _REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
 _REPO_ONLY_RE = re.compile(r"^/repos/[^/]+/[^/]+$")
 _CHECKS_RE = re.compile(rf"^/repos/[^/]+/[^/]+/commits/({gitobj.OID})/(check-runs|status)$")
-_PULL_RE = re.compile(r"^/repos/[^/]+/[^/]+/pulls/([1-9][0-9]{0,9})$")
 WORDS = frozenset(
     {
         "blobs",
@@ -185,43 +185,35 @@ def repo_of(path: str) -> str | None:
 def fresh_for(method: str, path: str, kind: str, *, live: bool = False) -> float:
     """How long a kept answer of this read is given again without asking GitHub (module docstring, "Fresh answers"):
     `FRESH_REPO_S` for the repository itself, `FRESH_CHECKS_S` for the check runs and the combined status of a commit
-    named by its SHA; while the webhooks of the repository's owner are `live` (ADR-798 A1), `FRESH_LIVE_S` for both and
-    for a pull request too; 0 for everything else, for writes and for the types of `UNFRESH_KINDS`."""
+    named by its SHA, both `FRESH_LIVE_S` while the webhooks of the repository's owner are `live` (ADR-798 A1); 0 for
+    everything else - a pull request too, whose `mergeable_state` changes with every check or status of its head and
+    no event names it reliably -, for writes and for the types of `UNFRESH_KINDS`."""
     if method.upper() != "GET" or kind in UNFRESH_KINDS:
         return 0.0
     if _REPO_ONLY_RE.match(path):
         return FRESH_LIVE_S if live else FRESH_REPO_S
     if _CHECKS_RE.match(path):
         return FRESH_LIVE_S if live else FRESH_CHECKS_S
-    return FRESH_LIVE_S if live and _PULL_RE.match(path) else 0.0
+    return 0.0
 
 
 def scope_of(path: str) -> str | None:
     """What an event ends of a kept answer beside its whole repository (ADR-798 A1.4): `sha:<sha>` for the check
-    runs and the status of a commit, `pull:<number>` for a pull request, None for anything else."""
+    runs and the status of a commit, None for anything else."""
     found = _CHECKS_RE.match(path)
-    if found is not None:
-        return f"sha:{found.group(1).lower()}"
-    found = _PULL_RE.match(path)
-    return None if found is None else f"pull:{int(found.group(1))}"
+    return None if found is None else f"sha:{found.group(1).lower()}"
 
 
 def keeps(path: str, raw: bytes) -> bool:
     """Whether a kept answer may be fresh at all: the repository's answer only while it grants push - a person may grant
-    the right after `repo_read_only`, and the next pre-check must see it at once (Review 2 of ADR-798); a pull request's
-    only once GitHub computed whether it merges (`mergeable` true or false: a reader of `null` asks again shortly)."""
-    repo, pull = _REPO_ONLY_RE.match(path), _PULL_RE.match(path)
-    if not repo and not pull:
+    the right after `repo_read_only`, and the next pre-check must see it at once (Review 2 of ADR-798)."""
+    if not _REPO_ONLY_RE.match(path):
         return True
     try:
         found = json.loads(raw)
     except ValueError:
         return False
-    if not isinstance(found, dict):
-        return False
-    if pull:
-        return isinstance(found.get("mergeable"), bool)
-    permissions = found.get("permissions")
+    permissions = found.get("permissions") if isinstance(found, dict) else None
     return isinstance(permissions, dict) and permissions.get("push") is True
 
 

@@ -3466,10 +3466,11 @@
           "type": "string",
           "enum": [
             "finished",
+            "no_checks",
             "timed_out",
             "restart"
           ],
-          "description": "ADR-798 addendum 1:only with wait_seconds; finished: the checks are no longer pending; timed_out: wait_seconds ran out; restart: a planned restart of the platform ended the wait, ask again"
+          "description": "ADR-798 addendum 1: only with wait_seconds; finished: the checks are no longer pending; no_checks: the commit still has no check after the fallback time (it runs no CI); timed_out: wait_seconds ran out; restart: a planned restart of the platform ended the wait, ask again"
         }
       },
       "required": [

@@ -210,8 +210,10 @@ async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, A
     named - a branch's head may move, and the wait follows it), reads them again after such an event or after the
     fallback time without one (`events.fallback_s`), and answers once they are no longer `pending`, the
     wait ran out (`wait_ended: timed_out`) or a planned restart began (`restart`; ask again) - with `waited_seconds`
-    and `wait_ended` (`finished` for checks that finished). Its session learns of the answer with `operation.finished`
-    as of every operation that ran longer than its call: waiting for checks costs no request while nothing changes."""
+    and `wait_ended` (`finished` for checks that finished). A commit without any check yet (`none`: right after a push
+    GitHub has not created its suites) is waited for too, until a read after the fallback time still finds none
+    (`no_checks`: the commit runs no CI). Its session learns of the answer with `operation.finished` as of every
+    operation that ran longer than its call: waiting for checks costs no request while nothing changes."""
     repo, ref = str(ctx.params["repo"]), str(ctx.params["ref"])
     wait = float(ctx.params.get("wait_seconds", 0))
     if wait <= 0:
@@ -220,8 +222,8 @@ async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, A
     start = github.wall()
     found, sha, since = await _read_checks(context, github, repo, ref)
     last_read = github.wall()
-    ended = "finished"
-    while found["state"] == "pending":
+    ended, polled = "finished", False
+    while found["state"] == "pending" or (found["state"] == "none" and not polled):
         now = github.wall()
         if now - start >= wait:
             ended = "timed_out"
@@ -236,8 +238,11 @@ async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, A
         if not came and github.wall() - last_read < events.fallback_s(context, repo):
             continue
         meter.webhook("woken_event" if came else "woken_poll")
+        polled = not came  # a read after the fallback time: `none` now means the commit runs no CI
         found, sha, since = await _read_checks(context, github, repo, ref)
         last_read = github.wall()
+    if ended == "finished" and found["state"] == "none":
+        ended = "no_checks"
     return {**found, "waited_seconds": int(github.wall() - start), "wait_ended": ended}
 
 

@@ -313,22 +313,22 @@ at least once (a hook not yet set up at GitHub, or set up with a wrong secret, n
 
 | Event | Ends | Wakes the checks of its commit |
 |---|---|---|
-| `check_run` `created`, `rerequested`, or `completed` with a conclusion that is no success | the checks of its commit (and its pull request) | yes |
+| `check_run` `created`, `rerequested`, or `completed` with a conclusion that is no success | the checks of its commit | yes |
 | `check_run` otherwise (`in_progress`, `completed` with `success`, `neutral`, `skipped`) | nothing: the state of the commit's checks stays what it was | no |
-| `check_suite`, `workflow_run` (every action) | the checks of its commit (and its pull request) | yes |
+| `check_suite`, `workflow_run` (every action) | the checks of its commit | yes |
 | `status` | the checks of its commit | yes |
-| `pull_request`, `pull_request_review`, `issue_comment` on a pull request | that pull request | no |
-| `push` | everything of the repository | no |
+| `push` | everything of the repository (its own answer changes with every push) | no |
+| `pull_request`, `pull_request_review`, `issue_comment` | nothing (no fresh answer they change) | no |
 
-The response cache of section 4 keeps an event generation per repository and per scope (`sha:<commit>`, `pull:<n>`);
-an answer is fresh only while neither changed since its request (at most 100 000 scopes are counted; a dropped one
-counts as an event of its repository). While an owner's webhooks are live, the fresh window of the repository, of the
-checks of a commit and - new - of a pull request is `FRESH_LIVE_S` = 10 minutes: every event that can change such an
-answer ends it, so the window is only the fallback for a delivery that never came. The state a session reads
-(`pending`, `failure`, `success`) is never older than the event that changed it; a single run's details may lag by up
-to the window. A pull request's answer stays fresh only once GitHub computed whether it merges. Without live webhooks
-(an owner without a hook, or the feed silent for three minutes) the windows of section 4 apply unchanged. The gates of
-`github.merge` always ask, as before.
+The response cache of section 4 keeps an event generation per repository and per commit's checks (`sha:<commit>`); an
+answer is fresh only while neither changed since its request (at most 100 000 scopes are counted; a dropped one counts
+as an event of its repository). While an owner's webhooks are live, the fresh window of the repository and of the
+checks of a commit is `FRESH_LIVE_S` = 10 minutes: every event that can change such an answer ends it, so the window is
+only the fallback for a delivery that never came. The state a session reads (`pending`, `failure`, `success`) is never
+older than the event that changed it; a single run's details may lag by up to the window. A pull request gets no fresh
+window: its `mergeable_state` changes with every check or status of its head, and the events of a status or of a pull
+request from a fork do not name it. Without live webhooks (an owner without a hook, or the feed silent for three
+minutes) the windows of section 4 apply unchanged. The gates of `github.merge` always ask, as before.
 
 The branch keeper's reads use the same cache, and a `push` or `pull_request` event starts its next round early (at
 least 15 s after the last one), so a moved base is merged sooner. How the keeper's remaining reads are made (GraphQL
@@ -339,7 +339,10 @@ batches) and how an App's answers are keyed stay follow-ups 5 and 3, a task of t
 `github.get_checks` takes `wait_seconds` (up to 1 800). While the checks are `pending` the executor waits for an event
 of the commit's checks, reads again after it - or after the fallback time without one (10 minutes while live, else the
 minute of section 4) - and answers once they are no longer `pending` (`wait_ended: finished`), the wait ran out
-(`timed_out`) or a planned restart's drain began (`restart`; checked at least every 30 s, so a release never waits for
+(`timed_out`) or a planned restart's drain began. It follows the commit the last read named, so a waited branch whose
+head moves is followed. A commit without any check yet (`none`: right after a push GitHub has not created its suites)
+is waited for the same way, until a read after the fallback time still finds none (`no_checks`: the commit runs no
+CI). A planned restart ends the wait (`restart`; checked at least every 30 s, so a release never waits for
 it). Its session's MCP call answers `pending` after 20 s as for every long operation, and the notice
 `operation.finished` tells the agent when the checks finished, green or red. The harness tells agents to wait this way.
 The wait costs one read at its start and one after each event that changed the commit's checks; an event only says
@@ -378,15 +381,17 @@ Once, by an owner of the GitHub organization DFXswiss who is also a platform ope
 ### A1.8 Load figure
 
 `test_adr798_webhooks.py::test_ten_tasks_waiting_for_ci_cost_almost_no_requests_with_webhooks` against the GitHub double
-on a virtual clock: ten tasks, each head with a CI of 30 jobs, one job of every head finishing every 20 s (with its
-`check_run` delivery), the last one with the `check_suite` and `workflow_run` deliveries. The pull request names the
-figures the test prints.
+on a virtual clock: ten tasks, each head with a CI of 60 jobs, one job of every head finishing every 20 s (with its
+`check_run` delivery), the last one with the `check_suite` and `workflow_run` deliveries. The figures the test prints:
 
 | | Counted requests | When the task learns the result |
 |---|---:|---|
-| polling `github.get_checks` every 20 s (sections 2-4) | see the pull request | at its next poll |
-| `wait_seconds` with webhooks | at most 60 | at once |
-| `wait_seconds`, no delivery came | at most 60 | at the fallback poll, at most 10 minutes later |
+| polling `github.get_checks` every 20 s (sections 2-4) | 221 | at its next poll |
+| `wait_seconds` with webhooks | 41 | at once |
+| `wait_seconds`, no delivery came | 41 | at the fallback poll, at most 10 minutes later |
+
+With webhooks a wait costs a fixed number of reads per head, whatever CI takes; polling grows with every minute CI
+runs (the test asserts at most 60 and at least four times fewer than polling).
 
 ### A1.9 Rejected alternatives
 
