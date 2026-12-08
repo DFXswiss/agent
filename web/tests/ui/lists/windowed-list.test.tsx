@@ -329,6 +329,25 @@ describe('server paging', () => {
     fireEvent.click(screen.getByTestId('list.older'));
     expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–6 of 500');
   });
+
+  it('skips a jump when a custom window renders no keyed row at either newest edge', () => {
+    for (const newest of ['start', 'end'] as const) {
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      const view = mount({
+        items: make(0, 10),
+        newest,
+        renderWindow: () => <div data-testid={`custom.${newest}`}>Custom window</div>,
+      });
+      fireEvent.click(screen.getByTestId('list.older'));
+      const jump = screen.getByTestId('list.newest');
+      jump.focus();
+      expect(() => fireEvent.click(jump)).not.toThrow();
+      expect(scroll).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(jump);
+      view.unmount();
+    }
+  });
 });
 
 describe('reading position', () => {

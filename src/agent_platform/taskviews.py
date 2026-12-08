@@ -1,10 +1,11 @@
 """Saved views of the task dashboard in the agent tool (ADR-455 sections 5 and 6; twin of the web's "Views" beside the
-switch "List | Table"): `task view save|list|apply|rename|share|delete`.
+switch "List | Table | Board"): `task view save|list|apply|rename|share|delete`.
 
-A view is a sealed org-scope `view.profile` event (`body_view_profile` of `contracts/events/objects.json`) with the view
-ID as `ref` and the body `{name, shared, mode, filters, columns, sort, widths?, group_by?, collapsed?, titles?,
-deleted?}`: `mode` `list` or `table`; `filters` the dashboard's filters (`view_filters`: `orgs`, `workgroups`, `state`,
-`overview`, `status`, `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels` - every one of them -,
+A view is a sealed org-scope `view.profile` event (`body_view_profile` of `contracts/events/objects.json`) with the
+view ID as `ref` and the body `{name, shared, mode, filters, columns, sort, widths?, group_by?, collapsed?, titles?,
+deleted?}`: `mode` `list`, `table` or `board`; `filters` the dashboard's filters (`view_filters`: `orgs`, `workgroups`,
+`state`, `overview`, `status`, `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels` - every one of
+them -,
 `fields` - field ID -> `{min, max, from, to, options, bool, text}` -, `mine`, `search` - the view's one title filter -,
 `title` - an older view's title filter, read as the search when the view has none, never written -, `not_unique`,
 and the ranges `number` `{min, max}` - task numbers -, `created` and `activity` `{from, to}` - days in the local time
@@ -48,7 +49,7 @@ from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import ORG
 
 VIEW_KIND = "view.profile"
-MODES = ("list", "table")
+MODES = ("list", "table", "board")
 DIRECTIONS = ("asc", "desc")
 COLUMNS = (
     "number",
@@ -960,7 +961,7 @@ def register(tree: Tree) -> None:
         "--clear-filters", action="store_true", help="drop the stored filters (with --view); filters given are kept"
     )
     sub.add_argument("--shared", action="store_true", help="list it for every member (default only for the user)")
-    sub.add_argument("--mode", choices=MODES, help="list or table (default table when --columns is given)")
+    sub.add_argument("--mode", choices=MODES, help="list, table or board (default table when --columns is given)")
     sub.add_argument("--columns", help=f"column keys, comma-separated: {', '.join(COLUMNS)}, field:<field_id>")
     sub.add_argument("--sort", help="column:asc or column:desc (default activity:desc)")
     widths = sub.add_mutually_exclusive_group()

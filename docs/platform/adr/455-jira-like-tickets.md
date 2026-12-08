@@ -210,9 +210,8 @@ sent with `direction: in`), `task unlink --task --link`, `task links --task`.
 
 ### 5. Table view of the dashboard
 
-The dashboard (ADR-108, route `/o/:org/tasks`) gets a view switch "List | Table"; the list stays the default and is
-unchanged. A board, as a pull request beside this one proposes, is a further mode of the same switch; neither depends
-on the other. The table:
+The dashboard (ADR-108, route `/o/:org/tasks`) has one view switch "List | Table | Board"; the list stays the default
+and is unchanged. The board is a further mode of the same switch. The table:
 
 - **Rows** are the tasks of the dashboard with its hub filters and paging (unchanged); **columns** are chosen by the
   user: number, title, status, urgency, person, topic, GitHub organisation, repository, labels, workgroup, created, last
@@ -273,7 +272,7 @@ A view is the org-scope event kind **`view.profile`**: header `ref` = the view I
 false`, sealed under the organization key. Body `{name, shared, mode, filters, columns, sort, widths?, titles?,
 group_by?, collapsed?, deleted?}` (`titles` column key → display name) (`group_by` `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<id>`; `collapsed` the
 keys of the collapsed groups – a code, an ID or `none`):
-`mode` `list` or `table`; `filters` the dashboard's filters (organization and workgroup IDs, state, overview, status,
+`mode` `list`, `table` or `board`; `filters` the dashboard's filters (organization and workgroup IDs, state, overview, status,
 urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "not unique", "only mine",
 title search (`search`; the web's search field, its table's title column and the agent tool's `--search` are this one
 filter; an older view's `title` is read as the search when the view has no `search`, ignored when it has one, and no
@@ -281,6 +280,8 @@ client writes it any more), and the ranges of the table's number, created and la
 `number`, `created` and `activity`; the table's workgroup column filter is kept as `workgroups`);
 `columns` the ordered column keys (`number`, `title`, …, `field:<id>`); `sort` `{column, direction}`; `widths` column
 key → pixels.
+
+An older web client reads the unknown mode `board` as `list`.
 
 - **Owned by its author.** The newest verified event of a `ref` by the author of its first event – or by an agent
   account of that same person, which acts with its user's rights (ADR-082) – wins; an event of another member on that

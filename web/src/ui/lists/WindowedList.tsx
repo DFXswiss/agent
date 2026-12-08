@@ -62,11 +62,17 @@ export interface ListLabels {
 
 export type ListControl = 'older' | 'newer' | 'newest' | 'loadMore' | 'status';
 
+export interface WindowRenderContext {
+  readonly from: number;
+  readonly setsize: number;
+}
+
 /** Estimated row heights for `contain-intrinsic-size` (static classes: Tailwind compiles them from the source). */
 const HEIGHT = {
   sm: '[contain-intrinsic-size:auto_3rem]',
   md: '[contain-intrinsic-size:auto_4rem]',
   lg: '[contain-intrinsic-size:auto_8rem]',
+  task: '[contain-intrinsic-size:auto_21rem] md:[contain-intrinsic-size:auto_4rem]',
 } as const;
 
 const ROW =
@@ -106,6 +112,8 @@ export interface WindowedListProps<T> {
   readonly total?: number;
   /** Shown instead of the list when there are no items. */
   readonly empty?: ReactNode;
+  /** Renders the shared window in a presentation other than rows (for example a board). */
+  readonly renderWindow?: (items: readonly T[], context: WindowRenderContext) => ReactNode;
 }
 
 interface Snapshot {
@@ -137,7 +145,7 @@ class ScrollKeeper extends Component<KeeperProps> {
   override getSnapshotBeforeUpdate(previous: KeeperProps): Snapshot | null {
     if (previous.shown[0] === this.props.shown[0]) return null;
     const stays = new Set(this.props.shown);
-    for (const row of this.props.list.current!.children) {
+    for (const row of this.props.list.current!.querySelectorAll<HTMLElement>('[data-key]')) {
       if (stays.has((row as HTMLElement).dataset.key!)) return { row, top: row.getBoundingClientRect().top };
     }
     return null;
@@ -155,7 +163,7 @@ class ScrollKeeper extends Component<KeeperProps> {
 }
 
 const rowElement = (list: HTMLElement, key: string): HTMLElement | undefined =>
-  [...list.children].find((row) => (row as HTMLElement).dataset.key === key) as HTMLElement | undefined;
+  [...list.querySelectorAll<HTMLElement>('[data-key]')].find((row) => row.dataset.key === key);
 
 export function WindowedList<T>(props: WindowedListProps<T>) {
   const { items, getKey, Row, same, newest, page, maxRows, testId, labels = {}, hasMore = false } = props;
@@ -241,7 +249,9 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   useLayoutEffect(() => {
     if (jump.current) {
       jump.current = false;
-      const row = (newest === 'end' ? list.current!.lastElementChild : list.current!.firstElementChild) as HTMLElement;
+      const shown = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')];
+      const row = newest === 'end' ? shown.at(-1) : shown[0];
+      if (row === undefined) return;
       row.scrollIntoView({ block: newest });
       row.focus({ preventScroll: true });
       return;
@@ -336,6 +346,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const setsize = props.total ?? (hasMore ? -1 : n);
   const List = props.as ?? 'ul';
   const shownKeys = keys.slice(range.from, range.to);
+  const shownItems = items.slice(range.from, range.to);
   return (
     <div ref={root} className="flex flex-col gap-3" data-list={props.listId}>
       {newest === 'end' ? olderBar : newerBar}
@@ -348,27 +359,38 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
           data-shown={shownKeys.length}
           data-mode={settled.mode}
           onBlur={() => setFocused(null)}
+          onFocusCapture={
+            props.renderWindow === undefined
+              ? undefined
+              : (event) => setFocused((event.target as Element).closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
+          }
         >
-          {items.slice(range.from, range.to).map((item, index) => {
-            const key = shownKeys[index]!;
-            const { className: extra = '', ...data } = props.rowAttributes?.(item) ?? {};
-            return (
-              <li
-                key={key}
-                data-key={key}
-                tabIndex={-1}
-                // the row that holds the focus, also in a dialog the row opened (its (i) sheet, a portal into the
-                // document body: React passes its focus on to the row, the DOM does not)
-                onFocus={() => setFocused(key)}
-                aria-setsize={setsize}
-                aria-posinset={range.from + index + 1}
-                className={`${ROW} ${HEIGHT[props.rowHeight ?? 'md']} ${props.rowClassName ?? ''} ${extra}`}
-                {...data}
-              >
-                <MemoRow item={item} />
-              </li>
-            );
-          })}
+          {props.renderWindow !== undefined ? (
+            <li role="presentation" className="list-none">
+              {props.renderWindow(shownItems, { from: range.from, setsize })}
+            </li>
+          ) : (
+            shownItems.map((item, index) => {
+              const key = shownKeys[index]!;
+              const { className: extra = '', ...data } = props.rowAttributes?.(item) ?? {};
+              return (
+                <li
+                  key={key}
+                  data-key={key}
+                  tabIndex={-1}
+                  // the row that holds the focus, also in a dialog the row opened (its (i) sheet, a portal into the
+                  // document body: React passes its focus on to the row, the DOM does not)
+                  onFocus={() => setFocused(key)}
+                  aria-setsize={setsize}
+                  aria-posinset={range.from + index + 1}
+                  className={`${ROW} ${HEIGHT[props.rowHeight ?? 'md']} ${props.rowClassName ?? ''} ${extra}`}
+                  {...data}
+                >
+                  <MemoRow item={item} />
+                </li>
+              );
+            })
+          )}
         </List>
       </ScrollKeeper>
       {newest === 'end' ? newerBar : olderBar}

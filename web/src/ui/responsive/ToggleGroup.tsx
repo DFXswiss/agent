@@ -1,6 +1,6 @@
 // The one switch between a few views of a screen (a closed list of values): a named group of buttons, the chosen one
 // pressed (`aria-pressed`), each at least 44 px high. The start page's "By situation | By person" and the task
-// dashboard's "List | Table" are this switch.
+// dashboard's "List | Table | Board" are this switch.
 export function ToggleGroup<T extends string>({
   value,
   values,
