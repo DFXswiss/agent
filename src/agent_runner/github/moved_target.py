@@ -14,7 +14,8 @@ nothing to work on, answered or exhausted - so a turn end is counted and answere
 daemon. A check that is not final - GitHub cannot say yet, or the answer of a counted case could not be handed over -
 is repeated in the next tick; a counted case only retries the hand-over and reads nothing from GitHub again. A
 session whose last check is final, confirmed by a second check, and that started no turn since (`settled`,
-`TURN_START`) costs one query per tick: its drafts are not read again.
+`TURN_START`) costs one transaction of four reads per tick (the session, its row, its turn start and whether it is
+settled): its drafts are not read again.
 
 **Detection** - structured signals first, the session's text only as narrow as possible:
 
@@ -39,8 +40,9 @@ session whose last check is final, confirmed by a second check, and that started
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
    GitHub refuses for good: `lasting`) is nothing to work on - all final and left alone. When GitHub cannot say
-   now - `mergeable` still unknown, no identity, a passing refusal, the account's quota below its reserve
-   (`client.low()`, HOT-52) - the check is repeated in the next tick.
+   now - `mergeable` still unknown, no identity (also while the person of the last turn or the task owner, whose
+   identities the keeper uses, ADR-628, no longer writes in the workgroup), a passing refusal, the account's quota
+   below its reserve (`client.low()`, HOT-52) - the check is repeated in the next tick.
 
 **What happens**: every case is counted once (`Counts.found`, metric `agent_runner_device_target_moved_idle_total`,
 since the daemon started) and reported as outbox audit `runner.alert` `{alert: "target_moved_idle", value: <answers
@@ -588,7 +590,9 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         actor = await acting.still_acting(env.context, conn, session.id, await acting.turn_actor(conn, session.id))
-    if actor is None:
+        # the keeper's identity is the task owner's (ADR-628): the owner must still write in the workgroup as well
+        owner_writes = await keeper.owner_writes(env.context, conn, session)
+    if actor is None or not owner_writes:
         return UNKNOWN, ""
     caller = quota.CALLER.set(("keeper", session.id))
     try:

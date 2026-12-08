@@ -30,14 +30,22 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
-from agent_hub.attention.derive import OVERVIEW, overview_of
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS, overview_of, served, situation_of
+from agent_hub.attention.read import SUMMARY_FIELDS
+from agent_hub.crypto.encoding import parse_time as hub_parse_time
+from agent_hub.crypto.errors import CryptoError as HubCryptoError
+from agent_hub.invites import orgs as invite_orgs
+from agent_hub.placement.service import shown as placement_shown
+from agent_hub.requests import purposes
+from agent_hub.scheduler.load import Pin
+from agent_hub.sessions import rows as hub_rows
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
 from agent_runner.crypto import identity as identity_format
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.credential import verify_credential
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
@@ -61,10 +69,50 @@ Hook = Callable[[Json | None, "Request"], tuple[Any, ...] | None]
 
 # The states of a task at the hub (agent_hub/sessions/derive.py TASK_STATES).
 TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
+# The models the fake's catalog allows for some access kind (ADR-641 section 1: the union of `/v1/config.models`).
+CATALOG_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-4-8")
 
 
 def now_ms_text(offset: timedelta = timedelta()) -> str:
     return format_time(datetime.now(UTC) + offset)
+
+
+def _hub_time(value: object) -> datetime | None:
+    try:
+        return hub_parse_time(value)
+    except HubCryptoError:
+        return None
+
+
+def task_facts(row: Json) -> Json:
+    """A task row with the facts the hub serves on it (contracts/changes/TASK-SESSION-FACTS.md), computed by the hub's
+    own functions (`agent_hub.sessions.rows`) from the fake's stored fields; a fact a test stored itself stays (the
+    answer of an older or a broken hub)."""
+    state = str(row.get("state"))
+    found: Json = {
+        "actions": hub_rows.task_actions(
+            state, row.get("analysis"), row.get("main_session_id"), row.get("agent_profile")
+        )
+    }
+    state_at, activity, created = (_hub_time(row.get(name)) for name in ("state_at", "last_activity_at", "created_at"))
+    if state_at is not None and activity is not None:
+        found["last_change_at"] = format_time(max(state_at, activity))
+    if created is not None:
+        found |= hub_rows.runtime(created, _hub_time(row.get("closed_at")), row.get("state") != "closed")
+    return {**found, **row}
+
+
+def session_facts(row: Json) -> Json:
+    """A session row with the facts the hub serves on it (as `task_facts`; `effective_profile` is the hub's walk over
+    the stored sessions and is left to the tests that need it)."""
+    state = row.get("state")
+    found: Json = hub_rows.session_facts(str(state))
+    started = _hub_time(row.get("first_working_at")) or _hub_time(row.get("created_at"))
+    if started is not None:
+        clock = found["running"] and state != "suspended"
+        found |= hub_rows.runtime(started, _hub_time(row.get("ended_at")), clock)
+    # the hub sends `interrupted_at` null once the session ended (`agent_hub.sessions.rows.SESSION_COLUMNS`)
+    return {**found, **row} | ({} if found["running"] else {"interrupted_at": None})
 
 
 @dataclass
@@ -94,6 +142,8 @@ class AgentRow:
     remote: bool = False
     nonce: bytes | None = None
     handover_ct: str | None = None
+    session_id: str | None = None
+    """The platform session of an orchestrator on the platform (ADR-320)."""
 
 
 @dataclass
@@ -112,6 +162,8 @@ class Request:
     user: str | None
     agent: str | None
     raw: bytes
+    lists: dict[str, list[str]] = field(default_factory=dict)
+    """Every value of each query parameter (`query` keeps the first; a repeated parameter such as `org`)."""
 
 
 class HubFake:
@@ -133,9 +185,14 @@ class HubFake:
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
         self.placements: dict[str, Any] = {}
+        self.effective_placements: dict[str, Pin | None] = {}
+        """What still holds of a workgroup's stored default (`_placement_answer`; absent: all of it)."""
         self.vm_per_task: set[str] = set()
         """The test workgroups (ADR-112)."""
         self.no_device: set[str] = set()
+        self.model_outdated: list[str] = []
+        """The devices of the orgs that have not announced the feature `task.model` (ADR-641, the hub's
+        `agent_hub.models.allowed.require_feature`): choosing a model is `409 peer_outdated` naming them."""
         self.tasks: dict[str, Json] = {}
         self.attention: dict[str, Json] = {}
         """Attention records by task (KOR-39): the hub derives them; tests set them."""
@@ -468,7 +525,7 @@ class HubFake:
                 if row.state == "confirmed" and (method, parts.path) not in CONFIRMED_ROUTES:
                     return 403, {"error": "forbidden"}, signed
             body = json.loads(raw) if raw else None
-            request = Request(method, parts.path, query, user, agent, raw)
+            request = Request(method, parts.path, query, user, agent, raw, parse_qs(parts.query))
             self.requests.append(request)
             hook = self.hooks.get((method, parts.path))
             if hook is not None:
@@ -523,7 +580,7 @@ class HubFake:
             ("GET", r"/v1/me/credentials", self.r_credentials),
             ("GET", r"/v1/me/credentials/(?P<kind>[a-z_]+)", self.r_credential_get),
             ("PUT", r"/v1/me/credentials/(?P<kind>[a-z_]+)", self.r_credential_put),
-            ("GET", r"/v1/me/devices", self.r_devices),
+            ("GET", r"/v1/me/devices", self.r_devices_chosen),
             ("GET", r"/v1/wraps", self.r_wraps),
             ("POST", r"/v1/wraps", self.r_wraps_post),
             ("POST", r"/v1/orgs", self.r_org_create),
@@ -540,12 +597,15 @@ class HubFake:
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/placement", self.r_placement_get),
             ("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/placement", self.r_placement_put),
             ("GET", r"/v1/tasks/(?P<task>[0-9a-f-]+)", self.r_task),
+            ("GET", r"/v1/tasks/(?P<task>[0-9a-f-]+)/queue", self.r_task_queue),
             ("POST", r"/v1/tasks", self.r_task_create),
             ("POST", r"/v1/tasks/(?P<task>[0-9a-f-]+)/prompts", self.r_task_prompt),
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/tasks", self.r_wg_tasks),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention", self.r_attention),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention/summary", self.r_attention_summary),
+            ("GET", r"/v1/me/attention/summary", self.r_me_attention_summary),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/tasks/counts", self.r_task_counts),
+            ("GET", r"/v1/me/tasks/counts", self.r_me_task_counts),
             *self.routes,
         ]
         for route_method, pattern, handler in table:
@@ -699,6 +759,33 @@ class HubFake:
     def r_devices(self, request: Request, body: Any) -> tuple[int, Any]:
         return 200, {"devices": self.devices.get(cast(str, request.user), [])}
 
+    def r_devices_chosen(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/devices` as the hub answers it: the rows of `r_devices` (which the fakes replace) with `can`, and
+        for the query `purpose` in the order and with the `preferred` device of the hub's own rule
+        (`agent_hub.requests.purposes`); the device of a task's main session from `tasks`."""
+        status, answer = self.r_devices(request, body)
+        if status != 200:
+            return status, answer
+        rows = [
+            {**row, "can": row.get("can", purposes.can(row.get("features") or []))} if isinstance(row, dict) else row
+            for row in answer["devices"]
+        ]
+        purpose = request.query.get("purpose")
+        if purpose is None:
+            return 200, {**answer, "devices": rows}
+        task = request.query.get("task")
+        first = None
+        if task is not None:
+            found = self.tasks.get(task)
+            if found is None:
+                return 404, {"error": "not_found"}
+            main = found["task"].get("main_session_id")
+            sessions = [item["session"] for item in found.get("sessions", []) if isinstance(item, dict)]
+            first = next((item.get("device_id") for item in sessions if item.get("session_id") == main), None)
+        query = request.query
+        ordered, preferred = purposes.choose(rows, purpose, org=query.get("org"), wg=query.get("wg"), first=first)
+        return 200, {**answer, "devices": ordered, "preferred": preferred}
+
     def r_wraps(self, request: Request, body: Any) -> tuple[int, Any]:
         return 200, {"wraps": [wrap for wrap in self.wraps if wrap["recipient_id"] == request.user]}
 
@@ -775,30 +862,68 @@ class HubFake:
         result = check_batch(found.log, [body["entry"]], [], wrapped_by=cast(str, request.user))
         found.log = result.log
         invite_id = body["entry"]["body"]["invite_id"]
-        self.invites[invite_id] = {"org": org, "package_ct": body["package_ct"], "registered": False, "opened_at": None}
+        self.invites[invite_id] = {
+            "org": org,
+            "package_ct": body["package_ct"],
+            "registered": False,
+            "opened_at": None,
+            "pk_inv": body["entry"]["body"]["pk_inv"],
+        }
         return 200, {"invite_id": invite_id, "seq": result.log.head.seq}
 
     def r_invites(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
-        """The hub's list (only the fields the tool reads besides the ID; `opened_at` from the first lookup)."""
-        if not self.orgs[org].log.state.is_admin(cast(str, request.user)):
+        """The hub's list (the fields the tool reads besides the ID; `opened_at` from the first lookup), newest first,
+        with the hub's own `status_of`: used once the log holds the accept (the hub marks `used_at`/`used_by` in that
+        append; a test may set `used`/`used_by` for a hub ahead of the log), revoked with the log's `invite_revoke`,
+        `registered_user` only while it is an active member."""
+        state = self.orgs[org].log.state
+        if not state.is_admin(cast(str, request.user)):
             return 403, {"error": "forbidden"}
-        rows = [
-            {
-                "invite_id": invite_id,
-                "state": found.get("state", "open"),
-                "registered": found["registered"],
-                "registered_user": found.get("registered_user"),
-                "opened_at": found["opened_at"],
-            }
-            for invite_id, found in self.invites.items()
-            if found["org"] == org
-        ]
+        now = datetime.now(UTC)
+        joined: dict[int | None, str] = {p.joined_seq: p.id for p in state.principals.values()}
+        rows = []
+        for invite_id, found in reversed(self.invites.items()):
+            inv = state.invites.get(invite_id)
+            if found["org"] != org or inv is None:
+                continue
+            accepted = inv.accepted_seq is not None or found.get("used", False)
+            used_by = found.get("used_by", joined.get(inv.accepted_seq)) if accepted else None
+            registered = found.get("registered_user")
+            member = registered if isinstance(registered, str) and state.member(registered) is not None else None
+            opened = found["opened_at"]
+            status, accepted_by = invite_orgs.status_of(
+                used_at=now if accepted else None,
+                used_by=used_by,
+                revoked_at=now if inv.revoked_seq is not None else None,
+                expires_at=parse_time(inv.expires),
+                registered=found["registered"],
+                member=member,
+                opened_at=None if opened is None else parse_time(opened),
+                now=now,
+            )
+            rows.append(
+                {
+                    "invite_id": invite_id,
+                    "kind": inv.kind,
+                    "status": status,
+                    "accepted_by": accepted_by,
+                    "registered": found["registered"],
+                    "registered_user": member,
+                    "opened_at": opened,
+                }
+            )
         return 200, {"invites": rows}
 
     def r_lookup(self, request: Request, body: Json) -> tuple[int, Any]:
+        """As the hub: an org invitation needs the proof of its code `lookup_sig`; a sent proof is always checked."""
         found = self.invites.get(body["invite_id"])
         if found is None:
             return 404, {"error": "invite_unknown"}
+        if found.get("scope") != "platform" or "lookup_sig" in body:
+            try:
+                invite_format.verify_lookup(b64u_decode(found["pk_inv"]), body["invite_id"], body.get("lookup_sig"))
+            except CryptoError:
+                return 404, {"error": "invite_unknown"}
         if found.get("scope") == "platform":
             expires = now_ms_text(timedelta(hours=1))
             return 200, {"kind": "user", "scope": "platform", "expires_at": expires, "registered": found["registered"]}
@@ -883,8 +1008,17 @@ class HubFake:
     def r_candidates(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
         return 200, {"candidates": self.candidates.get(wg, [])}
 
+    def _placement_answer(self, wg: str) -> Json:
+        """The answer of the placement routes, built by the hub's own `placement.service.shown` (KONZEPT E-58). The
+        double does not model candidacy: a test names what still holds of a stored default in `effective_placements`
+        (absent: all of it)."""
+        stored = self.placements.get(wg)
+        pin = None if stored is None else Pin(stored["device_id"], stored["vm_id"])
+        effective = self.effective_placements.get(wg, pin)
+        return {**placement_shown(pin, effective), "vm_per_task": wg in self.vm_per_task}
+
     def r_placement_get(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
-        return 200, {"placement": self.placements.get(wg), "vm_per_task": wg in self.vm_per_task}
+        return 200, self._placement_answer(wg)
 
     def r_placement_put(self, request: Request, body: Json, wg: str) -> tuple[int, Any]:
         per_task = body.get("vm_per_task")
@@ -898,11 +1032,32 @@ class HubFake:
         self.placements[wg] = None if body["device_id"] is None else chosen
         if per_task is not None:  # ADR-112: a test workgroup; absent: unchanged
             (self.vm_per_task.add if per_task else self.vm_per_task.discard)(wg)
-        return 200, {"placement": self.placements[wg], "vm_per_task": wg in self.vm_per_task}
+        self.effective_placements.pop(wg, None)  # a default just stored holds (the hub checked it)
+        return 200, self._placement_answer(wg)
 
     def r_task(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
         found = self.tasks.get(task)
-        return (404, {"error": "not_found"}) if found is None else (200, found)
+        if found is None:
+            return 404, {"error": "not_found"}
+        # the facts go only on well-formed rows; a malformed answer a test stored stays as the hub would send it
+        answer = dict(found)
+        if isinstance(found.get("task"), dict):
+            answer["task"] = task_facts(found["task"])
+        sessions = found.get("sessions")
+        if isinstance(sessions, list):
+            answer["sessions"] = [
+                {**item, "session": session_facts(item["session"])}
+                if isinstance(item, dict) and isinstance(item.get("session"), dict)
+                else item
+                for item in sessions
+            ]
+        return 200, answer
+
+    def r_task_queue(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
+        """`GET /v1/tasks/{task}/queue`: nothing waiting (a test that needs prompts sets a hook)."""
+        if task not in self.tasks:
+            return 404, {"error": "not_found"}
+        return 200, {"prompts": [], "withdrawals": []}
 
     # --- tasks (the checks of agent_hub/tasks/service.py that the tool's tests rely on) ---
 
@@ -912,6 +1067,18 @@ class HubFake:
             (h["scope"], h["scope_id"], h["task"]) == ("wg", wg, task) for h in headers
         )
 
+    def model_refused(self, model: object) -> tuple[int, Json] | None:
+        """The hub's checks of a chosen model (ADR-641): `400 params_invalid` at `/model_id` for a model the catalog
+        does not allow (`agent_hub.models.allowed.check`), then `409 peer_outdated` with the devices while one has not
+        announced `task.model` (`require_feature`); None (clearing, or a model that passes) goes on."""
+        if model is None:
+            return None
+        if model not in CATALOG_MODELS:
+            return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
+        if self.model_outdated:
+            return 409, {"error": "peer_outdated", "detail": {"devices": list(self.model_outdated)}}
+        return None
+
     def r_task_create(self, request: Request, body: Json) -> tuple[int, Any]:
         wg, task = body["wg_id"], body["task_id"]
         org = self.org_of_wg(wg)
@@ -919,12 +1086,20 @@ class HubFake:
             return 404, {"error": "not_found"}
         if task in self.tasks:
             return 200, {**self.tasks[task]["created"], "replayed": True}
-        # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt
-        kinds = ["task.meta"] if body.get("start") is True else ["task.meta", "prompt"]
+        # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt; a captured task
+        # (ADR-107) is the task.meta alone as well, without an agent: it waits as `todo` for its first prompt
+        captured = body.get("start") is not True and self._task_events(wg, task, body["events"], ["task.meta"])
+        kinds = ["task.meta"] if body.get("start") is True or captured else ["task.meta", "prompt"]
         if not self._task_events(wg, task, body["events"], kinds):
             return 400, {"error": "invalid"}
         if wg in self.no_device:
             return 409, {"error": "no_device"}
+        # ADR-641 section 1: a model of the catalog the platform can run, else `params_invalid` at `/model_id`, behind
+        # the feature gate `task.model` (`agent_hub.tasks.service.create`: the catalog first, then the gate)
+        model = body.get("model_id")
+        refused = self.model_refused(model)
+        if refused is not None:
+            return refused
         for event in body["events"]:
             self.store_event(wg, event)
         row = {"task_id": task, "org_id": org, "wg_id": wg, "owner_id": request.user, "state": "scheduling"}
@@ -932,8 +1107,12 @@ class HubFake:
         row |= {"number": 1 + sum(1 for t in self.tasks.values() if t["task"]["org_id"] == org), "name_event_id": None}
         row |= {"state_reason": None, "created_at": now_ms_text(), "last_activity_at": now_ms_text(), "closed_at": None}
         placement = body.get("placement")
-        row["placement"] = None if placement is None else {"vm_id": None, **placement}
+        # "automatic" stores no choice, as the hub does (`placement.service.for_new_task`, KONZEPT E-58)
+        row["placement"] = None if placement in (None, "automatic") else {"vm_id": None, **placement}
         row["analysis"] = body.get("analysis")  # ADR-097 section 1: null for every other task
+        row["model_id"] = model  # ADR-641 section 1: null is the person's default
+        if captured:
+            row["status"] = "todo"
         created = {"task": row, "session": {"session_id": uuid7()}, "events": []}
         self.tasks[task] = {"task": row, "sessions": [], "transitions": [], "created": created}
         return 200, created
@@ -945,6 +1124,8 @@ class HubFake:
         wg = found["task"]["wg_id"]
         if not self._task_events(wg, task, [body["event"]], ["prompt"]):
             return 400, {"error": "invalid"}
+        if found["task"].get("status") == "todo":  # the first prompt of a captured task starts it (ADR-107 section 5)
+            found["task"]["status"] = "inProgress"
         self.store_event(wg, body["event"])
         return 200, {"scope_seq": len(self.events[wg]), "session_id": found["created"]["session"]["session_id"]}
 
@@ -961,24 +1142,67 @@ class HubFake:
         end = start + int(request.query.get("limit", "50"))
         return 200, {"tasks": rows[start:end], "next_before": str(end) if end < len(rows) else None}
 
-    def r_task_counts(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
-        """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds (rows of an older hub without
-        ticket fields count as inProgress/completed and normal)."""
-        if self._member(request, org) is None:
-            return 404, {"error": "not_found"}
-        rows = [t["task"] for t in self.tasks.values() if self.org_of_wg(t["task"]["wg_id"]) == org]
+    @staticmethod
+    def _tally(rows: list[Json]) -> Json:
+        """The dashboard counters of `rows` (rows of an older hub without ticket fields count as
+        inProgress/completed and normal)."""
         by_status = {"todo": 0, "inProgress": 0, "completed": 0}
         by_urgency = {"low": 0, "normal": 0, "high": 0, "urgent": 0}
         for row in rows:
             by_status[row.get("status", "completed" if row["state"] == "closed" else "inProgress")] += 1
             by_urgency[row.get("urgency", "normal")] += 1
-        return 200, {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
+        return {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
+
+    def r_task_counts(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
+        """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds, of one workgroup with `wg`."""
+        if self._member(request, org) is None:
+            return 404, {"error": "not_found"}
+        wg = request.query.get("wg")
+        rows = [
+            t["task"]
+            for t in self.tasks.values()
+            if self.org_of_wg(t["task"]["wg_id"]) == org and wg in (None, t["task"]["wg_id"])
+        ]
+        return 200, self._tally(rows)
+
+    def r_me_task_counts(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user but the ones
+        `exclude_org` names, or over the workgroups `wg` names (each in an org of the user, else 404), as the hub
+        counts them."""
+        chosen = request.lists.get("wg", [])
+        if chosen:
+            if any(self._member(request, self.org_of_wg(wg) or "") is None for wg in chosen):
+                return 404, {"error": "not_found"}
+            return 200, self._tally([t["task"] for t in self.tasks.values() if t["task"]["wg_id"] in chosen])
+        excluded = request.lists.get("exclude_org", [])
+        each = [
+            self.r_task_counts(request, body, org.id)[1]
+            for org in self.orgs.values()
+            if org.log.state.member(cast(str, request.user)) is not None and org.id not in excluded
+        ]
+        groups = {"by_status": ("todo", "inProgress", "completed"), "by_urgency": ("low", "normal", "high", "urgent")}
+        return 200, {
+            **{
+                group: {name: sum(item[group][name] for item in each) for name in names}
+                for group, names in groups.items()
+            },
+            "total": sum(item["total"] for item in each),
+        }
 
     # --- the situation view (the shapes of 03-api.md section 4.6 and agent_hub's attention endpoints) ---
 
+    def served(self, task: Json, row: Json) -> Json:
+        """A stored record as the hub serves it: with what `agent_hub.attention.store.attention_json` derives on every
+        read (the hub's own `served`, so the double never drifts from it)."""
+        pinned = isinstance(task.get("placement"), dict)
+        derived = served(
+            row["category"], row["reason"], owner=task["owner_id"], ref_id=row.get("ref_id"), pinned=pinned
+        )
+        return {**row, **derived}
+
     def _attention_rows(self, request: Request, org: str) -> list[tuple[Json, Json]]:
         rows = [(self.tasks[task]["task"], row) for task, row in self.attention.items() if task in self.tasks]
-        return [(task, row) for task, row in rows if task["org_id"] == org]
+        return [(task, self.served(task, row)) for task, row in rows if task["org_id"] == org]
 
     def r_attention(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
         if self._member(request, org) is None:
@@ -988,14 +1212,14 @@ class HubFake:
             if overview not in OVERVIEW or category is not None:
                 return 400, {"error": "invalid"}
             found = self._attention_rows(request, org)
-            rows = [(t, a) for t, a in found if overview_of(a["category"], a["reason"]) == overview]
+            rows = [(t, a) for t, a in found if a["overview"] == overview]
             category = OVERVIEW[overview][0]
         elif category not in ("needs_decision", "blocked", "working", "done"):
             return 400, {"error": "invalid"}
         else:
             rows = [(t, a) for t, a in self._attention_rows(request, org) if a["category"] == category]
         if request.query.get("mine") == "1":
-            rows = [(t, a) for t, a in rows if t["owner_id"] == request.user]
+            rows = [(t, a) for t, a in rows if a["waits_for"] == request.user]
         ascending = category == "needs_decision"
         rows.sort(key=lambda pair: (pair[1]["since"], pair[1]["task_id"]), reverse=not ascending)
         before = request.query.get("before")
@@ -1023,17 +1247,33 @@ class HubFake:
         def count(category: str, mine: bool = False) -> int:
             return sum(1 for t, a in rows if a["category"] == category and (not mine or t["owner_id"] == request.user))
 
+        situations = {
+            name: sum(1 for _t, a in rows if situation_of(a["category"], a["reason"]) == name) for name in SITUATIONS
+        }
         return 200, {
             "needs_decision": count("needs_decision"),
             "needs_decision_mine": count("needs_decision", mine=True),
             "blocked": count("blocked"),
             "working": count("working"),
             "done_since": count("done"),
+            "closed_since": sum(1 for _t, a in rows if (a["category"], a["reason"]) == ("done", "closed")),
+            **{f"open_{name}": number for name, number in situations.items()},
             **{
                 f"open_{name}": sum(1 for _t, a in rows if overview_of(a["category"], a["reason"]) == name)
                 for name in OVERVIEW
             },
+            "open_total": sum(situations.values()),
         }
+
+    def r_me_attention_summary(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/attention/summary` (HOME-TOTALS): the summary of every org of the user and their sums."""
+        each = [
+            {"org_id": org.id, "summary": self.r_attention_summary(request, body, org.id)[1]}
+            for org in self.orgs.values()
+            if org.log.state.member(cast(str, request.user)) is not None
+        ]
+        total = {name: sum(entry["summary"][name] for entry in each) for name in SUMMARY_FIELDS}
+        return 200, {"total": total, "orgs": each}
 
 
 def head_of(log: VerifiedLog) -> Head:

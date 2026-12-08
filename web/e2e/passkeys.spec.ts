@@ -1,8 +1,9 @@
 // Passkeys in /settings (06-web.md section 3.6, 04-crypto.md section 5.6) against the real hub with a second virtual
 // authenticator (`transport: "usb"`, a roaming authenticator as the platform offers it "on another device"): the new
 // passkey unlocks the same identity on its own, the old one is removed, the last one cannot be removed (also not when
-// the list is stale: `last_passkey`), removing the passkey of this session signs out. The refused user verification
-// runs last (07-testing.md section 1).
+// the list is stale: `last_passkey`), removing the passkey of this session signs out. Every addition is first confirmed
+// with a passkey the account has (`get()` restricted to the listed passkeys, 04-crypto.md section 5.6). The refused
+// user verification runs last (07-testing.md section 1).
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator, type VirtualAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
@@ -84,13 +85,20 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   await page.getByTestId('passkeys.remove.confirm').click();
   await expect(page.getByTestId('passkeys.notice')).toHaveText('Last passkey');
   await expect(page.getByTestId('passkeys.item')).toHaveCount(1);
-  // a further passkey on a second roaming authenticator; then the passkey of this session goes: the browser signs out
-  await remove(usb);
-  const spare = await addAuthenticator(page, { transport: 'usb' });
+  // a further passkey on a second roaming authenticator; then the passkey of this session goes: the browser signs out.
+  // The usb passkey (the account's only one) confirms the addition; once confirmed, its authenticator is unplugged and
+  // the second one is plugged in, so the new passkey lands there.
+  const spare: { authenticator?: VirtualAuthenticator } = {};
+  await page.route('**/v1/passkeys/register/begin', async (route) => {
+    await remove(usb);
+    spare.authenticator = await addAuthenticator(page, { transport: 'usb' });
+    await route.continue();
+  });
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  await page.unroute('**/v1/passkeys/register/begin');
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
-  expect(await spare.credentials()).toHaveLength(1);
+  expect(await spare.authenticator!.credentials()).toHaveLength(1);
   const now = page.getByTestId('passkeys.item').filter({ has: page.getByTestId('passkeys.item.current') });
   await now.getByTestId('passkeys.remove').click();
   await page.getByTestId('passkeys.remove.confirm').click();

@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { prLinkBodyKey, sealPrLink } from '../../src/core/crypto/context';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
@@ -19,6 +20,7 @@ import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { type PullStatus, setStatuses } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
@@ -28,7 +30,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { tab } from '../../src/ui/task-tabs/pulls';
 import { PullsTab } from '../../src/ui/task-tabs/pulls/PullsTab';
 import { idOf } from '../core/log/world';
-import { sealedRow, wgKey } from '../core/pulls/rows';
+import { ENDED_AT, sealedRow, wgKey } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
@@ -125,7 +127,16 @@ async function prompts(t: TaskWorld): Promise<string[]> {
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
     expect(routes.map((route) => route.path)).toEqual(['/o/:org/pulls', '/o/:org/w/:wg/pulls']);
-    expect(nav).toEqual([{ id: 'pulls', order: 20, to: '/o/:org/pulls', labelKey: 'pullnav.nav' }]);
+    expect(nav).toEqual([
+      {
+        id: 'pulls',
+        order: 20,
+        to: '/o/:org/pulls',
+        labelKey: 'pullnav.nav',
+        category: 'work',
+        also: ['/o/:org/w/:wg/pulls'],
+      },
+    ]);
     expect(tab).toMatchObject({ id: 'pulls', labelKey: 'pulls.tab', Component: PullsTab });
   });
 });
@@ -323,6 +334,30 @@ describe('row variants', () => {
     expect(within(item(refs[3]!)).queryByTestId('pulls.github')).toBeNull();
     expect(item(refs[4]!)).toHaveAttribute('data-state', 'checking');
     expect(within(item(refs[4]!)).queryByTestId('pulls.recheck')).toBeNull();
+  });
+
+  it('shows a link the hub knows as merged or closed without a device read, and reads it on "Check again"', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = [
+      await sealedRow(t, { task: TASK, ref: A, outcome: 'merged' }),
+      await sealedRow(t, { task: TASK, ref: B, outcome: 'closed' }),
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    const merged = item(A);
+    expect(merged).toHaveAttribute('data-state', 'merged');
+    expect(within(merged).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
+    expect(within(merged).getByTestId('pulls.state')).toHaveTextContent('Merged');
+    expect(within(merged).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
+    expect(item(B)).toHaveAttribute('data-state', 'closed');
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    fireEvent.click(within(merged).getByTestId('pulls.recheck'));
+    // the device is asked; its failed read does not hide what the hub knows
+    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'merged'));
+    expect(within(item(A)).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
   });
 
   it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
@@ -545,7 +580,14 @@ describe('paste a pull-request address', () => {
     expect(await screen.findByTestId('pulls.link.invalid')).toBeInTheDocument();
     t.client.on(`POST /v1/workgroups/${t.wg}/pr-links`, (body) => ({
       created: true,
-      link: { ...(body as object), session_id: null, linked_by: t.me.id, created_at: '2026-11-24T12:00:00.000Z' },
+      link: {
+        ...(body as object),
+        session_id: null,
+        linked_by: t.me.id,
+        created_at: '2026-11-24T12:00:00.000Z',
+        outcome: null,
+        outcome_at: null,
+      },
     }));
     statuses(t, [[A, ready(A)]]);
     fireEvent.change(screen.getByTestId('pulls.link.input'), {
@@ -646,12 +688,13 @@ describe('situation view line', () => {
 
   it('names the linked pull requests of the entry and fixes a conflict from there', async () => {
     const t = await taskWorld();
-    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 3, pr_open: 3 }) as TaskRow]);
     const links = await Promise.all([
       sealedRow(t, { task: TASK, ref: A }),
       sealedRow(t, { task: TASK, ref: B }),
       sealedRow(t, { task: OTHER, ref: { repo: 'o/x', number: 1 } }),
     ]);
+    // a hub that slips another task's link into the task's list: it is left out
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
       items: [...links, { ...links[0]!, tag: 'old', sealed: null }],
       next_cursor: null,
@@ -662,6 +705,9 @@ describe('situation view line', () => {
     ]);
     line(t, true);
     await waitFor(() => expect(screen.getAllByTestId('attention.pull')).toHaveLength(3));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).map((call) => call.target)).toEqual([
+      `/v1/workgroups/${t.wg}/pr-links?task=${TASK}&limit=100`,
+    ]);
     const [a, b, old] = screen.getAllByTestId('attention.pull');
     expect(within(a!).getByTestId('attention.pull.state')).toHaveTextContent('Open · Conflict');
     expect(within(b!).getByTestId('attention.pull.state')).toHaveTextContent('State not readable');
@@ -678,9 +724,9 @@ describe('situation view line', () => {
     expect(await prompts(t)).toEqual([fixConflictsInstruction(A), fixConflictsInstruction(A)]);
   });
 
-  it('names at most LINE_MAX links and counts the rest with a link to the task tab', async () => {
+  it('names at most LINE_MAX links and counts the rest of the hub’s number with a link to the task tab', async () => {
     const t = await taskWorld();
-    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 5, pr_open: 5 }) as TaskRow]);
     const refs = [1, 2, 3, 4, 5].map((number): PullRef => ({ repo: 'Org/App', number }));
     const links = await Promise.all(refs.map((ref) => sealedRow(t, { task: TASK, ref })));
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: links, next_cursor: null }));
@@ -696,20 +742,256 @@ describe('situation view line', () => {
     expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 
-  it('shows nothing for a task without links and no button to a reader', async () => {
+  it('reads nothing for a task the hub names without links and shows no button to a reader', async () => {
     const t = await taskWorld();
-    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 0, pr_open: 0 }) as TaskRow]);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    line(t, true);
+    expect(screen.queryByTestId('attention.pulls')).toBeNull();
+    cleanup();
+    // a row of an older hub without the counts names no links either
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    line(t, true);
+    expect(screen.queryByTestId('attention.pulls')).toBeNull();
+    await act(async () => {});
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(0);
+    // the hub names links, but the list is still empty (a link removed meanwhile): nothing to show
+    cleanup();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 1 }) as TaskRow]);
     line(t, true);
     await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(1));
     expect(screen.queryByTestId('attention.pulls')).toBeNull();
+    cleanup();
     const u = await taskWorld();
-    base(u, [taskRow(u, { task_id: TASK }) as TaskRow]);
+    base(u, [taskRow(u, { task_id: TASK, pr_links: 1, pr_open: 1 }) as TaskRow]);
     const link = await sealedRow(u, { task: TASK, ref: A });
     u.client.on(`GET /v1/workgroups/${u.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
     statuses(u, [[A, ready(A)]]);
     line(u, false);
     expect(await screen.findByTestId('attention.pull')).toHaveAttribute('data-conflict', 'conflict');
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
+  });
+
+  it('reads the links again when the hub reports an outcome, so the ended link shows it at once', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 1 }) as TaskRow]);
+    const open = await sealedRow(t, { task: TASK, ref: A });
+    const ended = await sealedRow(t, { task: TASK, ref: A, outcome: 'merged' });
+    let answer = open;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [answer], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    function Live() {
+      const row = useStore((state) => state.tasks.tasks[TASK]!, t.store);
+      return <PullLine org={t.org} task={row} writer={false} />;
+    }
+    const router = createMemoryRouter([{ path: '*', element: <Live /> }], { initialEntries: ['/'] });
+    render(
+      <AppEnvProvider
+        value={{ app: { store: t.store, tasks: t.context } as never, credentials: {} as never, origin: 'x' }}
+      >
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    expect(await screen.findByTestId('attention.pull')).toHaveAttribute('data-state', 'open');
+    // the task frame of the outcome: the same number of links, one open less
+    answer = ended;
+    act(() => putTasks(t.store, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 0 }) as TaskRow]));
+    await waitFor(() => expect(screen.getByTestId('attention.pull')).toHaveAttribute('data-state', 'merged'));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(2);
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+  });
+
+  it('shows a link the hub knows as merged without a device read', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 0 }) as TaskRow]);
+    const link = await sealedRow(t, { task: TASK, ref: A, outcome: 'merged' });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    line(t, true);
+    const entry = await screen.findByTestId('attention.pull');
+    expect(entry).toHaveAttribute('data-state', 'merged');
+    expect(entry).toHaveAttribute('data-at', ENDED_AT);
+    expect(entry).toHaveTextContent('Merged');
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
+  });
+});
+
+describe('Who worked on it (ADR-650)', () => {
+  const REVIEW = '0190f000-0000-7000-8000-0000000000b1';
+  const SUB = '0190f000-0000-7000-8000-0000000000a1';
+
+  async function row(t: TaskWorld, tag: string, task: string, session: string, role: string, at: string) {
+    const key = wgKey(t);
+    const sealed = await sealPrLink(await prLinkBodyKey(key), {
+      wgId: t.wg,
+      epoch: 1,
+      tag,
+      taskId: task,
+      origin: `device:${session}`,
+      repo: A.repo,
+      number: A.number,
+    });
+    return {
+      id: `0190f000-0000-7000-8000-0000000000${role.length}${at.slice(-6, -5)}`,
+      task_id: task,
+      session_id: session,
+      user_id: null,
+      role,
+      sealed,
+      at,
+    };
+  }
+
+  it('shows every task and session with its roles, on request', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow, taskRow(t, { task_id: OTHER }) as TaskRow]);
+    putEvents(t.store, t.wg, [title(t, TASK, 'Release notes', 1)]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`;
+    const rows = [
+      await row(t, link.tag, TASK, SUB, 'created', '2026-12-04T10:01:00.000Z'),
+      await row(t, link.tag, TASK, REVIEW, 'reviewed', '2026-12-04T10:02:00.000Z'),
+      await row(t, link.tag, OTHER, DEVICE, 'pushed', '2026-12-04T10:03:00.000Z'),
+    ];
+    const sessions = [
+      {
+        session_id: SUB,
+        parent_session_id: null,
+        depth: 0,
+        state: 'idle',
+        model_id: null,
+        created_at: rows[0]!.at,
+        ended_at: null,
+      },
+      {
+        session_id: REVIEW,
+        parent_session_id: SUB,
+        depth: 1,
+        state: 'stopped',
+        model_id: 'claude-fable-5-2',
+        created_at: rows[0]!.at,
+        ended_at: null,
+      },
+      // a subagent that took no part: counted, not named
+      {
+        session_id: '0190f000-0000-7000-8000-0000000000b9',
+        parent_session_id: SUB,
+        depth: 1,
+        state: 'stopped',
+        model_id: null,
+        created_at: rows[0]!.at,
+        ended_at: null,
+      },
+    ];
+    t.client.on(route, () => ({
+      link,
+      involved: [...rows, { ...rows[0], role: 'linked' }],
+      truncated: true,
+      tasks: [{ task_id: TASK, state: 'idle', created_at: rows[0]!.at, sessions, sessions_truncated: false }],
+      tasks_truncated: false,
+    }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const first = await screen.findByTestId('pulls.item');
+    expect(t.client.of(route)).toHaveLength(0); // read only when opened
+    fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+    const panel = await within(first).findByTestId('pulls.involved');
+    const tasks = within(panel).getAllByTestId('pulls.involved.task');
+    // newest first: the other task pushed last
+    expect(tasks.map((node) => node.dataset.task)).toEqual([OTHER, TASK]);
+    tasks.reverse();
+    // the row names its task already: the part says "the linked task" instead of the title again
+    expect(within(tasks[0]!).getByTestId('pulls.involved.own')).toHaveTextContent('The linked task');
+    expect(within(tasks[0]!).queryByTestId('pulls.involved.task-link')).toBeNull();
+    expect(within(tasks[1]!).getByTestId('pulls.involved.task-link')).toHaveTextContent('Untitled task');
+    // one line per task: each session with its kind, model and roles, every entry once
+    const line = within(tasks[0]!).getByTestId('pulls.involved.line').textContent!;
+    expect(line).toMatch(
+      /^Main session: Opened it \(.+\); Subagent · claude-fable-5-2: Review 1 \(.+\); 1 more sessions of the task took no part$/,
+    );
+    // the other task's session is not named by the hub: its push stands in the task's line, after the review
+    expect(within(tasks[1]!).getByTestId('pulls.involved.line')).toHaveTextContent(/^Pushed after a review \(.+\)$/);
+    expect(within(panel).getByTestId('pulls.involved.truncated')).toBeInTheDocument();
+    expect(within(panel).getByTestId('pulls.involved.unverified')).toHaveTextContent('1 entries could not be verified');
+  });
+
+  it('shows the loading state and a failure', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    let release: (value: unknown) => void = () => undefined;
+    t.client.on(
+      `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`,
+      () => new Promise((resolve) => (release = resolve)),
+    );
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const first = await screen.findByTestId('pulls.item');
+    fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+    expect(await within(first).findByTestId('pulls.involved.loading')).toBeInTheDocument();
+    // the request goes out after the tag is computed: release the answer only once the hub was asked
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(1));
+    act(() => release(null));
+    expect(await within(first).findByTestId('pulls.involved.error')).toHaveAttribute('data-code', 'unavailable');
+    // a failed read can be repeated
+    const empty = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`, () => empty);
+    fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+    const panel = await within(first).findByTestId('pulls.involved');
+    expect(within(panel).getByTestId('pulls.involved.line')).toHaveTextContent(/^Opened it \(.+\)$/);
+  });
+
+  it('looks any pull request up by its address, also one without a link', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    putEvents(t.store, t.wg, [title(t, TASK, 'Release notes', 1)]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const tag = (await sealedRow(t, { task: TASK, ref: A })).tag;
+    const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${tag}`;
+    const empty = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
+    t.client.on(route, () => empty);
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const lookup = await screen.findByTestId('pulls.involved.lookup');
+    const input = within(lookup).getByTestId('pulls.involved.lookup.input');
+    expect(within(lookup).getByTestId('pulls.involved.lookup.submit')).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'not an address' } });
+    fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
+    expect(await within(lookup).findByTestId('pulls.involved.lookup.invalid')).toBeInTheDocument();
+    // a pull request no platform task touched says so
+    fireEvent.change(input, { target: { value: 'https://github.com/Org/App/pull/7' } });
+    fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
+    const none = await within(lookup).findByTestId('pulls.involved.none');
+    expect(none).toHaveTextContent('No task or session of this workgroup');
+    expect(none).toHaveAttribute('data-older', 'no');
+    expect(within(lookup).queryByTestId('pulls.involved.lookup.invalid')).toBeNull();
+    // one a session commented on without a link: its task with its title
+    const comment = await row(t, tag, TASK, DEVICE, 'commented', '2026-12-04T10:05:00.000Z');
+    // the hub names the task's main session, which took no part: it stands with its kind only
+    const main = {
+      session_id: '0190f000-0000-7000-8000-0000000000c7',
+      parent_session_id: null,
+      depth: 0,
+      state: 'idle',
+      model_id: null,
+      created_at: comment.at,
+      ended_at: null,
+    };
+    t.client.on(route, () => ({ ...empty, involved: [comment], tasks: [{ task_id: TASK, sessions: [main] }] }));
+    fireEvent.change(input, { target: { value: 'Org/App#7' } });
+    fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
+    const task = await within(lookup).findByTestId('pulls.involved.task');
+    expect(within(task).getByTestId('pulls.involved.task-link')).toHaveTextContent('Release notes');
+    expect(within(task).getByTestId('pulls.involved.line')).toHaveTextContent(/^Main session; Commented \(.+\)$/);
+    // a hub without the route records nothing: it says so instead of "nobody"
+    t.client.on(route, () => {
+      throw new HubError('not_found', 404);
+    });
+    fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
+    await waitFor(() => expect(within(lookup).getByTestId('pulls.involved.none')).toHaveAttribute('data-older', 'yes'));
+    expect(within(lookup).getByTestId('pulls.involved.none')).toHaveTextContent('does not record yet');
   });
 });

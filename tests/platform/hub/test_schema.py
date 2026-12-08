@@ -55,6 +55,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
     "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
+    # the user's hosted orchestrators, one row per task (ADR-432 section 7, migration 0088_hosted_orchestrator_tasks)
+    "hosted_orchestrator_task": [("task_id", U), ("user_id", U), ("created_at", TS), ("number", INT)],
     "passkey": [
         ("credential_id", B),
         ("user_id", U),
@@ -141,6 +143,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
+        # migration 0091_device_placement_pause: a platform operator closed the device for new sessions
+        ("placement_paused_at", TS),
+        ("placement_paused_by", U),
+        ("placement_pause_reason", T),
     ],
     "device_presence": [
         ("device_id", U),
@@ -148,6 +154,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("connected_at", TS),
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
+        ("disconnected_at", TS),  # migration 0095_device_presence_kept: when the row's connection ended
     ],
     # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
     "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
@@ -303,10 +310,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("topic_id", U),
         ("request_operation_id", U),  # ADR-351, migration 0054
         ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
+        ("model_id", T),  # ADR-641, migration 0094_task_model: the model chosen for the task
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
     "task_transition": [("task_id", U), ("seq", INT), ("state", T), ("reason", T), ("at", TS), ("by_id", U)],
+    # links between two tasks (ADR-455 section 4, migration 0082_task_links): IDs, a kind code and a time
+    "task_link": [
+        ("id", U),
+        ("org_id", U),
+        ("from_task_id", U),
+        ("to_task_id", U),
+        ("kind", T),
+        ("created_by", U),
+        ("created_at", TS),
+    ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
         ("task_id", U),
@@ -424,6 +442,43 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
     ],
+    # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
+    "pr_link_watch": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("state", T),
+        ("conflict_key", T),
+        ("checked_at", TS),
+        ("polled_at", TS),
+        ("conflict_since", TS),
+        ("told_key", T),
+        ("told_at", TS),
+        ("told_session_id", U),
+    ],
+    "pr_link_notice": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("task_id", U),
+        ("conflict_key", T),
+        ("sealed", T),
+        ("created_at", TS),
+    ],
+    # ADR-650, migration 0081_pr_involvement: who took part in a pull request
+    "pr_involvement": [
+        ("id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("task_id", U),
+        ("session_id", U),
+        ("user_id", U),
+        ("role", T),
+        ("sealed", T),
+        ("at", TS),
+        ("created_at", TS),
+    ],
     "session_transition": [
         ("session_id", U),
         ("seq", INT),
@@ -539,7 +594,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
-    # the public part of a company record that holds a GitHub App (ADR-681, migration 0079_github_app)
+    # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
     "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
@@ -623,6 +678,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
+    "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
     # 0070_task_consumption)
     "metric_total": [
@@ -1029,6 +1086,7 @@ APPEND_ONLY = (
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
     "hosted_orchestrator": ("user_id",),
+    "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
@@ -1067,6 +1125,9 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
+    "pr_link_watch": ("wg_id", "epoch", "tag"),  # ADR-608
+    "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
+    "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
@@ -1119,8 +1180,9 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
     ).fetchall()
     for (name,) in names:
         assert "project" not in name
-        if name.startswith("pr_link"):
-            continue  # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8)
+        if name.startswith(("pr_link", "pr_involvement")):
+            # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650)
+            continue
         assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
 
 
@@ -1144,8 +1206,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     ).fetchall()
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
-    # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051)
+    # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
+    # presence rows, also against the previous hub code (migration 0095_device_presence_kept)
     assert functions == [
+        ("device_presence_kept",),
         ("prune_browser",),
         ("prune_terminal",),
         ("refuse_change",),
@@ -1201,6 +1265,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
+        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
     ],
 )
@@ -1245,6 +1310,9 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
+        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
+        ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
+        ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
@@ -1254,6 +1322,14 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
         ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
+        # ADR-455 section 4, migration 0082_task_links: one link of a kind per unordered pair
+        ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
+        ("task_link", "(from_task_id)"),
+        ("task_link", "(to_task_id)"),
+        # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
+        ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
+        ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
+        ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1365,12 +1441,22 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
-        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055) and the KAS
-        # login (migration 0061) too
+        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
+        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration
+        # `0090_cloudflare_pages_credential`) too
         (
             "credential_notice",
             "kind",
-            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
+            [
+                "github",
+                "anthropic_api_key",
+                "claude_subscription",
+                "mailbox",
+                "dfx_debug",
+                "personal_rules",
+                "kas",
+                "cloudflare_pages",
+            ],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
@@ -1458,6 +1544,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
             assert granted == {"SELECT", "INSERT"}, table
+        elif table == "task_link":
+            # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
+            assert granted == {"SELECT", "INSERT", "DELETE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table
 
@@ -1477,7 +1566,15 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
     assert database_acl is not None
     assert not re.search(r"[{,]=", database_acl[0])
     assert f"{migrated_db.writer_role}=c/" in database_acl[0]
-    functions = ("refuse_change", "task_number", "session_agent_path", "task_status", "prune_terminal", "prune_browser")
+    functions = (
+        "refuse_change",
+        "task_number",
+        "session_agent_path",
+        "task_status",
+        "prune_terminal",
+        "prune_browser",
+        "device_presence_kept",
+    )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
         assert function_acl is not None

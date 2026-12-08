@@ -43,6 +43,19 @@ Decision of the implementation (not of the owner), taken on 2026-12-02.
 - Independent of this: a decision hook answers within 8 s, with the closed answer (`deny` or `block`) when no decision
   is there (ADR-064 §2 as amended).
 
+## Addendum (2026-12-04): the runner store needs a password for every login
+Decision of the implementation (not of the owner), taken on 2026-12-04.
+- The runner host's cluster no longer follows the `agent_cli.pg` pattern in its authentication (Context above: trust
+  auth). It accepts exactly one login: the role `agent` with the cluster's own random password over 127.0.0.1
+  (`scram-sha-256`, `pg_hba.conf` holds that one rule). The password lives in `pg/pgpass` (libpq's password file,
+  0600, in the 0700 `pg/`), written through to the drive before the cluster depends on it; the DSN names the file
+  (and `password=''`, so a `PGPASSWORD` of the environment does not replace it).
+- A new cluster is created that way; a cluster of an older runner (trust) is changed at its next start, keeping its
+  data. The runner doctor's check `postgresql` fails (`store_auth`) unless the running store asks for the password
+  at a login of the role without it.
+- Everything else of the pattern stays: 127.0.0.1 only, own port file, `pg_ctl` lifecycle. The legacy clusters of
+  `agent_cli` are unchanged (ADR-001). Details: `05-runner.md` §1.4, `agent_runner/store/cluster.py`.
+
 ## Alternatives considered
 SQLite on the host (diverges from repository practice, weaker concurrency for the async daemon), PostgreSQL in the guest (boot time, image size).
 

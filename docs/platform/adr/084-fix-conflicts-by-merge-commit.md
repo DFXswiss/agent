@@ -1,7 +1,10 @@
 # ADR-084: Pull requests at a glance and "Fix conflicts" – the same session merges the base into the branch with a merge commit, no automatic merge
 
 Status: Accepted (2026-11-24); amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): with a GitHub
-App company record GitHub signs the merge commit (section 4).
+App company record GitHub signs the merge commit (section 4); amended by
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub keeps the merge state
+of each link (amendment below).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.pull_status` and the merge commit's GitHub calls run in the central executor for sessions on platform devices, never on the device assigned to the workgroup; the workspace transfers are sealed between the guest and the central executor (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -243,6 +246,32 @@ type and code; parameters and results stay sealed.
 - The client reading pull-request results from all task events: does not cover linked foreign pull requests and
   scales with the history instead of the number of links.
 
+## Addendum (ADR-650, 2026-12-04)
+A link (section 1) stays the one task a pull request belongs to. Beside it,
+[ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) records every task and session that touched
+the pull request (`hub.pr_involvement`, same tag and sealed body) and shows them from the pull request; "Fix conflicts"
+and `pr fix-conflicts` record the person's request there as `asked`.
+
+## Addendum (PR-LINKS, 2026-12-07)
+Section 2 reads the state of every shown pull request through a device. Since HOT-53 the hub stores what became of a
+pull request a task opened (`hub.pr_link.outcome`, `outcome_at`, reported by the device that registered the link), and
+by [KONZEPT E-58](../KONZEPT.md#e-58) the hub serves it: every link row carries `outcome` and `outcome_at`, and the task
+row the number of the task's links and of those without an outcome (`pr_links`, `pr_open`). The web client and
+`agent-platform` show a link the hub knows as merged or closed with that outcome and ask no device for it ("Check
+again" in the web still does; `pr fix-conflicts` refuses it with that reason), and the situation view loads a task's
+own links only when its row names some, instead of reading every link of the workgroup and filtering them per task
+(contracts/changes/PR-LINKS.md). Repository and number stay sealed; the hub learns nothing new.
+
 ## Deviation from DESIGN.md
 None (DESIGN §24.5 "pull requests are read, not owned" stays: the platform updates a branch, it does not own the
 pull request).
+
+## Amendment (2026-12-04, ADR-608)
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) changes "no repository, number, title or
+state" of section "Decision": the hub now keeps the merge state the device of the task's newest main session last read
+for each link (`hub.pr_link_watch`: `clean`, `conflict`, `checking`, `merged` or `closed`, when it was read, an opaque
+conflict key, since when it is in a conflict and when a session was told) and at most one sealed conflict notice per
+link, and the link row of `GET /v1/workgroups/{wg}/pr-links` carries it as `watch`. Still nothing about the pull
+request itself is in clear: no repository, number, branch, path, title or URL; a stale or `checking` state of a link
+without an outcome is read fresh through a device as before (a link with an outcome shows it, and no client reads
+it by itself: agent-platform never, the web only on a person's "Check again"; contracts/changes/PR-LINKS.md).

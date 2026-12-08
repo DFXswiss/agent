@@ -86,6 +86,7 @@ COUNTS: dict[str, int] = {
     "live_sessions": 20,
     "community_messages": 2_000,
     "pr_links": 1_000,
+    "task_links": 1_000,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -391,6 +392,8 @@ class Seeder:
         ]
         self.pr_links(founder, org, tasks[:2], counts["pr_links"])
         lap("pr links")
+        self.task_links(founder, org, tasks, counts["task_links"])
+        lap("task links")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -636,7 +639,9 @@ class Seeder:
                     "",
                 ),
             ]
-            if index % 10 == 0:  # a second file right after the first: a file group
+            # a second file right after the first: a file group, every tenth round and the newest one, so the first
+            # window of the chat (about ten rounds) holds one whatever the number of kinds per round
+            if index % 10 == 0 or index == per_kind - 1:
                 kinds.insert(
                     3,
                     (
@@ -701,6 +706,19 @@ class Seeder:
                      "ended_at": at, "runtime_ms": 3600000},
                     session,
                     "",
+                )
+            )  # fmt: skip
+            # one CI run per round, its `ref` a new run: the tab "CI" of the volume task (ADR-691)
+            workvm.append(
+                (
+                    "ci.check",
+                    {"repo": "volume-org/repository-00000", "number": index + 1, "sha": f"{index:040x}",
+                     "check": "unit", "state": "passed", "reason": None, "check_id": f"ck-{index:012x}",
+                     "job_id": None, "queued_at": at, "started_at": at, "ended_at": at, "duration_ms": 4200,
+                     "exit_code": 0, "summary": {"passed": 15, "failed": 0, "skipped": 1, "errors": None},
+                     "log": None},
+                    session,
+                    str(uuid7()),
                 )
             )  # fmt: skip
             if self.workvm:
@@ -805,7 +823,8 @@ class Seeder:
                 "chat:test.run",
                 "chat:browser.state",
                 "chat:mac.state",
-                "list:session.workvm.runs",
+                "tab:ci",
+                "list:task.ci",
             )
             self.unseedable.update(
                 dict.fromkeys(ids, (f"the hub refuses workvm.* events of the session's device ({error.code})"))
@@ -946,6 +965,21 @@ class Seeder:
                     connection, UUID(founder.id), UUID(org.wg), epoch=1, tag=tag, sealed=sealed, task_id=task,
                     now=start + timedelta(seconds=index),
                 )  # fmt: skip
+
+    def task_links(self, founder: Actor, org: Org, tasks: Sequence[str], count: int) -> None:
+        """`count` links of the big task (ADR-455 section 4; the hub's bound is 1 000 per task), "relates to" the next
+        tasks, made by the founder: rows without content, inserted directly like the tasks themselves."""
+        start = now() - timedelta(days=1)
+        others = tasks[1 : 1 + count]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
+                " VALUES (%s, %s, %s, %s, 'relates', %s, %s)",
+                [
+                    (str(uuid7()), org.id, tasks[0], other, founder.id, start + timedelta(seconds=index))
+                    for index, other in enumerate(others)
+                ],
+            )
 
     def platform_invites(self, count: int) -> None:
         """Open platform invitations at the list cap (one platform-log append)."""

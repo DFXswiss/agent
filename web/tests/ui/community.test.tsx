@@ -14,7 +14,13 @@ import { senderMark } from '../../src/core/community/mark';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore, type Store } from '../../src/core/store';
-import { type CommunityMessage, type CommunityState, patchCommunity } from '../../src/core/store/slices/community';
+import {
+  applyFigures,
+  type CommunityMessage,
+  type CommunityState,
+  type MessageAction,
+  patchCommunity,
+} from '../../src/core/store/slices/community';
 import { setOnline } from '../../src/core/store/slices/connection';
 import { setSession } from '../../src/core/store/slices/me';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
@@ -22,7 +28,6 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { badgeText, type NavEntry } from '../../src/ui/nav';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { CommunityScreen, LONG_WAIT_MS } from '../../src/ui/screens/community/CommunityScreen';
-import { actionsOf } from '../../src/ui/screens/community/MessageActions';
 import { lastName } from '../../src/ui/screens/community/MutedUsers';
 import { communityHidden, communityUnread, nav } from '../../src/ui/screens/community/nav';
 import { dayLabel } from '../../src/ui/screens/community/parts';
@@ -31,6 +36,14 @@ import { AccountSection, section } from '../../src/ui/settings/sections/account'
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { MemoryStorage } from './harness';
+import reader from '../../../contracts/fixtures/api/community-messages-list.response/valid/reader.json';
+
+/** The shared fixture: what the hub answers its moderator reader (produced by the hub test, printed by the tool). */
+const READER = reader as {
+  messages: { seq: number; id: string; author: string; actions: MessageAction[] }[];
+  unread: number;
+  head_seq: number;
+};
 
 const ME = '0190f000-0000-7000-8000-0000000000e1';
 const BOB = '0190f000-0000-7000-8000-0000000000b0';
@@ -52,6 +65,7 @@ function message(seq: number, patch: Partial<CommunityMessage> = {}): CommunityM
     name: 'Bob',
     text: `hello ${seq}`,
     moderator: false,
+    actions: [],
     ...patch,
   };
 }
@@ -392,8 +406,11 @@ describe('community composer', () => {
     expect(screen.getByTestId('community.composer.send')).toBeDisabled();
     fireEvent.keyDown(screen.getByTestId('community.composer.text'), { key: 'Enter' });
     expect(w.spies.post).not.toHaveBeenCalled();
+    // the hub's `posted` alone decides: an own message loaded while the hub has not counted it changes nothing
+    act(() => patchCommunity(w.store, { messages: [message(1, { author: ME, name: 'Ada' })] }));
+    expect(screen.getByTestId('community.notice')).toBeInTheDocument();
     // after a post the name comes from the newest own message and can be changed
-    act(() => patchCommunity(w.store, { posted: true, messages: [message(1, { author: ME, name: 'Ada' })] }));
+    act(() => patchCommunity(w.store, { posted: true }));
     expect(screen.getByTestId('community.name.as')).toHaveTextContent('You write as Ada.');
     expect(screen.queryByTestId('community.notice')).toBeNull();
     fireEvent.click(screen.getByTestId('community.name.change'));
@@ -461,7 +478,7 @@ describe('community composer', () => {
 describe('community message menu', () => {
   it('deletes an own message after confirmation and reports a failure', async () => {
     const w = world();
-    ready(w.store, { messages: [message(1, { author: ME, name: 'Ada' }), message(2)] });
+    ready(w.store, { messages: [message(1, { author: ME, name: 'Ada', actions: ['delete'] }), message(2)] });
     mount(w);
     const [own, other] = screen.getAllByTestId('community.message');
     expect(within(other!).queryByTestId('community.message.menu')).toBeNull();
@@ -491,7 +508,11 @@ describe('community message menu', () => {
     const w = world();
     ready(w.store, {
       moderator: true,
-      messages: [message(1), message(2, { author: MOD, name: 'Mia', moderator: true }), message(3, { removed: true })],
+      messages: [
+        message(1, { actions: ['remove', 'mute'] }),
+        message(2, { author: MOD, name: 'Mia', moderator: true, actions: ['remove'] }),
+        message(3, { removed: true }),
+      ],
     });
     mount(w);
     const [bob, mia, removed] = screen.getAllByTestId('community.message');
@@ -513,7 +534,8 @@ describe('community message menu', () => {
 
   it('names a message without a name "Unknown"', () => {
     const w = world();
-    ready(w.store, { moderator: true, messages: [message(1, { status: 'unverifiable', name: null, text: null })] });
+    const unknown = message(1, { status: 'unverifiable', name: null, text: null, actions: ['remove', 'mute'] });
+    ready(w.store, { moderator: true, messages: [unknown] });
     mount(w);
     expect(screen.getByTestId('community.message.menu')).toHaveAttribute(
       'aria-label',
@@ -521,10 +543,29 @@ describe('community message menu', () => {
     );
   });
 
-  it('knows which actions apply', () => {
-    expect(actionsOf(message(1), true, true)).toEqual(['delete']);
-    expect(actionsOf(message(1), false, false)).toEqual([]);
-    expect(actionsOf(message(1, { removed: true }), true, true)).toEqual([]);
+  it("renders the hub's actions of the shared fixture, whatever the client knows of the reader", () => {
+    const w = world();
+    // the reader of the fixture is no moderator in this browser's state and none of its authors is "me": the menus
+    // follow the hub's `actions` alone
+    const rows = [...READER.messages].reverse();
+    ready(w.store, {
+      moderator: false,
+      messages: rows.map((row) => message(row.seq, { id: row.id, author: row.author, actions: row.actions })),
+    });
+    mount(w);
+    const items = screen.getAllByTestId('community.message');
+    const offered = items.map((item) => {
+      const menu = within(item).queryByTestId('community.message.menu');
+      if (menu === null) return [];
+      fireEvent.click(menu);
+      const sheet = screen.getByTestId('community.actions');
+      const names = [...sheet.querySelectorAll<HTMLElement>('button[data-testid^="community.actions."]')]
+        .map((button) => button.dataset.testid!.replace('community.actions.', ''))
+        .filter((name) => name !== 'cancel');
+      fireEvent.click(screen.getByTestId('community.actions.cancel'));
+      return names;
+    });
+    expect(offered).toEqual(rows.map((row) => row.actions));
   });
 });
 
@@ -603,13 +644,15 @@ describe('community navigation', () => {
     expect(screen.getByTestId('shell.nav.community')).toHaveAttribute('href', '/community');
     expect(screen.queryByTestId('shell.nav.community.badge')).toBeNull();
     expect(screen.queryByTestId('shell.bottom.more.dot')).toBeNull();
-    act(() => ready(w.store, { lastRead: 0, baseHead: 3, unreadBase: 3 }));
-    expect(screen.getByTestId('shell.nav.community.badge')).toHaveTextContent('3');
+    // the badge is the hub's count of the shared fixture as it is
+    act(() => ready(w.store));
+    act(() => applyFigures(w.store, { unread: READER.unread, head: READER.head_seq, lastRead: 1, posted: true }));
+    expect(screen.getByTestId('shell.nav.community.badge')).toHaveTextContent(String(READER.unread));
     expect(screen.getByTestId('shell.bottom.more.dot')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
-    expect(screen.getByTestId('shell.more.community.badge')).toHaveTextContent('3');
-    expect(screen.queryByTestId('shell.more.settings.badge')).toBeNull();
-    act(() => patchCommunity(w.store, { unreadBase: 150, baseHead: 150 }));
+    expect(screen.getByTestId('shell.more.community.badge')).toHaveTextContent(String(READER.unread));
+    expect(screen.queryByTestId('shell.more.security.badge')).toBeNull();
+    act(() => applyFigures(w.store, { unread: 150, head: 150, lastRead: 1, posted: true }));
     expect(screen.getByTestId('shell.nav.community.badge')).toHaveTextContent('99+');
     act(() => patchCommunity(w.store, { phase: 'absent' }));
     expect(screen.queryByTestId('shell.nav.community')).toBeNull();

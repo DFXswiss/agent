@@ -9,7 +9,8 @@ edit`, `task start`, `topic list`, `topic create` and the ticket fields and filt
   repository with a new sealed `task.meta` that carries the full current set (readers take each field from the newest
   `task.meta` that carries it: a device's `task.set_title` writes only the title).
 - **Start** is the task's first prompt (`POST /v1/tasks/{task}/prompts`): by default the title, a blank line and the
-  description, as the web client sends it; the hub moves `todo` to `inProgress`.
+  description, as the web client sends it; the hub moves `todo` to `inProgress`. `--model` chooses the task's model
+  first (`PUT /v1/tasks/{task}/model`, ADR-641), once the prompt is prepared.
 - **Topics** are sealed org-scope `topic.profile` events `{name}` with the topic ID as `ref` (the newest per ref
   wins); every member creates one. `--new-topic NAME` creates it while capturing or editing.
 - **Person** is a user of the organization (`me` is the user of this tool); **filters** by status, urgency, person
@@ -18,6 +19,10 @@ edit`, `task start`, `topic list`, `topic create` and the ticket fields and filt
   platform and answers on the task's whiteboard (`whiteboard add --org --task`) or completes it. `task replies` is the
   way back to the asking agent: the messages after a known one, `answered` once someone else wrote or the task is
   completed, and with `--wait` it waits for that (polling the task and its board).
+- **Custom fields and labels** (ADR-455 sections 2 and 3): `--field "<name>=<value>"`, `--label` and `--unlabel` of
+  `task capture` and `task edit` write a new `task.fields` with the full set (`agent_platform.customfields`, checked
+  and unique text checked before anything is written); `task show` and the answers of capture and edit print the
+  fields of the task's topic and its labels; `--label` of the lists filters here on the opened `task.fields`.
 """
 
 from __future__ import annotations
@@ -29,15 +34,16 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import whiteboards
+from agent_platform import customfields, labels, whiteboards
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
 from agent_platform.hub import segment
+from agent_platform.modelaccess import model_choice, set_task_model
 from agent_platform.orgs import find_org
 from agent_platform.reader import scope_events
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.log.state import ORG, USER, WG
+from agent_runner.crypto.log.state import AGENT, ORG, USER, WG
 
 STATUSES = ("todo", "inProgress", "completed")
 URGENCIES = ("low", "normal", "high", "urgent")
@@ -56,9 +62,13 @@ FIGURES = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent
 ORDERS = ("activity", "created", "urgency", *FIGURES)
 """The orders of `task list` and `task overview` (ADR-108 section 2): latest activity (default), newest
 creation, most urgent first, or the largest consumption figure first (ADR-477)."""
-OVERVIEWS = ("working", "waiting", "no-agent")
-"""The overview of the open tasks (the start page's three groups: in progress, waiting for a question, no agent; the
-hub's `working`, `waiting`, `no_agent`, read from the tasks' attention records)."""
+SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "result", "todo")
+"""The finer situations of the open tasks (HOT-53, the web dashboard's tiles; the hub's query `situation`): each lies in
+exactly one of the three overviews (`agent_hub.attention.derive`); `working` is both."""
+OVERVIEWS = ("working", "waiting", "no-agent", *SITUATIONS)
+"""The overview of the open tasks: the start page's three groups (in progress, waiting for a question, no agent; the
+hub's `working`, `waiting`, `no_agent`, read from the tasks' attention records) or one of the finer `SITUATIONS` - the
+closed list of `view_filters.overview` (ADR-455 section 6), so a view keeps what either client filters by."""
 
 
 def sort_key(order: str) -> Callable[[Mapping[str, Any]], tuple[Any, ...]]:
@@ -185,11 +195,37 @@ def newest_meta(events: Iterable[Mapping[str, Any] | None]) -> dict[str, dict[st
     return found
 
 
-def ticket_meta(account: Account, org: str, wg: str, task: str | None = None) -> dict[str, dict[str, str]]:
-    """Task ID -> the sealed fields of the workgroup's tasks (of `task` alone when given), `newest_meta`."""
+def meta_state(
+    account: Account, org: str, wg: str, task: str | None = None
+) -> tuple[dict[str, dict[str, str]], set[str]]:
+    """Task ID -> the sealed fields of the workgroup's tasks (of `task` alone when given), `newest_meta`, and the tasks
+    whose newest opened `task.meta` is locked (this user lacks its key: a new one would drop what it holds). Read for
+    one task (`task`), its newest event that does not verify (None) locks it as well, as the web's `readMeta`: what it
+    holds is unknown, so an edit never builds on an older one; a list of the workgroup stays lenient and skips it."""
     query = {"kinds": "task.meta", **({"task": task} if task is not None else {})}
     ring = account.keys(org)
-    return newest_meta(open_item(account, org, (WG, wg), item, ring=ring) for item in scope_events(account, wg, query))
+    opened = [open_item(account, org, (WG, wg), item, ring=ring) for item in scope_events(account, wg, query)]
+    newest: dict[str, bool] = {}
+    for event in opened:
+        if event is not None:
+            newest[str(event["task"])] = event.get("locked") is True
+    if task is not None and opened and opened[-1] is None:
+        newest[task] = True
+    return newest_meta(opened), {found for found, locked in newest.items() if locked}
+
+
+def ticket_meta(account: Account, org: str, wg: str, task: str | None = None) -> dict[str, dict[str, str]]:
+    """Task ID -> the sealed fields of the workgroup's tasks (of `task` alone when given), `newest_meta`."""
+    return meta_state(account, org, wg, task)[0]
+
+
+def editable_meta(account: Account, org: str, wg: str, task: str) -> dict[str, str]:
+    """The sealed fields a new `task.meta` of `task` builds on, read from the task's own events (hub filter `task`):
+    `meta_locked` when its newest one cannot be opened here, instead of a merge over an older readable one."""
+    found, locked = meta_state(account, org, wg, task)
+    if task in locked:
+        raise _invalid("meta_locked")
+    return found.get(task, {})
 
 
 def merged_meta(current: Mapping[str, str], changed: Mapping[str, str]) -> dict[str, str]:
@@ -235,6 +271,21 @@ def row_fields(row: Mapping[str, Any], topic_names: Mapping[str, str]) -> dict[s
 # --- people ---
 
 
+def person_names(account: Account, org: str) -> dict[str, str]:
+    """User ID -> the name the member directory shows for that person: its own or an admin-given name, else the name
+    its agent account gave itself (an agent with an identity of its own, ADR-082, writes the profile of its user)."""
+    state = account.org_log(org).state
+    found: dict[str, str] = {}
+    agents: dict[str, str] = {}
+    for member, name in account.names(org).members.items():
+        principal = state.principals.get(member)
+        if principal is not None and principal.kind == USER:
+            found[member] = name
+        elif principal is not None and principal.kind == AGENT:
+            agents.setdefault(state.acting(member), name)
+    return {**agents, **found}
+
+
 def assignee_id(account: Account, org: str, value: str | None) -> str | None:
     """`me`, a user ID of the organization or None (`invalid_argument` for anyone else)."""
     if value is None:
@@ -270,10 +321,205 @@ class Ticket:
     topic: str | None = None
     new_topic: str | None = None
     status: str | None = None
+    fields: tuple[str, ...] = ()
+    """`--field "<name>=<value>"` of the topic's custom fields (ADR-455 section 2; an empty value clears)."""
+    labels: tuple[str, ...] = ()
+    unlabels: tuple[str, ...] = ()
 
     def sealed(self) -> dict[str, str]:
         given = {name: getattr(self, name) for name in META_FIELDS}
         return {name: value for name, value in given.items() if value is not None}
+
+    def custom(self) -> bool:
+        """It names custom field values or labels."""
+        return bool(self.fields or self.labels or self.unlabels)
+
+
+@dataclass(frozen=True)
+class Custom:
+    """The new full set of a task's `task.fields`, the definitions of its topic it was checked against, and the user's
+    own change: the `--field` values (`assigned`, None clears) and the labels `added` and `removed`."""
+
+    values: dict[str, Any]
+    labels: list[str]
+    defined: list[dict[str, Any]]
+    changed: dict[str, Any]
+    assigned: dict[str, Any]
+    added: list[str]
+    removed: list[str]
+
+
+def custom_changes(
+    account: Account, org: str, topic: str | None, current: customfields.Stored, ticket: Ticket
+) -> Custom | None:
+    """The values and labels after `ticket`'s `--field`, `--label` and `--unlabel` on the task's current set (None when
+    it names none); a task whose current set is locked is refused (`fields_locked`), as is `--field` without a
+    topic (`topic_missing`)."""
+    if not ticket.custom():
+        return None
+    if current.locked:
+        raise _invalid("fields_locked")
+    assigned: dict[str, Any] = {}
+    defined: list[dict[str, Any]] = []
+    if ticket.fields:
+        if topic is None:
+            raise _invalid("topic_missing")
+        defined = customfields.definitions(account, org, topic).get(topic, [])
+        assigned = customfields.assignment(defined, ticket.fields, current.values)
+    values = customfields.applied(current.values, assigned)
+    if len(values) > customfields.VALUES_MAX:  # refused before the task's other fields are written
+        raise _invalid("values_too_many")
+    added: list[str] = []
+    removed: list[str] = []
+    found = list(current.labels)
+    if ticket.labels or ticket.unlabels:
+        known = labels.labels(account, org)
+        added = [labels.resolve(known, name, offered=True) for name in ticket.labels]
+        removed = [labels.resolve(known, name) for name in ticket.unlabels]
+        found = customfields.with_labels(current.labels, added, removed)
+    changed = {key: value for key, value in values.items() if current.values.get(key) != value}
+    return Custom(values, found, defined, changed, assigned, added, removed)
+
+
+def write_fresh(account: Account, place: tuple[str, str, str], custom: Custom) -> None:
+    """Writes the user's change of `custom` on the task's values read again right before the write (ADR-455 section 2
+    "Concurrent writers"; past the command's read cache, `Account.fresh_reads`): a value or label another writer set
+    since the first read stays, only the `--field`, `--label` and `--unlabel` of this edit are applied; values that
+    cannot be opened (any more) are refused (`fields_locked`), never overwritten."""
+    org, wg, task = place
+    with account.fresh_reads():
+        fresh = customfields.task_values(account, org, wg, [task])[task]
+    if fresh.locked:
+        raise _invalid("fields_locked")
+    values = customfields.applied(fresh.values, custom.assigned)
+    found = customfields.with_labels(fresh.labels, custom.added, custom.removed)
+    customfields.write(account, place, values, found)
+
+
+def _check_unique(account: Account, org: str, topic: str | None, task: str, custom: Custom | None) -> None:
+    if custom is not None and topic is not None:
+        customfields.check_unique(account, org, topic, custom.defined, (task, custom.changed))
+
+
+def _check_moved(
+    account: Account, org: str, topic: str, task: str, values: customfields.Stored | Mapping[str, Any]
+) -> None:
+    """A task moved into `topic` keeps its values: every unique text of them is checked against that topic's tasks
+    (`unique_taken`). Values this user cannot open cannot be checked (`unique_unchecked`) - only when that topic has a
+    unique text field; into a topic without one the task moves."""
+    defined = customfields.definitions(account, org, topic).get(topic, [])
+    if not any(field.get("unique") for field in defined):
+        return
+    if isinstance(values, customfields.Stored):
+        if values.locked:
+            raise _invalid("unique_unchecked")
+        values = values.values
+    customfields.check_unique(account, org, topic, defined, (task, values))
+
+
+def custom_view(account: Account, org: str, wg: str, task: str, topic: str | None) -> dict[str, Any]:
+    """The task's custom fields (`customfields.view`, a unique text another task of the topic holds marked
+    `not_unique`; null when that cannot be checked here) and labels, as `task show` prints them."""
+    stored = customfields.task_values(account, org, wg, [task])[task]
+    defined = customfields.definitions(account, org) if topic is not None or stored.values else {}
+    known = labels.labels(account, org) if stored.labels else {}
+    own = defined.get(topic, []) if topic is not None else []
+    doubled: set[str] | None = set()
+    if customfields.unique_values(own, stored.values):
+        # the hint never fails `task show`, `capture` or `edit` after their writes: a workgroup whose tasks cannot be
+        # read (`topic_scan`) or a task whose values cannot be opened leaves it null
+        tasks, complete = customfields.topic_scan(account, org, str(topic))
+        try:
+            doubled = customfields.taken(tasks, own, (task, stored.values)) if complete else None
+        except PlatformError:  # `unique_unchecked`, the only refusal of `taken`
+            doubled = None
+    return {
+        "fields": customfields.view(defined, topic, stored, doubled),
+        "labels": labels.named(known, stored.labels),
+        "fields_locked": stored.locked,
+    }
+
+
+class RowFilter:
+    """The filters of the lists applied here to the opened `task.fields` of the rows (ADR-455): a label, custom field
+    values (`customfields.matches_rule`; a row whose values are locked passes none) and "not unique".
+
+    "Not unique" never fails on a read (as the web's scan, ADR-455 section 2): a task of a topic with a unique field
+    whose values are locked is unknown, never "no value" (`unchecked`, its ID), and a workgroup that cannot be read
+    leaves the scan incomplete (`complete` false); the lists answer both (`complete`, `unchecked`)."""
+
+    def __init__(self, label: str | None, rules: Mapping[str, Mapping[str, Any]], not_unique: bool) -> None:
+        self.label, self.rules, self.not_unique = label, rules, not_unique
+        self.doubled: dict[str, set[str]] = {}
+        self.unchecked: set[str] = set()
+        self.complete = True
+
+    def doubled_tasks(self, account: Account, org: str, topics: Iterable[str]) -> set[str]:
+        """The tasks of these topics whose unique text another task of the topic holds (each topic read once)."""
+        for topic in topics:
+            if topic not in self.doubled:
+                fields = customfields.definitions(account, org, topic).get(topic, [])
+                unique = any(field.get("unique") for field in fields)
+                tasks, complete = customfields.topic_scan(account, org, topic) if unique else ([], True)
+                self.doubled[topic] = customfields.duplicated(tasks, fields)
+                self.unchecked |= {str(row.get("task_id")) for _wg, row, stored in tasks if stored.locked}
+                self.complete = self.complete and complete
+        return {task for topic in topics for task in self.doubled[topic]}
+
+    def checked(self) -> dict[str, Any]:
+        """What the lists answer of "not unique": `complete` (every task of the topics read and opened) and the
+        count of tasks whose values are unknown (`unchecked`)."""
+        return {"complete": self.complete and not self.unchecked, "unchecked": len(self.unchecked)}
+
+    def matches(self, stored: customfields.Stored, doubled: bool) -> bool:
+        if self.label is not None and self.label not in stored.labels:
+            return False
+        if self.rules and stored.locked:
+            return False
+        if not all(customfields.matches_rule(rule, stored.values.get(f)) for f, rule in self.rules.items()):
+            return False
+        return doubled or not self.not_unique
+
+    def keep(
+        self, account: Account, org: str, rows: list[dict[str, Any]], values: customfields.Values
+    ) -> list[dict[str, Any]]:
+        """The rows (of one workgroup, `values` its reader) that pass."""
+        stored = values.of(str(row.get("task_id")) for row in rows)
+        topics = {str(row["topic_id"]) for row in rows if row.get("topic_id")} if self.not_unique else set()
+        doubled = self.doubled_tasks(account, org, topics)
+        return [row for row in rows if self.matches(stored[str(row.get("task_id"))], row.get("task_id") in doubled)]
+
+
+class Nothing(RowFilter):
+    """A filter on a label or field the organization does not have: no row passes."""
+
+    def __init__(self) -> None:
+        super().__init__(None, {}, False)
+
+    def keep(
+        self, account: Account, org: str, rows: list[dict[str, Any]], values: customfields.Values
+    ) -> list[dict[str, Any]]:
+        return []
+
+
+def row_filter(account: Account, org: str, filters: Filters | None, *, strict: bool) -> RowFilter | None:
+    """The `RowFilter` of the list filters (None without one). A label or field the organization does not have is
+    `label_unknown`/`field_unknown` when `strict` (one organization), else it matches nothing there."""
+    if filters is None or not filters.custom():
+        return None
+    try:
+        label = None if filters.label is None else labels.resolve(labels.labels(account, org), filters.label)
+        rules: dict[str, dict[str, Any]] = {}
+        if filters.fields:
+            defined = customfields.definitions(account, org)
+            every = [field for fields in defined.values() for field in fields]
+            own = defined.get(str(filters.topic), []) if filters.topic not in (None, NONE) else every
+            rules = customfields.list_rules(own, filters.fields)
+    except PlatformError as error:
+        if strict or error.fields.get("reason") not in ("label_unknown", "field_unknown"):
+            raise
+        return Nothing()
+    return RowFilter(label, rules, filters.not_unique)
 
 
 def captured_meta(ticket: Ticket) -> dict[str, str]:
@@ -283,8 +529,27 @@ def captured_meta(ticket: Ticket) -> dict[str, str]:
     return {name: value for name, value in checked_meta(ticket.sealed()).items() if value != ""}
 
 
+def capture_request(
+    account: Account, place: tuple[str, str, str], meta: Mapping[str, str], plain: Mapping[str, Any], imported: bool
+) -> dict[str, Any]:
+    """`POST /v1/tasks` of a captured task `place` = (org, wg, task) with its sealed `task.meta` and the plaintext
+    fields; `imported` marks a task of `task import` (ADR-455 section 7: an older hub refuses the field,
+    `hub_outdated`). The task row of the answer."""
+    org, wg, task = place
+    event = seal(account, org, (WG, wg), "task.meta", dict(meta), wg=wg, task=task)
+    body = {"task_id": task, "wg_id": wg, "events": [event], **plain, **({"imported": True} if imported else {})}
+    try:
+        answer = account.call("POST", "/v1/tasks", body)
+    except PlatformError as error:
+        pointers = error.detail.get("pointers")
+        if imported and isinstance(pointers, list) and "/imported" in pointers:
+            raise customfields.outdated() from None
+        raise
+    return answered_task(answer, task)
+
+
 def task_capture(account: Account, wg: str, ticket: Ticket) -> dict[str, Any]:
-    """`task capture`: a task without an agent (module docstring)."""
+    """`task capture`: a task without an agent (module docstring), with its custom field values and labels."""
     meta = captured_meta(ticket)
     plain: dict[str, Any] = {}
     if ticket.urgency is not None:
@@ -297,9 +562,16 @@ def task_capture(account: Account, wg: str, ticket: Ticket) -> dict[str, Any]:
     if topic is not None:
         plain["topic_id"] = topic
     task = uuid7()
-    event = seal(account, org, (WG, wg), "task.meta", meta, wg=wg, task=task)
-    answer = account.call("POST", "/v1/tasks", {"task_id": task, "wg_id": wg, "events": [event], **plain})
-    row = answered_task(answer, task)
+    custom = custom_changes(account, org, topic, customfields.EMPTY, ticket)
+    _check_unique(account, org, topic, task, custom)
+    row = capture_request(account, (org, wg, task), meta, plain, False)
+    if custom is not None:
+        try:
+            customfields.write(account, (org, wg, task), custom.values, custom.labels)
+        except PlatformError as error:
+            # the task exists without its values: the refusal names it, so they can be set with `task edit`
+            error.fields["task_id"] = task
+            raise
     return {
         "org_id": org,
         "wg_id": wg,
@@ -307,6 +579,7 @@ def task_capture(account: Account, wg: str, ticket: Ticket) -> dict[str, Any]:
         "number": row.get("number"),
         **{name: meta.get(name) for name in META_FIELDS},
         **row_fields(row, topics(account, org) if topic is not None else {}),
+        **(custom_view(account, org, wg, task, topic) if custom is not None else {}),
     }
 
 
@@ -340,23 +613,36 @@ def task_edit(account: Account, task: str, ticket: Ticket) -> dict[str, Any]:
         plain["assignee_id"] = assignee_id(account, org, ticket.assignee)
     if ticket.topic not in (None, NONE) or ticket.new_topic is not None:
         plain["topic_id"] = _topic_choice(account, org, ticket.topic, ticket.new_topic)
-    if not sealed and not plain:
+    if not sealed and not plain and not ticket.custom():
         raise PlatformError("invalid_argument")
+    custom = None
+    topic = plain["topic_id"] if "topic_id" in plain else row.get("topic_id")
+    moved = plain.get("topic_id") is not None and plain["topic_id"] != row.get("topic_id")
+    if ticket.custom() or moved:
+        current = customfields.task_values(account, org, wg, [task])[task]
+        custom = custom_changes(account, org, topic, current, ticket)
+        if moved:
+            _check_moved(account, org, str(topic), task, current if custom is None else custom.values)
+        else:
+            _check_unique(account, org, topic, task, custom)
     if sealed:
-        merged = merged_meta(ticket_meta(account, org, wg, task).get(task, {}), sealed)
+        merged = merged_meta(editable_meta(account, org, wg, task), sealed)
         post_event(account, seal(account, org, (WG, wg), "task.meta", merged, wg=wg, task=task))
     if plain:
         row = answered_task(account.call("PUT", f"/v1/tasks/{segment(task)}/fields", plain), task)
+    if custom is not None:
+        write_fresh(account, (org, wg, task), custom)
     return ticket_show(account, task, row)
 
 
 def ticket_show(account: Account, task: str, row: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """The task's ticket: its plaintext and sealed fields."""
+    """The task's ticket: its plaintext and sealed fields, custom field values and labels."""
     found = row if row is not None else _task_row(account, task)
     wg = str(found["wg_id"])
     org = find_org(account, wg)
     meta = ticket_meta(account, org, wg, task).get(task, {})
     names = topics(account, org) if found.get("topic_id") else {}
+    topic = found.get("topic_id")
     return {
         "task_id": task,
         "org_id": org,
@@ -366,6 +652,7 @@ def ticket_show(account: Account, task: str, row: Mapping[str, Any] | None = Non
         "title": meta.get("title"),
         **_meta_view(meta),
         **row_fields(found, names),
+        **custom_view(account, org, wg, task, str(topic) if topic else None),
         "agent_started": found.get("main_session_id") is not None,
     }
 
@@ -385,15 +672,20 @@ def start_prompt(meta: Mapping[str, str], text: str | None) -> str:
     return prompt
 
 
-def task_start(account: Account, task: str, text: str | None = None) -> dict[str, Any]:
-    """`task start`: the task's agent starts with its first prompt (default `start_text`)."""
+def task_start(account: Account, task: str, text: str | None = None, model: str | None = None) -> dict[str, Any]:
+    """`task start`: the task's agent starts with its first prompt (default `start_text`); with `model` the task's model
+    is chosen first (`PUT /v1/tasks/{task}/model`, ADR-641), so the main session starts on it."""
     from agent_platform.tasks import task_prompt  # noqa: PLC0415 - tasks imports this module
 
+    chosen = model_choice(model)
     row = _task_row(account, task)
     wg = str(row["wg_id"])
     org = find_org(account, wg)
-    started = task_prompt(account, task, start_prompt(ticket_meta(account, org, wg, task).get(task, {}), text))
-    return {**started, "status": status_of(_task_row(account, task))}
+    prompt = start_prompt(ticket_meta(account, org, wg, task).get(task, {}), text)
+    if chosen is not None:
+        set_task_model(account, task, chosen)
+    started = task_prompt(account, task, prompt)
+    return {**started, "status": status_of(_task_row(account, task)), "model_id": chosen}
 
 
 # --- agreements with people: the replies on a task captured for another person (ADR-351) ---
@@ -468,6 +760,16 @@ class Filters:
     github_org: str | None = None
     github_repo: str | None = None
     overview: str | None = None
+    label: str | None = None
+    """A label's name or ID (ADR-455 section 3): applied here to the opened `task.fields`, never sent to the hub."""
+    fields: tuple[str, ...] = ()
+    """`--field` filters on custom field values (`customfields.list_rules`), applied here as the label."""
+    not_unique: bool = False
+    """Only tasks whose unique field's text another task of the topic holds too, found here."""
+
+    def custom(self) -> bool:
+        """It filters on the opened `task.fields`."""
+        return self.label is not None or bool(self.fields) or self.not_unique
 
     def query(self, account: Account, org: str) -> dict[str, str]:
         """The hub's filters (`status`, `urgency`, `assignee`, `topic`, `overview`)."""
@@ -497,6 +799,8 @@ class Filters:
 
 
 def list_query(account: Account, org: str, filters: Filters | None) -> str:
-    """The query string of the hub's filters, `&`-prefixed (empty without)."""
+    """The query string of the hub's filters, `&`-prefixed (empty without); a finer situation of the overview is the
+    hub's query `situation`, the three overviews its query `overview`."""
     found = {} if filters is None else filters.query(account, org)
-    return f"&{urlencode(found)}" if found else ""
+    hub = {("situation" if key == "overview" and value in SITUATIONS else key): value for key, value in found.items()}
+    return f"&{urlencode(hub)}" if hub else ""

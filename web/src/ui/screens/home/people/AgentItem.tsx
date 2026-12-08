@@ -1,6 +1,6 @@
 // One main agent of a person (06-web.md section 4.0a, ADR-095 sections 5 and 6): the row of the task lists (`TaskItem`:
 // title with the agent's name and handle, workgroup, owner, last activity) and below it the card's one state
-// (`AgentStateLine`, section 4.0; without an attention record derived from the main session and the task row), the
+// (`AgentStateLine`, section 4.0: the hub's word; none while the hub has no record of the task), the
 // GitHub identity the agent acts as ("Automatic" without a choice), its active and total subagents, "Rename" for
 // writers of the workgroup, "Open task" and the agent tree on demand.
 import { memo, useState } from 'react';
@@ -17,6 +17,7 @@ import { useAppEnv } from '../../../shell/context';
 import { TaskEntry } from '../../tasks/TaskItem';
 import { AgentStateLine } from '../AgentStateLine';
 import { SessionTree } from '../SessionTree';
+import '../../../../core/i18n/lazy/tasks';
 
 const IDS = { root: 'agents.item.agent', name: 'agents.item.name', handle: 'agents.item.handle' };
 
@@ -50,10 +51,9 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
       agentIds={IDS}
     >
       <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-        <AgentStateLine attention={attention} task={task} now={now} testId="agents.item" />
-        {/* the role of the main agent is the rights profile of its task (ADR-094 section 1): the badge falls back to
-            the task's profile for an ID that names no session row */}
-        <RoleBadge session={id} task={id} />
+        <AgentStateLine attention={attention} now={now} testId="agents.item" />
+        {/* the role of the main agent is the rights profile of its task (ADR-094 section 1) */}
+        <RoleBadge profile={task.agent_profile} />
         <span className="text-gray-700" data-testid="agents.item.identity" data-identity={identity ?? ''}>
           {'GitHub: '}
           {identity === null ? (

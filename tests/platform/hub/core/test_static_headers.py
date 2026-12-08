@@ -21,9 +21,9 @@ from agent_hub.static_routes import SPA_ROUTES, asset_path
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
 
 EXPECTED_CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    "font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; "
-    "frame-ancestors 'none'"
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
+    "form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'"
 )
 EXPECTED_HEADERS = {
     "content-security-policy": EXPECTED_CSP,
@@ -72,6 +72,14 @@ def assert_security_headers(response: httpx.Response) -> None:
 
 def test_csp_constant_is_the_specified_one() -> None:
     assert EXPECTED_CSP == CSP
+
+
+def test_script_source_allows_only_same_origin_scripts_and_their_webassembly() -> None:
+    """ADR-019 as amended by ADR-563 section 11.2: `'wasm-unsafe-eval'` is the only exception of `script-src`."""
+    directives = dict(part.split(" ", 1) for part in CSP.split("; "))
+    assert directives["script-src"] == "'self' 'wasm-unsafe-eval'"
+    assert "'unsafe-inline'" not in CSP
+    assert "'unsafe-eval'" not in CSP.replace("'wasm-unsafe-eval'", "")
 
 
 def test_headers_on_every_response_type(web: HubHarness) -> None:
@@ -167,14 +175,19 @@ def test_every_spa_route_serves_the_page(web: HubHarness, path: str) -> None:
 
 def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # 27 + the support area (ADR-096) + the hosted orchestrator, unassigned monitoring, "Who used how much" and the
-    # platform overview of devices and VMs, and the way into the app next to the landing page (06-web.md section 2.4a)
-    assert len(SPA_ROUTES) == 35
+    # platform overview of devices and VMs, and the way into the app next to the landing page (06-web.md section 2.4a),
+    # and the pages of the categories (ADR-642): two of the account, two of "AI subscriptions", the organization credit
+    assert len(SPA_ROUTES) == 40
     assert "/app" in SPA_ROUTES
     assert "/orchestrator" in SPA_ROUTES
     assert "/platform/fleet" in SPA_ROUTES
     assert "/o/{org}/monitoring/unassigned" in SPA_ROUTES
     assert "/subscriptions" in SPA_ROUTES
     assert "/subscriptions/usage" in SPA_ROUTES
+    assert {"/settings/preferences", "/settings/connections", "/subscriptions/manage", "/subscriptions/access"} <= set(
+        SPA_ROUTES
+    )
+    assert "/o/{org}/billing" in SPA_ROUTES
     assert "/invite" in SPA_ROUTES
     assert "/connect" in SPA_ROUTES
     assert "/o/{org}/s/{session}" in SPA_ROUTES

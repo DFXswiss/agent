@@ -16,6 +16,7 @@ import pytest
 
 from agent_runner.github import snapshot
 from agent_runner.mac import records
+from agent_runner.mac.box import fingerprint
 from agent_runner.mac.erase import Status
 from agent_runner.mac.manager import Macs
 from agent_runner.mac.mdm import (
@@ -287,6 +288,8 @@ def test_the_mdm_erase_runs_through_without_a_click() -> None:
 
     seen = asyncio.run(body())
     assert [status.state for status in seen] == ["running", "running", "running", "running", "done"]
+    # confirmed by the MDM from the new enrollment after the acknowledged erase on, the package still pending
+    assert [status.confirmed for status in seen] == [False, False, True, True, True]
     assert [status.detail for status in seen[:3]] == [
         "EraseDevice sent",
         "EraseDevice queued",
@@ -377,7 +380,7 @@ def test_a_package_that_does_not_install_fails_the_erase() -> None:
         advance(clock, mdm)
         return await erase.status(box)
 
-    assert asyncio.run(body()) == Status("failed", "the agent package did not install")
+    assert asyncio.run(body()) == Status("failed", "the agent package did not install", confirmed=True)
 
 
 def test_after_erase_without_keeping_the_state() -> None:
@@ -386,7 +389,9 @@ def test_after_erase_without_keeping_the_state() -> None:
     erasing = Erasing("dfu", clock.at)
     clock.at += timedelta(minutes=30)
     mdm.devices_by_serial[SERIAL] = Device(SERIAL, True, clock.at, clock.at, True)
-    assert asyncio.run(erase.after_erase(box, erasing, keep=False)).detail == "installing the agent package"
+    assert asyncio.run(erase.after_erase(box, erasing, keep=False)) == Status(
+        "running", "installing the agent package", confirmed=True
+    )
     assert erasing.package_command == "cmd-1"
     assert state.saves == 0
 
@@ -427,8 +432,8 @@ def test_the_erase_state_survives_in_the_store(world: MacWorld) -> None:
 
 
 def test_the_full_cycle_over_the_mdm_double(world: MacWorld) -> None:
-    """Release, `EraseDevice` over the MDM, re-enrollment, the agent package, verification - and only then the next
-    task gets the box (ADR-325 sections 6 and 7)."""
+    """Release, `EraseDevice` over the MDM, re-enrollment, the agent package, the operator's confirmation of the new
+    host key, verification - and only then the next task gets the box (ADR-325 sections 6 and 7)."""
     box = world.add("mini-01")
     other = "0193000a-0000-7000-8000-0000000000d1"
     mdm = FakeMdm(lambda: world.now)
@@ -442,21 +447,21 @@ def test_the_full_cycle_over_the_mdm_double(world: MacWorld) -> None:
             if command.kind == "erase" and before[command_id] == "queued" and command.state == "acknowledged":
                 world.boxes["mini-01"].erased()
 
-    async def body(macs: Macs) -> list[str]:
+    async def body(macs: Macs) -> None:
         eraser = MdmEraser(mdm, StoreState(macs.deps.db), lambda: world.now)
         macs.deps.erasers = {"mdm": eraser}
         first = await macs.request(session(), {"purpose": "Xcode build"})
         await macs.release(session(), {})
         assert world.box_rows()["mini-01"]["state"] == "erasing"
-        freed: list[str] = []
         for _ in range(4):
-            freed += await macs.erase_pass()
+            await macs.erase_pass()
             check_in()
+        assert world.box_rows()["mini-01"]["state"] == "setup"  # the new host key waits for the operator
+        assert (await macs.ready("mini-01", fingerprint(world.boxes["mini-01"].host_key))).state == "free"
         second = await macs.request(session(other, task_id=other), {"purpose": "next"})
         assert second["box"] == first["box"]
-        return freed
 
-    assert world.run(body) == ["mini-01"]
+    world.run(body)
     assert [command.kind for command in mdm.commands.values()] == ["erase", "install"]
     assert mdm.cleared == [box.serial]
     rows = world.box_rows()["mini-01"]

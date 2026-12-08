@@ -1,6 +1,8 @@
 # ADR-382: The platform refuses comments and pull request texts that break the comment rules
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by [ADR-702](702-pull-request-text-sections.md) (2026-12-03): after its summary a pull request text may show the sections `Production impact` and `Depends on`, each at most six sentences or lines (refusals `section_unknown`, `section_repeated`, `section_too_long`);
+amended by [ADR-657](657-no-vendor-or-model-names-in-github-texts.md) (2026-12-04): a review title names the review
+session and never a model, and before these rules every text that names a vendor or model of AI is refused.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-37](../KONZEPT.md#e-37)
 - Deviates from DESIGN.md: no
@@ -84,15 +86,16 @@ The **kind** of a comment comes first:
   reads nothing around the block, so the gate keeps that text in the shape `agent a38 run` writes - `EN:`, title,
   one sentence, `DE:`, title, one sentence, everything else in `<details>` - and refuses review results in it like
   in any text: a report block does not carry a comment past the rules.
-- A text that is shaped like an A38 review comment (its titles `First review with <model>` / `Second review with
-  <model>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
+- A text that is shaped like an A38 review comment (its titles `First review with <review session>` / `Second review
+  with <review session>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
   reports a review result, without the machine block. A review result is a result (`no defects`, `3 findings`,
   `defects = 0`, `approved`, `passed`, `keine Mängel`) that belongs to the review run(s) named right before it
   (`Review 1: no defects`, `Review 2 (Model B): no defects`, `Review 1 and Review 2 found no defects`, `Reviews 1 and
   2: no defects`, `Review 1/2: no defects`, `First review approved`), also inside `<details>`, not inside code. A result word elsewhere in the sentence ("Ready for the second
   review now that CI passed.") is no review result; a result stays one when the findings were fixed afterwards
-  ("Review 1: 2 findings, fixed in the next commit."). A title names the model, which may contain dots
-  (`First review with Model A 5.5`), but does not end like a sentence. Such a text is refused with the
+  ("Review 1: 2 findings, fixed in the next commit."). A title names the review session (`First review with
+  Review session <ID>`, ADR-657); an older comment's title names a model, which may contain dots (`First review with
+  Model A 5.5`). Either does not end like a sentence. Such a text is refused with the
   guard's reason for a missing marker; when it names both runs, also with `review runs must be separate comments`.
   The example comment of the task - the results of Review 1 and Review 2 of several rounds in one comment - is
   refused this way, also when it hides them in `<details>`.
@@ -115,6 +118,9 @@ sentence names the rule, where it is written, and the fix. Printable ASCII, at m
 | `summary_missing` | something outside `<details>` summarises the text; a `DE:` label has text | a one-sentence English summary |
 | `summary_labels` | `EN:` first, `DE:` optional, each alone on its own line and once, nothing before `EN:` | place the labels |
 | `summary_too_long` | at most the rule's number of English (and German) sentences or lines visible | keep the summary, move the rest into `<details>` |
+| `section_unknown` | (ADR-702) after a section of a pull request text no other heading is visible | move the heading and its text into `<details>` |
+| `section_repeated` | (ADR-702) each section of a pull request text once | merge them into one |
+| `section_too_long` | (ADR-702) at most six sentences or lines per section | keep it short, move the rest into `<details>` |
 | `review_mixed` | the guard: `local CI report and review record must be separate comments` | post them apart |
 | `review_unmarked` | the guard: `review markers missing or duplicated` (and `review runs must be separate comments` for both runs) | post each run as its own comment as docs/a38.md defines it, with `a38_review: true` |
 | `local_ci_report_invalid` | the report block parses (`agent_cli.local_ci.parse_comment`) | post the generated report unchanged |

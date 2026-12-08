@@ -18,7 +18,9 @@
   earlier stored prompt of its task that is not routed yet (a lost hint), so it is not overtaken. A routed prompt
   older than one the task already handed to a guest is stale and refused (`prompt_stale`); a prompt of a final row
   is never delivered again - except the interrupted instruction of a lost session, routed to its successor named in
-  the device state's `failovers` (ADR-087 section 3.4, `queue.route`) -; a write never reopens a final row (the
+  the device state's `failovers` (ADR-087 section 3.4, `queue.route`), and the instruction of a turn cut for a move,
+  routed to the next session of an entry with `cut`, on this device or another (ADR-631 section 6 step 4) -; a write
+  never reopens a final row (the
   journal may end a row at any time).
 - **Queue of the hub** (ADR-083 section 3, `prompt_queue` of the device state, `hub_queue.py`): `via_agent` (also
   from the `prompt` hint) is kept with the routed rows in the routing's transaction (`queue.mark_via_agent`); every
@@ -65,17 +67,32 @@
   without a result after `TYPED_RETRY_S` (the guest's in-memory queue was lost with a restart of its control
   process) is sent again the same way.
 - **Idle -> suspend** (`suspend_idle`): a main session `idle` (or `prompt_delivering` without an open prompt: it
-  started or was woken without a prompt and waits in its terminal, KONZEPT E-56) for `SESSION_IDLE_SECONDS` gets the
+  started without a prompt and waits in its terminal, KONZEPT E-56; one woken for a terminal is `idle` once ready,
+  `sessions.journal`) for `SESSION_IDLE_SECONDS` gets the
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
   are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
   Neither touches a session a person's terminal is attached to (`terminal.attached`, KONZEPT E-56).
+- **The task's model from the next turn** (ADR-641 section 3, `_new_model`): a main session whose entry in the device
+  state requires a model (`model_required`) other than the one it runs on (`LocalSession.model_id`) - or whose task's
+  model was cleared (last resolved with a required model, its entry no longer required) and whose access kind would
+  resolve the person's default to another model than it runs (`selection.choose_model`; Claude Code's default
+  included) - is suspended by `suspend_idle` at once, without waiting for `SESSION_IDLE_SECONDS`, when it is
+  suspendable without an open prompt - with the same exceptions (the main orchestrator's session, a person's
+  terminal); a prompt that reaches such an `idle` session first suspends and then resumes it (`_send_ready`,
+  `_resume_then_send`), so the resume runs the new model (`claude --resume` with the new `--model`,
+  `resume.desired_of`). A working session finishes its turn on its model. A suspend the guest refused is not tried
+  again at once for the same model while the session stays idle (`switched`): the prompt goes to it on its model, and
+  the idle rule applies. A suspend that did not reach the guest (its VM does not run, or the guest did not answer)
+  decided nothing and is tried again: by the idle rule's next round or by the next prompt. A changed personal default
+  (`PUT /v1/me/settings`) never switches a running session: it applies at its next start or resume.
 - **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
   terminal attaches once its pane is there.
-- **Files into the window** (`place_files`): files a person dragged or pasted into the window of a main session
-  (a `terminal.attach` follow-up, ADR-544) are fetched, checked and opened like the files of a prompt and imported
-  into `attachments/window-<follow-up id>/` of the workspace; the window types their paths into the pane.
+- **Files into the window** (`place_files`): files a person dragged or pasted into the window of a session, a main
+  session's or a subagent's (a `terminal.attach` follow-up, ADR-544) are fetched, checked and opened like the files of
+  a prompt and imported into `attachments/window-<follow-up id>/` of the workspace; the window types their paths into
+  the pane.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
   the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The
   hint may be lost (2026-12-03), so neither depends on it: a stop the hub accepted lists the session `stopping`, which
@@ -101,12 +118,13 @@ from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.inbox.pull import load_cursors
+from agent_runner.model import access, selection
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs import audit
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import attachments, hub_queue, queue, speaker
 from agent_runner.prompts.attachments import AttachmentFetcher
-from agent_runner.prompts.resume import RESUMED, Resumer, vm_running
+from agent_runner.prompts.resume import RESUMED, Resumer, desired_of, vm_running
 from agent_runner.prompts.verify import STALE, Opened, PromptRefused, check_route, open_prompt
 from agent_runner.reconcile import wire
 from agent_runner.sessions import records
@@ -141,6 +159,8 @@ RESUMABLE = frozenset({"suspended", "resuming"})
 SUSPENDABLE = frozenset({"idle", "prompt_delivering"})
 """States of a main session without an open prompt that `suspend_idle` suspends after the idle time (module
 docstring)."""
+DEFAULT_TARGET = "(default)"
+"""The model of a switch to Claude Code's default (no `--model`) in `switched` and the log: never a model ID."""
 WAITING_TERMINAL = guest_features.Change("ADR-544")
 """The guest change that suspends a session waiting in its terminal (`prompt_delivering`); an older guest refuses it."""
 ENDED = frozenset({"stopping", "stopped", "failed"})
@@ -238,6 +258,11 @@ class Deliverer:
         """`(kind, event, session)` of the routings said once: `elsewhere` and `missing` (`_note`)."""
         self.interrupted: dict[str, float] = {}
         """Per session the device time of the last interrupt this daemon carried out (`control`, `interrupts`)."""
+        self.switched: dict[str, str] = {}
+        """Per idle main session the model (`DEFAULT_TARGET` for Claude Code's default) a suspend for the next turn was
+        tried for (`_new_model`, ADR-641
+        section 3): one the guest refused is not tried again at once for the same model while the session stays idle;
+        one that did not reach the guest is forgotten and tried again (`_suspend_held`). The idle rule still applies."""
 
     # -- small helpers -------------------------------------------------------------------------------------------
 
@@ -575,7 +600,7 @@ class Deliverer:
                 head.age >= TYPED_RETRY_S and self._ready_for(session) >= TYPED_RETRY_S
             )
             if ready and due:
-                await self._send(session, head)
+                await self._send_ready(session, head)
             elif state == WORKING and head.state == "registered" and head.channel == "prompt":
                 if await self._holds_while_working(session):
                     await self._send(session, head)
@@ -606,11 +631,83 @@ class Deliverer:
                     opened = await self._checked_prompt(conn, session, head)
                 except PromptRefused:
                     return True
-            if state in SENDABLE or state == WORKING:
+            if state in SENDABLE:
+                await self._send_ready(session, head, opened)
+            elif state == WORKING:
                 await self._send(session, head, opened)
             else:
                 await self._resume_then_send(session, head, opened)
         return False
+
+    async def _send_ready(self, session: LocalSession, head: queue.Delivery, opened: Opened | None = None) -> None:
+        """Hand the prompt to a session ready for it. An `idle` main session whose task's model changed or was cleared
+        (`_new_model`, ADR-641 section 3) is first suspended and then resumed on its new model (`_resume_then_send`:
+        `claude --resume` with the new `--model`, or none for Claude Code's default) - not one a person's terminal is
+        attached to, nor the main orchestrator's session. A suspend that is refused or fails hands the prompt over on
+        the session's model; a refused one is not tried again at once (`switched`). The caller holds the session's lock
+        (`advance`)."""
+        target = await self._switch_target(session)
+        if target is not None:
+            self.switched[session.id] = target
+            self.line(f"model_switch session_id={session.id} model={target} at=prompt")
+            if await self._suspend_held(session):
+                async with self.env.transaction() as conn:
+                    current = await records.get(conn, session.id)
+                assert current is not None  # suspended just now; only this device ends it
+                await self._resume_then_send(current, head, opened)
+                return
+        await self._send(session, head, opened)
+
+    async def _switch_target(self, session: LocalSession) -> str | None:
+        """The task's model an `idle` main session changes to before it gets a prompt (`_send_ready`), else None."""
+        if session.state != "idle" or session.id in attached.sessions():
+            return None
+        target = self._new_model(session)
+        if target is None:
+            return None
+        async with self.env.transaction() as conn:
+            if session.id in await orchestrator_store.session_ids(conn):
+                return None  # a suspend would end its keys in the VM (05-runner.md section 17.6)
+        return target
+
+    def _new_model(self, session: LocalSession) -> str | None:
+        """The model a main session runs on from its next turn (ADR-641 section 3), when it is not the one it runs on
+        (`LocalSession.model_id`); None otherwise, and when a switch to it was tried already while the session stayed
+        idle (`switched`; Claude Code's default, None, as `DEFAULT_TARGET`). Its entry (`resume.desired_of`, which the
+        resume takes as well) gives it:
+
+        - a required model (`model_required`, the task's): that model;
+        - else, only when the task's model was cleared - the session's last resolution was made with a required model
+          (`access.Provisions.models`, `model_required` true) and its entry is no longer required -: what the resume
+          would resolve for the session's access kind from the person's default (`selection.choose_model`; the
+          operator's pool is kind `subscription`), and the resume stores exactly that model. A clear that resolves to
+          the model the session runs needs no switch: it is recorded as resolved with the entry's preference (not
+          required), as a resume would have recorded it. A changed personal default
+          (`PUT /v1/me/settings`: the entry's preference changes, never required) never switches a running session; it
+          applies at the session's next start or resume. Neither does a session whose last resolution this daemon does
+          not know (resolved by an older runner or before a restart of the daemon)."""
+        wanted = desired_of(self.env, session)
+        kind = session.model_access
+        if session.depth != 0 or kind is None:
+            return None
+        if wanted.model_required:
+            if wanted.model_id_pref is None:
+                return None  # no model named: nothing to change to (its resume refuses it, `model.access.serves`)
+            target: str | None = wanted.model_id_pref
+        else:
+            resolved = access.provisions(self.env.context).models.get(session.id)
+            if resolved is None or not resolved[1]:
+                return None  # not a cleared task model: a preference only, also a changed personal default
+            target = selection.choose_model(self.env.catalog, kind, wanted.model_id_pref)
+            if target == session.model_id:
+                # the clear needs no switch: recorded as resolved with the preference, so a later change of the
+                # personal default never switches the session either (ADR-641 section 3)
+                access.provisions(self.env.context).models[session.id] = (wanted.model_id_pref, False)
+                return None
+        if target == session.model_id:
+            return None
+        label = DEFAULT_TARGET if target is None else target
+        return None if self.switched.get(session.id) == label else label
 
     async def _holds_while_working(self, session: LocalSession) -> bool:
         """The guest of the session's VM holds a prompt for a working session, tells the agent and keeps it through a
@@ -756,9 +853,10 @@ class Deliverer:
             await guest.import_files(session_id, directory, attachments.stream(tar), replace=True, size=size)
 
     async def place_files(self, session_id: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> list[str]:
-        """Files a person dragged or pasted into the window of a main session (`terminal.attach` follow-up, ADR-544
-        section "Files into the window"): fetched, checked and opened like the files of a prompt, imported into
-        `directory` of the session's workspace; their paths in the session's sandbox, in the order of `refs`.
+        """Files a person dragged or pasted into the window of a session, a main session's or a subagent's
+        (`terminal.attach` follow-up, ADR-544 section "Files into the window"): fetched, checked and opened like the
+        files of a prompt, imported into `directory` of the session's workspace; their paths in the session's sandbox,
+        in the order of `refs`.
         `PromptRefused` for a file that is not complete at the hub or does not verify, `RunnerError` (also
         `vm_not_running`) or `GuestError` while the hub, the VM or its guest cannot be reached."""
         async with self.env.transaction() as conn:
@@ -810,50 +908,73 @@ class Deliverer:
                 and not await guest_features.current_guest(conn, session.vm_id, WAITING_TERMINAL)
             }
         # a person's terminal is or was on its pane (KONZEPT E-56): nobody suspends it, and its idle time restarts
-        on_pane = attached.touched()
+        on_pane = attached.touched(attached.DELIVERY)
+        # the attach counts the release decision reads (`prompts.release`) go with their main session
+        attached.forget(attached.counted() - {session.id for session in local})
         idle = {session.id: session for session in local if session.state in SUSPENDABLE}
-        for session_id in list(self.idle_since):
-            if session_id not in idle:
-                del self.idle_since[session_id]
+        for kept in (self.idle_since, self.switched):
+            for session_id in [known for known in kept if known not in idle]:
+                del kept[session_id]
         for session_id, session in idle.items():
             if session_id in on_pane:
                 self.idle_since[session_id] = now  # the idle time counts from when the last terminal left
                 continue
             since = self.idle_since.setdefault(session_id, now)
-            if now - since < self.idle_seconds or session_id in busy:
+            if session_id in busy:
                 continue
+            # the task's model changed: suspended at once, so its next turn resumes on that model (ADR-641 section 3)
+            target = self._new_model(session)
+            if now - since < self.idle_seconds and target is None:
+                continue
+            if target is not None:
+                self.switched[session_id] = target
+                self.line(f"model_switch session_id={session_id} model={target} at=idle")
             await self._suspend(session)
 
-    async def _suspend(self, session: LocalSession) -> None:
-        env = self.env
+    async def _suspend(self, session: LocalSession) -> bool:
+        """`_suspend_held` under the session's lock."""
         async with self.lock(session.id):
-            async with env.transaction() as conn:
-                current = await records.get(conn, session.id)
-            if current is None or current.state not in SUSPENDABLE:
-                return
-            row = await vm_running(env, current)
-            if row is None:
-                return
-            try:
-                async with await env.client(row) as guest:
-                    await guest.control(session.id, "suspend")
-            except GuestRefused as exc:
-                # the guest's session is not idle (a turn started meanwhile): count again from now
-                self.idle_since[session.id] = env.clock()
-                self.line(f"suspend_refused session_id={session.id} error={exc.error}")
-                return
-            except (GuestError, RunnerError) as exc:
-                self.line(f"suspend_retry session_id={session.id} code={exc.code}")
-                return
-            async with env.transaction() as conn:
-                await records.advance(conn, env.outbox, session.id, "suspended", at=env.at())
-            self.idle_since.pop(session.id, None)
-            self.line(f"suspended session_id={session.id}")
+            return await self._suspend_held(session)
+
+    async def _suspend_held(self, session: LocalSession) -> bool:
+        """The guest action `suspend` for a main session without a turn; True when it is `suspended` now. The caller
+        holds the session's lock (the lock is not reentrant: `advance` holds it while it acts on a head)."""
+        env = self.env
+        async with env.transaction() as conn:
+            current = await records.get(conn, session.id)
+        if current is None or current.state not in SUSPENDABLE:
+            return False
+        row = await vm_running(env, current)
+        if row is None:
+            # its VM does not run: the guest was not reached, so a switch to the task's model is tried again
+            self.switched.pop(session.id, None)
+            return False
+        try:
+            async with await env.client(row) as guest:
+                await guest.control(session.id, "suspend")
+        except GuestRefused as exc:
+            # the guest's session is not idle (a turn started meanwhile): count again from now
+            self.idle_since[session.id] = env.clock()
+            self.line(f"suspend_refused session_id={session.id} error={exc.error}")
+            return False
+        except (GuestError, RunnerError) as exc:
+            # the guest was not reached: nothing was decided, so a switch to the task's model is tried again (the
+            # idle rule's next round, or the next prompt: ADR-641 section 3)
+            self.switched.pop(session.id, None)
+            self.line(f"suspend_retry session_id={session.id} code={exc.code}")
+            return False
+        async with env.transaction() as conn:
+            await records.advance(conn, env.outbox, session.id, "suspended", at=env.at())
+        self.idle_since.pop(session.id, None)
+        self.line(f"suspended session_id={session.id}")
+        return True
 
     async def wake_session(self, session_id: str) -> str | None:
         """Resume a suspended main session for a person's terminal without a prompt (module docstring, "Wake for a
         terminal"), under the session's lock like a delivery; the resume's outcome, None when there is nothing to wake
-        (not a main session, not suspended, or the organization's credit is used up: it stays paused)."""
+        (not a main session, not suspended, or the organization's credit is used up: it stays paused). A wake that must
+        be tried again puts the session back to `suspended` only when its request never went to the guest and this
+        wake moved it out of `suspended` (`Resumer.wake`, the same for a subagent)."""
         async with self.lock(session_id):
             async with self.env.transaction() as conn:
                 session = await records.get(conn, session_id)
@@ -861,7 +982,8 @@ class Deliverer:
                 return None
             if pause.deferred(self.env, session):
                 return None
-            outcome = await self.resumer.resume(session)
+            # its resumed agent is reported `idle` once ready (`sessions.journal`: a person's terminal is connecting)
+            outcome = await self.resumer.wake(session)
             self.line(f"woken session_id={session_id} outcome={outcome}")
             return outcome
 

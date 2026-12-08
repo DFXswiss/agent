@@ -61,6 +61,8 @@ VALID: dict[str, dict[str, Any]] = {
     "github.checkout": {"repo": REPO, "ref": "v1.2.3"},
     "github.bundle": {"repo": REPO, "ref": "feature/x", "base": "develop"},
     "github.list_commits": {"repo": REPO, "number": 7},
+    "github.get_job_logs": {"repo": REPO, "run_id": 9001, "job": "tests"},
+    "github.rerun": {"repo": REPO, "run_id": 9001, "failed_only": False},
     "github.get_pull_request": {"repo": REPO, "number": 7},
     "github.create_branch": {"repo": REPO, "branch": "feature/x", "from": "main"},
     "github.commit": {"repo": REPO, "branch": "feature/x", "message": "Fix it.", "paths": ["src/app.py"]},
@@ -105,7 +107,53 @@ VALID: dict[str, dict[str, Any]] = {
         "limit": 10000,
         "offset": 1000000,
     },
+    # ADR-524 section 4
+    "cloudflare.pages_deploy": {
+        "project": "app-prd",
+        "branch": "release/1.2",
+        "commit_hash": "0123456789abcdef0123456789abcdef01234567",
+        "commit_message": "Release 1.2.\n\nWith Functions.",
+        "dir": "deploy/build",
+        "functions": "deploy/functions",
+        "digest": "f" * 64,
+        "smoke_path": "static/version.json",
+    },
+    "cloudflare.pages_rollback": {"project": "app-prd", "deployment_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"},
 }
+
+
+@pytest.mark.parametrize(
+    ("changes", "pointer"),
+    [
+        ({"dir": "/etc"}, "/params/dir"),
+        ({"dir": "deploy/../etc"}, "/params/dir"),
+        ({"dir": "deploy/.git/x"}, "/params/dir"),
+        ({"dir": "a/" * 600}, "/params/dir"),
+        ({"dir": "x" * 1025}, "/params/dir"),
+        ({"dir": 7}, "/params/dir"),
+        ({"functions": "deploy//functions"}, "/params/functions"),
+        ({"smoke_path": "/index.html"}, "/params/smoke_path"),
+        ({"commit_message": "with \x00 NUL"}, "/params/commit_message"),
+        ({"commit_message": ""}, "/params/commit_message"),
+        ({"commit_message": "m" * 2001}, "/params/commit_message"),
+        ({"commit_hash": "0123456"}, "/params/commit_hash"),
+        ({"branch": "-main"}, "/params/branch"),
+        ({"project": "App"}, "/params/project"),
+        ({"digest": "F" * 64}, "/params/digest"),
+    ],
+)
+def test_a_deployment_names_relative_paths_of_the_work_vm(changes: dict[str, Any], pointer: str) -> None:
+    """ADR-524 section 4: `dir`, `functions` and `smoke_path` are relative paths below `/workspace` without `.`, `..`
+    or `.git` segments; the commit message has no NUL; the other fields keep their forms."""
+    params = {**VALID["cloudflare.pages_deploy"], **changes}
+    failed = refused("cloudflare.pages_deploy", params)
+    assert (failed.code, failed.pointers) == ("params_invalid", [pointer])
+
+
+def test_a_rollback_names_a_deployment_id() -> None:
+    for deployment_id in ("1A2B3C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D", "1a2b3c4d", 7):
+        params = {**VALID["cloudflare.pages_rollback"], "deployment_id": deployment_id}
+        assert refused("cloudflare.pages_rollback", params).pointers == ["/params/deployment_id"]
 
 
 def request(op_type: str, params: dict[str, Any], **changes: Any) -> checks.CheckRequest:
@@ -341,6 +389,15 @@ def test_without_an_allow_list_every_repository_passes(op_type: str) -> None:
     assert SETTINGS.restricted
 
 
+def test_an_upstream_outside_the_allow_list_is_refused() -> None:
+    # every repository a request names is on the list when it is set, also the upstream of a rebase
+    outside = with_("github.rebase", upstream="other/repo")
+    failed = refused("github.rebase", outside)
+    assert (failed.code, failed.message) == ("repo_not_allowed", checks.NOT_ALLOWED)
+    assert checks.check(request("github.rebase", outside, settings=DEFAULTS))["upstream"] == "other/repo"
+    assert checks.check(request("github.rebase", with_("github.rebase", upstream="EXAMPLE-ORG/example-REPO")))
+
+
 def test_the_allow_list_is_compared_lower_case() -> None:
     checks.check(request("github.comment", with_("github.comment", repo="EXAMPLE-ORG/example-REPO")))
 
@@ -502,6 +559,39 @@ def test_a_pull_request_update_changes_something_and_cannot_merge_close_or_appro
 def test_a_pull_request_update_with_one_field_passes(params: dict[str, Any]) -> None:
     full = {"repo": REPO, "number": 7, **params}
     assert checks.check(request("github.update_pull_request", full)) == full
+
+
+JOB_SOURCES = ["/params/number", "/params/ref", "/params/run_id"]
+
+
+@pytest.mark.parametrize(
+    ("params", "pointers"),
+    [
+        ({}, JOB_SOURCES),
+        ({"run_id": 1, "number": 2}, JOB_SOURCES),
+        ({"run_id": 1, "ref": "main", "number": 2}, JOB_SOURCES),
+        ({"run_id": 0}, ["/params/run_id"]),
+        ({"run_id": True}, ["/params/run_id"]),
+        ({"run_id": 9_007_199_254_740_992}, ["/params/run_id"]),
+        ({"number": 1, "job": ""}, ["/params/job"]),
+        ({"number": 1, "job": "j" * 101}, ["/params/job"]),
+    ],
+)
+def test_job_logs_name_exactly_one_run_or_head(params: dict[str, Any], pointers: list[str]) -> None:
+    """ADR-552: one run (`run_id`), or the commit whose newest runs are read (`ref`, `number`)."""
+    failed = refused("github.get_job_logs", {"repo": REPO, **params})
+    assert (failed.code, failed.pointers) == ("params_invalid", pointers)
+
+
+@pytest.mark.parametrize("params", [{"run_id": 9_007_199_254_740_991}, {"ref": "feature/x"}, {"number": 7, "job": "x"}])
+def test_job_logs_with_one_source_pass(params: dict[str, Any]) -> None:
+    full = {"repo": REPO, **params}
+    assert checks.check(request("github.get_job_logs", full)) == full
+
+
+def test_a_rerun_names_its_run() -> None:
+    failed = refused("github.rerun", {"repo": REPO, "failed_only": "yes"})
+    assert (failed.code, failed.pointers) == ("params_invalid", ["/params/failed_only", "/params/run_id"])
 
 
 def test_a_pull_request_update_of_a_foreign_repository_is_refused() -> None:

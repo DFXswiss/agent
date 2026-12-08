@@ -97,6 +97,8 @@ def _repo(**changes: Any) -> dict[str, Any]:
             config_data(repositories=[_repo(releases=[{"head": "develop", "base": "main"}] * 2)]),
             "/repositories/0/releases/1",
         ),
+        (config_data(repositories=[_repo(statuses="all")]), "/repositories/0/statuses"),
+        (config_data(repositories=[_repo(statuses=None)]), "/repositories/0/statuses"),
     ],
 )
 def test_a_configuration_that_does_not_fit_is_refused(data: Any, pointer: str) -> None:
@@ -112,6 +114,17 @@ def test_an_unreadable_configuration_is_refused(tmp_path: Path) -> None:
     broken.write_text("{", encoding="utf-8")
     with pytest.raises(ConfigError):
         load(broken)
+
+
+def test_the_statuses_setting_of_a_repository() -> None:
+    """Which commit statuses a repository's heads get (`repos.STATUS_MODES`): `both` while nothing is set, so a branch
+    rule that requires `agent/<name>` keeps working until the repository is switched to `aggregate`."""
+    default = parse(config_data()).repositories[0]
+    assert (default.statuses, default.per_check, default.aggregated) == ("both", True, True)
+    checks = parse(config_data(repositories=[_repo(statuses="checks")])).repositories[0]
+    assert (checks.statuses, checks.per_check, checks.aggregated) == ("checks", True, False)
+    only = parse(config_data(repositories=[_repo(statuses="aggregate")])).repositories[0]
+    assert (only.statuses, only.per_check, only.aggregated) == ("aggregate", False, True)
 
 
 def test_repository_names() -> None:
@@ -184,6 +197,7 @@ def test_the_checks_are_read_with_their_defaults() -> None:
         (_document({"name": "a", "command": "x", "runs-on": "ubuntu"}), "/checks/0"),
         (_document({"name": "Bad", "command": "x"}), "/checks/0/name"),
         (_document({"name": 5, "command": "x"}), "/checks/0/name"),
+        (_document({"name": "ci", "command": "x"}), "/checks/0/name"),  # `agent/ci` is the aggregate
         (_document({"name": "a", "command": ""}), "/checks/0/command"),
         (_document({"name": "a", "command": "a\x00b"}), "/checks/0/command"),
         (_document({"name": "a", "command": "x" * 4097}), "/checks/0/command"),

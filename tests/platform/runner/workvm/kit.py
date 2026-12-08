@@ -7,7 +7,9 @@ import base64
 import hashlib
 import io
 import json
+import math
 import tarfile
+import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -16,7 +18,7 @@ from typing import Any
 
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
-from agent_runner.vm.lima import Instance, LimaError
+from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
 from agent_runner.workvm import browser_helper, jobs, sync
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import Deps, Settings, WorkVms
@@ -141,6 +143,8 @@ class FakeLima:
 
     def start(self, name: str, **_: Any) -> None:
         self._check("start")
+        if name not in self.world.instances:  # as `Lima._require`: also an instance out of sight (`unmount`)
+            raise LimaNotFound("start")
         self.world.instances[name] = "Running"
 
     def stop(self, name: str) -> None:
@@ -149,7 +153,10 @@ class FakeLima:
 
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
         self._check("delete")
-        return self.world.instances.pop(name, None) is not None
+        existed = self.world.instances.pop(name, None) is not None
+        if self.world.on_delete is not None:
+            self.world.on_delete(self.world, name)
+        return existed
 
     def get(self, name: str) -> Instance | None:
         status = self.world.instances.get(name)
@@ -159,6 +166,8 @@ class FakeLima:
 
     def list(self) -> list[Instance]:
         """The instances of this slot's Lima home (an instance a test added directly is in every slot)."""
+        if self.world.on_list is not None:
+            self.world.on_list(self.world)
         if self.slot in self.world.fail_list:
             raise LimaError("lima_failed", "list", returncode=1, detail=self.world.lima_stderr)
         return [
@@ -268,6 +277,8 @@ class FakeHelper:
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
+        if self.world.on_shell is not None:
+            self.world.on_shell(self.world)
         if command in self.world.helper_fail:
             return self.world.helper_fail[command]
         if command == "list":
@@ -321,7 +332,8 @@ class FakeHelper:
         assert out is not None
         if command == "packfile":
             self.world.packed.append(args[0])
-            out.write_bytes(pack_tar({args[1]: b"\x89PNG"}))
+            answer = self.world.packfile
+            out.write_bytes(pack_tar({args[1]: b"\x89PNG"}) if answer is None else answer)
         else:
             out.write_bytes(self.pack)
         return ShellResult(0, b"", False)
@@ -485,10 +497,35 @@ class World:
     emit_error: Exception | None = None
     now: datetime = START
     boundary: bool = True
+    volume: bool = True
+    """The volume of the slot homes hangs at its mount point: `Deps.volume_look` (a fresh look) and, unless
+    `cached_volume` is set, `Deps.volume_ok`."""
+    cached_volume: bool | None = None
+    """`Deps.volume_ok` answers this when set: the cached answer of an earlier look (`service.VolumeCheck`)."""
+    volume_looks: int = 0
+    """The fresh looks taken (`Deps.volume_look`)."""
+    remounts: bool = False
+    """A fresh look that finds the volume away mounts it back (`volume.keep_in_place`): `mount` and "in place"."""
+    away_at: float = -math.inf
+    """When a fresh look last found the volume away, also one that mounted it back (`Deps.volume_away_at`)."""
+    look_error: Exception | None = None
+    """A fresh look raises this when set (`Deps.volume_look`)."""
+    on_list: Callable[[World], None] | None = None
+    """Called before every Lima listing (`FakeLima.list`)."""
+    on_look: Callable[[World], None] | None = None
+    """Called before every fresh look (`Deps.volume_look`)."""
+    on_delete: Callable[[World, str], None] | None = None
+    """Called with the instance's name after every Lima deletion (`FakeLima.delete`)."""
+    on_shell: Callable[[World], None] | None = None
+    """Called before every `workvm-job` call of a VM (`FakeHelper`)."""
+    hidden: dict[str, str] = field(default_factory=dict)
+    """The instances out of sight while the volume is unmounted (`unmount`)."""
     holds: bool | None = None
     """`Deps.boundary_holds` (None: not given, `boundary` decides for the running VMs too)."""
     free_mib: int = 1_000_000
     image: str | None = "wp-t-wimg-1"
+    image_tag: str | None = None
+    """`Deps.image_tag`: the runner's own source tag (None: the image is not compared, HOT-60)."""
     settings: Settings = field(
         default_factory=lambda: Settings(
             slots=2,
@@ -509,6 +546,8 @@ class World:
     """Work VMs that answer no shell call (a killed VM)."""
     packed: list[str] = field(default_factory=list)
     """VM paths `workvm-job packfile` brought out of a VM."""
+    packfile: bytes | None = None
+    """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
     helper: FakeHelper = field(init=False)
     browser: FakeBrowser = field(init=False)
 
@@ -518,6 +557,65 @@ class World:
 
     def guest(self) -> FakeGuest:
         return FakeGuest(self)
+
+    def unmount(self, *, remounts: bool = True) -> None:
+        """The volume of the slot homes goes away after a look said "in place" (the cached answer still says so): Lima
+        lists none of the instances and a job list fails; with `remounts` the next fresh look mounts it back."""
+        self.hidden.update(self.instances)
+        self.instances.clear()
+        self.helper_fail["list"] = ShellResult(255, b"", False)
+        self.volume, self.cached_volume, self.remounts = False, True, remounts
+
+    def mount(self) -> None:
+        """The volume hangs at its mount point again: every instance is back and the job lists answer."""
+        self.instances.update(self.hidden)
+        self.hidden.clear()
+        self.helper_fail.pop("list", None)
+        self.volume, self.cached_volume = True, None
+
+    def remounted_by_something_else(self, *, at_list: bool = True) -> None:
+        """Something else than the runner (macOS after an update, runbook `work-vms.md`) unmounts the volume of the slot
+        homes - just before the next Lima listing (`at_list`), else now - and mounts the same volume back just before
+        the next fresh look: the listing and the job lists asked meanwhile lack everything, the look finds the volume in
+        place and records no away time, and nothing at the mount point tells the volume before from the volume after
+        (the same APFS volume keeps its device and its root inode)."""
+
+        def unmounted(world: World) -> None:
+            world.on_list = None
+            world.hidden.update(world.instances)
+            world.instances.clear()
+            world.helper_fail["list"] = ShellResult(255, b"", False)
+
+        def mounted_back(world: World) -> None:
+            world.on_look = None
+            world.mount()
+
+        if at_list:
+            self.on_list = unmounted
+        else:
+            unmounted(self)
+        self.on_look = mounted_back
+
+    def unmounted_again(self, *, at_list: bool = True, remounts: bool = False) -> None:
+        """After `remounted_by_something_else`: once the look mounted the volume back and said "in place", something
+        else unmounts it again - just before the next Lima listing (`at_list`, the second listing), else just before the
+        next `workvm-job` call (the job list asked again fails); with `remounts` the next fresh look mounts it back
+        (and records the away time)."""
+        mounted_back = self.on_look
+        assert mounted_back is not None
+
+        def unmounted(world: World) -> None:
+            world.on_list = world.on_shell = None
+            world.unmount(remounts=remounts)
+
+        def look(world: World) -> None:
+            mounted_back(world)
+            if at_list:
+                world.on_list = unmounted
+            else:
+                world.on_shell = unmounted
+
+        self.on_look = look
 
     def run[T](self, body: Callable[[WorkVms], Coroutine[Any, Any, T]]) -> T:
         async def main() -> T:
@@ -547,6 +645,21 @@ class World:
 
         async def boundary_holds() -> bool:
             return bool(world.holds)
+
+        async def volume_ok() -> bool:
+            return world.volume if world.cached_volume is None else world.cached_volume
+
+        async def volume_look() -> bool:
+            world.volume_looks += 1
+            if world.on_look is not None:
+                world.on_look(world)
+            if world.look_error is not None:
+                raise world.look_error
+            if not world.volume:
+                world.away_at = time.monotonic()
+                if world.remounts:
+                    world.mount()
+            return world.volume
 
         async def free_memory_mib() -> int:
             return world.free_mib
@@ -578,10 +691,14 @@ class World:
             base_for=base_for,
             boundary_ok=boundary_ok,
             boundary_holds=None if self.holds is None else boundary_holds,
+            volume_ok=volume_ok,
+            volume_look=volume_look,
+            volume_away_at=lambda: world.away_at,
             free_memory_mib=free_memory_mib,
             log=self.logs.append,
             sleep=sleep,
             scratch=self.tmp,
             exhausted=lambda org_id: org_id in world.exhausted,
             capture=world.capture,
+            image_tag=world.image_tag,
         )

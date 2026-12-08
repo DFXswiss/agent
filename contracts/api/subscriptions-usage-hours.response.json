@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-usage-hours.response.json",
+  "title": "GET /v1/me/subscriptions/usage/hours response",
+  "description": "The tokens per hour of the usage overview (03-api.md section 4.8, SUB-HOURS): per hour of the span the sum of the four token counts of every use of the caller's own subscriptions and of the caller's own use of other owners' subscriptions, the `tokens` the usage overview counts. `since` is the start of the hour that holds the requested `since`, `until` the end of the span; every hour from `since` that begins before `until` is listed, oldest first, also one without use (`tokens` 0). Numbers only.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "until": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "minute": {
+      "type": "integer",
+      "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
+    },
+    "hours": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/hour"
+      },
+      "minItems": 1,
+      "maxItems": 2210
+    }
+  },
+  "required": ["since", "until", "minute", "hours"],
+  "additionalProperties": false,
+  "$defs": {
+    "hour": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["start", "tokens"],
+      "additionalProperties": false
+    }
+  }
+}

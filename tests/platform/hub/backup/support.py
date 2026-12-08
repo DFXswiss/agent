@@ -184,7 +184,7 @@ class Estate:
         scene, now = self.scene, self.hub.clock()
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
-        attachment_object = new_id()
+        attachment_object, captured = new_id(), new_id()
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -229,6 +229,11 @@ class Estate:
                 (writer.id, self.task, now),
             ),
             (
+                "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number)"
+                " VALUES (%s, %s, %s, 1)",
+                (self.task, writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
                 " subagents_total, subagents_active, updated_at)"
                 " VALUES (%s, %s, %s, %s, 'working', 'working', %s, 1, 0, 0, %s)",
@@ -239,6 +244,18 @@ class Estate:
                 "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
                 " VALUES (%s, 'test', 1, 'on', %s, 'web', %s, %s)",
                 (self.task, writer.id, now, writer.id),
+            ),
+            (
+                # a captured task of the workgroup and its link to the task (ADR-455 section 4)
+                "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+                " SELECT %s, org_id, wg_id, owner_id, 'idle', created_at, state_at, last_activity_at FROM hub.task"
+                " WHERE id = %s",
+                (captured, self.task),
+            ),
+            (
+                "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
+                " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
+                (new_id(), org, captured, self.task, writer.id, now),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
@@ -647,6 +664,33 @@ class Estate:
                 "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
+            ),
+            # its merge state and a conflict notice that waits for a session (ADR-608)
+            (
+                "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
+                " conflict_since, told_key, told_at, told_session_id)"
+                " VALUES (%s, 1, 'tag', 'conflict', %s, %s, %s, %s, %s, %s, %s)",
+                (wg, "K" * 42 + "Q", now, now, now, "J" * 42 + "Q", now, self.session),
+            ),
+            (
+                "INSERT INTO hub.pr_link_notice (wg_id, epoch, tag, task_id, conflict_key, sealed, created_at)"
+                " VALUES (%s, 1, 'tag', %s, %s, %s, %s)",
+                (wg, self.task, "K" * 42 + "Q", "sealed", now),
+            ),
+            # who took part in it (ADR-650)
+            (
+                "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at,"
+                " created_at) VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, %s, %s)",
+                (
+                    "01930033-0000-7000-8000-0000000006a0",
+                    wg,
+                    "T" * 42 + "Q",
+                    self.task,
+                    self.session,
+                    "S" * 378 + "Q",
+                    now,
+                    now,
+                ),
             ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (

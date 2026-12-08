@@ -23,7 +23,7 @@ TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
 	platform-test-hub platform-test-runner platform-test-affected platform-web-check contracts-version runner-crypto-copy \
-	runner-crypto-copy-check
+	runner-crypto-copy-check native-opaque
 
 platform-ci: $(PLATFORM_CI_STEPS)
 
@@ -38,10 +38,12 @@ platform-ci-concurrent:
 	@printf '%s\n' platform-ci-linux
 	@if [ "$(PLATFORM_TEST_WORKERS)" != 0 ]; then printf '%s\n' platform-e2e; fi
 
-# Through $(PYTHON), so the A38 job `platform-static` (.github/a38.json) needs no tool on PATH.
+# Through $(PYTHON), so the A38 job `platform-static` (.github/a38.json) needs no tool on PATH. The migration series
+# are checked here, without a database, so a duplicate number fails the static job (scripts/check_migrations.py).
 platform-lint:
 	$(PYTHON) -m ruff check $(PY_PATHS)
 	$(PYTHON) -m ruff format --check $(PY_PATHS)
+	$(PYTHON) scripts/check_migrations.py
 
 platform-types:
 	$(PYTHON) -m mypy
@@ -121,6 +123,11 @@ runner-crypto-copy:
 
 runner-crypto-copy-check:
 	$(PYTHON) tests/platform/runner/crypto/copy_tool.py --check
+
+# The repository's own OPAQUE binding (native/opaque/README.md): builds it with maturin and the Rust toolchain from the
+# pinned Cargo.lock and installs it into the active environment. The platform tests of the crypto need it.
+native-opaque:
+	$(PYTHON) -m pip install ./native/opaque
 
 # E2E orchestrator and specs (07-testing.md section 5): lint, types, unit tests with 100 % coverage, traceability.
 platform-e2e:

@@ -98,8 +98,9 @@ def measured(item: ItemContext, text: str | None) -> datetime:
 
 
 PROMPT_OF_PERSON = (
-    "SELECT 1 FROM hub.event WHERE task_id = %s AND kind = 'prompt'"
-    " AND (author_id = %s OR author_id IN (SELECT id FROM hub.agent WHERE user_id = %s)) LIMIT 1"
+    "SELECT 1 FROM hub.event e JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
+    " WHERE e.task_id = %s AND e.kind = 'prompt'"
+    " AND (e.author_id = %s OR e.author_id IN (SELECT id FROM hub.agent WHERE user_id = %s)) LIMIT 1"
 )
 """A prompt of the task written by the person or by one of the person's agents (ADR-082: an agent's prompt is its
 user's)."""

@@ -12,8 +12,15 @@ branch of it.
 ```bash
 uv venv --python 3.12 .venv && . .venv/bin/activate
 pip install -e ".[platform,hub,platform-test]"   # agent-hub, agent-runner, agent-guest, agent-platform, doubles
+make native-opaque                               # the OPAQUE binding native/opaque; needs Rust 1.85 or later
 cd web && npm ci && cd ..                        # Node version in web/.nvmrc
 ```
+
+`make native-opaque` builds the repository's own OPAQUE binding with the Rust toolchain (1.85 or later, the
+`rust-version` of `native/opaque/Cargo.toml`; for example through `rustup`) and installs it into the active
+environment; without it the crypto tests of the hub and the runner copy fail on `import agent_opaque`, and so do
+`make platform-test` and `make platform-ci`. Run it again after a change below `native/opaque` (see
+`native/opaque/README.md`).
 
 Tests need a real PostgreSQL ≥ 16 (no mocks, never skipped):
 
@@ -28,7 +35,7 @@ For the hub tests a missing variable fails the suite (`pytest.fail`); the runner
 
 | Command | What it runs |
 |---|---|
-| `make platform-ci` | `ruff check` + `ruff format --check`, `mypy --strict`, pytest of hub, runner, guest, doubles, agent tool, probes library and monitoring helpers with **one** gate of 100 % lines and branches (`.coveragerc-platform`, combined with the Linux part), contract version tests and the derived-file guard, web gates (`npm run lint`, `typecheck`, `test:coverage` – Vitest, `src/core` 100 % –, `test:e2e` – Playwright with the merged monocart gate over `src` 100 % –, `build:check`, `build` with the SRI/CSP check), E2E orchestrator lint/types/tests (100 %) |
+| `make platform-ci` | `ruff check` + `ruff format --check` and the migration series check without a database (`scripts/check_migrations.py`), `mypy --strict`, pytest of hub, runner, guest, doubles, agent tool, probes library and monitoring helpers with **one** gate of 100 % lines and branches (`.coveragerc-platform`, combined with the Linux part), contract version tests and the derived-file guard, web gates (`npm run lint`, `typecheck`, `test:coverage` – Vitest, `src/core` 100 % –, `test:e2e` – Playwright with the merged monocart gate over `src` 100 % –, `build:check`, `build` with the SRI/CSP check), E2E orchestrator lint/types/tests (100 %) |
 | `make platform-ci-linux` (on the runner device) | `scripts/guest-ci.sh`: the tests marked `linux` (Landlock, systemd units, nftables, guest services) as root in the Lima VM `<prefix>guest-ci`; copies `.coverage.linux.*` back for `coverage combine` |
 | `make platform-test-hub`, `make platform-test-runner` | short runs of one part, gated at 100 % for the files of that part |
 | `make platform-web`, `make platform-e2e` | the web gates and the E2E orchestrator gates alone |
@@ -79,7 +86,8 @@ What it does:
 - builds the client into `~/.agent-dfx-swiss-local/build/` with the production platform root key (taken from the
   hub's `GET /v1/config`, or from `VITE_PLATFORM_ROOT_KEY` when set) and rebuilds on every change of `web/`; the window
   reloads itself after each rebuild;
-- serves that build over HTTPS (HTTP/2 like the hub, so any number of tabs keep their event streams open) on
+- serves that build over HTTPS (HTTP/2 like the hub, so the browser's own connection limit does not cap the tabs'
+  event streams; the hub keeps at most 8 open streams per user, `03-api.md` section 5) on
   `127.0.0.1:8443` and forwards every other path (`/v1/…`, streams, WebSockets,
   `/agents.md`) unchanged to the hub, resolved through public DNS (one query to 1.1.1.1 of at most 2 s; where that is
   blocked, the system resolver for the rest of the run, whose answer is refused if it is this machine, so a hosts entry

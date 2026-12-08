@@ -60,16 +60,14 @@ the database.**
   successor after a device failure (`session.restore_object`, ADR-087 §3) is never pruned before that successor has completed one of its
   own.
 - **Closed tasks.** A closed task is not continued unless someone reopens it with a prompt. Its checkpoints are deleted
-  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **2** since the addendum of 2026-12-08, 30 before) days after closing (job
-  `storage.context_retention`, hourly, one object per transaction; the delete repeats the condition in the same
-  statement, so a task reopened meanwhile keeps them). Reason: the hub's copy of a closed task's checkpoint only
-  serves a reopening on *another* device - the device that ran the task keeps the newest checkpoint of every task in
-  its own cache (`agent_runner.contexts.checkpoint`, "Cache") - and the 30 days held 28 of the 42 GB of live
-  checkpoints (addendum). **Reopening**: a prompt to a closed task continues the original conversation as before
-  (ADR-072 §1) on the device that ran it, and within the window on any device; otherwise the new main session takes
-  the documented path `context_missing` - it reads the task's messages, and its repositories are where the task left
-  them on GitHub (branch, pull request). Idle and failed tasks keep their checkpoints: they are not ended ("Retry" and
-  the next prompt continue them).
+  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**) days after closing (job `storage.context_retention`, hourly, one
+  object per transaction; the delete repeats the condition in the same statement, so a task reopened meanwhile keeps
+  them). Reason: a follow-up of a closed task - a review comment, a failed release - comes within
+  days; four weeks cover a review cycle and a release with margin, and with the reference the checkpoints of that
+  window are small. **Reopening**: a prompt to a closed task within the window continues the original conversation as
+  before (ADR-072 §1); after it the new main session takes the documented path `context_missing` - it reads the task's
+  messages, and its repositories are where the task left them on GitHub (branch, pull request). Idle and failed tasks
+  keep their checkpoints: they are not ended ("Retry" and the next prompt continue them).
 - **One-time cleanup.** `agent-hub storage-cleanup` applies the rules once to the stored backlog, beside the running hub,
   as its writer role: the checkpoints beyond `KEEP` and those of tasks closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (or
   `--closed-days` ago, for an operator who must free space sooner), one object per transaction with a pause between
@@ -114,8 +112,7 @@ it, and the browser keeps recording. Whether these pictures go is the owner's de
   `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
   transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
   (8192 in all); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
-  newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone with the checkpoints of a closed task
-  (`AGENT_HUB_CONTEXT_CLOSED_DAYS`, section 1).
+  newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone with the checkpoints of a task closed 30 days ago.
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
   `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
@@ -157,7 +154,7 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 
 ## Consequences
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
-  and give the checkpoints of closed tasks back after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (2 days since the addendum). Existing full checkpoints are replaced by small ones as
+  and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.
 - No terminal recording is available any more (E-46); the session's conversation and tool calls are. The deletion
   cannot be undone except from a backup taken before it. New hub migration 0051 (`hub.event_pruned`, `hub.prune_terminal`); new setting
@@ -168,15 +165,17 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
   `git.json` of the context archive (an older runner refuses such an archive at a restore and takes the reported
   emergency path, `context_invalid`, ADR-072 §7: runners are updated together).
 
-## Addendum of 2026-12-08: why the bounds did not hold, and the fix
+## Addendum of 2026-12-08: why the bounds did not hold, and the dead space
 
 **Measured** on the production hub on 2026-12-08 (read-only; database 99 GB, 39 GB on 2026-12-04, 11 GB on
 2026-11-30): `hub.context_chunk` 78 GB, of which 77 GB TOAST, while its live chunks hold 43 GB (`sum(pg_column_size)`)
 and `hub.context_object` sums to 42 GB - 962 complete checkpoints (42.2 GB) and 21 450 complete logs (1.1 GB). TOAST
-statistics: 13.1 million live and 1.7 million dead rows, 32 autovacuum runs. `hub.event` 14 GB (6.6 GB TOAST, no dead
+statistics (`pg_stat_all_tables`, PostgreSQL's running estimates): about 13.1 million live and 1.7 million dead rows,
+32 autovacuum runs. `hub.event` 14 GB (6.6 GB TOAST, no dead
 rows), `hub.audit` 4.5 GB, `hub.outbox_receipt` 0.9 GB. The live checkpoints by task state: closed 28.1 GB (766
 tasks; 26 GB of them closed within the last 7 days), idle 9.1 GB (133), starting 2.7 GB (22), working 2.3 GB (38),
-failed 0.2 GB (3). The largest single checkpoints are 1.6, 1.3 and 0.5 GB; one task committed a 1.35 GB checkpoint
+failed 0.2 GB (3) - each rounded by `pg_size_pretty`, so their sum (42.4 GB) differs from the exact 42.2 GB. The
+largest single checkpoints are 1.6, 1.3 and 0.5 GB; one task committed a 1.35 GB checkpoint
 every ten minutes while it worked (audit `session.context_saved`, 2026-12-05).
 
 **Why the bounds of this ADR did not hold.** The rule "one checkpoint per task" holds (only tasks with a pinned
@@ -187,45 +186,45 @@ predecessor hold two). Two things grow beside it:
    `autovacuum_vacuum_scale_factor` (0.2) of its rows are dead - for 13 million TOAST rows about 2.6 million rows, 5 GB
    - so the file grows to the high-water mark of live plus not yet vacuumed chunks and never shrinks: 35 GB of the
    78 GB are free or dead space.
-2. *Closed tasks.* The 30 days of section 1 kept every checkpoint of a closed task for a month; with about 90 closed
-   tasks a day and about 40 MB each (some several hundred MB) that is 28 of the 42 GB of live checkpoints.
+2. *Closed tasks.* The window of section 1 is filling: HOT-37 removed the backlog at the start of December, and since
+   then every closed task keeps its checkpoint for 30 days. About 90 tasks close per day (617 in the last 7 days) at
+   about 42 MB each (some several hundred MB): 3.7 GB a day, 28 of the 42 GB of live checkpoints after a week. With
+   the window full the closed tasks alone would hold about 110 GB.
 
-**The rule** (what the hub keeps of `context_object` and `context_chunk`):
+**The fix of this addendum: the dead space.** Migration `0096_context_chunk_autovacuum` vacuums `hub.context_chunk`
+after 100 dead rows and its TOAST table after 100 000 dead rows (about 200 MB; a TOAST row holds about 2 KB, a chunk
+row 2 MiB) instead of a fifth of the table. New chunks then reuse the space of the pruned ones, and the file stays
+within the live chunks plus about the largest checkpoint in flight (1.6 GB) and the threshold. It changes no rule of
+what is kept and deletes nothing: it only lets PostgreSQL reuse the space of rows that are gone already.
 
-- an open task (`working`, `starting`, `idle`, `failed`, any state but `closed`): its newest complete checkpoint, a
-  checkpoint pinned for a successor that has none of its own, and its newest `AGENT_HUB_LOG_KEEP` logs - for as long
-  as the task is open (unchanged);
-- a closed task: the same for `AGENT_HUB_CONTEXT_CLOSED_DAYS` = **2** days after its close, then nothing; a reopening
-  restores from the cache of the device that ran it, elsewhere it takes `context_missing` (section 1);
-- an upload without a chunk for 6 hours goes (unchanged);
-- the space of what goes is reused at once: migration `0080_context_chunk_autovacuum` vacuums `hub.context_chunk`
-  after 100 dead rows and its TOAST table after 100 000 dead rows (about 200 MB) instead of a fifth of the table.
+**What the hub keeps is not changed here (E-66).** Rule [E-66](../KONZEPT.md#e-66) of 2026-12-07 - the hub does not
+delete what it receives and what is informative or useful - names the retention rules of this ADR as an open deviation
+that the owner decides. So this addendum keeps every rule of sections 1 and 3 as it is (one checkpoint per task, 30
+days for a closed task, `AGENT_HUB_LOG_KEEP`, 6 hours for an abandoned upload) and shortens or lengthens none. The
+measured choices for that decision:
 
-No live or resumable session loses a checkpoint it needs: an open task keeps its newest, and the deletion of a closed
-task's repeats the "closed before the cutoff" condition in its own statement (a reopening wins).
+| Closed tasks keep their checkpoints | Live checkpoints in steady state | Note |
+|---|---|---|
+| 2 days | about 22 GB (open 14.3 + closed 7.5 + logs 0.6) | the device that ran a task keeps its newest checkpoint in its cache (`agent_runner.contexts.checkpoint`, "Cache"), so a reopening there still restores; elsewhere `context_missing` |
+| 30 days (today) | about 125 GB (open 14.3 + closed 110 + logs) | reached about four weeks after HOT-37 |
+| for ever (E-66 without exception) | grows by about 3.7 GB a day, about 1.35 TB a year | nothing of a closed task is lost |
 
-**Expected size.** Live checkpoints of open tasks 14.3 GB (measured), closed tasks within two days about 7.5 GB (26
-GB per 7 days), logs about 0.6 GB: about 22 GB of live chunks; with prompt vacuums the file stays within about the
-largest checkpoint in flight (1.6 GB) plus the 200 MB threshold above that - about 24 GB instead of 78 GB, and it
-follows the open work instead of the calendar. The database as a whole: about 24 GB of checkpoints, 14 GB of events,
-4.5 GB of audit and about 2 GB of the rest - about 45 GB after the reclaim, against 99 GB.
+**Expected size with this change.** Live checkpoints 43 GB today, growing towards the steady state of the chosen
+rule; the file stays within about 2 GB above them instead of 35 GB. After the one-time reclaim the table holds about
+45 GB instead of 78 GB, the database about 66 GB instead of 99 GB (14 GB events, 4.5 GB audit, about 2 GB the rest).
 
-**Rollout.** (1) Deploy the hub: `agent-hub migrate` applies `0080_context_chunk_autovacuum` (storage parameters
-only, a `SHARE UPDATE EXCLUSIVE` lock for the moment of the change, no rewrite). The hourly job
-`storage.context_retention` then deletes the checkpoints and logs of tasks closed more than two days ago, 500 objects
-per pass, oldest ID first - about 600 checkpoints (20 GB) and 10 000 small logs, a day of hourly passes. To take them
-at once: `agent-hub storage-cleanup --phase
-contexts` (runbook hub-storage, section 3), one object per transaction; at the measured 20 GB about 10 to 20 minutes,
-bound by the disk's write rate for the TOAST deletes. (2) Give the space back: `agent-hub storage-reclaim --table
-context_chunk` as the owner - `VACUUM FULL` copies the live chunks (about 22 GB) into a new file, so the disk needs
-that much free room, and holds the table's exclusive lock for about a minute per GB, 20 to 25 minutes in which
-checkpoint uploads wait and are retried by the runners; without that room or that pause use `--plain`, and the space
-is reused instead of given back. The backup takes accordingly less time afterwards.
+**Rollout.** (1) Deploy the hub: `agent-hub migrate` applies `0096_context_chunk_autovacuum` (storage parameters only,
+a `SHARE UPDATE EXCLUSIVE` lock for the moment of the change, no rewrite); from then on the table stops growing beyond
+its live content. (2) Give the 35 GB back once: `agent-hub storage-reclaim --table context_chunk` as the owner
+(runbook hub-storage, section 4). `VACUUM FULL` copies the live chunks (about 43 GB) into a new file, so the disk
+needs that much free room, and holds the table's exclusive lock for about a minute per GB - 40 to 45 minutes in which
+checkpoint uploads wait and are retried by the runners, so run it at a quiet time. Without that room or that pause use
+`--plain`: the space is reused instead of given back. No `storage-cleanup` is needed for this change.
 
-**Not changed here.** `hub.event` (14 GB): which kinds fill its 6.6 GB of TOAST is not measured yet (query Q6 of the
-task, a full scan); the prepared `--phase browser` (section 2) stays the owner's decision. The size of single
-checkpoints (up to 1.6 GB: workspace content that git does not hold) is bounded by the runner's workspace limit
-(4 GiB) and the hub's `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (8 GiB) as before.
+**Not changed here.** `hub.event` (14 GB): which kinds fill its 6.6 GB of TOAST is not measured yet (a full scan of
+the table); the prepared `--phase browser` (section 2) stays the owner's decision. The size of single checkpoints (up
+to 1.6 GB: workspace content that git does not hold) is bounded by the runner's workspace limit (4 GiB) and the hub's
+`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (8 GiB) as before.
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.

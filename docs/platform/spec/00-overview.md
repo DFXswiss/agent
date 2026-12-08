@@ -72,6 +72,13 @@ fixture or commit names internal host names, IP addresses or secrets.
  only from the execution device. The hub never talks to them on behalf of content.
 ```
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): the credential vault,
+> the operations with a credential, the model credential injection and every call to an outside service with a
+> credential move from the runner device of the platform to the central executor, a principal of the platform on a
+> host it operates; the runner device keeps the VMs and carries sealed data only. The picture, the RUN row of §2 and
+> the boundaries B4 and B6 of §3 describe the state built today; the remaining deviation is in
+> [KONZEPT part D](../KONZEPT.md#d-offen). Devices of an organization: ADR-538 §6, D-538-1.
+
 ## 2. Components
 
 | ID | Component | Repo / path | Runs on | Responsibility |
@@ -93,9 +100,9 @@ fixture or commit names internal host names, IP addresses or secrets.
 | B1 Browser ↔ Hub | browser (after passkey + identity unlock) | hub | E2E encryption (`04-crypto.md`), client-side membership-log verification, signed events. The hub can withhold or delay data but cannot read, forge or inject. |
 | B2 Runner ↔ Hub | runner (device keys) | hub | same as B1; runner verifies the membership log and every author signature before acting on an event (prompt, setting, assignment). |
 | B3 Hub ↔ Internet | hub | everybody | signed requests, passkey ceremonies, rate limits, input limits, strict CSP. |
-| B4 Runner host ↔ VM | runner host | VM (guest agent and sessions) | Only the host initiates connections (Lima-forwarded unix socket); the guest never holds device keys or scope keys; it receives exactly the plaintext of its own workgroup that it needs. |
+| B4 Runner host ↔ VM | runner host | VM (guest agent and sessions) | Only the host initiates connections (Lima-forwarded unix socket); the guest never holds device keys or scope keys; it receives exactly the plaintext of its own workgroup that it needs. Target of ADR-538 §4a (E-62, step P7): the runner no longer reads that plaintext; the guest holds in memory, for the current boot, the session keys of its own sessions that the central executor seals to its boot key, never a workgroup or organization key. |
 | B5 Guest agent ↔ session sandbox | guest agent (`platform` user) | Claude Code session | Two independent layers (`05-runner.md` §4): Claude Code managed settings + HTTP hooks, and OS sandbox (UID, systemd, Landlock, noexec, nftables). Sessions reach only `127.0.0.1:7700`. |
-| B6 Execution device ↔ outside services | execution device | model providers, GitHub, mailbox | TLS, per-credential scoping (GitHub App, OpenRouter guardrail), formal operation checks. |
+| B6 Execution device ↔ outside services | execution device | model providers, GitHub, mailbox | TLS, per-credential scoping (GitHub App, OpenRouter guardrail), formal operation checks. Target of ADR-538 (E-62): the central executor, not the runner device of the platform, is this boundary's inner side (note in §1). |
 | B7 Agent tool ↔ Hub (ADR-056, `11-agent-access.md`) | agent tool `agent-platform` on the user's computer: a trusted client of the user (holds the user's identity, decrypts, verifies like a browser) | hub | as B1: the tool verifies logs, wraps and the platform log itself and pins the hub key at pairing (`11-agent-access.md` §8.3); the identity reaches it only sealed with a secret the hub never sees. The user trusts the agent like an unlocked browser of their own: it can do everything the user can. |
 
 KONZEPT §5 trust statement made concrete: the user trusts the **execution device** that serves their
@@ -129,7 +136,7 @@ credentials. Hub-visible metadata is listed exhaustively in `04-crypto.md` §7.
 | Hub database | PostgreSQL ≥ 16, one database, schema `hub`, owner/writer roles, append-only triggers | Same pattern as the Team Record (`record/migrate.py`); drops the SQLite part of the legacy hub; enables multiple hub processes via `LISTEN/NOTIFY`. |
 | Hub live channels | Browser: server-sent events read with `fetch` streaming (signed request headers). Device: WebSocket carrying **hints only**; all data moves by signed HTTP pull/push | Same transport split as the legacy hub; "push is a hint, pull is the truth" makes reconnect trivial (`03-api.md` §6). |
 | Web | TypeScript (strict), Vite, React 18, Tailwind 3, `@xterm/xterm` for the terminal view; crypto/protocol core framework-free in `web/src/core/` | Spike D recommendation; consistent with the DFX `app` repo; Vitest + Playwright give a merged 100 % gate. |
-| Web crypto | WebCrypto only (X25519, Ed25519, HKDF, AES-GCM, P-256); no JS crypto dependency | Proven byte-identical with pyca `cryptography` in Spike D. |
+| Web crypto | WebCrypto only (X25519, Ed25519, HKDF, AES-GCM, P-256); no JS crypto dependency except OPAQUE through `@serenity-kit/opaque` (ADR-563 §11.1, `04-crypto.md` §1) | Proven byte-identical with pyca `cryptography` in Spike D. |
 | Runner | Python ≥ 3.12, asyncio, httpx, websockets, psycopg 3, `cryptography`; LaunchDaemon on macOS | Same stack as `agent`; reuse of `pg.py` patterns, key file handling, mailbox polling, usage parsing. |
 | Runner store | Own local PostgreSQL cluster under `$AGENT_RUNNER_HOME/pg` | Same as `agent`; separate from any existing `agent` installation. |
 | Guest agent | Python 3.12 **standard library only** (`http.server`, `sqlite3`, `ctypes`); installed into the golden image | Boot speed, no package manager in the hot path, small audit surface; Spike B prototype is stdlib. |
@@ -170,6 +177,8 @@ src/agent_hub/                 new hub package (no import from agent_core.app, d
   static/                      built web assets (generated by `npm run build`, git-ignored except .keep)
 web/                           Vite project (package.json, src/core, src/ui, tests, e2e unit)
 contracts/                     JSON Schemas, enums/ (closed lists), vectors/, tools/make_vectors.py
+native/                        the repository's own native bindings: opaque/ (PyO3/maturin binding of opaque-ke,
+                               04-crypto.md section 1; built with `make native-opaque`, Rust 1.85 or later)
 e2e/platform/                  cross-repo E2E: orchestrator (Python), Playwright specs (TS)
 docs/platform/                 README.md (entry), PLATFORM-DESIGN.md, spec/ + adr/ (same in both repos), decisions/,
                                acceptance/, runbooks/, manual-checks/, spec-deviations.md

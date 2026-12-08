@@ -3,7 +3,9 @@ to the whole organization (03-api.md sections 4.5, 4.6, 4.6.2, 6.1; ADR-075 sect
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,6 +17,7 @@ from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows
 
 PER_VM_ONE = {**CAPACITY, "sessions_per_vm": 1}
+DERIVED = Path(__file__).parents[4] / "contracts/fixtures/api/workgroup-get.response/valid/derived.json"
 
 
 @pytest.fixture(autouse=True)
@@ -76,29 +79,92 @@ def test_nobody_chooses_a_device_that_is_not_assigned(
     assert response.json() == {"error": error, "detail": {"pointers": [pointer]}}
 
 
+AUTOMATIC = {"placement": None, "effective_placement": None, "default_stale": False}
+
+
+def served(desk: Desk) -> list[dict[str, Any]]:
+    """The default as both reads serve it: `placement`, `effective_placement` and `default_stale`."""
+    reader = desk.scene.reader.browser
+    keys = tuple(AUTOMATIC)
+    answers = (reader.get(f"/v1/workgroups/{desk.wg}/placement").json(), reader.get(f"/v1/workgroups/{desk.wg}").json())
+    return [{key: answer[key] for key in keys} for answer in answers]
+
+
 def test_the_workgroup_default_applies_to_new_tasks(desk: Desk) -> None:
+    """The default as new tasks get it is the one the reads serve as `effective_placement` (KONZEPT E-58): the hub
+    decides it once, `default_stale` says that the stored default no longer holds as stored."""
     other = desk.scene.other_device.id
     found = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/placement").json()
-    assert found == {"placement": None, "vm_per_task": False}
+    assert found == {**AUTOMATIC, "vm_per_task": False}
     vm = desk.vm(desk.scene.other_device, "running")
     stored = put_default(desk, other, vm).json()
-    assert stored == {"placement": {"device_id": other, "vm_id": vm}, "vm_per_task": False}
-    assert desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()["placement"] == {
-        "device_id": other,
-        "vm_id": vm,
-    }
+    pin = {"device_id": other, "vm_id": vm}
+    assert stored == {"placement": pin, "effective_placement": pin, "default_stale": False, "vm_per_task": False}
+    assert served(desk) == [{"placement": pin, "effective_placement": pin, "default_stale": False}] * 2
     assert len(audit_rows(desk, "wg.placement")) == 1
     body = create(desk, None).json()
-    assert body["task"]["placement"] == {"device_id": other, "vm_id": vm}
+    assert body["task"]["placement"] == pin
     # the VM is gone: the device alone counts
     desk.execute("UPDATE hub.vm SET state = 'deleted' WHERE id = %s", vm)
-    assert create(desk, None).json()["task"]["placement"] == {"device_id": other, "vm_id": None}
+    alone = {"device_id": other, "vm_id": None}
+    assert create(desk, None).json()["task"]["placement"] == alone
+    assert served(desk) == [{"placement": pin, "effective_placement": alone, "default_stale": True}] * 2
     # the device is no longer assigned: automatic
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = 99 WHERE device_id = %s", other)
     assert "placement" not in create(desk, None).json()["task"]
+    assert served(desk) == [{"placement": pin, "effective_placement": None, "default_stale": True}] * 2
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = NULL WHERE device_id = %s", other)
-    assert put_default(desk, None, None).json() == {"placement": None, "vm_per_task": False}
+    assert put_default(desk, None, None).json() == {**AUTOMATIC, "vm_per_task": False}
     assert "placement" not in create(desk, None).json()["task"]
+
+
+def test_automatic_over_a_default_is_one_request(desk: Desk) -> None:
+    """`placement: "automatic"` of `POST /v1/tasks`: the scheduler chooses and the default does not apply - no second
+    request; a repetition with the same choice is replayed, one naming another choice is `409 id_conflict`; any other
+    text is refused."""
+    other = desk.scene.other_device.id
+    put_default(desk, other, None)
+    task_id = new_id()
+    body = {"task_id": task_id, "wg_id": desk.wg, "events": desk.task_events(desk.scene.writer, task_id)}
+    browser = desk.scene.writer.browser
+    first = browser.post("/v1/tasks", json={**body, "placement": "automatic"})
+    assert first.status_code == 200, first.text
+    assert "placement" not in first.json()["task"]
+    assert not audit_rows(desk, "task.placement")
+    again = browser.post("/v1/tasks", json={**body, "placement": "automatic"})
+    assert again.json()["replayed"] is True
+    assert browser.post("/v1/tasks", json={**body, "placement": {"device_id": other}}).status_code == 409
+    assert browser.post("/v1/tasks", json=body).json()["replayed"] is True  # none named: not compared
+    fresh = new_id()
+    other_text = {"task_id": fresh, "wg_id": desk.wg, "events": desk.task_events(desk.scene.writer, fresh)}
+    refused = browser.post("/v1/tasks", json={**other_text, "placement": "anywhere"}, extensions={"contract": False})
+    assert refused.status_code == 400
+
+
+def test_automatic_repeated_over_a_chosen_device_is_a_conflict(desk: Desk) -> None:
+    """A task created on a chosen device and repeated with `"automatic"` names another choice: `409 id_conflict`."""
+    other = desk.scene.other_device.id
+    task_id = new_id()
+    body = {"task_id": task_id, "wg_id": desk.wg, "events": desk.task_events(desk.scene.writer, task_id)}
+    browser = desk.scene.writer.browser
+    assert browser.post("/v1/tasks", json={**body, "placement": {"device_id": other}}).status_code == 200
+    assert browser.post("/v1/tasks", json={**body, "placement": "automatic"}).status_code == 409
+
+
+def test_the_shared_fixture_holds_what_the_hub_serves(desk: Desk) -> None:
+    """E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the web client renders and the
+    agent tool prints as well): a default whose VM is gone is served as the fixture's - the device alone, stale."""
+    fixture = json.loads(DERIVED.read_text())
+    other = desk.scene.other_device.id
+    vm = desk.vm(desk.scene.other_device, "running")
+    put_default(desk, other, vm)
+    desk.execute("UPDATE hub.vm SET state = 'deleted' WHERE id = %s", vm)
+    found = served(desk)[1]
+    assert found["default_stale"] is fixture["default_stale"] is True
+    assert fixture["effective_placement"] == {"device_id": fixture["placement"]["device_id"], "vm_id": None}
+    assert found["effective_placement"] == {"device_id": found["placement"]["device_id"], "vm_id": None}
+    assert fixture["placement"]["vm_id"] is not None
+    assert found["placement"]["vm_id"] == vm
 
 
 def test_a_test_workgroup_runs_every_task_in_a_vm_of_its_own(desk: Desk) -> None:
@@ -107,12 +173,13 @@ def test_a_test_workgroup_runs_every_task_in_a_vm_of_its_own(desk: Desk) -> None
     other = desk.scene.other_device.id
     target = f"/v1/workgroups/{desk.wg}/placement"
     marked = desk.scene.writer.browser.put(target, json={"device_id": None, "vm_id": None, "vm_per_task": True})
-    assert marked.json() == {"placement": None, "vm_per_task": True}
-    assert desk.scene.reader.browser.get(target).json() == {"placement": None, "vm_per_task": True}
+    assert marked.json() == {**AUTOMATIC, "vm_per_task": True}
+    assert desk.scene.reader.browser.get(target).json() == {**AUTOMATIC, "vm_per_task": True}
     assert desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()["vm_per_task"] is True
     # a change of the default device alone keeps the mark
     kept = put_default(desk, other, None).json()
-    assert kept == {"placement": {"device_id": other, "vm_id": None}, "vm_per_task": True}
+    pin = {"device_id": other, "vm_id": None}
+    assert kept == {"placement": pin, "effective_placement": pin, "default_stale": False, "vm_per_task": True}
     off = desk.scene.writer.browser.put(target, json={"device_id": other, "vm_id": None, "vm_per_task": False})
     assert off.json()["vm_per_task"] is False
     details = [row[3]["vm_per_task"] for row in audit_rows(desk, "wg.placement")]
@@ -153,6 +220,8 @@ def test_a_chosen_device_that_is_offline_or_full_waits_and_can_be_released(desk:
     body = create(desk, {"device_id": other.id}).json()
     task = body["task"]["task_id"]
     assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "placement_offline")
+    # the step the countdown offers comes from the hub (contracts/changes/ATTENTION-STATE.md)
+    assert body["task"]["waiting_action"] == "automatic"
     desk.online(other, {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0})
     response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": other.id, "vm_id": None})
     assert response.json()["task"]["state_reason"] == "placement_full"
@@ -162,6 +231,7 @@ def test_a_chosen_device_that_is_offline_or_full_waits_and_can_be_released(desk:
     detail = released.json()["task"]
     assert detail["state"] == "starting"
     assert "placement" not in detail
+    assert "waiting_action" not in detail
     session = desk.rows("SELECT device_id FROM hub.session WHERE task_id = %s", task)[0][0]
     assert str(session) == desk.scene.device.id
 

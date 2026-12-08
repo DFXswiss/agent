@@ -255,7 +255,9 @@ describe('the banner of a main orchestrator on another computer', () => {
     });
     await account(w, '/settings', true);
     const banner = await screen.findByTestId('shell.remote-agent');
-    expect(banner).toHaveTextContent('Your main orchestrator runs on another computer (unknown computer), connected');
+    expect(banner).toHaveTextContent(
+      'One of your orchestrators runs on another computer (unknown computer), connected',
+    );
     expect(banner).toHaveAttribute('data-agent', OLD);
     expect(await screen.findByTestId('agents.item.remote')).toHaveTextContent('Runs on another computer');
     fireEvent.click(screen.getByTestId('shell.remote-agent.disconnect'));
@@ -284,6 +286,9 @@ describe('the banner of a main orchestrator on another computer', () => {
         wg_id: null,
         task_id: null,
         ref: `agent_paired_remote::${PAIRING}`,
+        detail: { action: 'agent_paired_remote', agent: null, target: PAIRING },
+        target: { kind: 'settings' },
+        unread: 0,
         created_at: T,
         read_at: null,
       }),

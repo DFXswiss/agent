@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-02; the owner's decisions on the four questions of the draft are in "Decisions of the
 owner"); amends ADR-344
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): level 4 is opened, and `rules.set` of the level `personal` is written, by the central executor (the device that holds `CK`), never by a runner device of the platform (§2, P4); the organization and workgroup levels follow ADR-538 §4a from P7; the quote check of `rules.set` moves, with the last steps of P7, from the runner to the party open decision D-538-3 names for verifying a prompt (§4a); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§12](../KONZEPT.md#k-12), [E-04](../KONZEPT.md#e-04), [E-27](../KONZEPT.md#e-27), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -78,7 +79,7 @@ level has no device row: section 7 says why.
   (header, `ct`, `sig`): the event carries its own evidence (section 7). The person is the person of that prompt, so
   the body names no person of its own. Text, quote and prompt together must fit the bound of an event's ciphertext
   (256 KiB, `MAX_CT_BYTES` of `agent_hub/crypto/event.py`; section 7, "Size").
-- **Newest wins** by the hub's scope order (`scope_seq`), as for `settings.workgroup`; readers check the author's right
+- **Newest wins** by the hub's scope order (`scope_seq`), as for `task.agent_name`; readers check the author's right
   (E1–E5).
 - **Hub:** the kinds join `contracts/events/kinds.json`, the event-kind enums and the rights table `KIND_RULES`; the hub
   stores ciphertext only and hands the events to the devices of the scope as every other event of it. No hub migration

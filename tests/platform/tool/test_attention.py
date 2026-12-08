@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import functools
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,9 +17,10 @@ from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
+from tests.platform.contracts.harness import CONTRACTS
 
 from .conftest import Tool
-from .hubfake import HubFake, User, now_ms_text
+from .hubfake import HubFake, Request, User, now_ms_text
 from .test_tasks import default_wg
 
 QUESTION = "Which database should the service use?\n- PostgreSQL\n- SQLite"
@@ -272,8 +275,12 @@ def test_status_overview_counts_every_open_task_once_and_lists_exactly_them(
     code, document = tool.run("status", "--overview")
     assert code == 0, document
     assert document["overview"] == {"working": 2, "waiting": 2, "no_agent": 3}
+    # the tiles and every open task as the hub counted them (HOME-TOTALS)
+    situations = {**dict.fromkeys(attention.SITUATIONS, 0), "answer": 2, "stuck": 1, "result": 2, "working": 2}
+    assert (document["situations"], document["open_total"]) == (situations, 7)
     (org,) = document["orgs"]
     assert (org["org_id"], org["working"], org["waiting"], org["no_agent"]) == (world.org, 2, 2, 3)
+    assert (org["situations"], org["open_total"]) == (situations, 7)
     assert tool.run("status", "--overview", "--org", world.org)[1] == document
     # the same numbers and name as the situation view of the same org
     (situation,) = tool.run("status", "--attention")[1]["attention"]
@@ -304,27 +311,68 @@ def test_status_overview_is_the_same_through_mcp(world: World, hub: HubFake, too
     assert "status" in [hit["command"] for hit in found["results"]]
 
 
+def _answer(answer: dict[str, Any], body: Any, request: Request) -> tuple[int, Any]:
+    return 200, answer
+
+
+def test_status_overview_prints_the_shared_fixture(world: World, hub: HubFake, tool: Tool) -> None:
+    """The committed answer behind the web client's Vitest test and the hub's test (HOME-TOTALS): the tool prints the
+    hub's sums and each org's numbers as they are, one value for the same data everywhere."""
+    second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
+    shared = json.loads((CONTRACTS / "fixtures/api/me-attention-summary.response/valid/two-orgs.json").read_text())
+    ids = [second, world.org]
+    for entry, found in zip(shared["orgs"], ids, strict=True):
+        entry["org_id"] = found
+    hub.hooks[("GET", "/v1/me/attention/summary")] = lambda body, request: (200, shared)
+    document = tool.run("status", "--overview")[1]
+    total = shared["total"]
+    assert document["overview"] == {"working": 1, "waiting": 2, "no_agent": 2}
+    assert document["situations"] == {name: total[f"open_{name}"] for name in attention.SITUATIONS}
+    assert document["open_total"] == total["open_total"] == 5
+    assert [(org["org_id"], org["open_total"], org["situations"]["stuck"]) for org in document["orgs"]] == [
+        (second, 3, 0),
+        (world.org, 2, 1),
+    ]
+
+
 def test_status_overview_of_an_older_hub_and_bad_arguments(world: World, hub: HubFake, tool: Tool) -> None:
     _overview_world(world, hub)
     summary = ("GET", f"/v1/orgs/{world.org}/attention/summary")
     older = {"needs_decision": 2, "needs_decision_mine": 2, "blocked": 1, "working": 2, "done_since": 3}
     hub.hooks[summary] = lambda body, request: (200, older)
-    assert tool.run("status", "--overview")[1]["reason"] == "response_invalid"
     (org,) = tool.run("status", "--attention")[1]["attention"]
     assert org["overview"] is None
-    hub.hooks[summary] = lambda body, request: (200, {**older, "open_working": 1, "open_waiting": "2"})
+    assert tool.run("status", "--overview", "--org", world.org)[1]["reason"] == "response_invalid"
+    current = hub.r_attention_summary(Request("GET", "", {}, world.account.id, None, b""), None, world.org)[1]
+    no_total = {key: value for key, value in current.items() if key != "open_total"}
+    hub.hooks[summary] = lambda body, request: (200, no_total)
     assert tool.run("status", "--overview", "--org", world.org)[1]["reason"] == "response_invalid"
     del hub.hooks[summary]
+    across = ("GET", "/v1/me/attention/summary")
+    entry = {"org_id": world.org, "summary": current}
+    for answer in (
+        {"total": older, "orgs": [entry]},  # a hub of before HOME-TOTALS has no open_total
+        {"total": current, "orgs": None},
+        {"total": current, "orgs": ["x"]},
+        {"total": current, "orgs": [{**entry, "org_id": "x"}]},
+        {"total": current, "orgs": [{**entry, "summary": older}]},
+    ):
+        hub.hooks[across] = functools.partial(_answer, answer)
+        assert tool.run("status", "--overview")[1]["reason"] == "response_invalid", answer
+    del hub.hooks[across]
     assert tool.run("status", "--overview", "--org", uuid7())[1]["error"] == "no_org"
     assert tool.run("status", "--overview", "--org", "x")[1]["error"] == "invalid_argument"
     assert tool.run("status", "--overview", "--attention")[1]["error"] == "invalid_argument"
 
 
 def test_an_overview_list_leaves_out_records_of_another_overview(world: World, hub: HubFake, tool: Tool) -> None:
+    """The hub names the overview of every record; the tool keeps the items of the asked one and counts the others."""
     task = world.task("Task")
-    good = {"task": hub.tasks[task]["task"], "attention": record(task, "done", "idle", "2026-11-24T10:00:00.000Z")}
-    closed = {**good, "attention": {**good["attention"], "reason": "closed"}}
-    working = {**good, "attention": {**good["attention"], "category": "working", "reason": "working"}}
+    row = hub.tasks[task]["task"]
+    idle = record(task, "done", "idle", "2026-11-24T10:00:00.000Z")
+    good = {"task": row, "attention": hub.served(row, idle)}
+    closed = {**good, "attention": hub.served(row, {**idle, "reason": "closed"})}
+    working = {**good, "attention": hub.served(row, {**idle, "category": "working", "reason": "working"})}
     route = ("GET", f"/v1/orgs/{world.org}/attention")
     hub.hooks[route] = lambda body, request: (
         (200, {"items": [good, closed, working], "next_before": None})
@@ -333,6 +381,52 @@ def test_an_overview_list_leaves_out_records_of_another_overview(world: World, h
     )
     listed = tool.run("task", "list", "--org", world.org, "--state", "no-agent")[1]
     assert ([row["task_id"] for row in listed["tasks"]], listed["unverified"]) == ([task], 2)
+
+
+def test_an_overview_list_of_an_older_hub_keeps_what_the_hub_listed(world: World, hub: HubFake, tool: Tool) -> None:
+    """A hub that answers `?overview=` but sends no `overview` on its records (contracts/changes/ATTENTION-STATE.md,
+    rollout): the tool keeps every item the hub listed for the asked overview and prints the missing fields as null."""
+    task = world.task("Task")
+    row = hub.tasks[task]["task"]
+    older = record(task, "needs_decision", "credit_empty", "2026-11-24T10:00:00.000Z")
+    route = ("GET", f"/v1/orgs/{world.org}/attention")
+    hub.hooks[route] = lambda body, request: (
+        (200, {"items": [{"task": row, "attention": older}], "next_before": None})
+        if request.query.get("overview") == "waiting"
+        else (400, {"error": "request_invalid"})
+    )
+    listed = tool.run("task", "list", "--org", world.org, "--state", "waiting")[1]
+    assert ([row["task_id"] for row in listed["tasks"]], listed["unverified"]) == ([task], 0)
+    assert (listed["tasks"][0]["agent_state"], listed["tasks"][0]["overview"]) == (None, None)
+
+
+SHARED = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/orgs-attention.response/valid/agent-states.json"
+SERVED = ("agent_state", "since_kind", "overview", "situation", "next_action", "waits_for")
+
+
+def test_the_tool_prints_the_hubs_values_of_the_shared_fixture(world: World, hub: HubFake, tool: Tool) -> None:
+    """The shared fixture (every state word, written out; `tests/platform/hub/attention/test_served.py` proves the hub
+    produces it, the web client's `agent-states.test.tsx` renders it): the tool prints each record's state word, its
+    "since" kind, overview, situation, next step and the person it waits for exactly as the hub sent them."""
+    items = json.loads(SHARED.read_text())["items"]
+    for item in items:
+        item["task"] |= {"org_id": world.org, "wg_id": world.wg}
+    route = ("GET", f"/v1/orgs/{world.org}/attention")
+    printed: dict[str, dict[str, Any]] = {}
+    for state, category in attention.CATEGORIES.items():
+        listed = [item for item in items if item["attention"]["category"] == category]
+
+        def page(body: Any, request: Any, listed: list[Any] = listed) -> tuple[int, Any]:
+            return 200, {"items": listed, "next_before": None}
+
+        hub.hooks[route] = page
+        for row in tool.run("task", "list", "--org", world.org, "--state", state)[1]["tasks"]:
+            printed[row["task_id"]] = row
+    del hub.hooks[route]
+    assert len(printed) == len(items)
+    for item in items:
+        expected = item["attention"]
+        assert {key: printed[expected["task_id"]][key] for key in SERVED} == {key: expected[key] for key in SERVED}
 
 
 def test_bad_attention_arguments(world: World, tool: Tool) -> None:

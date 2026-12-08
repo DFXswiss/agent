@@ -10,8 +10,15 @@ import { formatSeconds, formatTime } from '../../../src/core/encoding/time';
 import { ed25519KeyPair, ed25519Sign, p256VerifyRaw } from '../../../src/core/crypto/keys';
 import { prfInput } from '../../../src/core/crypto/kdf';
 import { verifyProof } from '../../../src/core/crypto/recovery';
-import { formatCode, generateCode, inviteSecrets, parseCode, verifyRegister } from '../../../src/core/crypto/invite';
-import { codeToInviteId } from '../../../src/core/account/register';
+import {
+  formatCode,
+  generateCode,
+  inviteId,
+  inviteSecrets,
+  parseCode,
+  verifyLookup,
+  verifyRegister,
+} from '../../../src/core/crypto/invite';
 import { random, sha256 } from '../../../src/core/crypto/subtle';
 import { entryHash } from '../../../src/core/log/entries';
 import { requestText, responseText, sha256Hex } from '../../../src/core/net/responseCheck';
@@ -46,8 +53,11 @@ export interface SimUser {
   prfSeen: Set<string>;
   settings: { model_access: string; model_id: string | null; locale: string };
   orgs: string[];
-  /** A recovery registered a new passkey: the recovery slot may be replaced once (HUB-03 decision 19). */
-  recoveryRotation?: boolean;
+  /**
+   * The passkey a recovery registered: a session signed in with it may replace the recovery slot once without an
+   * assertion (HUB-03 decision 19, KOR-01 16a); null once replaced.
+   */
+  recoveryRotation?: string | null;
 }
 
 export interface SimOrg {
@@ -98,7 +108,7 @@ export class SimHub {
 
   /** The `invite_id` of a code text. */
   async idOf(code: string): Promise<string> {
-    return codeToInviteId(code);
+    return inviteId(parseCode(code));
   }
 
   /** A new invitation; answers its `invite_id`. */
@@ -190,7 +200,8 @@ export class SimHub {
   ): Promise<unknown> {
     const path = target.split('?')[0]!;
     const data = (body ?? {}) as Record<string, unknown>;
-    if (method === 'POST' && path === '/v1/invites/lookup') return this.#lookup(String(data.invite_id));
+    if (method === 'POST' && path === '/v1/invites/lookup')
+      return this.#lookup(String(data.invite_id), data.lookup_sig);
     if (method === 'POST' && path === '/v1/passkeys/register/begin') return this.#registerBegin(data, user);
     if (method === 'POST' && path === '/v1/passkeys/register/finish') return this.#registerFinish(data);
     if (method === 'POST' && path === '/v1/passkeys/login/begin') return this.#loginBegin();
@@ -223,10 +234,14 @@ export class SimHub {
       };
     }
     if (method === 'PUT' && path === '/v1/me/bundles/recovery') {
-      return (body, user) => {
+      return (body, user, _target, key) => {
         const data = body as { bundle_ct: string; new_recovery_id: string; assertion?: Record<string, string> };
         if (data.assertion === undefined) {
-          if (user!.recoveryRotation !== true) throw new HubFailure(403, 'forbidden');
+          // only the session of the passkey the recovery registered, like `allowed_after_recovery`
+          const rotation = user!.recoveryRotation ?? null;
+          if (rotation === null || this.sessions.get(key!)?.credential !== rotation) {
+            throw new HubFailure(403, 'forbidden');
+          }
         } else {
           // KOR-01: an assertion of this user's passkey for its own ceremony (challenge and signature are checked
           // by the hub's tests; the fake authenticator signs nothing)
@@ -235,7 +250,7 @@ export class SimHub {
           if (ceremony?.kind !== 'rotate' || ceremony.user !== user!.id) throw new HubFailure(400, 'ceremony_invalid');
           if (!user!.credentials.has(data.assertion.credential_id!)) throw new HubFailure(400, 'credential_invalid');
         }
-        user!.recoveryRotation = false;
+        user!.recoveryRotation = null;
         user!.recoveryId = data.new_recovery_id;
         user!.bundles.set('recovery', data.bundle_ct);
         return {};
@@ -364,9 +379,17 @@ export class SimHub {
     return { ceremony_id: ceremony, options: await this.#creationOptions(user.id, user.credentials) };
   }
 
-  #lookup(id: string): unknown {
+  /** Like `agent_hub.invites.lookup`: an org invitation needs `lookup_sig`; a sent proof is always checked. */
+  async #lookup(id: string, proof: unknown): Promise<unknown> {
     const invite = this.invites.get(id);
     if (invite === undefined || invite.used) throw new HubFailure(404, 'invite_unknown');
+    if (invite.scope === 'org' || proof !== undefined) {
+      try {
+        await verifyLookup(b64uDecode(invite.pkInv!), id, proof);
+      } catch {
+        throw new HubFailure(404, 'invite_unknown');
+      }
+    }
     return {
       kind: invite.kind,
       scope: invite.scope,
@@ -378,6 +401,14 @@ export class SimHub {
   async #registerBegin(data: Record<string, unknown>, signedIn: SimUser | null): Promise<unknown> {
     if (data.add === true) {
       if (signedIn === null) throw new HubFailure(401, 'unauthorized');
+      // a further passkey needs a fresh assertion of the user's own passkey over its own `me/recovery/begin`
+      // ceremony, as `agent_hub.auth.passkeys_manage.begin_add` (signature and challenge: the hub's own tests)
+      const proof = data.assertion as Record<string, string> | undefined;
+      if (proof === undefined) throw new HubFailure(403, 'forbidden');
+      const rotate = this.ceremonies.get(proof.ceremony_id!);
+      this.ceremonies.delete(proof.ceremony_id!);
+      if (rotate?.kind !== 'rotate' || rotate.user !== signedIn.id) throw new HubFailure(400, 'ceremony_invalid');
+      if (!signedIn.credentials.has(proof.credential_id!)) throw new HubFailure(400, 'credential_invalid');
       const ceremony = uuid7(this.now);
       this.ceremonies.set(ceremony, { kind: 'add', user: signedIn.id });
       const options = await this.#creationOptions(signedIn.id, signedIn.credentials);
@@ -424,7 +455,7 @@ export class SimHub {
       const further = this.users.get(ceremony.user!)!;
       further.credentials.add(String(credential.id));
       this.credentialUser.set(String(credential.id), further.id);
-      if (ceremony.kind === 'recovery') further.recoveryRotation = true;
+      if (ceremony.kind === 'recovery') further.recoveryRotation = String(credential.id);
       return { user_id: further.id, credential_id: credential.id };
     }
     const identity = data.identity as { kem_pub: string; sig_pub: string };

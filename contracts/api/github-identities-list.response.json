@@ -28,11 +28,21 @@
       },
       "minItems": 0,
       "maxItems": 20000
+    },
+    "choices": {
+      "type": "array",
+      "description": "per workgroup the caller has access to (sorted by workgroup): the records a task there may choose and the one \"Automatic\" acts with (E-58: clients show them and compute neither)",
+      "items": {
+        "$ref": "objects.json#/$defs/github_choice"
+      },
+      "minItems": 0,
+      "maxItems": 10000
     }
   },
   "required": [
     "identities",
-    "defaults"
+    "defaults",
+    "choices"
   ],
   "additionalProperties": false
 }

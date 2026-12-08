@@ -1,6 +1,7 @@
 // Input of the chat (06-web.md section 5.2), only for users with `task:write`: a follow-up prompt (`Ctrl/⌘+Enter` or
 // the button; it stays enabled while the main session works – the session queues the prompt), **Stop** (`interrupt`)
-// while the main session is `working`, and in the session menu **End session** (`stop`) while it is alive. A failed
+// and in the session menu **End session** (`stop`) while the hub offers them (`session_row.controls`: interrupt while
+// the session is `working`, stop until it begins to end). A failed
 // send keeps the sealed prompt for an identical retry (`core/chat/actions.ts`). Offline, the button says so. Files and
 // images go with the prompt (ADR-109, `composer/Attachments.tsx`): button, drop or paste; uploaded before it is sealed.
 // `useComposer` holds text, sending, controls and the failure; the input of the task tab "Claude Code"
@@ -20,9 +21,6 @@ import {
   type Attachments,
   useAttachments,
 } from '../../composer/Attachments';
-
-/** Session states in which a session can still be stopped. */
-const ENDED = new Set(['stopping', 'stopped', 'failed']);
 
 export interface Composer {
   readonly text: string;
@@ -89,8 +87,9 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     handlers,
     disabled,
     failure,
-    working: main?.row.state === 'working',
-    alive: main !== null && !ENDED.has(main.row.state),
+    // the controls the hub offers for the main session (contracts/changes/TASK-SESSION-FACTS.md)
+    working: main?.row.controls?.includes('interrupt') === true,
+    alive: main?.row.controls?.includes('stop') === true,
     send,
     control,
   };

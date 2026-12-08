@@ -22,9 +22,15 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    the rotation (receipt time of the newest `scope_epoch` row; never for removed authors), E7 the session of a session
    kind runs on the author device (`hub.session`, rows of the tasks area: same session, task and workgroup); the text
    log of a local session by its starter (KONZEPT E-47, removed by ADR-484) is no longer taken: the hub names no
-   starter, so E7 refuses it (`author_not_writer`) and its stored events stay readable. A person
+   starter, so E7 refuses it (`author_not_writer`) and its stored events stay readable. A `ci.check` event needs the
+   binding of its run to the author device and task (`ci_run_binding`, ADR-691; `author_not_writer`). A person
    of the support roster of the verified platform log (ADR-096) may author the support kinds of a workgroup released
-   with `write`; its event is stored with author kind `user` and audited as `support.write`.
+   with `write`; its event is stored with author kind `user` and audited as `support.write`;
+7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`) names a task of the
+   event's workgroup: the stored task's workgroup, or for a task the caller creates in the same transaction
+   (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored event of another scope
+   names a task that is not stored yet (`400 header_invalid` otherwise); such a creation holds `TASK_CREATE_LOCK` of
+   the task ID.
 
 Then storage: the org rows of the call are held `FOR SHARE` in sorted order, the `scope_head` rows of its scopes
 are created if missing and locked in sorted order (no deadlock between two calls that touch the same scopes), E9 is
@@ -36,7 +42,9 @@ and a `pg_notify` on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL 
 post-processors run in the same transaction (`agent_hub.events.hooks`). After the commit the caller passes the result
 to `agent_hub.events.notify.announce` (live frames, device hints and the internal signal `event.appended`).
 
-Lock order: org rows, scope heads, then the global audit lock (`append_audit`). A caller must therefore call
+Lock order: org rows, the creation lock of check 7 (only for the one task a caller creates), scope heads, the runs of
+`ci.check` events (`_lock_runs`, sorted; their binding is checked again under it), then the global audit lock
+(`append_audit`). A caller must therefore call
 `append_events` **before** it writes any audit row in the same transaction (e.g. the outbox: one call with every
 `event` item of a push, `origin_seqs` per event, before the audit rows of the other items), otherwise it can deadlock
 with a concurrent `POST /v1/events` that holds a scope head and waits for the audit lock.
@@ -81,6 +89,14 @@ WG_SCOPE = "wg"
 EVENT_KEYS = frozenset({"header", "ct", "sig"})
 SESSION_KINDS = frozenset(rule.kind for rule in KIND_RULES if rule.right == DEVICE_ASSIGNED_WG_SESSION)
 """The device-authored session kinds (right `device_assigned_wg_session`, E7)."""
+TASK_KINDS = frozenset(
+    rule.kind for rule in KIND_RULES if rule.header.get("task") == "set" and rule.header.get("session") == "empty"
+)
+"""The task-bound kinds of a workgroup without a session (`prompt`, `task.meta`, `task.fields`, `task.agent_name`):
+their `task` names a task of the event's workgroup (module docstring, check 7)."""
+TASK_CREATE_LOCK = 742180202
+"""The first key of the two-key advisory lock of check 7 for a task the call creates (the second is a hash of the task
+ID): two creations of one ID - a task and a refused `person.request` - see each other's committed rows."""
 CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
 """Reader-only codes and their hub form (an `lh` beyond the hub's head is a malformed header at the hub)."""
 
@@ -180,6 +196,42 @@ def session_device(connection: Connection, header: Mapping[str, object]) -> str 
     return str(record[0])
 
 
+CI_CHECK = "ci.check"
+"""One check of a pull request head on the platform's own CI (ADR-691), bound by `ci_run_binding`."""
+
+
+def _linked_session(connection: Connection, header: Mapping[str, object]) -> bool:
+    """The header's session belongs to the header's task and workgroup and registered a pull-request link (CI-02)."""
+    record = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.pr_link l ON l.session_id = s.id"
+        " WHERE s.id = %s AND s.task_id = %s AND s.wg_id = %s)",
+        (header["session"], header["task"], header["scope_id"]),
+    ).fetchone()
+    return bool(cast(tuple[bool], record)[0])
+
+
+def ci_run_binding(connection: Connection, header: Mapping[str, object]) -> None:
+    """The hub's binding of a `ci.check` event (ADR-691 section 3; `author_not_writer` otherwise), after E1-E6:
+
+    1. the header's session belongs to the header's task and workgroup, and it runs on the author device (E7's
+       `session_device`) or registered a pull-request link - the binding the log of the same check has at its upload
+       (CI-02, `agent_hub.contexts.store.own_session` with `elsewhere`, which answers a device route for its own view);
+    2. the run (`ref`) is the author's: no stored `ci.check` names it with another author or another task. The first
+       event of a run binds it; a device never writes into a run of another device, and a run never moves to another
+       task. Run IDs are random UUIDv7 that the run's own device draws, so nobody else knows one before its first event
+       is stored.
+    """
+    if session_device(connection, header) != header["author"] and not _linked_session(connection, header):
+        raise HubError("author_not_writer")
+    other = connection.execute(
+        "SELECT 1 FROM hub.event WHERE kind = %s AND ref = %s AND (author_id <> %s OR task_id IS DISTINCT FROM %s)"
+        " LIMIT 1",
+        (CI_CHECK, header["ref"], header["author"], header["task"]),
+    ).fetchone()
+    if other is not None:
+        raise HubError("author_not_writer")
+
+
 class _Logs:
     """The verified logs of the orgs one call touches (given by the caller or loaded `FOR SHARE`)."""
 
@@ -221,6 +273,28 @@ def _org_of(header: Mapping[str, object]) -> str:
     return str(UUID(cast(str, header["org"])))
 
 
+def _task_in_scope(connection: Connection, header: Mapping[str, object], created: Mapping[str, str]) -> None:
+    """Check 7: a task-bound kind names a task of the event's workgroup - the stored task's, or for a task the caller
+    creates in this transaction (`created`: task ID -> workgroup ID) the one it creates it in, while no stored event of
+    another scope names that ID (a refused `person.request` keeps its `task.meta` without a task) (`header_invalid`)."""
+    if header["kind"] not in TASK_KINDS:
+        return
+    task, scope_id = cast(str, header["task"]), cast(str, header["scope_id"])
+    row = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+    if row is None and created.get(task) == scope_id:
+        # a creation of this ID waits for a concurrent one (held until the commit), then reads both tables again
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (TASK_CREATE_LOCK, task))
+        row = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+        if row is None:
+            foreign = connection.execute(
+                "SELECT 1 FROM hub.event WHERE task_id = %s AND scope_id <> %s LIMIT 1", (task, scope_id)
+            ).fetchone()
+            if foreign is None:
+                return
+    if row is None or str(row[0]) != scope_id:
+        raise HubError("header_invalid")
+
+
 def _check(
     connection: Connection,
     index: int,
@@ -230,6 +304,7 @@ def _check(
     *,
     now: datetime,
     notify: bool,
+    created: Mapping[str, str],
 ) -> _Checked:
     log, excluded = registry.log(_org_of(header))
     scope, scope_id = cast(str, header["scope"]), cast(str, header["scope_id"])
@@ -244,9 +319,17 @@ def _check(
         excluded=excluded,
         support=roster,
     )
+    if header["kind"] == CI_CHECK:
+        ci_run_binding(connection, header)
+    _task_in_scope(connection, header, created)
     author = cast(str, header["author"])
     readers = log.state.readers(scope, scope_id, excluded)
-    devices = frozenset(p for p in readers if p != author and log.state.principals[p].kind == DEVICE)
+    devices = frozenset(
+        p
+        for p in readers
+        # devices never pull `ci.check` (`agent_hub.device.pull`): no hint for it
+        if p != author and log.state.principals[p].kind == DEVICE and header["kind"] != CI_CHECK
+    )
     principal = log.state.member(author)
     return _Checked(
         index=index,
@@ -295,6 +378,14 @@ def _lock_heads(connection: Connection, checked: Sequence[_Checked]) -> None:
         "SELECT scope_id FROM hub.scope_head WHERE scope_id = ANY(%s) ORDER BY scope_id FOR UPDATE",
         ([UUID(scope_id) for scope_id, _scope in scopes],),
     )
+
+
+def _lock_runs(connection: Connection, checked: Sequence[_Checked]) -> None:
+    """Lock the runs of the call's `ci.check` events in sorted order (after the scope heads): two calls that bring the
+    first event of one run - also into different workgroups - check its binding (`ci_run_binding`) one after the
+    other."""
+    for ref in sorted({str(item.header["ref"]) for item in checked if item.header["kind"] == CI_CHECK}):
+        connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{CI_CHECK}:{ref}",))
 
 
 def _store(connection: Connection, item: _Checked, *, now: datetime, origin_seq: int | None) -> StoredEvent:
@@ -399,16 +490,19 @@ def append_events(
     logs: Mapping[str, VerifiedLog] | None = None,
     notify: Sequence[bool] | None = None,
     origin_seqs: Sequence[int] | None = None,
+    created_tasks: Mapping[str, str] | None = None,
 ) -> list[StoredEvent]:
     """Check and store `events` of `author` atomically in the caller's transaction (module docstring).
 
     `logs` maps an org ID to the verified log to check against instead of the stored one (the orgs area passes the
     log after its batch, whose entries are stored in the same transaction); the call is then restricted to these orgs
     (an event of another org is `header_invalid`). `notify` holds the `notify` flag of every event (default: none
-    set); `origin_seqs` the `origin_seq` of every event of a device outbox push (`origin_device_id` = author). Refusals
+    set); `origin_seqs` the `origin_seq` of every event of a device outbox push (`origin_device_id` = author);
+    `created_tasks` maps the ID of a task the caller creates in this transaction (not stored yet) to its workgroup
+    (check 7). Refusals
     raise `HubError`; the results keep the order of `events`. Lock order (callers must keep it): org rows
-    (`FOR SHARE`, sorted), `scope_head` rows (sorted), then the audit lock - so write no audit row in the transaction
-    before this call (module docstring).
+    (`FOR SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), `scope_head` rows
+    (sorted), then the audit lock - so write no audit row in the transaction before this call (module docstring).
     """
     flags = list(notify) if notify is not None else [False] * len(events)
     if len(flags) != len(events):
@@ -442,14 +536,19 @@ def append_events(
             results.append((False, index))
         registry.lock({_org_of(header) for _index, _event, header, _flag in pending})
         checked = {
-            index: _check(connection, index, event, header, registry, now=now, notify=flag)
+            index: _check(connection, index, event, header, registry, now=now, notify=flag, created=created_tasks or {})
             for index, event, header, flag in pending
         }
         if checked:
             _lock_heads(connection, list(checked.values()))
+            _lock_runs(connection, list(checked.values()))
         stored: dict[int, StoredEvent] = {}
         for index, item in checked.items():
-            stored[index] = _recheck(connection, item) or _store(connection, item, now=now, origin_seq=origins[index])
+            replayed = _recheck(connection, item)
+            if replayed is None and item.header["kind"] == CI_CHECK:
+                # again under the run's lock: a first event of the run that a concurrent call stored has committed now
+                ci_run_binding(connection, item.header)
+            stored[index] = replayed or _store(connection, item, now=now, origin_seq=origins[index])
     except CryptoError as error:
         raise hub_error(error) from None
     final = [_resolve(item, stored) for item in results]

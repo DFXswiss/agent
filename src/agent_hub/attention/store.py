@@ -1,7 +1,9 @@
 """Storing the attention record of a task (ADR-076 sections 1 and 4; 02-data-model.md section 2.4 `task_attention`).
 
-`refresh(connection, task_id, now, effects)` is the only writer of `hub.task_attention`. Every writer that changes an
-input of the derivation calls it at the end of its transaction (`agent_hub.sessions.taskstate.refresh_task` and
+`refresh(connection, task_id, now, effects)` is the writer of the record in `hub.task_attention`; the only other writer
+is `announce`, which raises only `updated_at` and sends the record again after a change of the task's chosen device
+(`PUT /v1/tasks/{task}/placement`: the served `next_action` depends on it). Every writer that changes an input of the
+derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.taskstate.refresh_task` and
 `close_task`, the writers of operation states). It
 
 1. takes the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`, re-entrant: nearly every writer holds it already
@@ -48,6 +50,7 @@ from agent_hub.attention.derive import (
     Inputs,
     Operation,
     derive,
+    served,
     waits,
 )
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -74,7 +77,13 @@ ROW_FIELDS = (
 QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1]})
 """The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52); every other row leaves the
 field out."""
-ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS)
+ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + (
+    ", a.owner_id, (SELECT p.placement_device_id IS NOT NULL FROM hub.task p WHERE p.id = a.task_id)"
+)
+"""The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner and
+whether the task is pinned to a device."""
+ROW_WIDTH = len(ROW_FIELDS) + 2
+"""The number of `ROW_COLUMNS`."""
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
     " wait_until"
@@ -118,7 +127,8 @@ _INPUTS = (
     " THEN COALESCE((SELECT max(i.at) FROM hub.session_transition i WHERE i.session_id = m.id AND i.state = 'idle'"
     " AND i.seq < (SELECT max(w.seq) FROM hub.session_transition w WHERE w.session_id = m.id AND w.state = 'working')),"
     " TIMESTAMPTZ '0001-01-01 00:00:00+00') END,"
-    " (SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt'),"
+    " (SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id"
+    " AND e.kind = 'prompt'),"
     " s.main_working, s.subagent_working, s.subagents_total, s.subagents_active,"
     " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = t.id AND o.state = ANY(%(running)s)),"
     # an active device of the workgroup, or one given to the whole organization (KOR-41, `org_device`)
@@ -283,12 +293,44 @@ def row_json(connection: Connection, task_id: UUID | str) -> dict[str, Any] | No
     return None if row is None else attention_json(row)
 
 
+def with_attention(connection: Connection, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Task rows (API form) each with its `attention` (the `attention_row`, null without a record) - one read for the
+    page, so a list shows the hub's state word of every row it lists."""
+    ids = [task["task_id"] for task in tasks]
+    found = connection.execute(
+        f"SELECT {ROW_COLUMNS} FROM hub.task_attention a WHERE a.task_id = ANY(%s::uuid[])", (ids,)
+    ).fetchall()
+    records = {str(row[0]): attention_json(row) for row in found}
+    return [{**task, "attention": records.get(task["task_id"])} for task in tasks]
+
+
 def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
-    """A raw row in the order of `ROW_FIELDS` as the `attention_row` (`wait_until` only for a quota reason)."""
-    found = {name: as_json(value) for name, value in zip(ROW_FIELDS, row, strict=True)}
+    """A raw row in the order of `ROW_COLUMNS` as the `attention_row` (`wait_until` only for a quota reason) with what
+    the clients show of it, derived on every read (`agent_hub.attention.derive`): the state word and its "since" kind,
+    the overview and the situation of an open task, the next step and the person the record waits for. Nothing of it
+    is stored, so a record written by an older release reads with the same values."""
+    owner, pinned = row[len(ROW_FIELDS) :]
+    found = {name: as_json(value) for name, value in zip(ROW_FIELDS, row[: len(ROW_FIELDS)], strict=True)}
     if found["reason"] not in QUOTA_REASONS:
         del found["wait_until"]
-    return found
+    return {
+        **found,
+        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"], pinned=bool(pinned)),
+    }
+
+
+def announce(connection: Connection, task_id: UUID | str, now: datetime, effects: Effects) -> None:
+    """Send the task's record again after a change of an input `attention_json` reads that `refresh` does not compare
+    (the task's chosen device): `updated_at` grows, so a client that keeps the newest record takes it. The audit lock
+    comes first, as in `refresh` (module docstring, step 1)."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    found = connection.execute(
+        "UPDATE hub.task_attention SET updated_at = GREATEST(%s, updated_at + interval '1 microsecond')"
+        " WHERE task_id = %s RETURNING org_id, wg_id",
+        (now, task_id),
+    ).fetchone()
+    if found is not None:
+        effects.org_frame(found[0], FRAME, row_json(connection, task_id) or {}, wg_id=found[1])
 
 
 def refresh(connection: Connection, task_id: UUID | str, now: datetime, effects: Effects) -> bool:

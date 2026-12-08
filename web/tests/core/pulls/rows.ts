@@ -14,7 +14,14 @@ export interface RowOptions {
   /** The person who linked it; absent: the device's session. */
   readonly linkedBy?: string;
   readonly wg?: string;
+  /** The device's session found the pull request open already (CI-02). */
+  readonly adopted?: boolean;
+  /** What the hub knows became of it (PR-LINKS), at `ENDED_AT`; absent: nothing. */
+  readonly outcome?: 'merged' | 'closed';
 }
+
+/** GitHub's time of an outcome of `sealedRow`. */
+export const ENDED_AT = '2026-12-05T08:30:00.000Z';
 
 /** The workgroup key of epoch 1 the world's user holds. */
 export const wgKey = (t: TaskWorld, wg = t.wg): Secret => t.world.held.get(t.me.id)!.get(epochKey(WG, wg, 1))!;
@@ -35,6 +42,7 @@ export async function sealedRow(t: TaskWorld, options: RowOptions) {
     origin,
     repo,
     number,
+    adopted: options.adopted === true,
   });
   return {
     epoch: 1,
@@ -44,5 +52,7 @@ export async function sealedRow(t: TaskWorld, options: RowOptions) {
     session_id: linkedBy === null ? SESSION : null,
     linked_by: linkedBy,
     created_at: LINKED_AT,
+    outcome: options.outcome ?? null,
+    outcome_at: options.outcome === undefined ? null : ENDED_AT,
   };
 }

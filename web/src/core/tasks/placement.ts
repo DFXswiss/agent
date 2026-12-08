@@ -1,16 +1,20 @@
 // Choosing device and VM (06-web.md sections 4.1, 4.4, 7.3; 03-api.md sections 4.5, 4.6; ADR-075 sections 6, 7).
 //
 // - `loadWorkgroupDevices`: `GET /v1/workgroups/{wg}` – the devices assigned to the workgroup (directly or through
-//   the organization) with presence, capacity and the workgroup's live VMs, and the workgroup's default `placement`
-//   (the composer's preselection). Display data only: the hub decides and checks every choice (`403
-//   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a VM that is no live VM of the
-//   workgroup on it); keys are never derived from it.
+//   the organization) with presence, capacity and the workgroup's live VMs, and the workgroup's default as new tasks
+//   get it (`effective_placement`, the composer's preselection): the hub decides whether a stored default still holds
+//   (KONZEPT E-58), this client never re-checks it. Display data only: the hub decides and checks every choice (`403
+//   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a device a platform operator
+//   closed for new sessions (ADR-075 addendum 11) or a VM that is no live VM of the workgroup on it); keys are never
+//   derived from it.
 // - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic), with the test
 //   workgroup's "a VM of its own per task" (`vm_per_task`, ADR-112) when given.
 // - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that waits for its chosen
 //   device (`placement_full`, `placement_offline`); the answered task row enters the `tasks` slice.
-// - `applyAutomatic`: after sending, "Automatic" over a workgroup default becomes the created task's choice.
-// - `PLACEMENT_REASONS`: the waiting reasons of a task with a chosen device that offer "Choose automatically".
+// - `AUTOMATIC_PLACEMENT`: the composer's "Automatic" in `POST /v1/tasks` (`placement: "automatic"`), so the workgroup
+//   default does not apply.
+// Which waiting task offers "Choose automatically" the hub says on the task row (`waiting_action`, contracts/changes/
+// ATTENTION-STATE.md); the client derives it from no reason.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type SessionRow, type TaskRow } from '../store/slices/tasks';
@@ -40,19 +44,28 @@ export interface WorkgroupDevice {
   readonly kind: string;
   readonly online: boolean;
   readonly capacity: Capacity | null;
+  /** The hub's session limit per VM of the device (`session_limit`; null: none, or a malformed value). */
+  readonly session_limit: number | null;
   readonly assigned_via: 'workgroup' | 'org';
   readonly vms: readonly VmLoad[];
   /** The hardware name the device's runner proposed (`nameHint`), absent while none is known. */
   readonly name_hint?: string;
 }
 
-/** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `vmPerTask`: a test workgroup whose every task
- * runs in a fresh VM of its own (ADR-112; false from an older hub). */
+/** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `effective`: the default as new tasks get it
+ * (`effective_placement`, null: automatic); `vmPerTask`: a test workgroup whose every task runs in a fresh VM of its
+ * own (ADR-112; false from an older hub). */
 export interface WorkgroupDevices {
   readonly devices: readonly WorkgroupDevice[];
-  readonly placement: Placement | null;
+  readonly effective: Placement | null;
   readonly vmPerTask: boolean;
 }
+
+/** "Automatic" as `POST /v1/tasks` names it: the scheduler chooses, the workgroup default does not apply. */
+export const AUTOMATIC_PLACEMENT = 'automatic';
+
+/** The composer's choice: a device (and VM), `AUTOMATIC_PLACEMENT`, or null (none named: the effective default). */
+export type PlacementChoice = Placement | typeof AUTOMATIC_PLACEMENT | null;
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
@@ -83,13 +96,14 @@ const deviceOf = (value: unknown): WorkgroupDevice | null => {
     kind: typeof value.kind === 'string' ? value.kind : 'org',
     online: value.online === true,
     capacity: isCapacity(value.capacity) ? value.capacity : null,
+    session_limit: count(value.session_limit) && value.session_limit > 0 ? value.session_limit : null,
     assigned_via: value.assigned_via === 'org' ? 'org' : 'workgroup',
     vms: vms.sort((a, b) => Number(a.vm_id > b.vm_id) - Number(a.vm_id < b.vm_id)),
     ...withNameHint(value.name_hint),
   };
 };
 
-/** `GET /v1/workgroups/{wg}`: the devices (malformed rows dropped) and the default placement. */
+/** `GET /v1/workgroups/{wg}`: the devices (malformed rows dropped) and the effective default placement. */
 export async function loadWorkgroupDevices(
   context: Pick<TasksContext, 'client'>,
   wg: string,
@@ -97,7 +111,11 @@ export async function loadWorkgroupDevices(
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}`);
   if (!isRecord(body) || !Array.isArray(body.devices)) throw new HubError('unavailable', 200);
   const devices = body.devices.map(deviceOf).filter((device) => device !== null);
-  return { devices, placement: placementOf(body.placement), vmPerTask: body.vm_per_task === true };
+  return {
+    devices,
+    effective: placementOf(body.effective_placement),
+    vmPerTask: body.vm_per_task === true,
+  };
 }
 
 /** The request body of the `PUT …/placement` routes (`null` = automatic). */
@@ -134,60 +152,14 @@ export async function setTaskPlacement(
   return answer.task;
 }
 
-/** "Automatic" for a just created task of a workgroup with a default (best effort: false when the hub refused). */
-export async function releaseTaskPlacement(
-  context: Pick<TasksContext, 'client' | 'store'>,
-  task: string,
-): Promise<boolean> {
-  try {
-    await setTaskPlacement(context, task, null);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** After sending: "Automatic" (`choice` null) over a workgroup default is applied to the created task, since a request
- * without `placement` takes the default; any other case needs nothing (false). */
-export async function applyAutomatic(
-  context: Pick<TasksContext, 'client' | 'store'>,
-  task: string,
-  choice: Placement | null,
-  hasDefault: boolean,
-): Promise<boolean> {
-  if (choice !== null || !hasDefault) return false;
-  return releaseTaskPlacement(context, task);
-}
-
 /** The chosen device and VM of a task row (absent or malformed: null). */
 export const taskPlacement = (task: TaskRow): Placement | null => placementOf(task.placement);
 
 /** The VM of a session row (null before `vm_ready` or from an older hub). */
 export const sessionVm = (row: SessionRow): string | null => (typeof row.vm_id === 'string' ? row.vm_id : null);
 
-/**
- * The composer's choice from the workgroup's devices: the requested placement if its device (and VM) is still listed,
- * else automatic (a default whose device is no longer a candidate is ignored, ADR-075 section 6).
- */
-export function validChoice(devices: readonly WorkgroupDevice[], wanted: Placement | null): Placement | null {
-  if (wanted === null) return null;
-  const device = devices.find((item) => item.device_id === wanted.device_id);
-  if (device === undefined) return null;
-  const vm = wanted.vm_id !== null && device.vms.some((item) => item.vm_id === wanted.vm_id) ? wanted.vm_id : null;
-  return { device_id: device.device_id, vm_id: vm };
-}
-
-/** Both placements name the same device and VM (or both are automatic). */
-export const samePlacement = (a: Placement | null, b: Placement | null): boolean =>
-  a?.device_id === b?.device_id && (a?.vm_id ?? null) === (b?.vm_id ?? null);
-
-/** The reasons that offer "Choose automatically" (a chosen device is full or offline). */
-export const PLACEMENT_REASONS: ReadonlySet<string> = new Set(['placement_full', 'placement_offline']);
-
-/**
- * Whether a waiting reason of `task` offers "Choose automatically": its chosen device is full or offline, or it failed
- * (`device_failed`: a task pinned to the failed device waits for it, ADR-087 section 3; an unpinned one moves by
- * itself).
- */
-export const offersAutomatic = (task: TaskRow, reason: string): boolean =>
-  PLACEMENT_REASONS.has(reason) || (reason === 'device_failed' && placementOf(task.placement) !== null);
+/** Both choices are the same: the same device and VM, both `AUTOMATIC_PLACEMENT`, or both none. */
+export const samePlacement = (a: PlacementChoice, b: PlacementChoice): boolean =>
+  typeof a === 'string' || typeof b === 'string'
+    ? a === b
+    : a?.device_id === b?.device_id && (a?.vm_id ?? null) === (b?.vm_id ?? null);

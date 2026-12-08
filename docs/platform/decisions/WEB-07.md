@@ -42,9 +42,9 @@ Device screen, platform invitations and the platform-access rule in the UI (06-w
    with copy buttons and the confidentiality warning. Open device invitations (checked against the verified log) can be
    revoked; the list is re-read on every log change.
 9. **Platform invitations.** The right `platform:inviter` is read from the verified platform log (`role_grant` /
-   `role_revoke`), never from `GET /v1/me`. Navigation entries cannot depend on a right, so the link is a header item
-   (`ui/shell/header/platform-invites.tsx`) rendered only for inviters; anyone else opening `/platform/invites` gets a
-   neutral "This page is not available" (06-web.md §12.6). The code is drawn in the browser and kept with its expiry
+   `role_revoke`), never from `GET /v1/me`. The page is a navigation entry of the category "Platform"
+   (`ui/screens/platform-invites/nav.ts`, ADR-765), hidden by `invitesHidden` (`isInviter`) for everyone else; anyone
+   else opening `/platform/invites` gets a neutral "This page is not available" (06-web.md §12.6). The code is drawn in the browser and kept with its expiry
    until the hub took it: a retry after a failure sends the identical request (same `invite_id`, same `expires_at`).
    The list shows every state the hub reports (open, used, revoked, expired, "Passkey registered" for a registered but
    not yet used invitation); only open ones can be revoked.
@@ -73,7 +73,8 @@ Device screen, platform invitations and the platform-access rule in the UI (06-w
     candidates), it is covered by the jsdom and core tests against the simulated hub; E2E-04/05/38 follow in SCN-03
     (item 12). Low, fixed: malformed candidates are listed as unverifiable rows instead of being dropped; the expiry is
     fixed after the first attempt so a retry can never create a second platform invitation; the 30-day choice keeps a
-    2-minute margin for clock skew; older answers of the device list are ignored; `assignDevice` refuses with
+    2-minute margin for clock skew (changed 2026-12-04, `contracts/changes/INVITE-STATUS.md`: the browser sends the
+    validity in hours and the hub sets the expiry by its own clock, no margin needed); older answers of the device list are ignored; `assignDevice` refuses with
     `log_rights` instead of a TypeError without a platform log; a wrong spec comment. Low, kept: polling continues in
     hidden tabs (one small signed GET every 15 s); the `CK` wrap stays a separate best-effort request as in WEB-04
     (item 6); the new core files are new files in new areas (ADR-027 §4), no shared list is edited.

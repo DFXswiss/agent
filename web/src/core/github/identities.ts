@@ -3,7 +3,8 @@
 // organizations, which no browser can open (they are sealed to the organization's devices only) and are shown by
 // metadata.
 //
-// - `loadIdentities`: `GET /v1/me/github-identities` (metadata and the defaults of organizations and workgroups), then
+// - `loadIdentities`: `GET /v1/me/github-identities` (metadata, the defaults of organizations and workgroups, the
+//   enablement and per workgroup the hub's `choices`), then
 //   every own record (`GET /v1/github-identities/{id}`), checked by `openIdentity`: the header names the record
 //   (`id`), the user as owner and the kind `github`; the author is the user or a device the verified logs entitle to
 //   the user's `CK` (`authorKey`); it opens with the user's `CK` of the record's epoch (own self-wrap); the body is
@@ -25,15 +26,16 @@
 //   cannot open are left alone; a concurrent write (`version_conflict`, `epoch_stale`) waits for the next run.
 // - `setEnablement`: `PUT /v1/github-identities/{id}/workgroups`, the workgroups a company account is enabled for
 //   (ADR-113; admins of its organization).
-// - `usableIdentities` / `identityName`: the identities a task may choose (own accounts and the company accounts of
-//   its organization enabled for its workgroup; only own accounts in a private organization, ADR-113) and the name of
-//   an identity for the Operations tab.
+// - `usableIdentities` / `automaticIdentity` / `identityName`: the identities a task may choose and the one
+//   "Automatic" acts with, as the hub computes them per workgroup (`choices`, E-58; `usable` for a task the viewer
+//   owns, `usable_others` for a task of another owner, ADR-628; the browser only drops what it could not verify
+//   itself) and the name of an identity for the Operations tab.
 import { parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
-import { type OwnKey, ownKeys, sealRecord } from '../credentials/records';
+import { listOwnKeys, type OwnKey, ownKeys, sealingKey, sealRecord } from '../credentials/records';
 import { ORG, USER } from '../log/state';
 import { revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
@@ -105,11 +107,24 @@ export interface GithubEnablement {
   readonly wgId: string;
 }
 
+/** What a task of one workgroup may choose, as the hub computes it (`github_choice`, ADR-113, E-58). */
+export interface GithubChoice {
+  readonly wgId: string;
+  /** What a task the viewer owns may choose: the own records, then the company records enabled for the workgroup
+   *  (none in a private organization). */
+  readonly usable: readonly string[];
+  /** What a task of another owner may choose: the company records alone (ADR-628; empty from an older hub). */
+  readonly usableOthers: readonly string[];
+  /** The record "Automatic" acts with; null: the task owner's own account (ADR-628). */
+  readonly automatic: string | null;
+}
+
 export interface IdentityList {
   readonly identities: readonly IdentityMeta[];
   readonly defaults: readonly GithubDefault[];
-  /** Null from a hub before ADR-113 (every company account of the organization, as before). */
+  /** Null from a hub before ADR-113. */
   readonly enablement: readonly GithubEnablement[] | null;
+  readonly choices: readonly GithubChoice[];
 }
 
 function refuse(code: string): never {
@@ -162,6 +177,14 @@ const isDefault = (value: unknown): boolean =>
 
 const isEnablement = (value: unknown): boolean => isRecord(value) && isText(value.identity_id) && isText(value.wg_id);
 
+const isChoice = (value: unknown): boolean =>
+  isRecord(value) &&
+  isText(value.wg_id) &&
+  Array.isArray(value.usable) &&
+  value.usable.every(isText) &&
+  (value.usable_others === undefined || (Array.isArray(value.usable_others) && value.usable_others.every(isText))) &&
+  (value.automatic === null || isText(value.automatic));
+
 /** `GET /v1/me/github-identities`; a malformed answer is `unavailable`. */
 export async function listIdentities(context: RequestsContext): Promise<IdentityList> {
   const body = await context.client.request('GET', '/v1/me/github-identities');
@@ -171,7 +194,9 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
     !body.identities.every(isMeta) ||
     !Array.isArray(body.defaults) ||
     !body.defaults.every(isDefault) ||
-    (body.enablement !== undefined && (!Array.isArray(body.enablement) || !body.enablement.every(isEnablement)))
+    (body.enablement !== undefined && (!Array.isArray(body.enablement) || !body.enablement.every(isEnablement))) ||
+    !Array.isArray(body.choices) ||
+    !body.choices.every(isChoice)
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -200,6 +225,12 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
           wgId: item.wg_id as string,
         }))
       : null,
+    choices: (body.choices as Record<string, unknown>[]).map((item) => ({
+      wgId: item.wg_id as string,
+      usable: item.usable as string[],
+      usableOthers: (item.usable_others as string[] | undefined) ?? [],
+      automatic: item.automatic as string | null,
+    })),
   };
 }
 
@@ -308,7 +339,7 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
     }
   }
   if (context.store.generation === generation)
-    setGithubIdentities(context.store, identities, list.defaults, list.enablement);
+    setGithubIdentities(context.store, identities, list.defaults, list.enablement, list.choices);
   return identities;
 }
 
@@ -391,10 +422,14 @@ const CONCURRENT: ReadonlySet<string> = new Set(['version_conflict', 'epoch_stal
 
 // --- re-sealing under the newest own key ---
 
-/** Re-seals one own record under the newest `CK` (same ID, version + 1, author the user); false when skipped. */
-async function reseal(context: RequestsContext, meta: IdentityMeta, keys: readonly OwnKey[]): Promise<boolean> {
+/** Re-seals one own record under `latest` (same ID, version + 1, author the user); false when skipped. */
+async function reseal(
+  context: RequestsContext,
+  meta: IdentityMeta,
+  keys: readonly OwnKey[],
+  latest: OwnKey,
+): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
-  const latest = keys[0]!;
   const answer = await fetchIdentity(context, meta.id);
   if (answer === null) return false;
   let opened: OpenedIdentity;
@@ -432,76 +467,73 @@ export async function rewrapOwnIdentities(context: RequestsContext): Promise<num
   const listed = await listIdentities(context);
   const own = listed.identities.filter((item) => item.ownerKind === USER && item.ownerId === userId && !item.primary);
   if (own.length === 0) return 0;
-  const keys = await ownKeys(context, userId, identity);
-  const latest = keys[0];
-  if (latest === undefined) return 0;
+  const owned = await listOwnKeys(context, userId, identity);
+  let latest: OwnKey;
+  try {
+    latest = sealingKey(context.store, owned);
+  } catch {
+    // no own key, or one only an agent wrapped while a log is missing or blocked: a later run re-seals
+    return 0;
+  }
   let count = 0;
   for (const meta of own) {
-    if (meta.epoch < latest.epoch && (await reseal(context, meta, keys))) count += 1;
+    if (meta.epoch < latest.epoch && (await reseal(context, meta, owned.keys, latest))) count += 1;
   }
   return count;
 }
 
 // --- views ---
 
-/** Where a task acts: its organization, whether that is a private one, and its workgroup. */
+/** Where a task acts: its workgroup, and whether its organization is a private one by the verified log (an
+ *  organization whose log is not verified yet counts as private). */
 export interface TaskScope {
-  readonly org: string;
   readonly wg: string;
   readonly private: boolean;
+  /** A task of another owner than the viewer: the hub's `usable_others` apply (ADR-628). */
+  readonly others?: boolean;
 }
-
-/** The company record is enabled for the workgroup (every record while the hub sends no enablement, ADR-113). */
-export const isEnabled = (enablement: readonly GithubEnablement[] | null, id: string, wg: string): boolean =>
-  enablement === null || enablement.some((item) => item.identityId === id && item.wgId === wg);
 
 /** The workgroups a company record is enabled for (null: not known, a hub before ADR-113). */
 export const enabledWorkgroups = (enablement: readonly GithubEnablement[] | null, id: string): string[] | null =>
   enablement === null ? null : enablement.filter((item) => item.identityId === id).map((item) => item.wgId);
 
+const choiceOf = (choices: readonly GithubChoice[], wg: string): GithubChoice | undefined =>
+  choices.find((item) => item.wgId === wg);
+
+/** The records the hub lets a task of the workgroup choose, in its order (none for a workgroup it does not list): for
+ *  a task of another owner the hub's `usable_others` (ADR-628). */
+export const usableIn = (choices: readonly GithubChoice[], wg: string, others = false): readonly string[] => {
+  const found = choiceOf(choices, wg);
+  return (others ? found?.usableOthers : found?.usable) ?? [];
+};
+
 /**
- * The identities a task may choose (ADR-078 section 3, ADR-113): own verified accounts, then the company accounts of
- * its organization enabled for its workgroup – none in a private organization, where every GitHub action uses the
- * person's own account.
+ * The identities a task may choose, in the hub's order (`choices` of `GET /v1/me/github-identities`, ADR-078 section 3,
+ * ADR-113, E-58: the hub decides which accounts a workgroup may use). The browser keeps only its own checks against
+ * what it verified itself (zero trust): an own account only when its record verified, a company account only when the
+ * verified log names a team organization and no revoked agent wrote its newest version.
  */
 export function usableIdentities(
   identities: readonly GithubIdentity[],
-  enablement: readonly GithubEnablement[] | null,
-  userId: string | null,
+  choices: readonly GithubChoice[],
   scope: TaskScope,
 ): (VerifiedIdentity | CompanyIdentity)[] {
-  return [
-    ...identities.filter((item): item is VerifiedIdentity => item.status === 'verified' && item.ownerId === userId),
-    ...identities.filter(
-      (item): item is CompanyIdentity =>
-        !scope.private &&
-        item.status === 'company' &&
-        item.revokedAuthor !== true &&
-        item.ownerId === scope.org &&
-        isEnabled(enablement, item.id, scope.wg),
+  return usableIn(choices, scope.wg, scope.others === true).flatMap((id) =>
+    identities.filter(
+      (item): item is VerifiedIdentity | CompanyIdentity =>
+        item.id === id &&
+        (item.status === 'verified' || (item.status === 'company' && !scope.private && item.revokedAuthor !== true)),
     ),
-  ];
+  );
 }
 
 /**
- * The company record "Automatic" acts with in a task (ADR-078 section 3, ADR-113): the workgroup's default, else the
- * organization's, each only when it is enabled for the workgroup; null – the person's own account – in a private
- * organization or without such a default.
+ * The company record "Automatic" acts with in a task, as the hub computes it (`choices`, ADR-078 section 3, ADR-113,
+ * E-58); null – the task owner's own account (ADR-628) – without one, and while the verified log does not name a team
+ * organization.
  */
-export function automaticIdentity(
-  defaults: readonly GithubDefault[],
-  enablement: readonly GithubEnablement[] | null,
-  scope: TaskScope,
-): string | null {
-  if (scope.private) return null;
-  for (const [kind, id] of [
-    ['wg', scope.wg],
-    ['org', scope.org],
-  ] as const) {
-    const found = defaults.find((item) => item.scope === kind && item.scopeId === id);
-    if (found !== undefined && isEnabled(enablement, found.identityId, scope.wg)) return found.identityId;
-  }
-  return null;
+export function automaticIdentity(choices: readonly GithubChoice[], scope: TaskScope): string | null {
+  return scope.private ? null : (choiceOf(choices, scope.wg)?.automatic ?? null);
 }
 
 /** How an identity reads in a task (Operations tab, task header). */

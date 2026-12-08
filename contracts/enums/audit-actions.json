@@ -326,6 +326,14 @@
       "group": "device"
     },
     {
+      "action": "device.pause",
+      "group": "device"
+    },
+    {
+      "action": "device.resume",
+      "group": "device"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
@@ -422,11 +430,19 @@
       "group": "pr"
     },
     {
+      "action": "pr.conflict",
+      "group": "pr"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
     {
       "action": "pr.unlinked",
+      "group": "pr"
+    },
+    {
+      "action": "pr.involved",
       "group": "pr"
     },
     {
@@ -451,6 +467,18 @@
     },
     {
       "action": "ci.job",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_reported",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_cancelled",
       "group": "runner"
     },
     {
@@ -615,6 +643,14 @@
     },
     {
       "action": "read.me.quotas",
+      "group": "read"
+    },
+    {
+      "action": "read.me.attention.summary",
+      "group": "read"
+    },
+    {
+      "action": "read.me.tasks.counts",
       "group": "read"
     },
     {
@@ -830,6 +866,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.pr_watch",
+      "group": "read"
+    },
+    {
       "action": "read.device.attachment.chunk",
       "group": "read"
     },
@@ -855,6 +895,10 @@
     },
     {
       "action": "read.workgroup.pr_link",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.pr_involvement",
       "group": "read"
     },
     {
@@ -1014,6 +1058,18 @@
       "group": "task"
     },
     {
+      "action": "task.link",
+      "group": "task"
+    },
+    {
+      "action": "task.unlink",
+      "group": "task"
+    },
+    {
+      "action": "read.task.links",
+      "group": "read"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },
@@ -1058,11 +1114,23 @@
       "group": "session"
     },
     {
+      "action": "task.moved",
+      "group": "task"
+    },
+    {
       "action": "task.model_consent",
       "group": "task"
     },
     {
+      "action": "task.model",
+      "group": "task"
+    },
+    {
       "action": "read.org.quotas",
+      "group": "read"
+    },
+    {
+      "action": "read.org.models",
       "group": "read"
     },
     {
@@ -1074,7 +1142,11 @@
       "group": "read"
     },
     {
-      "action": "read.me.subscriptions.history",
+      "action": "read.me.subscriptions.usage.hours",
+      "group": "read"
+    },
+    {
+      "action": "read.me.subscriptions.summary",
       "group": "read"
     },
     {
@@ -1208,6 +1280,10 @@
     {
       "action": "read.device.personal_rules",
       "group": "read"
+    },
+    {
+      "action": "cloudflare.pages",
+      "group": "runner"
     }
   ]
 }

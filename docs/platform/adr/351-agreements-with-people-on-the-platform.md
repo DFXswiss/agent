@@ -1,6 +1,7 @@
 # ADR-351: Agreements with people run on the platform – a task captured for a person, answered on its whiteboard
 
 Status: Accepted (2026-12-01)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §5 and the consequences - with the last steps of P7 the text of `person.request` is sealed by the guest under the session key, and the party open decision D-538-3 names for the session's events checks it and writes the `task.meta` event; the runner device no longer seals or signs it (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-26](../KONZEPT.md#e-26), [§12](../KONZEPT.md#k-12)
 - Deviates from DESIGN.md: no
@@ -83,7 +84,8 @@ manages other sessions): an agreement with a person is one more kind of task it 
   `whiteboards/event_hooks.py`, `tasks/fields.py`, migration `0054_person_requests.sql`.
 - Contracts: `enums/attention.json`, `api/objects.json` (`attention_row.ref_kind`, `notification_row.kind` and `ref`),
   fixtures.
-- Web: `core/store/slices/attention.ts` (`waitsFor`), `core/attention/view.ts`, `core/notifications/text.ts`, texts.
+- Web: `core/store/slices/attention.ts` (the filter "mine" by the hub's `waits_for` since 2026-12-04, ADR-076 §9;
+  before, the client's `waitsFor`), `core/attention/view.ts`, `core/notifications/text.ts`, texts.
 - Agent tool: `agent_platform/tickets.py` (`task_replies`), `cli.py` (`task replies`).
 - Tests: `tests/platform/hub/notifications/test_person_requests.py` (there and back, reassignment, start, who hears
   of a reply), `tests/platform/hub/tasks/test_captured.py`, `tests/platform/tool/realhub/test_tickets_realhub.py`

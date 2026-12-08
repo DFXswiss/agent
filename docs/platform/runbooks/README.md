@@ -9,16 +9,17 @@ device, runner device, second device. The cutover to production is a separate pl
 | [device-certification.md](device-certification.md) | Platform device enrollment and certification, org device enrollment, decertification and removal |
 | [golden-image-release.md](golden-image-release.md) | Building, rolling out and retiring the golden image |
 | [claude-code-upgrade-gate.md](claude-code-upgrade-gate.md) | Changing the pinned Claude Code version: attack suite, model-double E2E, PERF-01 |
-| [runner-installation.md](runner-installation.md) | Runner installation as LaunchDaemon, configuration, `doctor`, operator markers, failing inbox consumers, uninstall |
-| [operator-subscriptions.md](operator-subscriptions.md) | The operator's Claude subscriptions for approved organizations on a platform device: token files, approval, `doctor`, log and metrics (ADR-052) |
+| [runner-installation.md](runner-installation.md) | Runner installation as LaunchDaemon, configuration, `doctor`, operator markers, failing inbox consumers, uninstall, stripping an existing runner device (rule E-62, ADR-538) |
+| [operator-subscriptions.md](operator-subscriptions.md) | The operator's Claude subscriptions for approved organizations: the central procedure (ADR-538), and on a platform device token files, approval, `doctor`, log and metrics as legacy path until the strip (ADR-052) |
 | [subscription-relogin.md](subscription-relogin.md) | Logging a Claude subscription in again after "Check needed", "Login needed" or "no data": automatic only with an own mailbox, the manual browser path step by step, keeping a measure-only subscription measure-only, pitfalls |
 | [model-access.md](model-access.md) | Model access with fallback and visible quotas, DFX access on own hardware: release order, placing the provider's management key, checks (ADR-081) |
-| [hub-operation.md](hub-operation.md) | Hub process (one per database), configuration, migrations, rate limits behind NAT, audit verification |
+| [platform-release.md](platform-release.md) | How a commit reaches the hub and the runner devices of an environment: each environment follows its branch and the merge is the release (the hub's automatic release step by step and what a failure of each step means), the release command that brings the devices along, the device's side (`runner_update.py`, the switch-over the first release does by itself, drain, way back), the hub's restore point, faults (ADR-758, ADR-618) |
+| [hub-operation.md](hub-operation.md) | Hub process (one per database), configuration and what is registered per environment, migrations, rate limits behind NAT, audit verification |
 | [monitoring-patch-handover.md](monitoring-patch-handover.md) | Rendering and handing over the monitoring patch for the infrastructure repository |
 | [export-restore.md](export-restore.md) | Org export and restore, projection rebuild, runner store wipe (DR-01) |
 | [hub-storage.md](hub-storage.md) | Storage bounds of the hub's checkpoints, the one-time cleanup of the backlog, giving space back (ADR-111) |
 | [local-development-and-tests.md](local-development-and-tests.md) | Setup, `make platform-ci`, `make platform-ci-linux`, `e2e/platform/run.sh` |
-| [operator-github.md](operator-github.md) | The operator's GitHub token on a platform device: setup, atomic replacement, approving and withdrawing users |
+| [operator-github.md](operator-github.md) | The operator's GitHub account: the central procedure (ADR-538), and the token on a platform device - setup, atomic replacement, approving and withdrawing users - as legacy path until the strip |
 | [agent-account-takeover.md](agent-account-takeover.md) | Account taken over through a stolen agent key: disconnect all, security activity, operator-assisted recovery (ADR-056) |
 | [credit.md](credit.md) | Billing: rollout without stopping anyone, setting credit (command and database), the daily USD/CHF rate, the export for the books, operations check (ADR-062) |
 | [own-device-release.md](own-device-release.md) | Release key, build, signing and notarisation, publishing the runner package of own devices, update behaviour on the devices (ADR-074) |

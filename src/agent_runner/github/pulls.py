@@ -37,7 +37,7 @@ its answer, each end widened by `OWN_SKEW_S`:
   restart): from its `created_at` to its `updated_at` (when it ended).
 
 A pull request of the same account opened outside every such span (hours after a failed operation, or before the
-session asked) is somebody else's and stays `existing`.
+session asked) is somebody else's and stays `existing`. CI counts only a result without `existing` (`ci/area.py`).
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ from typing import Any
 
 from agent_runner.crypto.encoding import body_json
 from agent_runner.github import merge, ops
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import GitHubClient, GitHubError, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session
@@ -314,8 +314,8 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     try:
         answer = await client.request("POST", f"/repos/{repo}/pulls", body=body)
     except GitHubError as error:
-        if error.kind != "unprocessable":
-            raise
+        if error.kind != "unprocessable" or isinstance(error, TextRefused):
+            raise  # a refused text (ADR-657) reaches the session as `params_invalid` (`ops.failure`)
         if EXISTS_TEXT in error.message.lower():
             # the `422` answers this attempt's own `POST`, which created nothing: only a lost answer of an earlier
             # attempt may have opened it (module docstring)
@@ -329,8 +329,9 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
 
 
 async def _brief(client: GitHubClient, repo: str, result: dict[str, Any], cut_title: bool) -> dict[str, Any]:
-    """`brief: true` (HOT-52): the header without body, files and comments, and the state of the head's checks (two
-    requests, as `github.get_checks`) - small enough to read for any pull request. `truncated` names only a cut title
+    """`brief: true` (HOT-52): the header without body, files and comments, and the state of the head's checks (a
+    request per hundred check runs and one for the statuses, as `github.get_checks`) - small enough to read for any pull
+    request. `truncated` names only a cut title
     (there is no body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that
     cannot be read) the answer goes without `checks` - their state is unknown - instead of losing the head and
     `mergeable` the agent asked for; a rate limit or a failure a retry may mend fails the read as any other, so the

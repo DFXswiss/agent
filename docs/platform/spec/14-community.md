@@ -9,7 +9,11 @@ Status: binding (KOR-26, ADR-069). Extends `02-data-model.md` (§2 here), `03-ap
 - Read and write for every user with an account; live delivery; sender name and exact time; history with loading of
   older messages; unread count in the navigation; Enter sends, Shift+Enter breaks the line; links clickable, no HTML,
   nothing loaded from elsewhere (the CSP of `03-api.md` §1 is unchanged); usable on a phone.
-- Order: limits per user; authors delete their own messages; moderators remove any message and mute users.
+- Order: limits per user; authors delete their own messages; moderators remove any message and mute users. An
+  own-identity agent (ADR-082) shares its user's limits, and a mute binds the person: a mute of its user binds it as
+  well (it neither posts nor serves key requests), a mute named through the agent binds its user and every agent of
+  the user, and an unmute through any of them frees them all. A moderator is never muted: a user granted the role
+  while a mute of it or of its agent is stored is free.
 - Not in this version: files and images, direct messages, several rooms, reactions, mentions with notifications,
   KI-session access (ADR-069 §9), key rotation (ADR-069 §10).
 
@@ -47,7 +51,7 @@ Every table is in the backup (`agent_hub.backup.tables`) and in the column map o
 |---|---|
 | community message IDs, author IDs, sequence numbers, receive times, sender times (`header.ts`), ciphertext sizes, epoch, tombstone facts | ordering, paging, deletion, limits, audit |
 | key epochs and key checks, who holds a self-wrap, open key requests (user, request ID, one-off public key, lease and wrap times, wrapper), rejections | key distribution |
-| members (user ID, join time, read position, whether they posted), mutes, moderators | unread count, order |
+| members (user ID, join time, read position, whether they posted), mutes, moderators | unread count, the actions of a message, order |
 
 Not visible: message text, display names, the community key.
 
@@ -78,7 +82,7 @@ that fails any check shows "Message could not be verified", never its content. V
 
 | Method and path | Right | Request → response |
 |---|---|---|
-| `GET /v1/community` | `user` | → `{epoch, wrap, request, member, moderator, unread, head_seq, limits}`: `epoch` `{epoch, key_check}` of the current epoch or `null`; `wrap` my self-wrap `{epoch, wrap, sig}` or `null`; `request` my open request `{id, wrapped}` with `wrapped` = `{epoch, wrap, sig, wrapped_by, wrapper_sig}` or `null`, or `null` without request; `member` `{joined, muted, posted, last_read_seq}`; `unread` messages of others after `last_read_seq` that are not deleted; `head_seq` the newest `seq` or 0; `limits {text_chars, name_chars, burst, refill_seconds}` |
+| `GET /v1/community` | `user` | → `{epoch, wrap, request, member, moderator, unread, head_seq, limits}`: `epoch` `{epoch, key_check}` of the current epoch or `null`; `wrap` my self-wrap `{epoch, wrap, sig}` or `null`; `request` my open request `{id, wrapped}` with `wrapped` = `{epoch, wrap, sig, wrapped_by, wrapper_sig}` or `null`, or `null` without request; `member` `{joined, muted, posted, last_read_seq}`; `moderator` the caller's role (for an own-identity agent: its user's); `unread` messages of others after `last_read_seq` that are not deleted; `head_seq` the newest `seq` or 0; `limits {text_chars, name_chars, burst, refill_seconds}`. `unread`, `head_seq`, `last_read_seq` and `posted` are the *reader's figures*, which the hub also serves with the messages, the read position and a deletion |
 | `POST /v1/community/join` | `user` | `{}` → `{joined:true}`; idempotent |
 | `POST /v1/community/epochs` | member | `{epoch:1, key_check, wrap, sig}` (self-wrap) → `{epoch}`; only while no epoch exists (`409 community_epoch_exists`) |
 | `PUT /v1/community/request` | member without self-wrap of the current epoch | `{id, kem_pub, sig}` → `{id}`; replaces the user's open request; same body again → same answer; per user 3 requests, then one every 20 s (`429 rate_limited`, `Retry-After`) |
@@ -86,13 +90,13 @@ that fails any check shows "Message could not be verified", never its content. V
 | `POST /v1/community/requests/wraps` | holder | `{wraps:[{request, epoch, wrap, sig}]}` (≤ 100) → `{stored, skipped}`; a request that is gone, already wrapped or rejected the caller is skipped; publishes `community {change:"key"}` to each requester |
 | `POST /v1/community/request/reject` | `user` with a wrapped request | `{}` → `{rejected:true}`; clears the wrap, records the wrapper |
 | `POST /v1/community/wraps` | member | `{epoch, wrap, sig}` (self-wrap of the current epoch, `recipient` = caller) → `{epoch}`; only after a holder wrapped the epoch for the caller's request (rule C1, else `403 forbidden`); removes the caller's request; idempotent once stored |
-| `GET /v1/community/messages` | `user` | `?before=<seq>` (newest first, page) or `?after=<seq>` (ascending, catch-up), `limit` ≤ 100 (default 50) → `{messages:[row], authors:{user:{sig_pub, moderator}}, next_before}`; `row = {seq, id, author, created_at, deleted: null \| "author" \| "moderator", message: {header,ct,sig} \| null}` |
+| `GET /v1/community/messages` | `user` | `?before=<seq>` (newest first, page) or `?after=<seq>` (ascending, catch-up), `limit` ≤ 100 (default 50) → `{messages:[row], authors:{user:{sig_pub, moderator}}, next_before, unread, head_seq, last_read_seq, posted}` (for an own-identity agent `moderator` is its user's role; `unread`, `head_seq`, `last_read_seq` and `posted` are the reader's figures); `row = {seq, id, author, created_at, deleted: null \| "author" \| "moderator", message: {header,ct,sig} \| null, actions}`; `actions` what the reader may do, exactly as the routes grant it: `["delete"]` on its own message (the author acts for the reader's user: an own-identity agent and its user each have it on the other's messages, ADR-082), as a moderator `["remove","mute"]` (`["remove"]` when the author is a moderator or a moderator's agent), `[]` otherwise and on a removed message |
 | `POST /v1/community/messages` | holder, member, not muted | `{message}` → `{seq, replayed?}`; idempotent by `header.id` (same bytes → `replayed:true`; other bytes or a deleted ID → `409 id_conflict`) |
-| `DELETE /v1/community/messages/{id}` | author, or `community:moderator` | → `{deleted:"author"\|"moderator"}`; an already deleted message answers the same (idempotent) |
-| `PUT /v1/community/read` | member | `{seq}` → `{last_read_seq}`; the position never moves back nor beyond the newest message |
-| `GET /v1/community/mutes` | `community:moderator` | → `{mutes:[{user, muted_at}]}` |
-| `PUT /v1/community/mutes/{user}` | `community:moderator` | `{}` → `{muted:true}`; the user must be a member and no moderator |
-| `DELETE /v1/community/mutes/{user}` | `community:moderator` | → `{muted:false}` |
+| `DELETE /v1/community/messages/{id}` | author, or `community:moderator` | → `{deleted:"author"\|"moderator", unread, head_seq, last_read_seq, posted}` (the reader's figures after the deletion); an already deleted message answers the same (idempotent) |
+| `PUT /v1/community/read` | member | `{seq}` → `{unread, head_seq, last_read_seq, posted}` (the reader's figures after the move); the position never moves back nor beyond the newest message |
+| `GET /v1/community/mutes` | `community:moderator` | → `{mutes:[{user, muted_at}]}`: the stored mutes that bind; `user` is the ID the mute is stored on: the ID it was named through, or the person's member row with the lowest ID when that ID did not join; a stored mute of a moderator's person is left out while the role lasts; once the role is revoked it binds and is listed again |
+| `PUT /v1/community/mutes/{user}` | `community:moderator` | `{}` → `{muted:true}`; the person must be a member (the user or one of its agents joined, else `404 not_found`) and no moderator (for an own-identity agent: its user no moderator); it mutes the person (§1); named through an ID that did not join, it is stored on the person's member row with the lowest ID |
+| `DELETE /v1/community/mutes/{user}` | `community:moderator` | → `{muted:false}`; frees the user and every agent of the user (§1), named through any ID of the person |
 | `GET /v1/community/moderators` | `root` | → `{moderators:[{user, granted_at}]}` |
 | `POST /v1/community/moderators` | `root` | `{user, granted: bool}` → `{user, moderator}`; the user must exist |
 
@@ -114,10 +118,16 @@ no epoch, or the caller holds no self-wrap of it), `community_not_member` (409).
    request ID, sign, `POST /v1/community/requests/wraps`; an entry that cannot be sealed is skipped. Triggers: start,
    the frame `community {change:"request"}` after a random delay of 0–3 s, every 10 minutes.
 3. **Read**: `GET /v1/community/messages?before=` page by page; verify and decrypt; on `community {change:"message"}`
-   pull `?after=<newest seq>`; on `community {change:"delete", seq}` drop the plaintext of that `seq` at once.
+   pull `?after=<newest seq>`; on `community {change:"delete", seq}` drop the plaintext of that `seq` at once and pull
+   the same way. The menu of a message offers exactly the row's `actions`; when `GET /v1/community` shows a changed
+   `moderator`, the client reads its loaded messages again (`?after=` from the oldest one), so every row carries the
+   hub's actions for the new role; a reading that fails is repeated at the next read of `GET /v1/community`.
 4. **Post**: build the body, seal under `CMK_e`, `POST /v1/community/messages`; on `429` show the wait time.
-5. **Unread**: `unread` from `GET /v1/community`; while the community screen is visible the client sets the read
-   position to the newest `seq` it shows.
+5. **Unread**: the hub counts. The client shows the `unread` of the reader's figures it received last (from
+   `GET /v1/community`, a page of messages, `PUT /v1/community/read` or a deletion) and counts nothing itself; figures
+   with a smaller `last_read_seq` or `head_seq` than the ones it holds are older and are ignored. While the community
+   screen is visible the client sets the read position to the newest `seq` it shows. The first-post notice of the
+   composer (§6) follows `posted` alone.
 
 ### 4.3 Hub checks for `POST /v1/community/messages` (in this order)
 
@@ -137,7 +147,7 @@ New audience `all`: every open `GET /v1/stream` of every user, whichever `org` i
 
 | Frame | Data |
 |---|---|
-| `community` | `{change, seq}`: `message` (`seq` of the new message, to all), `delete` (`seq` of the removed message, to all), `request` (newest `seq`, to all; at most one per 5 s per hub process; repeated when a requester with an open, unwrapped and unleased request reads `GET /v1/community` after that window, so a request made inside the window waits at most for the requester's next one-minute read), `key` (to the requester), `mute` (to the muted or unmuted user) |
+| `community` | `{change, seq}`: `message` (`seq` of the new message, to all; the readers' figures and the actions come with the pull it starts), `delete` (`seq` of the removed message, to all; likewise), `request` (newest `seq`, to all; at most one per 5 s per hub process; repeated when a requester with an open, unwrapped and unleased request reads `GET /v1/community` after that window, so a request made inside the window waits at most for the requester's next one-minute read), `key` (to the requester), `mute` (to the user the muted or unmuted principal acts for; its agents receive on that channel, ADR-082) |
 
 ## 6. Web (`06-web.md` additions)
 
@@ -158,9 +168,11 @@ New audience `all`: every open `GET /v1/stream` of every user, whichever `org` i
 - States: loading; waiting for the key ("Community is being unlocked …", after two minutes "… as soon as another user
   is online"); empty ("No messages yet – write the first one"); muted ("You have been muted in the community");
   errors through the error catalog; offline like the rest.
-- Own message menu: "Delete" (confirm). Moderator menu: "Remove" and "Mute author"; a moderator sees the list of muted
-  users (with the last known name and mark, else the mark) and can unmute.
-- Background job `community`: join, bootstrap, request and open the key, serve requests (§4.2), unread count.
+- Message menu: the row's `actions` from the hub (§4.1) - "Delete" on an own message and on one of the user's own agent, "Remove" and "Mute author" for
+  a moderator - each confirmed; no menu without actions. A moderator sees the list of muted users (with the last known
+  name and mark, else the mark) and can unmute.
+- Background job `community`: join, bootstrap, request and open the key, serve requests (§4.2), the hub's unread
+  count.
 - Settings section "Account" shows the user ID with a copy button (needed by the operator to grant the moderator role).
 
 ## 7. Operator CLI
@@ -173,7 +185,8 @@ like `agent-hub platform` (root-signed requests, pinned hub key). Output: one li
 Hub: every endpoint, check and error of §4 with real PostgreSQL, including a wrong-key rejection, a wrap of a
 non-holder, a wrap for a rejecting user, a request that names another user, `author` ≠ caller, re-posting a deleted
 ID, a muted user repeating an earlier post, two concurrent epoch creations, the lease and the frame coalescing, `key`
-and `mute` frames reaching only the affected user, the audit rows (no names), the backup tables, the column map
+and `mute` frames reaching only the affected user (for an agent: its user's channel), two concurrent mutes of one
+person through different IDs changing it once, the audit rows (no names), the backup tables, the column map
 (ADR-046), the org wrap endpoint refusing the `community` scope, and a zero-knowledge test that writes messages with
 canary text and names and scans every table of the hub database and the published frames for them. Contracts:
 schemas, fixtures, vectors in Python and TypeScript. Web: Vitest for the core (formats, store, job) at 100 %;

@@ -22,7 +22,11 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   of the open tasks: `open_working`, `open_waiting` and `open_no_agent` (every open task in exactly one of them,
   `overview_counts`), and the situations of the open tasks: `open_answer`, `open_person`, `open_merge`,
   `open_decision`, `open_stuck`, `open_paused`, `open_result`, `open_todo` and `open_working` (every open task in
-  exactly one of them as well).
+  exactly one of them as well), and `open_total`, every open task (the sum of the situations; rule E-58: the hub
+  computes it, its clients show it).
+- `summary_across` (`GET /v1/me/attention/summary`): the counters of `summary` for every org the caller is an active
+  member of (`orgs`: each with its `org_id`, in the order of `GET /v1/me`, newest org first) and their sums (`total`) -
+  the start page's tiles over every organization of the user.
 """
 
 from __future__ import annotations
@@ -48,15 +52,16 @@ from agent_hub.attention.derive import (
     situation_of,
     situation_reasons,
 )
-from agent_hub.attention.store import ROW_COLUMNS, ROW_FIELDS, attention_json
+from agent_hub.attention.store import ROW_COLUMNS, ROW_WIDTH, attention_json
 from agent_hub.device.tasks import decode_cursor, encode_cursor
+from agent_hub.orgs.logs import member_orgs
 from agent_hub.sessions import rows
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 100
 DONE_WINDOW = timedelta(hours=24)
-_ROW_WIDTH = len(ROW_FIELDS)
+_ROW_WIDTH = ROW_WIDTH
 """The attention columns come first, so a wider task row (more task columns of other packages) cannot shift them."""
 
 
@@ -131,7 +136,8 @@ def overview_counts(connection: Connection, org: UUID, wgs: list[UUID]) -> dict[
     """The open tasks of the workgroups by overview (`agent_hub.attention.derive.overview_of`): every record of an open
     task counts in exactly one of `open_working`, `open_waiting` and `open_no_agent` - and by situation
     (`situation_of`) in exactly one of `open_answer`, `open_person`, `open_merge`, `open_decision`, `open_stuck`,
-    `open_paused`, `open_result`, `open_todo` and `open_working` (the situation `working` is the overview `working`)."""
+    `open_paused`, `open_result`, `open_todo` and `open_working` (the situation `working` is the overview `working`);
+    `open_total` is every open task, the sum of the situations."""
     counts = dict.fromkeys(OVERVIEW, 0)
     situations = dict.fromkeys(SITUATIONS, 0)
     found = connection.execute(
@@ -149,6 +155,7 @@ def overview_counts(connection: Connection, org: UUID, wgs: list[UUID]) -> dict[
     return {
         **{f"open_{name}": count for name, count in situations.items()},
         **{f"open_{name}": count for name, count in counts.items()},
+        "open_total": sum(situations.values()),
     }
 
 
@@ -190,6 +197,19 @@ def summary(connection: Connection, org: UUID, user: UUID, since: datetime | Non
             "after": done_after,
         },
     ).fetchone()
-    names = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since", "closed_since")
-    counters = dict(zip(names, (int(value) for value in cast(tuple[int, ...], row)), strict=True))
+    counters = dict(zip(COUNTERS, (int(value) for value in cast(tuple[int, ...], row)), strict=True))
     return {**counters, **overview_counts(connection, org, wgs)}
+
+
+COUNTERS = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since", "closed_since")
+"""The counters of `summary` read from the categories; `overview_counts` adds the open tasks."""
+SUMMARY_FIELDS = tuple(dict.fromkeys((*COUNTERS, *(f"open_{name}" for name in (*SITUATIONS, *OVERVIEW)), "open_total")))
+"""Every field of `summary` (`open_working` is both a situation and an overview)."""
+
+
+def summary_across(connection: Connection, user: UUID, since: datetime | None, now: datetime) -> dict[str, Any]:
+    """The counters of every org the user is an active member of and their sums (module docstring)."""
+    orgs = sorted(member_orgs(connection, user), key=lambda org: (org.created_at, org.id), reverse=True)
+    each = [(org.id, summary(connection, org.id, user, since, now)) for org in orgs]
+    total = {name: sum(counts[name] for _org, counts in each) for name in SUMMARY_FIELDS}
+    return {"total": total, "orgs": [{"org_id": str(org), "summary": counts} for org, counts in each]}

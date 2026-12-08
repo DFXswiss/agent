@@ -361,6 +361,20 @@ def test_plan_push_against_nothing_and_against_a_mirror() -> None:
     assert later == sync.PushPlan(["b"], ["gone"], first.manifest)
 
 
+def test_plan_push_never_deletes_what_the_guest_skipped() -> None:
+    """HOT-60: a file the export skipped (unreadable for a moment, a link, below a skipped directory) is still in the
+    workspace; deleting it in the VM lost it there."""
+    export = sync.Export(
+        {"a": sync.FileEntry(1, sha(b"a"))},
+        [{"path": "busy.log", "reason": "unreadable"}, {"path": "deep", "reason": "unreadable"}],
+    )
+    before = {"a": sha(b"a"), "busy.log": sha(b"l"), "deep/x/y.txt": sha(b"y"), "gone": sha(b"g"), "deeper": sha(b"d")}
+    plan = sync.plan_push(before, export)
+    assert plan.changed == []
+    assert plan.deleted == ["deeper", "gone"]  # `deeper` is not below `deep`
+    assert plan.manifest == {"a": sha(b"a"), "busy.log": sha(b"l"), "deep/x/y.txt": sha(b"y")}
+
+
 def test_write_push_tar_writes_deletions_directories_and_changed_files(tmp_path: Path) -> None:
     files = {"top.txt": b"top", "src/lib/m.c": b"int m;", "same": b"s"}
     tar = write_export(tmp_path / "e.tar", files)
@@ -708,6 +722,41 @@ def test_merge_counts_listed_files_missing_from_the_pack_as_skipped(tmp_path: Pa
     result, members = merge(tmp_path, {"vanished": b"v"}, pack, {"vanished": sha(b"v")})
     assert result == sync.MergeResult(files=0, bytes=0, deleted=0, skipped=1)
     assert contents(members) == {"vanished": b"v"}
+
+
+def test_merge_of_one_requested_file_takes_that_file(tmp_path: Path) -> None:
+    export = write_export(tmp_path / "ws.tar", {"logo.png": b"old", "keep.txt": b"keep"})
+    pack = write_pack(tmp_path / "p.tar", {"logo.png": b"new!"})
+    out = tmp_path / "merged.tar"
+    result = sync.merge_from_vm(export, pack, None, out, now=lambda: NOW, only="logo.png")
+    assert result == sync.MergeResult(files=1, bytes=4, deleted=0, skipped=0)
+    assert contents(read_tar(out)) == {"keep.txt": b"keep", "logo.png": b"new!"}
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda p: write_pack(p, {"logo.png": b"1", "extra.py": b"2"}),
+        lambda p: write_pack(p, {"logo.png": b"1", "sub/run.sh": b"2"}),
+        lambda p: write_pack(p, {"logo.png": b"1", "keep.txt/x": b"2"}),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_dir(a, "sub")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_dir(a, "./")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_special(a, ".", tarfile.SYMTYPE, "x")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_file(a, "unlisted", b"2")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_special(a, "sym", tarfile.SYMTYPE, "x")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, excluded=["keep.txt"]),
+        lambda p: write_pack(p, {"logo.png": b"1"}, excluded=["sub/"]),
+        lambda p: write_pack(p, {}, listing={"files": ["logo.png"], "excluded": []}),
+        lambda p: write_pack(p, {"other.png": b"1"}),
+        lambda p: write_pack(p, {}),
+    ],
+)
+def test_merge_of_one_requested_file_refuses_any_other_member(tmp_path: Path, build: Callable[[Path], Path]) -> None:
+    export = write_export(tmp_path / "ws.tar", {"keep.txt": b"keep", "main.py": b"main"})
+    out = tmp_path / "merged.tar"
+    call = partial(sync.merge_from_vm, export, build(tmp_path / "p.tar"), None, out, only="logo.png")
+    assert refused(call) == (INVALID, "manifest_invalid")
+    assert not out.exists()
 
 
 def test_merge_respects_the_guest_import_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,11 +2,16 @@
 // profile's name; writers of the workgroup choose a profile of the workgroup or none, saved with
 // `PUT /v1/tasks/{task}/agent-profile` (it applies at once to the task's sessions and their subagents; `409
 // peer_outdated` when a device of the organization runs an older runner). The profile of an analysis task is never
-// widened (ADR-097 section 2): it shows no change button but the reason and a link to start an ordinary task.
+// widened (ADR-097 section 2): it shows no change button but the reason and a link to start an ordinary task. The
+// built-in `orchestrator` is never a choice: only the creation of a hosted orchestrator gives it, and a task with it
+// shows no change button, because its profile never changes (ADR-320 section 3). Whether the profile may be changed
+// (not for an analysis or an orchestrator task) and whether the task is still open are the hub's `actions`
+// (`set_profile`, `close`; contracts/changes/TASK-SESSION-FACTS.md); `writer` is the right the client verified itself.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
 import {
+  HOSTED_ONLY,
   listProfiles,
   profileLabel,
   profileOf,
@@ -14,6 +19,7 @@ import {
   type ListedProfile,
 } from '../../../core/profiles/profiles';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { taskAction } from '../../../core/tasks/details';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -34,7 +40,7 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
     setFailed(null);
     setValue(current?.name ?? NONE);
     listProfiles(app.tasks, row.wg_id).then(
-      (found) => setChoices(found.profiles),
+      (found) => setChoices(found.profiles.filter((item) => item.name !== HOSTED_ONLY)),
       (caught: unknown) => setFailed(sendErrorCode(caught)),
     );
   };
@@ -51,7 +57,7 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
         <span data-testid="task.profile.name" data-profile={current?.name ?? ''}>
           {profileLabel(current, t('profiles.task.none'))}
         </span>
-        {writer && !analysis && choices === null && (
+        {writer && taskAction(row, 'set_profile') && choices === null && (
           <button type="button" className={BUTTON} onClick={edit} data-testid="task.profile.change">
             {t('profiles.task.change')}
           </button>
@@ -60,7 +66,7 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
       {analysis && (
         <p className="flex flex-wrap items-center gap-2 text-gray-700" data-testid="task.profile.analysis">
           <span>{t('analysis.profile.locked')}</span>
-          {writer && (
+          {writer && taskAction(row, 'close') && (
             <Link
               className="flex min-h-11 items-center text-blue-800 underline"
               to={`/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}

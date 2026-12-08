@@ -7,12 +7,14 @@ import {
   DONE_DAYS,
   ensureTask,
   groupTarget,
+  loadAcross,
   loadGroup,
   loadGroupMore,
   loadQuestion,
   loadSummary,
   localMidnight,
   PAGE_SIZE,
+  refreshAcross,
   refreshSummary,
   SUMMARY_MS,
 } from '../../../src/core/attention/load';
@@ -94,22 +96,21 @@ describe('groups', () => {
     expect(t.client.calls).toHaveLength(2);
   });
 
-  it('load a narrowed group apart from the whole category, with the owners of its tasks', async () => {
+  it('load a narrowed group apart from the whole category, by the person the hub says a record waits for', async () => {
     const t = await taskWorld();
     const mine = { owner: t.me.id, after: null };
     let fail = false;
     t.client.on(`GET /v1/orgs/${t.org}/attention`, (_body, target) => {
       if (fail) throw new HubError('forbidden', 403);
       return target.includes('before=')
-        ? { items: [item(t, 'c', { since: at(3) })], next_before: null }
-        : { items: [item(t, 'a', { since: at(1) })], next_before: 'cursor' };
+        ? { items: [item(t, 'c', { since: at(3), waits_for: t.me.id })], next_before: null }
+        : { items: [item(t, 'a', { since: at(1), waits_for: t.me.id })], next_before: 'cursor' };
     });
     expect(await loadGroup(t.context, t.org, 'needs_decision', false, false, mine)).toBe(1);
     expect(t.client.calls.at(-1)!.target).toContain('mine=1');
     const narrowed = () => attentionGroup(t.store.getState().attention, t.org, 'needs_decision', mine);
     expect(narrowed()).toMatchObject({ ids: ['a'], nextBefore: 'cursor', status: 'ready' });
     expect(group(t).status).toBe('idle');
-    expect(t.store.getState().attention.owners.a).toBe(t.me.id);
     expect(await loadGroupMore(t.context, t.org, 'needs_decision', mine)).toBe(1);
     expect(narrowed().ids).toEqual(['a', 'c']);
     fail = true;
@@ -204,7 +205,42 @@ describe('counters', () => {
     open_paused: 0,
     open_result: 1,
     open_todo: 0,
+    open_total: 6,
   };
+
+  it('over every org of the user load since local midnight as the hub sums them; failures keep the old ones', async () => {
+    const t = await taskWorld();
+    const across = { total: summary, orgs: [{ org_id: t.org, summary }] };
+    let answer: unknown = across;
+    t.client.on('GET /v1/me/attention/summary', () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    await loadAcross(t.context);
+    expect(t.store.getState().attention.across).toEqual(across);
+    expect(t.store.getState().attention.summaries[t.org]).toEqual(summary);
+    expect(t.client.calls[0]!.target).toBe(
+      `/v1/me/attention/summary?since=${encodeURIComponent(formatTime(localMidnight(T0)))}`,
+    );
+    // a hub of before HOME-TOTALS (no open_total) and failures leave the counters as they were
+    answer = { ...across, total: { ...summary, open_total: undefined } };
+    await loadAcross(t.context);
+    answer = new HubError('unavailable', 503);
+    await loadAcross(t.context);
+    expect(t.store.getState().attention.across).toEqual(across);
+    answer = across;
+    const load = loadAcross(t.context);
+    t.store.reset();
+    await load;
+    expect(t.store.getState().attention.across).toBeNull();
+    // at most once per second, apart from the counters of each org
+    t.clock.now += SUMMARY_MS;
+    const calls = () => t.client.of('GET /v1/me/attention/summary').length;
+    const before = calls();
+    refreshAcross(t.context);
+    refreshAcross(t.context);
+    expect(calls()).toBe(before + 1);
+  });
 
   it('load since local midnight; failures and malformed answers keep the old ones', async () => {
     const t = await taskWorld();

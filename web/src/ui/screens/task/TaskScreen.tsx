@@ -6,8 +6,9 @@
 // the whole window with one slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on
 // every other tab.
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
-// interruption by a device failure or its continuation after one (DeviceFailureNotice, ADR-087), and the newest switch
-// of the model access (ModelSwitchLine, ADR-081 section 5).
+// interruption by a device failure or its continuation after one (DeviceFailureNotice, ADR-087), its move off a device
+// that was short of room (TaskMoveNote, ADR-631 section 9), and the newest switch of the model access (ModelSwitchLine,
+// ADR-081 section 5).
 // The send sequence of the home screen navigates here at once (WEB-04); the countdown is part of the chat. The header
 // names device and VM of the main session ("on <device> · vm-…", ADR-075 section 6).
 // The task's GitHub identity is shown below it; writers change it (`TaskIdentity.tsx`, ADR-078). Below the title the
@@ -22,8 +23,9 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { closeTask, loadChat } from '../../../core/chat/actions';
 import { formatDuration } from '../../../core/monitoring/units';
 import { selectNewestTitle, selectRenamed } from '../../../core/operations/renamed';
-import { runtimeSeconds } from '../../../core/sessions/runtime';
+import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { type TaskAction, taskAction } from '../../../core/tasks/details';
 import { loadTask, sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -39,6 +41,7 @@ import { AgentStateLine } from '../home/AgentStateLine';
 import { ContextNotice } from './ContextNotice';
 import { DeviceFailureNotice } from './DeviceFailureNotice';
 import { ModelSwitchLine } from './ModelSwitchLine';
+import { TaskMoveNote } from './TaskMoveNote';
 import { TaskAgent } from './TaskAgent';
 import { TaskFields } from './TaskFields';
 import { activeTab, Tabs } from './Tabs';
@@ -51,6 +54,7 @@ import { sessionVm } from '../../../core/tasks/placement';
 import { useDeviceNames } from '../devices/labels';
 import { placementText } from '../../task-tabs/sessions/SessionsTab';
 import '../../../core/i18n/lazy/operations';
+import '../../../core/i18n/lazy/tasks';
 
 /** Where the task's main session runs (nothing before it has a device). */
 function TaskPlacement({ row }: { readonly row: TaskRow }) {
@@ -82,7 +86,7 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
   const { t, error } = useI18n();
   const [confirm, setConfirm] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  if (task.state === 'closed') return null;
+  if (!taskAction(task, 'close')) return null;
   const close = async () => {
     setCode(null);
     try {
@@ -154,7 +158,9 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   useLiveReload(app.store, () => void loadTask(app.tasks, row.task_id).catch(() => null));
   const { state, userId } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
+  // the writer right from the verified log (zero trust) and the actions the hub allows by the task's state
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
+  const may = (action: TaskAction) => writer && taskAction(row, action);
   // the task's attention record for its one state in the head (absent: the main session and the row decide)
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
   const now = useNow(false);
@@ -210,21 +216,21 @@ function TaskView({ row }: { readonly row: TaskRow }) {
               {t('operations.renamed')}
             </span>
           )}
-          <TaskAgent row={row} writer={writer && row.state !== 'closed'} />
+          <TaskAgent row={row} writer={may('rename_agent')} />
           <span className="flex flex-wrap items-center gap-2">
             {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
             <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
-              <AgentStateLine attention={record} task={row} now={now} testId="task.agent" />
+              <AgentStateLine attention={record} now={now} testId="task.agent" />
             </span>
             <AnalysisBadge row={row} testId="task.analysis" />
           </span>
-          <TaskRuntime start={row.created_at} end={row.closed_at} />
+          <TaskRuntime row={row} />
           <TaskPlacement row={row} />
           <div className="flex flex-wrap items-start gap-x-4">
-            <TaskIdentity row={row} writer={writer && row.state !== 'closed'} orgName={directory.orgName} />
-            <TaskProfile row={row} writer={writer && row.state !== 'closed'} />
+            <TaskIdentity row={row} writer={may('set_identity')} orgName={directory.orgName} />
+            <TaskProfile row={row} writer={writer} />
           </div>
-          <TaskModes row={row} writer={writer && row.state !== 'closed'} directory={directory} />
+          <TaskModes row={row} writer={may('set_modes')} directory={directory} />
         </div>
         {writer && <TaskMenu task={row} />}
       </header>
@@ -232,6 +238,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
       {active.id !== 'details' && <TaskFields row={row} writer={writer} directory={directory} />}
       <ContextNotice sessionId={row.main_session_id} />
       <DeviceFailureNotice row={row} />
+      <TaskMoveNote row={row} />
       <ModelSwitchLine row={row} />
       <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" />
       {active.id === 'details' ? (
@@ -250,11 +257,11 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   );
 }
 
-/** The runtime of the task: from its creation to its close, or to now while it is open (KOR-40). */
-export function TaskRuntime({ start, end }: { readonly start: string; readonly end: string | null }) {
+/** The runtime of the task the hub serves (KOR-40; from its creation to its close); its clock runs while it is open. */
+export function TaskRuntime({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
-  const now = useNow(end === null, RUNTIME_TICK_MS);
-  const seconds = runtimeSeconds(start, end, true, now);
+  const now = useNow(runtimeRuns(row), RUNTIME_TICK_MS);
+  const seconds = runtimeSeconds(row, now);
   if (seconds === null) return null;
   return (
     <span className="text-xs text-gray-600" data-testid="task.runtime">
@@ -272,7 +279,8 @@ export function TaskScreen() {
   useEffect(() => {
     void loadChat(app.tasks, task);
   }, [app, task]);
-  if (row !== null) return <TaskView row={row} />;
+  // one view per task: a link to another task starts with nothing of this one (drafts, editors, dialogs, links)
+  if (row !== null) return <TaskView key={row.task_id} row={row} />;
   if (load?.status === 'error') {
     return <LoadError code={load.code!} testId="task.error" retry={() => void loadChat(app.tasks, task)} />;
   }

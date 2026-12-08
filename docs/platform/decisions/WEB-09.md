@@ -31,7 +31,8 @@ GitHub connect, workgroup settings, operation cards and the Operations tab, suba
 6. **Connect.** If `GET /v1/me/devices` is empty, `ensureDevice` of the first-task flow (WEB-04, `core/tasks/send.ts`)
    runs for the default workgroup of the active org (admin and platform access as there; its errors are shown with
    "Try again"). Online devices of the default workgroup come first and the first online device is preselected;
-   offline devices are listed disabled. After `done` the section reloads the record; RUN-09 stores the record before it
+   offline devices are listed disabled. (Since 2026-12-04, rule E-58, the hub computes this order and the preselected
+   device, `GET /v1/me/devices?purpose=…`; ADR-035's change note.) After `done` the section reloads the record; RUN-09 stores the record before it
    answers `done` (05-runner.md §11.4), so no retry loop is needed.
 7. **Disconnect.** Confirmation dialog, `DELETE /v1/me/credentials/github` (`404` counts as done, HUB-13), then the
    note with the link to `https://github.com/settings/applications` (opens in a new tab, `noopener noreferrer`).
@@ -42,10 +43,13 @@ GitHub connect, workgroup settings, operation cards and the Operations tab, suba
    (foreign file `ui/screens/tasks/TaskListScreen.tsx`, one link). Repositories one per line, matched with the regex of
    03-api.md §9 and stored lower case (the event contract requires lower case); patterns with the contract's character
    set; duplicates dropped; line-precise errors. Saved as a `settings.workgroup` event (`task`, `session`, `ref`
-   empty). The newest verified event wins (`scope_seq`); a body that does not fit the contract is reported and the
-   defaults are shown. An unedited form follows newer events; an edited one shows the concurrent-edit warning ("show
-   the newer settings" / "save mine anyway"); a save checks again right before sealing (`settings_conflict`, client
-   only). Readers see the values without any control (06-web.md §1).
+   empty). The newest verified event wins by its signed header (`ts`, then the event ID), as the runner decides
+   (ADR-039); a new event is signed at least one millisecond after the latest signed one, also one under an epoch the
+   user holds no key of, so it wins also when the browser's clock is behind; an event signed more than 120 seconds
+   after the hub received it (a frame of the live stream: after the browser's clock when the frame arrived) counts nowhere, as at the runner,
+   and a save after one that far ahead of the browser's clock is refused (`time_skew`); a body that does not fit the contract is reported and the defaults are shown. An unedited form follows newer events; an edited one shows the concurrent-edit
+   warning ("show the newer settings" / "save mine anyway"); a save checks again right before sealing
+   (`settings_conflict`, client only). Readers see the values without any control (06-web.md §1).
 10. **Operation cards.** `ui/chat-items/operation.params.tsx` renders the card (`ui/chat-items/operation/Card.tsx`,
     also used by the tab): type, live state from the `operation` frames (slice `operations`, rows never go back),
     subject from the decrypted parameters, result facts (PR number + URL, commit SHA, pushed branch + URL, comment URL,

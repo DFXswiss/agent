@@ -16,6 +16,11 @@ export interface ChartProps {
   readonly yMax?: number;
   /** A preview after now (`ChartPreview`); absent, every point is measured. */
   readonly preview?: ChartPreview | undefined;
+  /** Bars instead of lines (`bars.ts`, SUB-HOURS): every point is a bar from its time for this many seconds, chosen
+   *  with the keyboard as well as the mouse. Absent, lines. */
+  readonly bars?: number | undefined;
+  /** The names of the axes (absent: none). */
+  readonly axes?: { readonly x: string; readonly y: string } | undefined;
 }
 
 /**
@@ -36,6 +41,9 @@ export interface ChartPreview {
   readonly mark: string;
   /** The value whose first reach in the preview gets a dot (a share in percent: 100). */
   readonly top: number;
+  /** The time axis in Unix seconds, start and end (on "My subscriptions" as much before now as after it, so "now" is
+   *  its middle); absent, the axis spans the first to the last point. */
+  readonly span?: readonly [number, number] | undefined;
 }
 
 /** Stroke colors of the series (canvas colors, not CSS: contrast ≥ 4.5 on white). */

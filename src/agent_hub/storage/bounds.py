@@ -48,14 +48,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
         "context_object": (
             "retention",
-            "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 2 days"
+            "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
             " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
             " (contexts.expire)",
         ),
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds"
-            " (0080_context_chunk_autovacuum)",
+            " (0096_context_chunk_autovacuum)",
         ),
         "context_start_failure": (
             "entity",
@@ -78,15 +78,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "request_nonce": ("retention", "request nonces expire with their time window"),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "browser_watch": ("retention", "watch leases end within 30 s"),
-        "device_presence": ("latest", "one row per online device"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": ("retention", "anonymous daily counters of the web clients, removed after their window"),
         # --- one row per key, replaced ---
         "schema_version": ("latest", "one row per applied migration"),
         "metric_rollup_cursor": ("latest", "one row: how far the rollup looked"),
+        "prompt_steps_by_time": ("latest", "one row: since when steps are matched to prompts by time"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
+        "device_presence": (
+            "latest",
+            "one row per device with a stored contact (since 0095_device_presence_kept): its newest connection and"
+            " last contact time, never deleted",
+        ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
@@ -99,7 +104,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
-        "hosted_orchestrator": ("latest", "one row per user: the task of the user's hosted orchestrator (ADR-320)"),
+        "hosted_orchestrator": (
+            "latest",
+            "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",
+        ),
+        "hosted_orchestrator_task": (
+            "entity",
+            "one row per task of a hosted orchestrator (ADR-432 section 7; one per user since ADR-763),"
+            " removed with its task (cascade)",
+        ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),
@@ -149,6 +162,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
+        "task_link": ("entity", "one per link between two tasks; goes with its tasks (ADR-455)"),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),
@@ -162,6 +176,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "mailbox_use": ("entity", "one per released mailbox"),
         "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
         "pr_link": ("entity", "one per pull request of a task"),
+        "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
+        "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
+        "pr_involvement": (
+            "entity",
+            "one per succeeded operation that touched a pull request, or per request of a person",
+        ),
         "attachment_object": ("entity", "one per attachment of a prompt, within AGENT_HUB_ATTACHMENT_ORG_BYTES"),
         "attachment_chunk": ("entity", "the chunks of attachment_object (cascade)"),
         "prompt_withdrawal": ("entity", "one per withdrawn prompt"),

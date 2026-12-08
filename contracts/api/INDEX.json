@@ -1932,6 +1932,40 @@
       "owner": "HOT-53"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/pr-watch",
+      "name": "device-pr-watch",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-pr-watch.request.json",
+      "response": "api/device-pr-watch.response.json",
+      "read_resource": "device.pr_watch",
+      "streaming": false,
+      "owner": "ADR-608"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/pr-watch",
+      "name": "device-pr-watch-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-pr-watch-post.request.json",
+      "response": "api/device-pr-watch-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-608"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",
@@ -2862,6 +2896,66 @@
       "owner": "KOR-77"
     },
     {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/links",
+      "name": "task-links-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read",
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-links-post.request.json",
+      "response": "api/task-links-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TICKETS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/links",
+      "name": "task-links",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-links.request.json",
+      "response": "api/task-links.response.json",
+      "read_resource": "task.links",
+      "streaming": false,
+      "owner": "TICKETS"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tasks/{task}/links/{link}",
+      "name": "task-link-delete",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read",
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "link": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-link-delete.request.json",
+      "response": "api/task-link-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TICKETS"
+    },
+    {
       "method": "GET",
       "path": "/v1/platform/waiting",
       "name": "platform-waiting",
@@ -2972,6 +3066,40 @@
       "read_resource": "org.tasks.counts",
       "streaming": false,
       "owner": "KOR-77"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/attention/summary",
+      "name": "me-attention-summary",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-attention-summary.request.json",
+      "response": "api/me-attention-summary.response.json",
+      "read_resource": "me.attention.summary",
+      "streaming": false,
+      "owner": "HOME-TOTALS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/tasks/counts",
+      "name": "me-tasks-counts",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-tasks-counts.request.json",
+      "response": "api/me-tasks-counts.response.json",
+      "read_resource": "me.tasks.counts",
+      "streaming": false,
+      "owner": "HOME-TOTALS"
     },
     {
       "method": "GET",
@@ -3125,6 +3253,25 @@
       "owner": "KOR-47"
     },
     {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/model",
+      "name": "task-model-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-model-put.request.json",
+      "response": "api/task-model-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-641"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/github-identities/{id}",
       "name": "device-github-identity-get",
@@ -3218,6 +3365,25 @@
       "owner": "KOR-50"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/models",
+      "name": "org-models",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-models.request.json",
+      "response": "api/org-models.response.json",
+      "read_resource": "org.models",
+      "streaming": false,
+      "owner": "ADR-641"
+    },
+    {
       "method": "POST",
       "path": "/v1/telemetry/ui",
       "name": "telemetry-ui",
@@ -3269,6 +3435,25 @@
       "owner": "FLEET"
     },
     {
+      "method": "PUT",
+      "path": "/v1/platform/devices/{device}/pause",
+      "name": "platform-device-pause",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {
+        "device": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/platform-device-pause.request.json",
+      "response": "api/platform-device-pause.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "DEVICE-PAUSE"
+    },
+    {
       "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
@@ -3304,8 +3489,8 @@
     },
     {
       "method": "GET",
-      "path": "/v1/me/subscriptions/history",
-      "name": "subscriptions-history",
+      "path": "/v1/me/subscriptions/usage/hours",
+      "name": "subscriptions-usage-hours",
       "section": "4.8",
       "auth": "browser",
       "rights": [
@@ -3313,11 +3498,28 @@
       ],
       "path_params": {},
       "request_kind": "query",
-      "request": "api/subscriptions-history.request.json",
-      "response": "api/subscriptions-history.response.json",
-      "read_resource": "me.subscriptions.history",
+      "request": "api/subscriptions-usage-hours.request.json",
+      "response": "api/subscriptions-usage-hours.response.json",
+      "read_resource": "me.subscriptions.usage.hours",
       "streaming": false,
-      "owner": "SUB-HISTORY"
+      "owner": "SUB-HOURS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/summary",
+      "name": "subscriptions-summary",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/subscriptions-summary.request.json",
+      "response": "api/subscriptions-summary.response.json",
+      "read_resource": "me.subscriptions.summary",
+      "streaming": false,
+      "owner": "SUB-SUMMARY"
     },
     {
       "method": "GET",
@@ -4099,6 +4301,135 @@
       "read_resource": "device.personal_rules",
       "streaming": false,
       "owner": "ADR-478"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/pr-involvement",
+      "name": "device-pr-involvement-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-pr-involvement-post.request.json",
+      "response": "api/device-pr-involvement-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-650"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
+      "name": "workgroup-pr-involvement",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "epoch": "q_epoch",
+        "tag": "b64u_32"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-pr-involvement.request.json",
+      "response": "api/workgroup-pr-involvement.response.json",
+      "read_resource": "workgroup.pr_involvement",
+      "streaming": false,
+      "owner": "ADR-650"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-involvement",
+      "name": "workgroup-pr-involvement-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-involvement-post.request.json",
+      "response": "api/workgroup-pr-involvement-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-650"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers",
+      "name": "device-ci-handovers-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-handovers-post.request.json",
+      "response": "api/device-ci-handovers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers/room",
+      "name": "device-ci-handovers-room",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-handovers-room.request.json",
+      "response": "api/device-ci-handovers-room.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers/{handover}/report",
+      "name": "device-ci-handover-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "handover": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-ci-handover-report.request.json",
+      "response": "api/device-ci-handover-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers/{handover}/cancel",
+      "name": "device-ci-handover-cancel",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "handover": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-ci-handover-cancel.request.json",
+      "response": "api/device-ci-handover-cancel.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
     }
   ]
 }

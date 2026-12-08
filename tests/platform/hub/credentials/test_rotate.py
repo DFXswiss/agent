@@ -4,15 +4,19 @@ changes nothing."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_hub.credentials import records, routes
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
 
 NO_CONTRACT = {"contract": False}
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def _setup(desk: Desk) -> tuple[Actor, dict[str, Json]]:
@@ -107,6 +111,44 @@ def test_a_rotation_without_records(desk: Desk) -> None:
     response = _rotate(reader, 2, [desk.wrap(reader, reader, 2, reader)], [])
     assert response.status_code == 200, response.text
     assert desk.audit("credential.rotate")[0][5] == {"epoch": 2, "records": 0}
+
+
+def test_a_rotation_carries_a_primary_record_of_every_kind(desk: Desk) -> None:
+    """A user with a primary record of every credential kind rotates them all in one request (contract checked)."""
+    writer = desk.scene.writer
+    stored: dict[str, Json] = {}
+    for kind in sorted(records.KINDS):
+        record = desk.record(writer, kind)
+        assert desk.put(writer, record, 0).status_code == 200, kind
+        stored[kind] = record
+    assert len(stored) == routes.ROTATION_RECORDS
+    response = _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, stored))
+    assert response.status_code == 200, response.text
+    listed = writer.browser.get("/v1/me/credentials").json()["credentials"]
+    assert sorted((item["kind"], item["version"], item["epoch"]) for item in listed) == [
+        (kind, 2, 2) for kind in sorted(records.KINDS)
+    ]
+    assert desk.audit("credential.rotate")[0][5] == {"epoch": 2, "records": len(records.KINDS)}
+
+
+def test_a_rotation_beyond_one_record_per_kind_changes_nothing(desk: Desk) -> None:
+    writer, stored = _setup(desk)
+    before = _snapshot(desk, writer)
+    rotated = _rotated(desk, writer, stored)
+    too_many = (rotated * routes.ROTATION_RECORDS)[: routes.ROTATION_RECORDS + 1]
+    response = _rotate(writer, 2, _wraps(desk, writer), too_many, extensions=NO_CONTRACT)
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/records"]}}
+    assert (response.status_code, response.json()) == (400, refused)
+    assert _snapshot(desk, writer) == before
+
+
+def test_the_contract_bounds_the_records_like_the_hub() -> None:
+    """The rotation request and the list of primary records both hold one record per credential kind."""
+    api = ROOT / "contracts" / "api"
+    rotate = json.loads((api / "me-credentials-rotate.request.json").read_text(encoding="utf-8"))
+    listed = json.loads((api / "me-credentials-list.response.json").read_text(encoding="utf-8"))
+    assert rotate["properties"]["records"]["maxItems"] == routes.ROTATION_RECORDS == len(records.KINDS)
+    assert listed["properties"]["credentials"]["maxItems"] == routes.ROTATION_RECORDS
 
 
 @pytest.mark.parametrize(

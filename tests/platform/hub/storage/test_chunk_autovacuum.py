@@ -1,5 +1,5 @@
 """U-HUB-storage (checkpoint chunks): the migrated schema vacuums `hub.context_chunk` and its TOAST table after a fixed
-number of dead rows instead of a share of the table (migration 0080_context_chunk_autovacuum, ADR-111 addendum of
+number of dead rows instead of a share of the table (migration 0096_context_chunk_autovacuum, ADR-111 addendum of
 2026-12-08), so the space of pruned checkpoints is reused before the file grows."""
 
 from __future__ import annotations
@@ -10,17 +10,14 @@ EXPECTED_TABLE = {"autovacuum_vacuum_scale_factor=0", "autovacuum_vacuum_thresho
 EXPECTED_TOAST = {"autovacuum_vacuum_scale_factor=0", "autovacuum_vacuum_threshold=100000"}
 
 
-def options(store: Store, relation: str) -> set[str]:
-    rows = store.rows("SELECT reloptions FROM pg_catalog.pg_class WHERE oid = %s::regclass", relation)
-    return set(rows[0][0] or [])
-
-
 def test_context_chunk_and_its_toast_have_fixed_vacuum_thresholds(store: Store) -> None:
-    assert options(store, "hub.context_chunk") == EXPECTED_TABLE
-    toast = store.rows(
-        "SELECT reltoastrelid::regclass::text FROM pg_catalog.pg_class WHERE oid = 'hub.context_chunk'::regclass"
-    )[0][0]
-    assert options(store, toast) == EXPECTED_TOAST
+    # the TOAST table is read through the catalog join: naming it needs rights on the schema pg_toast
+    table, toast = store.rows(
+        "SELECT c.reloptions, t.reloptions FROM pg_catalog.pg_class c JOIN pg_catalog.pg_class t"
+        " ON t.oid = c.reltoastrelid WHERE c.oid = 'hub.context_chunk'::regclass"
+    )[0]
+    assert set(table or []) == EXPECTED_TABLE
+    assert set(toast or []) == EXPECTED_TOAST
 
 
 def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:

@@ -16,7 +16,9 @@
         "title_event_id": "01930029-0000-7000-8000-000000000029",
         "number": 42,
         "name_event_id": "01930030-0000-7000-8000-000000000030",
-        "github_identity": null
+        "github_identity": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930003-0000-7000-8000-000000000003",
@@ -28,7 +30,13 @@
         "seq": 7,
         "subagents_total": 0,
         "subagents_active": 0,
-        "updated_at": "2026-11-21T12:00:00.000Z"
+        "updated_at": "2026-11-21T12:00:00.000Z",
+        "agent_state": "question",
+        "since_kind": "needs_decision",
+        "overview": "waiting",
+        "situation": "answer",
+        "next_action": "answer",
+        "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
     }
   ],

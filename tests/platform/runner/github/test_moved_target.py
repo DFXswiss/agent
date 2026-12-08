@@ -20,7 +20,7 @@ import pytest
 from agent_runner import registry
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import app, keeper, moved_target, ops, pulls, tasks
+from agent_runner.github import app, keeper, moved_target, ops, pulls, tasks, watch
 from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.client import JournalRecord
@@ -34,7 +34,9 @@ from agent_runner.subagents import results
 
 from ..operations.kit import TASK, WG
 from .run10_kit import R10, run10
-from .test_keeper import Deliverer, PromptGuest, opened, state
+from .test_fork import READER, reader_world
+from .test_fork import advance as fork_advance
+from .test_keeper import Deliverer, PromptGuest, fork_pull, opened, state
 from .test_merge_base import APP, advance, world
 
 EXCUSE = "The change is merged with develop. develop has moved again, merged, not tested."
@@ -509,6 +511,30 @@ def test_the_platform_line_passes_the_contract() -> None:
 def test_the_check_also_covers_pull_requests_from_a_fork() -> None:
     assert moved_target.CANDIDATES != keeper.CANDIDATES
     assert "'fork'" not in moved_target.CANDIDATES
+
+
+def test_a_real_pull_request_from_a_fork_is_answered_and_left_alone_once_it_conflicts(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review of the merged #510: the check reads a pull request a task opened from its fork through the real
+    operations (`moved_target.CANDIDATES`): a clean draft's excuse is answered, the excuse after GitHub reports a
+    conflict is left alone."""
+    github = start_github(world=reader_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer, watched = await fork_pull(r, draft=True)
+        await turn_ends(r, sid, EXCUSE)
+        await moved_target.run_once(deliverer)
+        [(to, _id, text, line)] = files.prompts
+        assert (to, line) == (sid, moved_target.LINE)
+        assert f"pull request #{watched.number} ({watched.repo})" in text
+        fork_advance(github, watched.repo, "main", {APP: "x = 3\n"})  # GitHub reports a conflict now
+        await turn_ends(r, sid, EXCUSE)
+        assert await moved_target.check(deliverer, sid, [watched]) == "conflict"
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
 
 
 def test_counts_live_on_the_context() -> None:
@@ -1016,9 +1042,13 @@ def test_the_daemon_tick_runs_the_check_after_the_keeper(monkeypatch: pytest.Mon
     async def sleep(_seconds: float) -> None:
         return None
 
+    async def watch_round(_deliverer: Any) -> None:
+        calls.append("watch")
+
     monkeypatch.setattr(keeper, "run_once", keeper_round)
     monkeypatch.setattr(moved_target, "run_once", check_round)
+    monkeypatch.setattr(watch, "run_once", watch_round)
     monkeypatch.setattr(tasks, "deliverer_for", lambda _context: object())
     context = SimpleNamespace(stopping=Stopping(), host=SimpleNamespace(sleep=sleep))
     asyncio.run(tasks.run_keeper(context))
-    assert calls == ["keeper", "moved_target"]
+    assert calls == ["watch", "keeper", "moved_target"]  # the central watch (ADR-608) goes first

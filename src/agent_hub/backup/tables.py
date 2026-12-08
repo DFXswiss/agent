@@ -47,6 +47,24 @@ ALL_ROWS = "TRUE"
 TASK_ROWS = "task_id IN (SELECT id FROM hub.task WHERE org_id = %(org)s)"
 SESSION_ROWS = "session_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s)"
 OPERATION_ROWS = "operation_id IN (SELECT id FROM hub.operation WHERE org_id = %(org)s)"
+CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"
+ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"
+GITHUB_APP_ROWS = "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"
+OWN_ORG_ROWS = frozenset(
+    {
+        ORG_ROWS,
+        WG_ROWS,
+        TASK_ROWS,
+        SESSION_ROWS,
+        OPERATION_ROWS,
+        CONTEXT_CHUNK_ROWS,
+        ATTACHMENT_CHUNK_ROWS,
+        GITHUB_APP_ROWS,
+    }
+)
+"""Conditions only the export of the org that owns the rows selects (its org, workgroups, tasks, sessions, operations,
+objects and company records): such a row is in one file of a restore. Every other condition may select a row in
+several files (hub-wide rows, rows of a principal of several orgs), which the restore compares across the files."""
 SCOPE_ROWS = (
     "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"
     " OR (scope = 'cred' AND (scope_id = ANY(%(users)s) OR scope_id = %(org)s))"
@@ -123,12 +141,16 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_counter", ORG_ROWS),
     # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator
     TableRule("hosted_orchestrator", TASK_ROWS),
+    # the user's hosted orchestrators with their numbers whose tasks are the org's (ADR-432 section 7)
+    TableRule("hosted_orchestrator_task", TASK_ROWS),
     # the attention records (ADR-076): a projection whose `since` and `seq` keep the history of the occasions, so it is
     # exported rather than derived again (a missing row is derived by the job `attention.backfill`)
     TableRule("task_attention", ORG_ROWS),
     TableRule("task_transition", TASK_ROWS, append_only=True),
     # the working modes of the org's tasks (ADR-098 section 3)
     TableRule("task_mode", TASK_ROWS),
+    # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
+    TableRule("task_link", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
@@ -145,7 +167,7 @@ RULES: tuple[TableRule, ...] = (
     # the workgroups the org's company records are enabled for (ADR-113)
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
-    TableRule("github_app", "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"),
+    TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
@@ -154,6 +176,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
+    # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time): hub-wide
+    TableRule("prompt_steps_by_time", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),
     # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
     # and work VM - kept after the rollups, so a restore keeps it too
@@ -212,13 +236,18 @@ RULES: tuple[TableRule, ...] = (
     TableRule("platform_cred_wrap", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
-    TableRule("context_chunk", "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"),
+    TableRule("context_chunk", CONTEXT_CHUNK_ROWS),
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
+    # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
+    TableRule("pr_link_watch", WG_ROWS),
+    TableRule("pr_link_notice", WG_ROWS),
+    # who took part in a pull request (ADR-650): rows of a workgroup, by their task
+    TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
     TableRule("attachment_object", ORG_ROWS),
-    TableRule("attachment_chunk", "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"),
+    TableRule("attachment_chunk", ATTACHMENT_CHUNK_ROWS),
     # withdrawals of waiting prompts reference their task (KOR-46, ADR-083 section 3)
     TableRule("prompt_withdrawal", TASK_ROWS),
     TableRule("audit", ALL_ROWS, append_only=True),
@@ -228,7 +257,10 @@ RULES: tuple[TableRule, ...] = (
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "ceremony": "passkey ceremonies live 300 s and are purged after a day; open ceremonies end with the old hub",
-    "device_presence": "runtime state: a device is online again once it reconnects to the restored hub",
+    "device_presence": (
+        "runtime state: a device is online again once it reconnects to the restored hub; the last contact times of"
+        " devices that stay away are not carried by an export"
+    ),
     "device_vm_queue": "runtime state: a device's newest VM start queue, sent again with its next sample (VM-QUEUE)",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",

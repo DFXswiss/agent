@@ -14,14 +14,14 @@
 // The row is the content of a `WindowedList` row (ADR-086 section 1): everything it shows comes in its item (the list
 // reads titles and owners with one selector), it is memoized with `sameTaskItem`, and the time formats are created
 // once per locale (module level), never per row; only the agent label reads the task's name itself (`AgentName`) and
-// the state badge the task's attention record and main session (one selector each). The
+// the state badge the hub's state word of the task's attention record (one selector each). The
 // situation view (KOR-39) extends the row: its entry (`TaskEntry`) reads the one task's title and owner and passes
 // `children` (the attention line, the actions, the agent tree); the row is then not one link but the same columns
 // followed by them, without the ticket status and the state badge (the card shows its one state in the attention line,
 // 06-web.md section 4.0).
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { type AgentState, agentState, overviewHint } from '../../../core/attention/agent-state';
+import type { AgentState } from '../../../core/attention/agent-state';
 import { rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
@@ -38,6 +38,7 @@ import { ModeChips } from '../../modes/ModeChips';
 import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
+import '../../../core/i18n/lazy/tasks';
 
 /** The colour of the state badge per state of the agent (`core/attention/agent-state.ts`). */
 const BADGE: Readonly<Partial<Record<AgentState, string>>> = {
@@ -125,8 +126,6 @@ export interface TaskItemData {
   readonly assignee?: string | null;
   /** The name of the task's topic (ADR-107), null or absent: none. */
   readonly topic?: string | null;
-  /** The overview the list is filtered by (`waiting`, `working`, `no_agent`), null or absent: none. */
-  readonly overview?: string | null;
   /** The list is ordered by a consumption figure (ADR-477 section 4): only then the row shows the figures, which the
    * store keeps from such a list (they are not refreshed in another order). */
   readonly figures?: boolean;
@@ -143,7 +142,6 @@ export const sameTaskItem = (a: TaskItemData, b: TaskItemData): boolean =>
   a.now === b.now &&
   a.assignee === b.assignee &&
   a.topic === b.topic &&
-  a.overview === b.overview &&
   a.figures === b.figures &&
   sameTitle(a.title, b.title);
 
@@ -174,18 +172,12 @@ function Columns({
   readonly card?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null, figures = false } = item;
+  const { row, title, owner, workgroup, now, assignee = null, topic = null, figures = false } = item;
   const activity = parseTime(row.last_activity_at);
-  // the words of the start page: the task's record where the browser holds it, else what the list's overview filter
-  // says of it, with the main session's state (the same word as the card, 06-web.md section 4.0)
+  // the words of the start page: the hub's state word of the task's record (every row of a task list brings it; the
+  // same word as the card, 06-web.md section 4.0); no badge while the hub has no record of the task
   const { app } = useAppEnv();
-  const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
-  const main = row.main_session_id;
-  const session = useStore(
-    (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
-    app.store,
-  );
-  const agent = agentState({ attention: record ?? overviewHint(overview, row), task: row, session });
+  const agent = useStore((store) => store.attention.rows[row.task_id]?.agent_state ?? null, app.store);
   return (
     <>
       <span className="flex flex-1 flex-col">
@@ -231,7 +223,7 @@ function Columns({
           {workgroup}
         </span>
       )}
-      {!card && (
+      {!card && agent !== null && (
         <span
           className={`self-start rounded px-2 text-xs ${BADGE[agent] ?? 'bg-gray-100 text-gray-800'}`}
           data-testid="tasks.row.state"

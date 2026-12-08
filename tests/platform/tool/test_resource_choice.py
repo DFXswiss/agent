@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_hub.scheduler.load import Pin
 from agent_platform.batch import build_batch
 from agent_platform.diagnose import FAILED, REASONS, WAITING
 from agent_runner.crypto import invite as invite_format
@@ -23,6 +26,7 @@ from .fakes.membership import extra
 from .hubfake import HubFake, User, now_ms_text
 
 TS = "2026-01-01T00:00:00.000Z"
+DERIVED = Path(__file__).parents[3] / "contracts/fixtures/api/workgroup-get.response/valid/derived.json"
 
 
 def private_org(hub: HubFake, user: User) -> str:
@@ -244,9 +248,10 @@ def test_org_device_for_the_whole_organization(tool: Tool, hub: HubFake, account
 def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     wg = hub.orgs[private_org(hub, account)].log.state.default_wg
     device = uuid7()
-    assert tool.run("wg", "placement", "--wg", wg)[1]["placement"] is None
+    empty = tool.run("wg", "placement", "--wg", wg)[1]
+    assert (empty["placement"], empty["effective_placement"], empty["default_stale"]) == (None, None, False)
     chosen = tool.run("wg", "placement", "--wg", wg, "--device", device, "--vm", "vm-0000000a")[1]
-    assert chosen["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
+    assert chosen["placement"] == chosen["effective_placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg)[1]["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg, "--auto")[1]["placement"] is None
     # ADR-112: a test workgroup - alone the switch keeps the default device, with --device both go along
@@ -270,6 +275,28 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (200, {"placement": "x"})
     assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
     assert tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]["reason"] == "response_invalid"
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (
+        200,
+        {"placement": None, "effective_placement": 1},
+    )
+    assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
+
+
+def test_wg_placement_prints_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
+    """KONZEPT E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the hub tests produce and
+    the web client renders): a stored default whose VM is gone prints the hub's `effective_placement` - the device
+    alone - and `default_stale`; the tool decides neither."""
+    fixture = json.loads(DERIVED.read_text())
+    wg = hub.orgs[private_org(hub, account)].log.state.default_wg
+    stored = fixture["placement"]
+    tool.run("wg", "placement", "--wg", wg, "--device", stored["device_id"], "--vm", stored["vm_id"])
+    hub.effective_placements[wg] = Pin(fixture["effective_placement"]["device_id"])
+    shown = tool.run("wg", "placement", "--wg", wg)[1]
+    keys = ("placement", "effective_placement", "default_stale")
+    assert {key: shown[key] for key in keys} == {key: fixture[key] for key in keys}
+    hub.effective_placements[wg] = None  # its device is no longer a candidate: automatic
+    gone = tool.run("wg", "placement", "--wg", wg)[1]
+    assert (gone["effective_placement"], gone["default_stale"]) == (None, True)
 
 
 def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: User) -> None:
@@ -284,7 +311,20 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
     assert hub.tasks[only_device["task_id"]]["task"]["placement"] == {"device_id": device, "vm_id": None}
     plain = tool.run("task", "create", "--wg", wg, "--text", "Hi")[1]
     assert plain["placement"] is None
+
+    def sent() -> Any:
+        """The body of the newest `POST /v1/tasks`."""
+        return json.loads([r for r in hub.requests if (r.method, r.path) == ("POST", "/v1/tasks")][-1].raw)
+
+    assert "placement" not in sent()
+    # --auto names "automatic" (the composer's "Automatic", KONZEPT E-58): the workgroup default does not apply
+    automatic = tool.run("task", "create", "--wg", wg, "--text", "Hi", "--auto")[1]
+    assert automatic["placement"] == "automatic"
+    assert sent()["placement"] == "automatic"
+    assert hub.tasks[automatic["task_id"]]["task"]["placement"] is None
     for argv in (
+        ("task", "create", "--wg", wg, "--text", "Hi", "--auto", "--device", device),
+        ("task", "create", "--wg", wg, "--text", "Hi", "--auto", "--vm", "vm-0000000b"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--vm", "vm-0000000b"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--device", "x"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--device", device, "--vm", "bad"),
@@ -317,8 +357,8 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
     ]
     shown = tool.run("task", "show", "--task", task)[1]
     assert (shown["waiting"], shown["next"]) == (None, None)
-    assert shown["main_session"] == {"session_id": session, "state": "working", "device_id": device,
-                                     "vm_id": "vm-0000000b"}  # fmt: skip
+    assert shown["main_session"] == {"session_id": session, "state": "working", "running": True, "device_id": device,
+                                     "vm_id": "vm-0000000b", "model_id": None}  # fmt: skip
     hub.tasks[task]["sessions"] = None
     assert tool.run("task", "show", "--task", task)[1]["main_session"] is None
     assert tool.run("task", "show", "--task", task)[1]["device_failure"] is None
@@ -346,7 +386,8 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
         "text": f"interrupted since {since}: the device failed; the task continues on another device as soon as one"
         " is free, or there once the device is back",
     }
-    # an ended session is no longer interrupted; malformed values count as missing
+    # an ended session is no longer interrupted: the hub sends `interrupted_at` null (the fake as the hub); malformed
+    # values count as missing
     assert show(interrupted_at=since, state="stopped")["device_failure"] is None
     assert show(interrupted_at="yesterday", failover_of="x")["device_failure"] is None
     assert show(interrupted_at=7, failover_of=7)["device_failure"] is None
@@ -361,8 +402,9 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
 
 
 def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: HubFake, account: User) -> None:
-    """The web's tab "Details" (06-web.md section 5.2b): the state of the agent from the task's attention record, the
-    later of the last activity and the last state change; an older hub sends no record."""
+    """The web's tab "Details" (06-web.md section 5.2b): the state word and the next step the hub derives on the task's
+    attention record (contracts/changes/ATTENTION-STATE.md; the tool computes neither), the step of a task waiting for
+    a place to run, the later of the last activity and the last state change."""
     wg = hub.orgs[private_org(hub, account)].log.state.default_wg
     task = tool.run("task", "create", "--wg", wg, "--text", "Hi")[1]["task_id"]
     answer = hub.tasks[task]
@@ -375,29 +417,32 @@ def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: Hu
         return tool.run("task", "show", "--task", task)[1]
 
     def record(category: str, reason: str, of: str = task) -> dict[str, object]:
-        return {"task_id": of, "category": category, "reason": reason}
+        return hub.served(row, {"task_id": of, "category": category, "reason": reason, "ref_id": None})
 
     assert show(record("working", "working"))["agent_state"] == "working"
-    assert show(record("needs_decision", "question"))["agent_state"] == "waiting"
-    assert show(record("blocked", "session_failed"))["agent_state"] == "no_agent"
-    assert show(record("done", "idle"))["agent_state"] == "no_agent"
-    # no usable record: a `done/closed` one the reopened row has overtaken, an unknown category, another task's
-    # record, none at all
-    assert show(record("done", "closed"))["agent_state"] == "unknown"
-    assert show(record("sleeping", "idle"))["agent_state"] == "unknown"
-    assert show(record("working", "working", uuid7()))["agent_state"] == "unknown"
-    assert show("junk")["agent_state"] == "unknown"
-    assert show(record("done", "closed"), main_session_id=None)["agent_state"] == "no_agent"
-    assert show(None)["agent_state"] == "no_agent"
-    # only the row says closed; the task's name stays under `task.agent`
-    shown = show(record("working", "working"), state="closed")
+    asked = show(record("needs_decision", "question"))
+    assert (asked["agent_state"], asked["next_action"]) == ("question", "answer")
+    assert show(record("blocked", "session_failed"))["agent_state"] == "failed"
+    assert show(record("done", "idle"))["agent_state"] == "result"
+    assert show(record("done", "unstarted"))["next_action"] is None
+    # no usable record: another task's, one of an older hub without the field, none at all
+    assert show(record("working", "working", uuid7()))["agent_state"] is None
+    assert show({"task_id": task, "category": "working", "reason": "working"})["agent_state"] is None
+    assert show("junk")["agent_state"] is None
+    assert show(None)["agent_state"] is None
+    # the task's name stays under `task.agent`
+    shown = show(record("done", "closed"), state="closed")
     assert shown["agent_state"] == "closed"
     assert "agent" not in shown
+    waiting = show(None, state="scheduling", state_reason="no_device", waiting_action="assign")
+    assert waiting["waiting_action"] == "assign"
+    assert show(None, state="working", state_reason=None, waiting_action=None)["waiting_action"] is None
     early, late = "2026-11-21T12:00:00.000Z", "2026-11-21T12:00:05.000Z"
+    # the hub's `last_change_at` (the fake computes it with the hub's rule); a missing or malformed one is none
     assert show(last_activity_at=early, state_at=late)["last_change"] == late
     assert show(last_activity_at=late, state_at=early)["last_change"] == late
-    assert show(last_activity_at="yesterday", state_at=early)["last_change"] == early
     assert show(last_activity_at=None, state_at=7)["last_change"] is None
+    assert show(last_change_at="yesterday")["last_change"] is None
 
 
 # --- diagnose ---

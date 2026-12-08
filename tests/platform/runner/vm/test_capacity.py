@@ -125,6 +125,13 @@ def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
     # above the reserve, the free memory the heartbeat reports does not
     empty = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=0)
     assert (empty.room_mib, empty.memory_free_mib, empty.budget_mib) == (12 * VM, 10 * VM, 10 * VM)
+    # CAPACITY-STATE: the real room on its own, whatever the promise and the CPU, and the bound of the promise - so the
+    # hub tells "every place promised" (`over`: RAM free, promise full) from "RAM really short" (`full`)
+    assert (over.measured_free_mib, over.memory_free_mib, over.promise_max_mib) == (10 * VM, 0, 20 * VM)
+    assert over.promised_mib == 20 * VM
+    assert (full.measured_free_mib, full.memory_free_mib) == (0, 0)
+    assert (busy.measured_free_mib, tight.measured_free_mib, empty.measured_free_mib) == (10 * VM, 2 * VM, 10 * VM)
+    assert cloning.measured_free_mib == 8 * VM
 
 
 def test_the_default_vm_size_does_not_cut_what_the_host_runs() -> None:
@@ -300,6 +307,10 @@ def test_the_cpu_load_and_its_bound_in_whole_percent_keep_the_admissions_verdict
     assert capacity.cpu_percents(bound, bound) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
     assert capacity.cpu_percents(0.703, 0.704) == {"cpu_load_pct": 70, "cpu_load_max_pct": 70}
     assert capacity.cpu_percents(0.0, 1.0) == {"cpu_load_pct": 0, "cpu_load_max_pct": 100}
+    # the verdict of the idle cores (Release 44) decides the side, whatever the load
+    assert capacity.cpu_percents(60 / 36, bound, short=False) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
+    assert capacity.cpu_percents(0.25, bound, short=True) == {"cpu_load_pct": 95, "cpu_load_max_pct": 94}
+    assert capacity.cpu_percents(0.25, bound, short=False) == {"cpu_load_pct": 25, "cpu_load_max_pct": 94}
 
 
 def test_the_host_reserve_is_a_base_need_plus_a_share_per_vm() -> None:

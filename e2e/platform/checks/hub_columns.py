@@ -50,6 +50,8 @@ CATEGORIES: dict[str, str] = {
     "source address of an open pairing, which login confirmed which pairing, which actions were taken by an agent, "
     "the mode of a pairing and its nonce (ADR-067)",
     "internal": "Hub bookkeeping without user data (applied schema migrations)",
+    "placement": "Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device "
+    "for new sessions, which operator, and the reason the operator wrote",
     "billing": "Usage charges and prepaid credit (ADR-062, AUD-04 A4): amounts, token and runtime quantities, model, "
     "access origin and VM size of each charge, balances, credit history, the price list versions, the USD/CHF rates "
     "and the CHF equivalent of each booking (books); per-device DFX keys (ADR-081): request, key reference, issuer, "
@@ -84,7 +86,8 @@ CONTENT: dict[str, frozenset[str]] = {
     "uuids": frozenset({"ARRAY"}),
     "json": frozenset({"jsonb", "text"}),  # a JSON document whose strings are tokens (signed entries, headers)
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
-    # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062)
+    # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062); the
+    # reason a platform operator gave for closing a device for new sessions
     "operator": frozenset({"text", "jsonb"}),
     # a device's hardware name its runner proposes (model and chip, maker and model, else the host name; 04-crypto.md
     # section 7): words with spaces, never a label (labels are sealed in `device.profile`)
@@ -131,9 +134,10 @@ dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid exp
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
+  placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
-  inbox_drained:uuids
+  inbox_drained:uuids disconnected_at:time
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
   created_at:time expires_at:time org_id:uuid slot:uuid
 device_response: operations | request_id:uuid seq:number envelope:json@ciphertext created_at:time
@@ -149,6 +153,7 @@ github_default: credentials | scope:code scope_id:uuid identity_id:uuid set_by:u
 github_enablement: credentials | identity_id:uuid wg_id:uuid set_by:uuid set_at:time
 github_app: credentials | identity_id:uuid app_id:number slug:code set_by:uuid set_at:time
 hosted_orchestrator: agents | user_id:uuid task_id:uuid created_at:time
+hosted_orchestrator_task: agents | task_id:uuid user_id:uuid created_at:time number:number
 identity_bundle: ciphertext | user_id:uuid@ids slot:code@auth ct:bytes updated_at:time@auth
 invite: logs | id:code scope:code kind:code org_id:uuid log_seq:number created_by:uuid created_at:time
   expires_at:time registered_user:uuid registered_at:time used_at:time used_by:uuid revoked_at:time
@@ -196,6 +201,12 @@ support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
   sealed:code@ciphertext linked_by:uuid@ids outcome:code outcome_at:time outcome_seen_at:time
+pr_link_watch: contexts | wg_id:uuid@ids epoch:number tag:code state:code conflict_key:code checked_at:time
+  polled_at:time conflict_since:time told_key:code told_at:time told_session_id:uuid@ids
+pr_link_notice: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids conflict_key:code
+  sealed:code@ciphertext created_at:time
+pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids
+  user_id:uuid@ids role:code sealed:code@ciphertext at:time created_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
   fetched_at:time device_id:uuid
@@ -242,6 +253,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
   completed_by:code
+task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
@@ -274,6 +286,7 @@ charge: billing | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid de
 charge_pending: billing | charge_id:uuid org_id:uuid amount_micro_usd:number
 charge_person_daily: shared | org_id:uuid day:time user_id:uuid kind:code amount_micro_usd:number quantity:number
 prompt_withdrawal: shared | event_id:uuid task_id:uuid requested_by:uuid requested_at:time withdrawn_at:time
+prompt_steps_by_time: tasks | only_row:flag since:time
 charge_daily: billing | org_id:uuid day:time wg_id:uuid device_id:uuid kind:code amount_micro_usd:number
   quantity:number
 user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs recovery_id:code created_at:time

@@ -6,9 +6,11 @@ one, else its App ID as text (`App.issuer`). The CI controller (`agent_runner.ci
 the company identity share it, and `mint` exchanges a JWT for an installation token.
 
 **The App form of a `github` record** (`contracts/credentials/github.json#/$defs/app_form`): `source: "app"`, `login`
-`<slug>[bot]`, `user_id` of the bot user, `app {app_id, client_id?, slug, private_key, installations[{id, account}]}`;
-no `token`, no `signing_key`. `app_of(body)` reads it (None for any other body or a body that does not fit); only a
-record owned by an organization may use it (`identity.company_app`).
+`<slug>[bot]`, `user_id` of the bot user, `scopes` `[]`, `created_at`, optional `name`, `app {app_id, client_id?, slug,
+private_key, installations[{id, account}]}`; no other field (no `token`, no `signing_key`). `app_of(body)` reads it:
+None for any other body and for every body the schema refuses (`tests/platform/contracts/test_github_app_form.py`
+runs every case of the contract through both); only a record owned by an organization may use it
+(`identity.company_app`).
 
 **Installation tokens** (`AppTokens`, one per daemon on its `GitHubSettings`, `tokens_for`, kept in memory only and
 never written, logged or passed on):
@@ -50,8 +52,6 @@ a ref with it, not the writing of git objects) nor for anything else.
 from __future__ import annotations
 
 import asyncio
-import base64
-import json
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -60,22 +60,42 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
-
+from agent_runner.github.app_form import (
+    ACCOUNT_RE,
+    CLIENT_ID_RE,
+    JWT_AHEAD_S,
+    JWT_BACK_S,
+    PEM_RE,
+    SLUG_RE,
+    SOURCE,
+    App,
+    app_jwt,
+    app_of,
+    is_app,
+)
+from agent_runner.github.app_form import positive as _positive
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse
 
-JWT_BACK_S = 60
-JWT_AHEAD_S = 540
+# The record form and the JWT live in the leaf `app_form` (what the agent tool in the image imports); the runner reads
+# them here as before.
+__all__ = [
+    "ACCOUNT_RE",
+    "CLIENT_ID_RE",
+    "JWT_AHEAD_S",
+    "JWT_BACK_S",
+    "PEM_RE",
+    "SLUG_RE",
+    "SOURCE",
+    "App",
+    "app_jwt",
+    "app_of",
+    "is_app",
+]
+
 TOKEN_MARGIN_S = 300.0
 INSTALLATION_TTL_S = 3600.0
-SOURCE = "app"
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,33}$")
 BOT_RE = re.compile(r"^([a-z0-9][a-z0-9-]{0,33})\[bot\]$")
-CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9.]{1,64}$")
-ACCOUNT_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 REPO_RE = re.compile(r"^([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})$")
-PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
 LEVELS = {"read": 1, "write": 2, "admin": 3}
 WORKFLOWS = ".github/workflows/"
 """A change below this directory needs `workflows: write` (`widened`)."""
@@ -119,12 +139,19 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     **dict.fromkeys(("github.get_pull_request", "github.list_pull_requests", "github.list_reviews"), PULLS),
     "github.list_commits": PULLS,
     "github.get_checks": CHECKS,
+    # the runs, jobs and logs of GitHub Actions; a pull request's head or a ref's commit adds a read (`ACTIONS_HEAD`)
+    "github.get_job_logs": {**META, "actions": "read"},
+    # the run, the task's pull requests (`GET /pulls/{n}`) and the re-run
+    "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,
     "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
     "github.read_pulls": PULLS,
     "github.read_contents": CONTENTS,
 }
+ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"contents"})}
+"""What `github.get_job_logs` also reads for the commit whose runs it lists (`scope_of`): the head of pull request
+`number` (`GET /pulls/{n}`) or the commit `ref` names (`GET /commits/{ref}`); a `run_id` adds nothing."""
 BRIEF = frozenset({"checks", "statuses"})
 """What a `brief` `github.get_pull_request` also reads (the head's check runs and status, `scope_of`)."""
 TEXT = frozenset({"contents"})
@@ -145,22 +172,6 @@ class NotInstalled(Exception):
 
 class AppKeyInvalid(Exception):
     """The record's private key is not an RSA key in PEM."""
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
-
-def app_jwt(issuer: str, key_pem: bytes, now: float) -> str:
-    """The App JWT (module docstring); the key must be an RSA private key in PEM (`ValueError` otherwise)."""
-    key = serialization.load_pem_private_key(key_pem, password=None)
-    if not isinstance(key, rsa.RSAPrivateKey):
-        raise ValueError("the app key is not an RSA key")
-    header = _b64(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
-    claims = {"iat": int(now) - JWT_BACK_S, "exp": int(now) + JWT_AHEAD_S, "iss": issuer}
-    payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
-    signature = key.sign(f"{header}.{payload}".encode(), padding.PKCS1v15(), hashes.SHA256())
-    return f"{header}.{payload}.{_b64(signature)}"
 
 
 def expiry(answer: GitHubResponse) -> tuple[str, float]:
@@ -194,87 +205,6 @@ async def mint(
             body["permissions"] = dict(permissions)
     answer = await client.request("POST", f"/app/installations/{installation_id}/access_tokens", body=body)
     return expiry(answer)
-
-
-@dataclass(frozen=True)
-class App:
-    """The App form of a record (module docstring), without the token fields of the token form."""
-
-    app_id: int
-    slug: str
-    private_key: str
-    installations: tuple[tuple[int, str], ...]
-    login: str
-    user_id: int
-    client_id: str | None = None
-
-    @property
-    def issuer(self) -> str:
-        """The JWT's `iss`: the client ID when present, else the App ID."""
-        return self.client_id if self.client_id is not None else str(self.app_id)
-
-    def installation_of(self, owner: str) -> int | None:
-        """The listed installation of a GitHub account (case-insensitive), None when the record names none."""
-        for number, account in self.installations:
-            if account.lower() == owner.lower():
-                return number
-        return None
-
-
-ID_MAX = 2**53 - 1
-"""The largest ID of the contract (`common.json#/$defs/positive`: an integer JSON numbers keep exactly)."""
-APP_KEYS = frozenset({"app_id", "client_id", "slug", "private_key", "installations"})
-"""The fields of the record's `app` object (`contracts/credentials/github.json`, `app_form`); no other is taken."""
-
-
-def _positive(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= ID_MAX
-
-
-def _installations(value: object) -> tuple[tuple[int, str], ...] | None:
-    if not isinstance(value, list) or len(value) > 100:
-        return None
-    found: list[tuple[int, str]] = []
-    for item in value:
-        if not isinstance(item, dict) or set(item) != {"id", "account"}:
-            return None
-        number, account = item["id"], item["account"]
-        if not _positive(number) or not isinstance(account, str) or not ACCOUNT_RE.fullmatch(account):
-            return None
-        found.append((number, account))
-    return tuple(found)
-
-
-def is_app(body: Mapping[str, Any]) -> bool:
-    """The body claims the App form (`source: "app"`), whether or not it fits."""
-    return body.get("source") == SOURCE
-
-
-def app_of(body: Mapping[str, Any]) -> App | None:
-    """The App of a body in the App form, None for any other body or one that does not fit the form."""
-    if not is_app(body) or "token" in body or "signing_key" in body or body.get("scopes", []) != []:
-        return None
-    raw, login, user = body.get("app"), body.get("login"), body.get("user_id")
-    if not isinstance(raw, dict) or not set(raw) <= APP_KEYS or not isinstance(login, str):
-        return None
-    if not isinstance(user, int) or not _positive(user):
-        return None
-    app_id, slug, key, client_id = raw.get("app_id"), raw.get("slug"), raw.get("private_key"), raw.get("client_id")
-    installations = _installations(raw.get("installations"))
-    if (
-        not isinstance(app_id, int)
-        or not _positive(app_id)
-        or not isinstance(slug, str)
-        or not SLUG_RE.fullmatch(slug)
-        or login != f"{slug}[bot]"
-        or not isinstance(key, str)
-        or not 64 <= len(key) <= 8192
-        or not PEM_RE.fullmatch(key)
-        or installations is None
-        or (client_id is not None and (not isinstance(client_id, str) or not CLIENT_ID_RE.fullmatch(client_id)))
-    ):
-        return None
-    return App(app_id, slug, key, installations, login, user, client_id)
 
 
 def wanted(
@@ -328,11 +258,14 @@ READING: ContextVar[frozenset[str]] = ContextVar("github_app_reading", default=f
 
 def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     """What the parameters add to read: `BRIEF` for a brief `github.get_pull_request`, `TEXT` for a pull request's
-    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`)."""
+    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`),
+    `ACTIONS_HEAD` for the commit of `github.get_job_logs`."""
     from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
 
     if op_type == "github.get_pull_request" and params.get("brief") is True:
         return BRIEF
+    if op_type == "github.get_job_logs":
+        return frozenset().union(*(reads for name, reads in ACTIONS_HEAD.items() if name in params))
     if op_type in ("github.create_pull_request", "github.update_pull_request") and isinstance(params.get("body"), str):
         return TEXT
     body = params.get("body")

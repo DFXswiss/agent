@@ -91,6 +91,10 @@ has no account).
   that name, `own` is free.
 
 ## 4a. Case 3: the provider key of an org device (ADR-081 §7)
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P3): the
+> issuer and the provider's management key belong to the central executor of the platform, never to a runner device;
+> "the elected issuer (a platform device …)" below describes the state built today.
+
 - The elected issuer (a platform device with the provider's management key) creates one key per active org device of
   an organization that is not exhausted, while billing is active; the org device holds it sealed and uses it as
   `platform` access. The usage items of such sessions carry the origin `platform`; the hub does **not** charge them
@@ -107,7 +111,8 @@ has no account).
   stays listed until its final spend is reported and booked.
 - Bounding: the hub divides the organization's balance (÷ the `platform` factor) evenly over its keys, at most
   `AGENT_HUB_DFX_KEY_HEADROOM_USD` (default 5) each, as `headroom_usd`; the issuer sets the key's provider limit to
-  `spent + min(headroom_usd, AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (default 5))` on every poll. An exhausted
+  `spent + min(headroom_usd, AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (default 5))` on every poll, within its own room of
+  `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) per UTC day for all keys of that issuer together. An exhausted
   organization gets `disabled: true`; a device that leaves the organization or is removed gets `revoke: true`.
 
 ## 5. Device state (`GET /v1/device/state`)
@@ -117,26 +122,31 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
 
 ## 6. Hub API
 - `GET /v1/orgs/{org}/billing` (browser, `org:member`; read log `read.org.billing`):
-  `{currency, balance_micro_usd, exhausted, billing_active, price_list: {version, valid_from, body} | null,
+  `{currency, balance_micro_usd, exhausted, billing_active, price_list: {version, valid_from, body, customer} | null,
   credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor}] (newest 100), days: [{day,
-  tokens_micro_usd, runtime_micro_usd, tokens, runtime_ms}] (last 30 UTC days), workgroups: [{wg_id,
-  tokens_micro_usd, runtime_micro_usd, tokens, runtime_ms}] (last 30 days), credits_truncated?: true}`
-  (`credits_truncated` when older credit entries exist, ADR-086 section 2).
+  tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 UTC days), workgroups: [{wg_id,
+  tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 days), credits_truncated?:
+  true}` (`credits_truncated` when older credit entries exist, ADR-086 section 2). `customer` is computed by the hub
+  from the list in force: `{tokens: [{model, input_usd_per_million, output_usd_per_million}], hourly: [{size,
+  usd_per_hour}]}` - per model of the list, in the order of its document, the purchase price times the factor
+  `platform`; per VM size the hourly price, without `default`. The clients show it and compute no price themselves.
+- Every consumption row of these answers (a day, a workgroup, a task, a session, a person) names `total_micro_usd`,
+  its token plus its runtime charges, computed by the hub.
 - `GET /v1/workgroups/{wg_id}/charges` (browser, `wg:read`; read log `read.workgroup.charges`): `{tasks: [{task_id,
-  tokens_micro_usd, runtime_micro_usd, tokens, runtime_ms}] (last 30 days, by total descending, at most 200;
-  `truncated: true` when cut), total_micro_usd}`.
+  tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 days, by total descending, at
+  most 200; `truncated: true` when cut), total_micro_usd}`.
 - `GET /v1/tasks/{task_id}/charges` (browser, `wg:read` of the task's workgroup; read log `read.task.charges`):
-  `{sessions: [{session_id, tokens_micro_usd, runtime_micro_usd, tokens, runtime_ms}] (by first charge, at most
-  10 000; `truncated: true` when cut), total_micro_usd}`.
+  `{sessions: [{session_id, tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (by first
+  charge, at most 10 000; `truncated: true` when cut), total_micro_usd}`.
 - Both charge lists take `?before=&limit=` (optional, 03-api.md section 1 Pagination; ADR-086 section 2): one page
   (default 50, max 200) newest first by the UUIDv7 ID of the task or session (its creation order: a page stays stable
   while charges arrive) and `next_before` (the opaque cursor with the ID as key and time 0). `total_micro_usd` is
   always that of the whole workgroup (30 days) or task.
 - Per person (KOR-46, ADR-083 §2): the org billing (last 30 days) and the task charges also carry `people:
-  [{user_id, tokens_micro_usd, runtime_micro_usd, tokens, runtime_ms}]` (largest first; `user_id` null for
-  unattributed consumption): every charge keeps the `triggered_by` of its `usage`/`runtime` item (the person whose
-  instruction caused it); the booking to the organization does not change. The web shows the breakdown in the
-  billing settings and the task's Costs tab.
+  [{user_id, tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}]` (largest first; `user_id`
+  null for unattributed consumption): every charge keeps the `triggered_by` of its `usage`/`runtime` item (the person
+  whose instruction caused it); the booking to the organization does not change. The web shows the breakdown on the
+  page "Credit and usage" of the organization and the task's Costs tab.
 - Amounts in these answers are charges; `tokens` = input + output + cache read + cache write of charged requests.
 - Errors: `credit_exhausted` (task/session reason, operation code).
 
@@ -166,18 +176,23 @@ sessions on own access there are never touched.
   ([E-14](../KONZEPT.md#e-14)): the setting stays 0.
 
 ## 9. Web
-- Header item: balance (`$12.34`), red with "Credit used up" when exhausted; hidden when billing is inactive.
-- Settings section "Credit and usage" (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
-  adds credit. Own devices with own model access keep working."), price list in force (per Mtok after factor, per VM
-  hour), history of credits (the newest 100, with a note when older entries exist), consumption per day and per workgroup. No top-up control.
+- Header item: balance (`$12.34`), red with "Credit used up" when exhausted; hidden when billing is inactive; a link to
+  the page "Credit and usage".
+- Page "Credit and usage" (`/o/:org/billing`, a page of the category "Organization", ADR-642; until then the settings
+  section `/settings#billing`, which leads there) (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
+  adds credit. Own devices with own model access keep working."), the customer prices of the price list in force as
+  the hub serves them (`price_list.customer`: per Mtok after factor, per VM hour), history of credits (the newest 100,
+  with a note when older entries exist), consumption per day, per workgroup and per person with the hub's total of
+  each row (the one place of the consumption per person; "Who used how much" links here, ADR-642). No top-up control.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
   price with its source (provider, product, region, a link to the provider's price list), the day it was read, its
   valid-from, "(in force)" for the current one, and the resources without a price; nothing for anyone else. The
   section's "Reload" reads them again; a failed re-read keeps the list shown.
-- Task view: charges per session (tokens, runtime) and total (the sessions are a windowed list `task.charges`, ADR-086
-  section 1, newest first, read page by page with "Load more"); a provider-key share without a session is visible in
-  the organization's consumption only.
-- Settings section "Model access" (user): "Use DFX access when my own subscription is used up" (default off) and
+- Task view: the tab "Costs", the one place of the task's charges: per session (tokens, runtime) and total (the
+  sessions are a windowed list `task.charges`, ADR-086 section 1, newest first, read page by page with "Load more"),
+  per person; the tab "Details" shows the total as the link to it, the tab "Consumption" no charges (ADR-642); a
+  provider-key share without a session is visible in the organization's consumption only.
+- Section "Model access" (user, on the page "Model access" of the category "AI subscriptions", ADR-642): "Use DFX access when my own subscription is used up" (default off) and
   "… when the organization's subscriptions are used up" (default on), ADR-081 §1; the card `quota_choice` asks per
   task.
 - Reason text `credit_exhausted` for tasks waiting and sessions suspended; the person sees that credit has been

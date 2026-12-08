@@ -1,6 +1,6 @@
 """Model access with fallback and visible quotas (ADR-081 sections 1, 5 and 6; twins of
-`web/src/core/credentials/orgQuotas.ts`, `web/src/core/credentials/model.ts`, the settings section "Model access and
-quotas" and the card `quota_choice` of the situation view).
+`web/src/core/credentials/orgQuotas.ts`, `web/src/core/credentials/model.ts`, the section "Model access and quotas"
+of the page "Model access" (ADR-642) and the card `quota_choice` of the situation view).
 
 - `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): the caller's own subscription (its windows, the
   newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit), the
@@ -19,6 +19,30 @@ quotas" and the card `quota_choice` of the situation view).
   and `fallback.operator_to_platform` (default on: from used-up operator subscriptions to DFX access over
   OpenRouter). A hub whose settings carry no `fallback` is of an older release and gets the body it knows unless an
   option asks for the setting.
+
+The task's model (ADR-641; twin of the web's model picker):
+
+- `models [--org]`: `GET /v1/orgs/{org}/models` (members of the org; without `--org` the account's only
+  organization, else `org_ambiguous`): the caller's default (`settings`), every model of the catalog with its label,
+  retirement day, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`,
+  `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`,
+  `not_preferred`: the person's access preference does not use that access, `dfx_setting`: the person's fallback
+  settings bar that DFX access),
+  the hub's result for a picker (`state`, `until`, `selectable`, KONZEPT E-58: the tool computes none of it, as the web
+  client), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is the one
+  source: the tool holds no list of models. Rows that do not have the contract's form are left out; an answer without
+  the default or the two lists is `response_invalid`.
+- `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
+  runs on its owner's accesses; the hub's `403 forbidden` for everyone else, also every other writer of its workgroup,
+  is shown with the reason `task_owner_only`); `default` clears it (null: the person's default). The main session runs
+  on it from its next turn (an orchestrator's session, or one a terminal window is attached to: at its next start or
+  resume, ADR-641 section 3).
+- `--model` of `task create`, `task start` and `window new` chooses it with the task (`model_choice`). Here only the
+  form of a model ID is checked (`contracts/common.json` `model_id`, `invalid_argument` `model_invalid`); a model the
+  hub does not offer is its refusal `params_invalid` at `/model_id`, shown as `invalid_argument` `model_unknown`,
+  whose next step names `agent-platform models` (`model_refusal`). Choosing a model (not clearing it) passes the
+  hub's feature gate `task.model`: while an execution device of the organization has not announced it, the hub
+  answers `409 peer_outdated`, shown as everywhere in the tool with the `devices` that must update first.
 """
 
 from __future__ import annotations
@@ -31,6 +55,7 @@ from typing import Any
 from agent_platform.account import Account, unverified
 from agent_platform.billing import number
 from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 
@@ -194,7 +219,197 @@ def _consent(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return model_consent(account, args.task)
 
 
+# --- the task's model (ADR-641) ---
+
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
+"""The form of a model ID (`contracts/common.json` `model_id`); which models exist only the hub says."""
+DEFAULT = "default"
+"""`task model --model default`: back to the person's default (`settings.model_id`)."""
+RETIRES = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+ACCESS_TEXT = {
+    "subscription": "your own Claude subscription",
+    "operator": "the organization's DFX subscriptions",
+    "api_key": "your own Anthropic API key",
+    "platform": "DFX access over OpenRouter",
+}
+MODEL_STATES = ("available", "quota_used_up", "dfx_setting", "not_preferred", "no_access", "not_offered")
+REASON_TEXT = {
+    "not_offered": "does not offer this model",
+    "no_access": "you have no such access for tasks of this organization",
+    "quota_used_up": "its quota for this model is used up",
+    "not_preferred": "your model access setting does not use it for your tasks",
+    "dfx_setting": "your settings for DFX access do not use it for your tasks now",
+}
+WITHHELD_TEXT = {
+    "verified_organizations_only": "the provider offers it only to organizations it verified",
+    "retired": "the provider no longer serves it",
+}
+
+
+def model_choice(value: str | None) -> str | None:
+    """A model ID given on the command line, checked for its form only (None: none chosen)."""
+    if value is not None and not MODEL_ID.fullmatch(value):
+        raise PlatformError("invalid_argument", reason="model_invalid")
+    return value
+
+
+def model_of(value: object) -> str | None:
+    """The model ID of an answer (a task or session row), None for none or a malformed one."""
+    return value if isinstance(value, str) and MODEL_ID.fullmatch(value) else None
+
+
+def model_refusal(error: PlatformError) -> PlatformError:
+    """The hub's refusal of an unknown model (`params_invalid` at `/model_id`) as `invalid_argument` `model_unknown`,
+    whose next step names `agent-platform models`; any other error unchanged."""
+    pointers = error.detail.get("pointers")
+    if error.fields.get("hub_error") == "params_invalid" and isinstance(pointers, list) and "/model_id" in pointers:
+        return PlatformError("invalid_argument", hub_error="params_invalid", reason="model_unknown")
+    return error
+
+
+def set_task_model(account: Account, task: str, model: str | None) -> dict[str, Any]:
+    """`PUT /v1/tasks/{task}/model`: the task's model, or None for the person's default. Only the task's owner may
+    (the hub's `403 forbidden` keeps its code and gets the reason `task_owner_only`, whose next step says so); a
+    `409 peer_outdated` passes through with its `devices` as everywhere in the tool."""
+    path = f"/v1/tasks/{segment(uuid_argument(task))}/model"
+    try:
+        account.call("PUT", path, {"model_id": model_choice(model)})
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "forbidden":
+            raise PlatformError("hub_refused", **{**error.fields, "reason": "task_owner_only"}) from None
+        raise model_refusal(error) from None
+    return {"task_id": task, "model_id": model}
+
+
+def _org(account: Account, org: str | None) -> str:
+    """`--org`, else the account's only organization (`no_org`; several: `org_ambiguous` naming them)."""
+    if org is not None:
+        return uuid_argument(org)
+    candidates = [str(item["org_id"]) for item in account.me().get("orgs", [])]
+    if not candidates:
+        raise PlatformError("no_org")
+    if len(candidates) > 1:
+        raise PlatformError("invalid_argument", reason="org_ambiguous", orgs=candidates)
+    return candidates[0]
+
+
+def _access(value: object) -> dict[str, Any] | None:
+    """One access of a model with its state as a sentence (`text`), None when it is malformed."""
+    row = _record(value)
+    if row is None or row.get("kind") not in ACCESS_TEXT or not isinstance(row.get("available"), bool):
+        return None
+    reason = row.get("reason")
+    ok, until = _when(row.get("until"))
+    if (reason is not None and reason not in REASON_TEXT) or not ok:
+        return None
+    kind = str(row["kind"])
+    if row["available"]:
+        text = f"{ACCESS_TEXT[kind]}: offered now"
+    elif reason is None:
+        text = f"{ACCESS_TEXT[kind]}: not offered now"
+    else:
+        text = f"{ACCESS_TEXT[kind]}: {REASON_TEXT[str(reason)]}" + (f" until {until}" if until is not None else "")
+    return {"kind": kind, "available": row["available"], "reason": reason, "until": until, "text": text}
+
+
+def _model(value: object) -> dict[str, Any] | None:
+    """One model of the list, None when it is malformed."""
+    row = _record(value)
+    if row is None or model_of(row.get("model_id")) is None:
+        return None
+    label, retires, available = row.get("label"), row.get("retires"), row.get("available")
+    if not isinstance(label, str) or not isinstance(available, bool):
+        return None
+    state, selectable = row.get("state"), row.get("selectable")
+    ok, until = _when(row.get("until"))
+    if state not in MODEL_STATES or not isinstance(selectable, bool) or not ok:
+        return None
+    if retires is not None and not (isinstance(retires, str) and RETIRES.fullmatch(retires)):
+        return None
+    listed = row.get("access")
+    access = [found for found in (_access(item) for item in (listed if isinstance(listed, list) else [])) if found]
+    prices = row.get("price_per_mtok")
+    return {
+        "model_id": row["model_id"],
+        "label": label,
+        "retires": retires,
+        "available": available,
+        "state": state,
+        "until": until,
+        "selectable": selectable,
+        "context_window": number(row.get("context_window")),
+        "max_output": number(row.get("max_output")),
+        "price_per_mtok": prices if isinstance(prices, dict) else None,
+        "access": access,
+    }
+
+
+def _withheld(value: object) -> dict[str, Any] | None:
+    """One model the provider does not offer, with its reason as a sentence; None when it is malformed."""
+    row = _record(value)
+    if row is None or model_of(row.get("model_id")) is None or not isinstance(row.get("label"), str):
+        return None
+    reason = row.get("reason")
+    if reason not in WITHHELD_TEXT:
+        return None
+    return {"model_id": row["model_id"], "label": row["label"], "reason": reason, "text": WITHHELD_TEXT[str(reason)]}
+
+
+def org_models(account: Account, org: str | None) -> dict[str, Any]:
+    """`models [--org]`: the models one can choose for a task of the organization (module docstring)."""
+    found = _org(account, org)
+    answer = account.call("GET", f"/v1/orgs/{segment(found)}/models")
+    default, models, withheld = _record(answer.get("default")), answer.get("models"), answer.get("withheld")
+    if default is None or not isinstance(models, list) or not isinstance(withheld, list):
+        raise unverified("response_invalid")
+    access, model = default.get("model_access"), default.get("model_id")
+    if not isinstance(access, str) or (model is not None and model_of(model) is None):
+        raise unverified("response_invalid")
+    return {
+        "org_id": found,
+        "default": {"model_access": access, "model_id": model},
+        "models": [row for row in (_model(item) for item in models) if row is not None],
+        "withheld": [row for row in (_withheld(item) for item in withheld) if row is not None],
+    }
+
+
+def _task_model(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return set_task_model(account, args.task, None if args.model == DEFAULT else args.model)
+
+
+def _models(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return org_models(account, args.org)
+
+
 def register(tree: Tree) -> None:
+    sub = tree.command(
+        tree.commands,
+        "models",
+        _models,
+        "the models you can choose for a task, per access whether it offers each now and why not",
+        example="agent-platform models [--org <org_id>]",
+        words=(
+            "modelle modell auswählen wählen liste verfügbar opus sonnet haiku fable models model choose list "
+            "available withheld retired"
+        ),
+        then="agent-platform task model --task <task_id> --model <model_id>",
+    )
+    sub.add_argument("--org", help="the organization (default: the only one)")
+    sub = tree.command(
+        tree.group("task", "tasks (sealed and opened on this computer)"),
+        "model",
+        _task_model,
+        "choose the task's model, or default: the main session runs on it from its next turn (an orchestrator's, or"
+        " one with a terminal window attached, at its next start or resume)",
+        writes=True,
+        example="agent-platform task model --task <task_id> --model <model_id>",
+        words="modell wechseln ändern aufgabenmodell taskmodel change model switch default",
+        then="agent-platform task show --task <task_id>",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument(
+        "--model", required=True, help="a model ID of `agent-platform models`, or default (the settings' default)"
+    )
     group = tree.group("task", "tasks (sealed and opened on this computer)")
     sub = tree.command(
         group,

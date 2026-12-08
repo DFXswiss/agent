@@ -6,17 +6,21 @@
 | `GET /v1/device/contexts/{object}`, `GET /v1/device/contexts/{object}/chunks/{index}` | `device:wg` |
 | `POST /v1/device/pr-links` | `device:session` |
 | `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (spec 16 section 18.6) | `device:wg` |
+| `GET /v1/device/pr-watch`, `POST /v1/device/pr-watch` (ADR-608, `agent_hub.contexts.watch`) | `device:wg` |
 | `GET /v1/tasks/{task}/contexts` | `task:read` |
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-links`, `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | `wg:write` |
+| `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
+| `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
+| `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 
 The rules live in `agent_hub.contexts.store`; a chunk refused for a quota is audited (`session.context_refused`) in a
 transaction of its own after the refused one was rolled back. A malformed path ID, index, epoch or tag names nothing
 (`404 not_found`); a malformed query parameter of the list is `400 request_invalid` with its pointer. A new link of a
 person answers `201`, one that exists already `200`. Browser routes are open to the user's agent like every browser
 route (ADR-056, `agent_hub.agents.scope`). The three routes that change links send, after the commit, the `task` frame
-of a task with a "no PR" mark (`store.mark_frame`, contracts/changes/DRAFT-PR.md).
+of the task with its link counts and "no PR" mark (`store.mark_frame`, contracts/changes/PR-LINKS.md, DRAFT-PR.md).
 A chunk upload carries up to 2 MiB of ciphertext as b64u, so it may use the batch body limit (4 MiB). Device routes
 read the device's view from the verified logs (`agent_hub.device.access`) in their transaction.
 """
@@ -34,7 +38,7 @@ from uuid import UUID
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub.contexts import store
+from agent_hub.contexts import involvement, store, watch
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
@@ -60,6 +64,8 @@ Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
 """b64u of the 284 bytes of a sealed link body (04-crypto.md section 4.11a)."""
+Notice = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,24000}$")]
+"""b64u of a sealed conflict notice (04-crypto.md section 4.11b; its exact length is the device's)."""
 
 
 class ChunkRequest(BaseModel):
@@ -89,6 +95,26 @@ class PrLinkRequest(BaseModel):
     sealed: Sealed | None = None
 
 
+class WatchItem(BaseModel):
+    """One item of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    wg_id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    state: Literal["clean", "conflict", "checking", "merged", "closed"]
+    conflict_key: Tag | None = None
+    told_session_id: Uuid7 | None = None
+    notice: Notice | None = None
+
+
+class WatchRequest(BaseModel):
+    """Body of `POST /v1/device/pr-watch`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[WatchItem] = Field(min_length=1, max_length=watch.ITEMS_MAX)
+
+
 class LinkRequest(BaseModel):
     """Body of `POST /v1/workgroups/{wg}/pr-links`."""
 
@@ -97,6 +123,44 @@ class LinkRequest(BaseModel):
     tag: Tag
     sealed: Sealed
     task_id: Uuid7
+
+
+DeviceRole = Literal[
+    "created",
+    "adopted",
+    "pushed",
+    "rebased",
+    "resolved_conflicts",
+    "commented",
+    "reviewed",
+    "updated",
+    "merged",
+    "read",
+]
+
+
+class InvolvementRequest(BaseModel):
+    """Body of `POST /v1/device/pr-involvement` (ADR-650)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    session_id: Uuid7
+    operation_id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    role: DeviceRole
+    sealed: Sealed
+
+
+class AskRequest(BaseModel):
+    """Body of `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    sealed: Sealed
+    task_id: Uuid7
+    role: Literal["asked"]
 
 
 def _number(text: str, pattern: re.Pattern[str]) -> int:
@@ -253,6 +317,35 @@ async def get_device_pr_link(
     )
 
 
+@router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
+async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    return await _device_work(context, principal, watch.assigned, read=True)
+
+
+# 100 items with a sealed notice of 21883 characters each are about 2.2 MB: the batch limit, not the default 1 MiB
+@router.post("/v1/device/pr-watch", auth="device", right="device:wg", max_body=EVENT_BATCH_BYTES)
+async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRequest) -> dict[str, Any]:
+    now, effects, online = context.clock(), Effects(), context.config.device_online_seconds
+    items = [
+        watch.Item(item.wg_id, item.epoch, item.tag, item.state, item.conflict_key, item.told_session_id, item.notice)
+        for item in body.items
+    ]
+    for index, item in enumerate(items):
+        if (item.state == "conflict") != (item.conflict_key is not None):
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
+        if item.state != "conflict" and (item.notice is not None or item.told_session_id is not None):
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/state"]})
+    answer = await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: watch.report(
+            connection, view, device, items, now=now, online_seconds=online, effects=effects
+        ),
+    )
+    effects.flush()
+    return answer
+
+
 def _task_contexts(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
@@ -306,7 +399,10 @@ async def get_task_log_chunk(
 def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return store.pr_link(connection, wg, epoch, tag)
+        found = store.pr_link(connection, wg, epoch, tag)
+        # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
+        found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=context.clock()).get((epoch, tag))
+        return found
 
 
 def _link_path(wg: str, epoch: str, tag: str) -> tuple[UUID, int, str]:
@@ -336,7 +432,7 @@ def _pr_links(
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
-        return store.list_links(connection, wg, task_id=task_id, cursor=cursor, limit=limit)
+        return store.list_links(connection, wg, task_id=task_id, cursor=cursor, limit=limit, now=context.clock())
 
 
 @router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
@@ -402,3 +498,75 @@ async def delete_pr_link(
     user = cast(UUID, principal.principal_id)
     await asyncio.to_thread(_unlink, context, user, _link_path(wg, epoch, tag), context.clock())
     return {"deleted": True}
+
+
+# --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------
+
+
+@router.post("/v1/device/pr-involvement", auth="device", right="device:session")
+async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
+    now = context.clock()
+    replayed = await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: involvement.register(
+            connection,
+            view,
+            device,
+            session_id=body.session_id,
+            operation_id=body.operation_id,
+            epoch=body.epoch,
+            tag=body.tag,
+            role=body.role,
+            sealed=body.sealed,
+            now=now,
+        ),
+    )
+    return {"replayed": replayed}
+
+
+def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.WG_READ, wg_id=wg)
+        return involvement.read(connection, wg, epoch, tag, now=context.clock())
+
+
+@router.get(
+    "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
+    auth="browser",
+    right="wg:read",
+    read_resource="workgroup.pr_involvement",
+)
+async def get_pr_involvement(
+    context: Context, principal: CurrentPrincipal, wg: str, epoch: str, tag: str
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_involvement, context, user, *_link_path(wg, epoch, tag))
+
+
+def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
+    with transaction(context.pool) as connection:
+        rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+        return involvement.ask(
+            connection,
+            user,
+            wg,
+            row_id=body.id,
+            epoch=body.epoch,
+            tag=body.tag,
+            sealed=body.sealed,
+            task_id=body.task_id,
+            role=body.role,
+            now=now,
+        )
+
+
+@router.post("/v1/workgroups/{wg}/pr-involvement", auth="browser", right="wg:write")
+async def post_workgroup_pr_involvement(
+    context: Context, principal: CurrentPrincipal, response: Response, wg: str, body: AskRequest
+) -> dict[str, Any]:
+    user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
+    created, row = await asyncio.to_thread(_ask, context, user, wg_id, body, context.clock())
+    if created:
+        response.status_code = 201
+    return {"created": created, "involvement": row}

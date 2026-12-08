@@ -1,13 +1,14 @@
-// U-WEB-ui (ADR-320 sections 1 and 1a): the page "Orchestrator" shows the state the hub computes - starting with its
-// real step, paused with the reason in plain words, since when and when it continues, "Continue now" where a resume is
-// possible - and never "Starting" for a session that does not start; a held page follows the status live and goes on
-// by itself once it can; a refusal offers "Try again"; a start that runs opens the orchestrator's task.
+// U-WEB-ui (ADR-320 sections 1 and 1a, ADR-763): opening the page starts the user's one hosted orchestrator and shows
+// the state the hub computes - starting with its real step, paused with the reason in plain words, since when and when
+// it continues, "Continue now" where a resume is possible - and never "Starting" for a session that does not start; a
+// held start follows the status of its orchestrator live and goes on by itself once it can; a refusal offers "Try
+// again"; a start that runs opens the orchestrator's task.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Held, HostedStatus, Progress } from '../../src/core/agents/hosted';
+import type { Held, Hosted, HostedStatus, Progress } from '../../src/core/agents/hosted';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -18,7 +19,10 @@ import {
   OWN_REASONS,
 } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { taskWorld } from '../core/tasks/world';
 import { WEB_DIR } from '../helpers';
+
+configure({ asyncUtilTimeout: 10_000 });
 
 const mocks = vi.hoisted(() => ({ startHosted: vi.fn(), loadHosted: vi.fn() }));
 vi.mock('../../src/core/agents/hosted', async (original) => ({
@@ -29,6 +33,7 @@ vi.mock('../../src/core/agents/hosted', async (original) => ({
 
 const ORG = '01a20964-2442-7c23-b94c-42cbc7f9d1fe';
 const TASK = '01a23640-0acc-7a10-bd28-7c9c4c0abcfb';
+const OTHER = '01a23640-0acc-7aaa-bd28-7c9c4c0abcfb';
 const SINCE = Date.parse('2026-12-02T12:56:03.000Z');
 const UNTIL = Date.parse('2026-12-02T17:50:00.000Z');
 
@@ -45,6 +50,20 @@ function status(overrides: Partial<HostedStatus> = {}): HostedStatus {
   };
 }
 
+/** The user's hosted orchestrator, with `current` as the hub's status. */
+function entry(current: HostedStatus = status({ phase: 'running' }), task = TASK): Hosted {
+  return {
+    taskId: task,
+    orgId: ORG,
+    wgId: ORG,
+    taskState: 'working',
+    createdAt: SINCE,
+    session: null,
+    agent: null,
+    status: current,
+  };
+}
+
 const catalog = (locale: string): Record<string, string> =>
   JSON.parse(readFileSync(join(WEB_DIR, `src/core/i18n/lazy/hosted.${locale}.json`), 'utf8')) as Record<string, string>;
 const enumOf = (name: string): Record<string, unknown> =>
@@ -52,8 +71,18 @@ const enumOf = (name: string): Record<string, unknown> =>
 
 const QUOTA = status({ reason: 'model_quota_exhausted', until: UNTIL });
 
-function show(locale: 'de' | 'en' = 'de') {
-  const app = { tasks: { client: {} }, prefs: {}, userId: 'u', rootKey: 'k' };
+/** A start that reports `status` for the orchestrator and then ends with `Held`. */
+function holds(held: HostedStatus, resumed = false) {
+  return async (_env: unknown, progress: Progress) => {
+    progress('session', TASK, held);
+    return { held, resumed } satisfies Held;
+  };
+}
+
+/** The page, opened. */
+async function show(locale: 'de' | 'en' = 'de') {
+  const t = await taskWorld();
+  const app = { store: t.store, tasks: t.context, client: t.client, userId: t.me.id, rootKey: 'k', prefs: {} };
   const router = createMemoryRouter(
     [
       { path: '/orchestrator', element: <OrchestratorScreen /> },
@@ -61,19 +90,20 @@ function show(locale: 'de' | 'en' = 'de') {
     ],
     { initialEntries: ['/orchestrator'] },
   );
-  render(
+  const view = render(
     <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
         <RouterProvider router={router} />
       </I18nProvider>
     </AppEnvProvider>,
   );
-  return router;
+  return { router, view };
 }
 
 beforeEach(() => {
   mocks.startHosted.mockReset();
   mocks.loadHosted.mockReset();
+  mocks.loadHosted.mockResolvedValue(entry());
 });
 
 afterEach(() => {
@@ -81,40 +111,67 @@ afterEach(() => {
 });
 
 describe('OrchestratorScreen', () => {
-  it('shows the real step of a start and opens the task once it runs', async () => {
+  it('starts the one orchestrator when it opens, shows the real step of the start and opens the task once it runs', async () => {
     let finish: (value: unknown) => void = () => undefined;
     mocks.startHosted.mockImplementation(
       async (
-        env: { resume: string; live: () => boolean; sleep: (ms: number) => Promise<void> },
+        env: { resume: string; title: string; live: () => boolean; sleep: (ms: number) => Promise<void> },
         progress: Progress,
       ) => {
         expect(env.resume).toContain('Orchestrator');
+        expect(env.title).toBe('Orchestrator');
         expect(env.live()).toBe(true);
         await env.sleep(1);
-        progress('find', null);
-        progress('session', status({ phase: 'starting', step: 'vm_assigning', reason: 'capacity_exhausted' }));
+        progress('find', null, null);
+        progress('session', TASK, status({ phase: 'starting', step: 'vm_assigning', reason: 'capacity_exhausted' }));
         return new Promise((resolve) => (finish = resolve));
       },
     );
-    const router = show();
+    const { router } = await show();
     await waitFor(() => expect(screen.getByTestId('hosted.phase')).toHaveAttribute('data-phase', 'starting'));
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+    // no list, no second one: the page names the one orchestrator in the singular
+    expect(screen.getByTestId('hosted.about')).toHaveTextContent('genau einen');
+    expect(screen.queryByTestId('hosted.new')).toBeNull();
+    expect(screen.queryByTestId('hosted.list')).toBeNull();
     expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Orchestrator wird gestartet …');
     expect(screen.getByTestId('hosted.step')).toHaveTextContent('Die Sitzung des Orchestrators wird verfolgt');
     expect(screen.getByTestId('hosted.state.step')).toHaveTextContent('Eine virtuelle Maschine wird zugeteilt');
     // the error catalog's words, as the session and countdown views say them
-    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Geräte ausgelastet: Kein Ausführungsgerät');
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Wartet auf ein freies Gerät: Kein Ausführungsgerät');
     expect(screen.getByTestId('hosted.since')).toHaveTextContent('Seit');
     await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
     await waitFor(() => expect(screen.getByTestId('task.page')).toBeVisible());
+    expect(router.state.location.pathname).toBe(`/o/${ORG}/t/${TASK}`);
     expect(router.state.location.search).toBe('?tab=terminal');
   });
 
-  it('says why a paused orchestrator waits and until when, without "Starting" and without a resume', async () => {
+  it('says in English that there is exactly one, created on first use', async () => {
     mocks.startHosted.mockImplementation(async (_env: unknown, progress: Progress) => {
-      progress('session', QUOTA);
-      return { held: QUOTA, resumed: false } satisfies Held;
+      progress('create', null, null);
+      return new Promise(() => undefined);
     });
-    show();
+    await show('en');
+    expect(screen.getByTestId('hosted.about')).toHaveTextContent('There is exactly one');
+    await waitFor(() =>
+      expect(screen.getByTestId('hosted.step')).toHaveTextContent(
+        'Creating your orchestrator in your private organization',
+      ),
+    );
+  });
+
+  it('says that a closed one is reopened', async () => {
+    mocks.startHosted.mockImplementation(async (_env: unknown, progress: Progress) => {
+      progress('resume', TASK, status({ phase: 'closed', resumable: true }));
+      return new Promise(() => undefined);
+    });
+    await show('en');
+    await waitFor(() => expect(screen.getByTestId('hosted.phase')).toHaveTextContent('it is being reopened'));
+  });
+
+  it('says why a paused orchestrator waits and until when, without "Starting" and without a resume', async () => {
+    mocks.startHosted.mockImplementation(holds(QUOTA));
+    await show();
     await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
     expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Der Orchestrator ist pausiert');
     expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Modellkontingent erschöpft');
@@ -124,18 +181,17 @@ describe('OrchestratorScreen', () => {
     expect(screen.queryByTestId('hosted.resume')).toBeNull();
   });
 
-  it('follows a held page live and goes on by itself once the pause can end', async () => {
+  it('follows a held start live and goes on by itself once the pause can end', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    mocks.startHosted.mockResolvedValueOnce({ held: QUOTA, resumed: false });
+    mocks.startHosted.mockImplementationOnce(holds(QUOTA));
     mocks.startHosted.mockImplementation(() => new Promise(() => undefined));
     mocks.loadHosted
       .mockRejectedValueOnce(new HubError('unavailable', 0)) // a failed read changes nothing
-      .mockResolvedValueOnce(null) // nor does a missing answer
-      .mockResolvedValueOnce({ status: status({ reason: 'model_quota_exhausted', until: UNTIL + 60_000 }) })
-      .mockResolvedValueOnce({ status: status({ reason: 'model_quota_exhausted', resumable: true }) });
-    show('en');
+      .mockResolvedValueOnce(entry(status({ reason: 'model_quota_exhausted', until: UNTIL + 60_000 })))
+      .mockResolvedValueOnce(entry(status({ reason: 'model_quota_exhausted', resumable: true })));
+    await show('en');
     await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
-    for (let read = 0; read < 3; read += 1) {
+    for (let read = 0; read < 2; read += 1) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
       });
@@ -149,11 +205,57 @@ describe('OrchestratorScreen', () => {
     expect(screen.getByTestId('hosted.progress')).toBeVisible();
   });
 
+  it('ends a held start when the hub names none or another one', async () => {
+    for (const named of [null, entry(QUOTA, OTHER)]) {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      mocks.startHosted.mockReset();
+      mocks.startHosted.mockImplementationOnce(holds(QUOTA));
+      mocks.loadHosted.mockReset();
+      mocks.loadHosted.mockResolvedValue(named);
+      const { view } = await show('en');
+      await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+      });
+      expect(await screen.findByTestId('hosted.error')).toHaveAttribute('data-code', 'unavailable');
+      expect(screen.queryByTestId('hosted.held')).toBeNull();
+      expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+      // nothing follows it any more
+      const reads = mocks.loadHosted.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+      });
+      expect(mocks.loadHosted.mock.calls.length).toBe(reads);
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a read of a held start that ends after the page was left', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.startHosted.mockImplementationOnce(holds(QUOTA));
+    let answer: (value: unknown) => void = () => undefined;
+    mocks.loadHosted.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve))); // still under way
+    const { router } = await show('en');
+    await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    expect(mocks.loadHosted).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await router.navigate('/o/x/t/y');
+    });
+    // the late answer names no orchestrator: the page is gone, nothing comes back with an error
+    await act(async () => answer(null));
+    expect(screen.getByTestId('task.page')).toBeVisible();
+    expect(screen.queryByTestId('hosted.error')).toBeNull();
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+  });
+
   it('offers "Continue now" when the resume prompt was sent and the pause stays, and continues on a click', async () => {
-    const stays = status({ resumable: true });
-    mocks.startHosted.mockResolvedValueOnce({ held: stays, resumed: true });
+    mocks.startHosted.mockImplementationOnce(holds(status({ resumable: true }), true));
     mocks.startHosted.mockImplementation(() => new Promise(() => undefined));
-    show();
+    await show();
     await waitFor(() => expect(screen.getByTestId('hosted.resume')).toHaveTextContent('Jetzt fortsetzen'));
     expect(screen.queryByTestId('hosted.reason')).toBeNull(); // an idle pause has no reason
     fireEvent.click(screen.getByTestId('hosted.resume'));
@@ -162,17 +264,18 @@ describe('OrchestratorScreen', () => {
 
   it('names an unknown reason by its code and offers "Try again" after a refusal', async () => {
     mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
-      progress('session', status({ phase: 'ended', reason: 'future_reason', resumable: true }));
+      progress('session', TASK, status({ phase: 'ended', reason: 'future_reason', resumable: true }));
       throw new HubError('unavailable', 0);
     });
     mocks.startHosted.mockImplementation(async (_env: unknown, progress: Progress) => {
-      progress('session', status({ phase: 'ended', reason: 'future_reason', resumable: true }));
+      progress('session', TASK, status({ phase: 'ended', reason: 'future_reason', resumable: true }));
       return new Promise(() => undefined);
     });
-    show('en');
+    await show('en');
     await waitFor(() => expect(screen.getByTestId('hosted.error')).toHaveAttribute('data-code', 'unavailable'));
     fireEvent.click(screen.getByTestId('hosted.retry'));
     await waitFor(() => expect(screen.getByTestId('hosted.reason')).toHaveTextContent('future_reason'));
+    expect(mocks.startHosted).toHaveBeenCalledTimes(2);
   });
 
   it('goes on when the phase changed, or the pause became resumable before any resume prompt', () => {
@@ -199,15 +302,18 @@ describe('OrchestratorScreen', () => {
         expect(error(reason).known, `${locale} ${reason}`).toBe(false);
         expect(texts[`reason.${reason}`], `${locale} ${reason}`).toBeTruthy();
       }
+      // the same keys in both languages, and no word of a list or of several hosted orchestrators
+      expect(Object.keys(texts).sort()).toEqual(Object.keys(catalog('en')).sort());
+      expect(texts.about).not.toMatch(/mehrere gleichzeitig|several at once/);
     }
   });
 
   it('says the approval only once', async () => {
     mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
-      progress('pairing', status({ phase: 'connecting' }));
+      progress('pairing', TASK, status({ phase: 'connecting' }));
       return new Promise(() => undefined);
     });
-    show();
+    await show();
     await waitFor(() =>
       expect(screen.getByTestId('hosted.step')).toHaveTextContent('Der Orchestrator wird freigegeben'),
     );
@@ -216,17 +322,16 @@ describe('OrchestratorScreen', () => {
   });
 
   it('says a pause reason the error catalog does not know with words of its own', async () => {
-    mocks.startHosted.mockResolvedValueOnce({ held: status({ reason: 'model_switched' }), resumed: false });
-    show('en');
+    mocks.startHosted.mockImplementationOnce(holds(status({ reason: 'model_switched' })));
+    await show('en');
     await waitFor(() =>
       expect(screen.getByTestId('hosted.reason')).toHaveTextContent('The model access is being switched.'),
     );
   });
 
   it('names a prompt that already waits for the orchestrator', async () => {
-    const waits = status({ reason: 'model_quota_exhausted', promptWaiting: true });
-    mocks.startHosted.mockResolvedValueOnce({ held: waits, resumed: false });
-    show();
+    mocks.startHosted.mockImplementationOnce(holds(status({ reason: 'model_quota_exhausted', promptWaiting: true })));
+    await show();
     await waitFor(() =>
       expect(screen.getByTestId('hosted.prompt-waiting')).toHaveTextContent('Deine Nachricht wartet'),
     );
@@ -236,18 +341,28 @@ describe('OrchestratorScreen', () => {
 
   it('ignores the answers of a start the page left', async () => {
     let finish: (value: unknown) => void = () => undefined;
+    let fail: (error: unknown) => void = () => undefined;
     let report: Progress = () => undefined;
-    mocks.startHosted.mockImplementation(async (_env: unknown, progress: Progress) => {
+    let env: { live: () => boolean } = { live: () => true };
+    mocks.startHosted.mockImplementationOnce(async (given: { live: () => boolean }, progress: Progress) => {
+      env = given;
       report = progress;
       return new Promise((resolve) => (finish = resolve));
     });
-    const router = show();
+    const { router } = await show();
     await waitFor(() => expect(mocks.startHosted).toHaveBeenCalled());
     await act(async () => {
       await router.navigate('/o/x/t/y');
     });
-    report('session', QUOTA);
+    expect(env.live()).toBe(false);
+    report('session', TASK, QUOTA);
     await act(async () => finish({ held: QUOTA, resumed: false }));
     expect(screen.getByTestId('task.page')).toBeVisible();
+    // a refusal after the page was left shows nothing either
+    mocks.startHosted.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+    const again = await show();
+    await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
+    again.view.unmount();
+    await act(async () => fail(new HubError('unavailable', 0)));
   });
 });

@@ -9,7 +9,11 @@ new keys in the extras, scripts and package-data tables, new dependencies after 
 every dependency, script, package-data entry and test extra entry kept), `.gitignore` (agent lines first and
 unchanged, every agent-core line kept) and the files of `MERGED_FILES`, which carry the content of both and were
 reviewed with the unification; they may change but not disappear. The CI files the owner ordered changed on
-4 December (`ORDERED_CI_FILES`: the A38 guard installation without `pull_request_target`) may change as well.
+4 December (`ORDERED_CI_FILES`: the A38 guard installation without `pull_request_target`, `test.yml`,
+`.github/pr-guard.json`, `.github/a38.json`, the coverage floor of `CONTRIBUTING.md` and the guard groups the docstring
+of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the legacy files the owner ordered changed
+the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
+ADR-657).
 """
 
 from __future__ import annotations
@@ -42,27 +46,69 @@ PLATFORM_PREFIXES = (
     "images/",
     "deploy/monitoring/",
     "web/",
+    # the repository's own native bindings (AUTH-02: native/opaque, the OPAQUE binding of 04-crypto.md section 1)
+    "native/",
     "e2e/platform/",
     ".github/workflows/platform-",
 )
 PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
-# The CI installation of the legacy side that the owner ordered changed on 4 December, when GitHub refused the guard's
-# pull_request_target trigger on this public repository: the guard takes pull request events from a permissionless
-# signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them,
-# and the guard's configuration). These files may change; the rest of the legacy side stays untouched.
+# The CI installation of the legacy side that the owner ordered changed on 4 December. When GitHub refused the guard's
+# pull_request_target trigger on this public repository, the guard took pull request events from a permissionless
+# signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them, and
+# the guard's configuration). When this repository's jobs blocked the 20 concurrent GitHub jobs of the organization, the
+# guard came to keep at most one waiting run per pull request at the level of the workflow (with the groups the module
+# docstring of `src/agent_cli/pr_lifecycle.py` names for its callers), the legacy suite to run only
+# when a legacy file changed and to cancel the run of an older head or push (`test.yml`, with the coverage floor of
+# `CONTRIBUTING.md` that names when it measures), and the platform suite became a required check of the lifecycle for
+# pull requests into develop whose held fork runs the guard approves (`.github/pr-guard.json`, with its job
+# classification in `.github/a38.json`). These files may change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
         ".github/a38.json",
         ".github/pr-guard.json",
         ".github/workflows/a38-guard.yml",
         ".github/workflows/a38-pr-event.yml",
+        ".github/workflows/test.yml",
+        "CONTRIBUTING.md",
         "examples/a38-guard.yml",
         "examples/a38-pr-event.yml",
+        "src/agent_cli/pr_lifecycle.py",
         "docs/a38-guard.md",
         "docs/a38.md",
         "docs/pull-request-lifecycle.md",
         "tests/test_a38_action.py",
+        "tests/test_a38_adopter_docs.py",
         "tests/test_a38_guard.py",
+    }
+)
+# The legacy files the owner ordered changed on 4 December so that no review comment names a model (ADR-657, point 5):
+# the coordinator names the review session instead (`src/agent_cli/coordinator_a38.py` and its tests), and the guides,
+# the worked comments and the review skill show that format (`docs/ai-accounts.md`, `docs/issue-coordinator.md`,
+# `examples/a38-review-comments.md`, `src/agent_cli/skills/pr-review/SKILL.md`, `tests/test_order_report.py`). These
+# files may change as well.
+ORDERED_NAME_FILES = frozenset(
+    {
+        "docs/ai-accounts.md",
+        "docs/issue-coordinator.md",
+        "docs/runner.md",
+        "examples/a38-review-comments.md",
+        "src/agent_cli/conflict_mandate.py",
+        "src/agent_cli/conflict_mandate_github.py",
+        "src/agent_cli/coordinator_a38.py",
+        "src/agent_cli/coordinator_lanes.py",
+        "src/agent_cli/driver_ids.py",
+        "src/agent_cli/github_act.py",
+        "src/agent_cli/main.py",
+        "src/agent_cli/runner_worker.py",
+        "src/agent_cli/skills/pr-review/SKILL.md",
+        "tests/test_coordinator.py",
+        "tests/test_coordinator_a38.py",
+        "tests/test_coordinator_a38_model.py",
+        "tests/test_coordinator_text.py",
+        "tests/test_driver_ids.py",
+        "tests/test_order_report.py",
+        "tests/test_orders_runtime.py",
+        "tests/test_runner_worker.py",
     }
 )
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
@@ -106,14 +152,17 @@ REWRITTEN_LINES = frozenset(
 )
 # Legacy workflows of agent-core: unchanged apart from the two guard lines of their job. The image workflows stay in
 # the former repository (they must not publish an image or notify a deployment from this one); the release pull
-# request develop -> main runs in this repository and in no fork of it (ADR-061).
+# requests run in this repository and in no fork of it (ADR-061). The owner ordered on 7 December that the release
+# automation keeps both release pull requests of develop -> staging -> main open (ADR-758): the release workflow
+# (`ORDERED_RELEASE_WORKFLOWS`) may change, its guard stays; `DESIGN.md` names the hosts of the three environments
+# (`ORDERED_RELEASE_FILES`).
 GUARD_LINES = (
     "    # Legacy image of the former agent-core repository: only there (INF-06, ADR-061).",
     "    if: github.repository == 'DFXswiss/agent-core'",
 )
 RELEASE_PR_WORKFLOW = ".github/workflows/auto-release-pr.yaml"
 RELEASE_PR_GUARD_LINES = (
-    "    # Release pull request develop -> main of this repository: only here, never in a fork (ADR-061).",
+    "    # Release pull requests develop -> staging -> main: only here, never in a fork (ADR-061).",
     "    if: github.repository == 'DFXswiss/agent'",
 )
 GUARDED_WORKFLOWS = {
@@ -121,6 +170,8 @@ GUARDED_WORKFLOWS = {
     ".github/workflows/agent-core-prd.yaml": GUARD_LINES,
     RELEASE_PR_WORKFLOW: RELEASE_PR_GUARD_LINES,
 }
+ORDERED_RELEASE_WORKFLOWS = frozenset({RELEASE_PR_WORKFLOW})
+ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -293,6 +344,8 @@ def guarded_problems(path: str, core: str, root: Path) -> list[str]:
     lines = current.read_text().split("\n")
     if not all(line in lines for line in guard):
         return [f"{path}: guard missing"]
+    if path in ORDERED_RELEASE_WORKFLOWS:
+        return []
     kept = "\n".join(line for line in lines if line not in guard)
     return [] if kept == git("show", f"{core}:{path}", root=root) else [f"{path}: M outside the platform areas"]
 
@@ -332,7 +385,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     agent_paths, core_paths = paths_of(origin, root), paths_of(core, root)
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
-        if is_platform_path(path) or path in ORDERED_CI_FILES:
+        if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES:
             continue
         if path in agent_paths and path in core_paths:
             found += united_problems(path, agent_base, core, root)
@@ -555,7 +608,8 @@ def test_guarded_workflow(repo: Path) -> None:
 
 
 def test_release_pr_workflow_has_its_own_guard(repo: Path) -> None:
-    """The release workflow takes the guard of this repository; the image guard of the former one is refused there."""
+    """The release workflow takes the guard of this repository; the image guard of the former one is refused there.
+    Its other lines may change (the owner's order of 7 December, ADR-758), and it may not disappear."""
     flow = repo / RELEASE_PR_WORKFLOW
     run(repo, "checkout", "-q", CORE)
     flow.parent.mkdir(parents=True)
@@ -568,6 +622,10 @@ def test_release_pr_workflow_has_its_own_guard(repo: Path) -> None:
     assert problems(repo, CORE) == []
     flow.write_text("jobs:\n  a:\n" + "\n".join(GUARD_LINES) + "\n    runs-on: x\n")
     assert problems(repo, CORE) == [f"{RELEASE_PR_WORKFLOW}: guard missing"]
+    flow.write_text("jobs:\n  a:\n" + "\n".join(RELEASE_PR_GUARD_LINES) + "\n    runs-on: y\n")
+    assert problems(repo, CORE) == []
+    flow.unlink()
+    assert problems(repo, CORE) == [f"{RELEASE_PR_WORKFLOW}: D outside the platform areas"]
 
 
 def test_guarded_workflows_run_where_they_belong() -> None:

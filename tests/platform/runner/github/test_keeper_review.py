@@ -365,7 +365,7 @@ def test_a_signing_key_that_does_not_open_is_no_key(store_dsn: str, start_github
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
         assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
-        stand = keeper.Stand(ALICE)
+        stand = keeper.Stand(ALICE, owner_id=ALICE)
         other = {"github_identity": "x", "identity_owner": ALICE, "identity_primary": True}
         assert await keeper.signer_of(deliverer.env, stand, other) is None  # a record that does not open
 
@@ -500,7 +500,7 @@ def test_the_workspace_is_not_the_head(store_dsn: str, start_github: Any, tmp_pa
         assert session is not None
         head = repo(github).refs["refs/heads/feature"]
         data = await identity_data(env, session)
-        async with ops.identity_client(env.context, cast(Any, keeper.Stand(ALICE)), data) as client:
+        async with ops.identity_client(env.context, cast(Any, keeper.Stand(ALICE, owner_id=ALICE)), data) as client:
             tree = await merge_base.tree_files(client, REPO, head)
         scratch = tmp_path / "scratch"
         scratch.mkdir()
@@ -550,7 +550,8 @@ def test_notices_that_must_wait(
         sid, deliverer = await ready(r)
         # a person's prompt comes first: the conflict is recorded, its notice waits
         deliverer.wanted.add(sid)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.CONFLICT
+        assert await keeper.keep(deliverer, item(sid)) is None  # nothing acted on yet
+        assert any(f"keeper pending session_id={sid} outcome=conflict" in line for line in r.ok.lines)
         assert await rows(r) == [("conflict", False)]
         deliverer.wanted.clear()
         # a guest that does not take it: logged, later again
@@ -570,7 +571,10 @@ def test_notices_that_must_wait(
         assert await keeper.keep(deliverer, item(sid)) is None
         assert await rows(r) == [("conflict", False)]
         monkeypatch.undo()
-        assert await keeper.keep(deliverer, item(sid)) is None  # handed over now
+        assert await keeper.keep(deliverer, item(sid)) == keeper.CONFLICT  # handed over now: acted on
+        acted = [line for line in r.ok.lines if f"keeper acted session_id={sid} outcome=conflict" in line]
+        [line] = acted  # once, in the round that handed it over
+        assert "late=yes" in line
         assert await rows(r) == [("conflict", True)]
         assert len(files.prompts) == 1
 

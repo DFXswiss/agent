@@ -17,6 +17,7 @@ from agent_hub.events.routes import parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
+from agent_hub.placement import service as placement
 from agent_hub.workgroups import read
 
 router = HubRouter()
@@ -33,7 +34,8 @@ def path_id(text: str) -> UUID:
 def _workgroup(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return read.workgroup(connection, wg, context.clock(), context.config.device_online_seconds)
+        found = read.workgroup(connection, wg, context.clock(), context.config.device_online_seconds)
+        return {**found, **placement.view(connection, wg)}
 
 
 def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window) -> dict[str, Any]:

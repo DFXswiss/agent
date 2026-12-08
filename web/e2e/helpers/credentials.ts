@@ -39,6 +39,31 @@ export async function answer(
   };
 }
 
+/** No open request (yet) of the device: the double refuses before it sends any step. */
+const NOT_OPEN = 'the device has no open request';
+
+/**
+ * `answer` once the request is open at the hub: the page opens a request with its own call, which may reach the hub
+ * after the step that started it is shown (two logins side by side open two requests one after the other). Retries
+ * only while the double finds no open request – it refuses before it sends a step – for at most `timeoutMs`.
+ */
+export async function answerOpen(
+  device: string,
+  steps: readonly Answer[],
+  which: { readonly request_id?: string; readonly skip?: readonly string[] } = {},
+  timeoutMs = 20_000,
+): Promise<{ request_id: string; kind: string; body: unknown }> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      return await answer(device, steps, which);
+    } catch (error) {
+      if (!String(error).includes(NOT_OPEN) || Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+}
+
 export interface Window {
   readonly window: string;
   readonly used_percent: number;

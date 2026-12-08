@@ -11,7 +11,15 @@ import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
 import { reviewVerdict, selectVerdict, verdictApplies } from '../../../src/core/pulls/verdict';
-import { canFix, displayOf, isMigrationId, levelCurrent, migrationNumber } from '../../../src/core/pulls/view';
+import {
+  canFix,
+  displayOf,
+  endedOf,
+  isMigrationId,
+  levelCurrent,
+  migrationNumber,
+  stateOf,
+} from '../../../src/core/pulls/view';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { OperationRow } from '../../../src/core/store/slices/operations';
@@ -22,6 +30,7 @@ import {
   lastState,
   listPage,
   type PullLink,
+  type PullStatus,
   pullStatus,
   removeLink,
   setStatuses,
@@ -126,6 +135,38 @@ describe('displayOf', () => {
     expect(canFix(displayOf(REF, ready({ head_repo: 'x/y' })), true)).toBe(false);
     expect(canFix(displayOf(REF, ready({ mergeable: null })), true)).toBe(false);
     expect(canFix(displayOf(REF, { status: 'checking' }), true)).toBe(false);
+  });
+
+  it("shows the hub's outcome of a link until a device read was asked for (PR-LINKS)", () => {
+    const ended = { outcome: 'merged' as const, at: '2026-12-05T08:30:00.000Z' };
+    const shown = displayOf(REF, null, ended);
+    expect(shown).toEqual({
+      kind: 'ended',
+      state: 'merged',
+      at: '2026-12-05T08:30:00.000Z',
+      url: 'https://github.com/Org/Repo/pull/4',
+    });
+    expect(stateOf(shown)).toBe('merged');
+    expect(canFix(shown, true)).toBe(false);
+    // "Check again" asked a device: it shows while it runs and when it found the end as well
+    expect(displayOf(REF, { status: 'checking' }, ended)).toEqual({ kind: 'checking' });
+    expect(displayOf(REF, ready({ state: 'closed', merged: true }), ended)).toMatchObject({
+      kind: 'found',
+      state: 'merged',
+    });
+    // an earlier read that still saw it open, a failed read or a missing one never hide the hub's outcome
+    expect(stateOf(displayOf(REF, ready(), ended))).toBe('merged');
+    expect(stateOf(displayOf(REF, { status: 'failed', code: 'timeout' }, ended))).toBe('merged');
+    const missing = {
+      status: 'ready',
+      at: 1,
+      state: { repo: 'Org/Repo', number: 4, found: false, code: 'repo_not_allowed' },
+    };
+    expect(stateOf(displayOf(REF, missing as PullStatus, ended))).toBe('merged');
+    expect(stateOf(displayOf(REF, ready()))).toBe('open');
+    expect(stateOf(displayOf(REF, null))).toBe('unchecked');
+    expect(endedOf({ outcome: null, outcomeAt: null })).toBeNull();
+    expect(endedOf({ outcome: 'closed', outcomeAt: 'at' })).toEqual({ outcome: 'closed', at: 'at' });
   });
 });
 
@@ -337,11 +378,15 @@ describe('fixConflicts', () => {
     const row = taskRow(t, { task_id: TASK }) as TaskRow;
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
     t.client.on(`POST /v1/tasks/${TASK}/prompts`, () => ({ session_id: 's1', scope_seq: 3 }));
-    expect(await fixConflicts(t.context, TASK, REF)).toBe('s1');
+    t.client.on(`POST /v1/workgroups/${t.wg}/pr-involvement`, () => ({ created: true, involvement: {} }));
+    const place = { org: t.org, wg: t.wg };
+    expect(await fixConflicts(t.context, TASK, REF, place)).toBe('s1');
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
     putTasks(t.store, [row]);
-    await fixConflicts(t.context, TASK, REF);
+    await fixConflicts(t.context, TASK, REF, place);
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
+    // each request is recorded as the task's `asked` involvement (ADR-650)
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/pr-involvement`)).toHaveLength(2);
     const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
     const sig = b64uDecode(t.me.identity.public().sig);
     for (const call of t.client.of(`POST /v1/tasks/${TASK}/prompts`)) {
@@ -362,6 +407,8 @@ describe('slice pulls', () => {
     createdAt: 'x',
     pull: REF,
     code: null,
+    outcome: null,
+    outcomeAt: null,
   });
 
   it('keeps lists, links and statuses', () => {
