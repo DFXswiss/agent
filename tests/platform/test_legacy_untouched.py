@@ -152,14 +152,17 @@ REWRITTEN_LINES = frozenset(
 )
 # Legacy workflows of agent-core: unchanged apart from the two guard lines of their job. The image workflows stay in
 # the former repository (they must not publish an image or notify a deployment from this one); the release pull
-# request develop -> main runs in this repository and in no fork of it (ADR-061).
+# requests run in this repository and in no fork of it (ADR-061). The owner ordered on 7 December that the release
+# automation keeps both release pull requests of develop -> staging -> main open (ADR-758): the release workflow
+# (`ORDERED_RELEASE_WORKFLOWS`) may change, its guard stays; `DESIGN.md` names the hosts of the three environments
+# (`ORDERED_RELEASE_FILES`).
 GUARD_LINES = (
     "    # Legacy image of the former agent-core repository: only there (INF-06, ADR-061).",
     "    if: github.repository == 'DFXswiss/agent-core'",
 )
 RELEASE_PR_WORKFLOW = ".github/workflows/auto-release-pr.yaml"
 RELEASE_PR_GUARD_LINES = (
-    "    # Release pull request develop -> main of this repository: only here, never in a fork (ADR-061).",
+    "    # Release pull requests develop -> staging -> main: only here, never in a fork (ADR-061).",
     "    if: github.repository == 'DFXswiss/agent'",
 )
 GUARDED_WORKFLOWS = {
@@ -167,6 +170,8 @@ GUARDED_WORKFLOWS = {
     ".github/workflows/agent-core-prd.yaml": GUARD_LINES,
     RELEASE_PR_WORKFLOW: RELEASE_PR_GUARD_LINES,
 }
+ORDERED_RELEASE_WORKFLOWS = frozenset({RELEASE_PR_WORKFLOW})
+ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -339,6 +344,8 @@ def guarded_problems(path: str, core: str, root: Path) -> list[str]:
     lines = current.read_text().split("\n")
     if not all(line in lines for line in guard):
         return [f"{path}: guard missing"]
+    if path in ORDERED_RELEASE_WORKFLOWS:
+        return []
     kept = "\n".join(line for line in lines if line not in guard)
     return [] if kept == git("show", f"{core}:{path}", root=root) else [f"{path}: M outside the platform areas"]
 
@@ -378,7 +385,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     agent_paths, core_paths = paths_of(origin, root), paths_of(core, root)
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
-        if is_platform_path(path) or path in ORDERED_CI_FILES or path in ORDERED_NAME_FILES:
+        if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES:
             continue
         if path in agent_paths and path in core_paths:
             found += united_problems(path, agent_base, core, root)
@@ -601,7 +608,8 @@ def test_guarded_workflow(repo: Path) -> None:
 
 
 def test_release_pr_workflow_has_its_own_guard(repo: Path) -> None:
-    """The release workflow takes the guard of this repository; the image guard of the former one is refused there."""
+    """The release workflow takes the guard of this repository; the image guard of the former one is refused there.
+    Its other lines may change (the owner's order of 7 December, ADR-758), and it may not disappear."""
     flow = repo / RELEASE_PR_WORKFLOW
     run(repo, "checkout", "-q", CORE)
     flow.parent.mkdir(parents=True)
@@ -614,6 +622,10 @@ def test_release_pr_workflow_has_its_own_guard(repo: Path) -> None:
     assert problems(repo, CORE) == []
     flow.write_text("jobs:\n  a:\n" + "\n".join(GUARD_LINES) + "\n    runs-on: x\n")
     assert problems(repo, CORE) == [f"{RELEASE_PR_WORKFLOW}: guard missing"]
+    flow.write_text("jobs:\n  a:\n" + "\n".join(RELEASE_PR_GUARD_LINES) + "\n    runs-on: y\n")
+    assert problems(repo, CORE) == []
+    flow.unlink()
+    assert problems(repo, CORE) == [f"{RELEASE_PR_WORKFLOW}: D outside the platform areas"]
 
 
 def test_guarded_workflows_run_where_they_belong() -> None:
