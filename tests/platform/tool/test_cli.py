@@ -158,15 +158,14 @@ def test_over_ssh_the_keys_go_to_the_file_and_the_output_says_where(
     """Rule E-27 (KOR-67): over ssh the login keychain is locked or cannot ask, so the keys go to `agent.key`; every
     command that names the connected agent prints where its keys are."""
     shown = tool.run("status")[1]
-    on_mac = sys.platform == "darwin"
-    assert shown["keys"] == ("login keychain, item agent-platform" if on_mac else str(tool.home / "agent.key"))
+    assert shown["keys"] == "login keychain, item agent-platform"  # the computer has a keychain (`mac_keychain`)
     assert tool.run("status", env={"SSH_CONNECTION": "192.0.2.1 50000 192.0.2.2 22"})[1]["keys"] == shown["keys"]
     for name in state.SSH_VARIABLES:
         remote = Home.from_env({**tool.env, name: "x"})
         assert remote.keychain is False
         assert remote.store_keys("a", Identity.generate()) == state.FILE
         assert remote.keys_at(state.FILE) == str(remote.key_file)
-    assert Home.from_env(tool.env).keychain is on_mac
+    assert Home.from_env(tool.env).keychain is True
     assert Home.from_env(tool.env).keys_at("other") is None
     assert cli.keys_of({**tool.env, "AGENT_PLATFORM_HOME": str(tmp_path / "none")}, shown["agent_id"]) == {}
     assert cli.keys_of(tool.env, "someone-else") == {}
