@@ -5,7 +5,8 @@
 // 9.1: the age of the newest value, reachability, the disk as a third bar of the same style, network, uptime), with the
 // prepared VMs, the drill-down "VMs of your workgroups (n)" (their rows follow the card in the same windowed list,
 // `monitoring/tree.ts`) and "Charts". Every figure is shown once: the memory only as the bar of the hub's `memory_use`
-// (the measured use against the RAM above the device's reserve, the installed RAM and the reserve beside it), the CPU
+// (the measured use against the RAM above the device's reserve, the installed RAM the runner reports named beside it in
+// words, no computed reserve, E-58), the CPU
 // only as the bar of `cpu_use` (its measured series in the charts), the free disk only while no disk bar names it. The
 // admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
 import { formatEventTime, localTimeZone } from '../../../core/i18n';

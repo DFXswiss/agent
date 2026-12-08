@@ -4,7 +4,7 @@ Status: Accepted (2026-12-07)
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
-- Summary: A device of an organization is shown once, as its card on the page "Devices" (bars and plain sentences). The card takes over what only the monitoring page showed of it (disk, network, uptime, prepared VMs, the drill-down to the VMs of the user's workgroups with their sessions and work VMs, the charts); the monitoring page keeps its warnings, the link to the unassigned entries and a link to the devices. One memory figure: the hub's bar, with the installed RAM and the reserve beside it.
+- Summary: A device of an organization is shown once, as its card on the page "Devices" (bars and plain sentences). The card takes over what only the monitoring page showed of it (disk, network, uptime, prepared VMs, the drill-down to the VMs of the user's workgroups with their sessions and work VMs, the charts); the monitoring page keeps its warnings, the link to the unassigned entries and a link to the devices. One memory figure: the hub's bar, with the installed RAM the runner reports named beside it in words (no computed reserve, E-58).
 
 Amends [ADR-642](642-every-view-in-one-place.md) §6 (the kept overlap "Devices and Monitoring") and
 [06-web.md](../spec/06-web.md) §7.3 and §9.1. (Numbered after its pull request, `adr/README.md`.)
