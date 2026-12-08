@@ -1,6 +1,9 @@
 # ADR-798: GitHub's request limit never holds up work
 
 Status: Accepted (2026-12-08)
+Amended by [ADR-809](809-github-quota-installation-cache-inline-merges-graphql-rounds.md) (2026-12-08): follow-ups 3,
+4 and 5 are carried out - an App's kept answers by installation, repository and permission set (§4, §7), inline texts
+for the keeper's merge commit and `github.rebase` (§2), GraphQL batch reads of the keeper's and the watch's rounds.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -109,7 +112,7 @@ every text beyond those 2 MiB, is posted as a blob, each content once. A commit 
 plus one blob per file that is no text or does not fit. The tree SHA GitHub answers must still equal the local one; if
 GitHub refuses the tree that carries texts inline (a retryable failure aside) or builds another one, the texts are
 posted as blobs and the tree is built again from the SHAs, so neither fails a commit. The
-keeper's merge commit and `github.rebase` keep their blobs for now (follow-up 4).
+keeper's merge commit and `github.rebase` kept their blobs (follow-up 4; inline as well since ADR-809).
 
 ### 3. One budget scheduler per quota owner
 
@@ -145,7 +148,8 @@ scheduler per quota owner of the platform; a device of an organization keeps its
 - **One request for the same read** (`quota.Flights`): while a `GET` is on its way, the same read of the same token
   waits for its answer; a read after a write of the repository never joins one from before it; a failed read gives
   nothing, each caller then asks itself.
-- Kept answers stay keyed by the token's digest (ADR-370 section 2): an answer is only ever given to the token GitHub gave
+- Kept answers stay keyed by the token's digest (ADR-370 section 2; an App's installation tokens by installation,
+  repository and permission set since ADR-809): an answer is only ever given to the token GitHub gave
   it to. Only successful answers are kept, so a refusal is never fresh; access that GitHub withdraws within the 5
   minutes of a fresh repository answer is met by the executor's own requests, which are refused as before. A
   repository answer that does not grant push is never fresh (`quota.keeps`): a right a person grants after
@@ -191,7 +195,7 @@ private organization, ADR-113 section 1; a task's explicit choice). What an admi
    events above, and store the secret on the platform.
 
 Kept answers are keyed by the token, and installation tokens are narrowed per operation and renewed every hour, so an
-App's tokens start with an empty cache more often than a person's token: follow-up 3 keys an App's answers by
+App's tokens start with an empty cache more often than a person's token: follow-up 3 (ADR-809) keys an App's answers by
 installation, repository and permission set instead.
 
 ## Load figure
@@ -222,7 +226,7 @@ files after a checkout: eight requests before, five after - the repository was f
 - **A paid plan or GitHub Enterprise Cloud** (15 000 per hour per installation): no money to GitHub (team rule).
 - **Caching across tokens**: an answer would reach a token GitHub never gave it to (ADR-370 section 2).
 - **GraphQL for many reads at once** (its own budget of 5 000 points): kept for the keeper's and the watch's reads of
-  many pull requests (follow-up 5); for a session's own checks sections 4 and 6 leave nothing to batch.
+  many pull requests (follow-up 5, ADR-809); for a session's own checks sections 4 and 6 leave nothing to batch.
 - **Telling agents to poll less** (harness text): does not hold for every agent; the platform must hold with any
   agent.
 
@@ -240,7 +244,8 @@ files after a checkout: eight requests before, five after - the repository was f
 
 1. Webhooks into the hub, the device feed, the executor's consumer and the "checks finished" notice (section 6).
 2. The DFX GitHub App (section 7, the owner's checklist), then the per-hour figure of the meter per quota owner.
-3. Kept answers of an App keyed by installation, repository and permission set (section 7).
-4. Inline texts for the keeper's merge commit, `github.merge_base` commits and `github.rebase` (section 2).
-5. GraphQL batch reads for the keeper's and the watch's rounds over many pull requests.
+3. Kept answers of an App keyed by installation, repository and permission set (section 7). Done: ADR-809.
+4. Inline texts for the keeper's merge commit, `github.merge_base` commits and `github.rebase` (section 2). Done: ADR-809
+   (a `github.merge_base` merge is committed by `github.commit`, inline since this decision).
+5. GraphQL batch reads for the keeper's and the watch's rounds over many pull requests. Done: ADR-809.
 6. The production split by endpoint (section 1's query) for an hour of normal load after the release, added to this ADR.
