@@ -125,7 +125,8 @@ instruction. While a credit or model pause holds the session it waits for a late
 row (`prompt_id`).
 
 **The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
-its reserve (`quota.Budget.low`, 20 %) a round does nothing for the candidate (`skipped reason=quota_low`), so the
+its reserve (`quota.Budget.low`, 30 % since ADR-798) a round does nothing for the candidate (`skipped reason=quota_low`;
+a read the budget scheduler holds mid-round fails `rate_limited`, logged `reason=rate_limited`), so the
 steps a person waits for keep the rest; while operations of the pipeline wait for GitHub (its quota, or GitHub that did
 not answer) it does nothing either (`skipped reason=github_waiting`), so after a reset those steps ask first. Its
 requests are counted as `keeper` (`quota.CALLER`); a base tip it already

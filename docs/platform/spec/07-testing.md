@@ -248,7 +248,9 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   throttling over CDP `Emulation.setCPUThrottlingRate`), one worker each, specs `web/e2e/volume/*.spec.ts`. Each runs
   in a lane of its own (HOT-21: own hub test server, database, device double and port pair,
   `web/e2e/fixtures/env.ts`) from the start of the run, beside the other projects; no project depends on another
-  (Playwright runs dependent projects in phases one after the other). The data set of a lane comes from a cache
+  (Playwright runs dependent projects in phases one after the other), except the three time-to-interactive projects
+  (`performance*`, 06-web.md §12.2), which depend on every other project and run last, in a phase of their own
+  (HOT-21 amendment 2026-12-08). The data set of a lane comes from a cache
   (`scripts/hub_test_volume_cache.py`: rows, state and hub signing key per schema and generator state, 12 h,
   directory `WEB_E2E_VOLUME_CACHE`, else `web/node_modules/.cache/volume-data`; `pg_dump`/`pg_restore` of the
   server's major version, `WEB_E2E_PG_BIN` names their directory); without a usable entry the first

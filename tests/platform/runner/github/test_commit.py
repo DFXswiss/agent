@@ -6,6 +6,7 @@ size limits, invalid exports and the scratch directory."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -22,7 +23,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import commit, gitobj, snapshot
-from agent_runner.github.client import GitHubOptions
+from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.snapshot import SnapFile, Snapshot, SnapshotInvalid
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
@@ -32,6 +33,7 @@ from agent_runner.sessions import records as session_records
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, GitHub
 from .run10_kit import R10, MockDouble, known_user, refused, run10, world
+from .test_client import answering, mock_client
 
 SCHEMAS = SchemaSet(CONTRACTS)
 README = "README.md"
@@ -74,13 +76,11 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         assert SCHEMAS.errors("ops/github.commit.result.json", op.result) == []
         assert (op.result["parent_sha"], op.result["files_changed"]) == (main, 3)
         parent_tree = repo(github).objects.commit(main).tree
+        # ADR-798: the repository is still fresh from the checkout, and both texts go inline into the tree
         assert r.journal()[start:] == [
-            f"GET /repos/{REPO}",
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"GET /repos/{REPO}/git/commits/{main}",
             f"GET /repos/{REPO}/git/trees/{parent_tree}",
-            f"POST /repos/{REPO}/git/blobs",
-            f"POST /repos/{REPO}/git/blobs",
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
@@ -185,7 +185,19 @@ def test_tree_mismatch_and_a_retried_5xx(store_dsn: str, start_github: Any, tmp_
         root = await checked_out(r, sid)
         (root / README).write_text("x\n")
         params = {"repo": REPO, "branch": "work", "message": "M."}
+        # ADR-798: a tree built from inline texts that does not match is built again from blobs
         github.faults({"route": "POST /repos/{owner}/{repo}/git/trees", "kind": "tree_mismatch", "times": 1})
+        start = len(r.journal())
+        mended = await r.run(sid, "github.commit", params)
+        assert mended.state == "succeeded", mended.answer
+        assert [line for line in r.journal()[start:] if line.startswith("POST")] == [
+            f"POST /repos/{REPO}/git/trees",
+            f"POST /repos/{REPO}/git/blobs",
+            f"POST /repos/{REPO}/git/trees",
+            f"POST /repos/{REPO}/git/commits",
+        ]
+        (root / README).write_text("y\n")
+        github.faults({"route": "POST /repos/{owner}/{repo}/git/trees", "kind": "tree_mismatch", "times": 2})
         mismatch = await r.run(sid, "github.commit", params)
         assert (mismatch.state, mismatch.error_code, mismatch.retryable) == ("failed", "tree_mismatch", False)
         assert r.scratch() == []
@@ -195,6 +207,101 @@ def test_tree_mismatch_and_a_retried_5xx(store_dsn: str, start_github: Any, tmp_
         assert r.scratch() == []
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def test_files_that_are_no_text_or_beyond_the_inline_room_go_as_blobs(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-798: texts go inline into the tree up to `INLINE_BYTES` per commit; a file with a NUL byte, one that is no
+    UTF-8 and one beyond that room are posted as blobs of their own."""
+    github = start_github(world=world())
+    monkeypatch.setattr(commit, "INLINE_BYTES", 4)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        (root / "a.txt").write_text("abc\n")  # 4 bytes: the whole room
+        (root / "b.txt").write_text("b\n")  # beyond the room
+        (root / "c.txt").write_text("abc\n")  # the text of a.txt at another path, beyond the room: a blob (review 2)
+        (root / "dup1.bin").write_bytes(b"\x00x")
+        (root / "dup2.bin").write_bytes(b"\x00x")  # the same content again: posted once
+        (root / "nul.bin").write_bytes(b"a\x00b")
+        (root / "latin.txt").write_bytes(b"caf\xe9\n")
+        start = len(r.journal())
+        op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Add files."})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        posted = [line for line in r.journal()[start:] if line.startswith("POST")]
+        assert posted.count(f"POST /repos/{REPO}/git/blobs") == 5  # b, c, dup (once), latin, nul
+        after = files_of(github, op.result["commit_sha"])
+        assert after["a.txt"][1] == after["c.txt"][1] == b"abc\n"
+        assert after["b.txt"][1] == b"b\n"
+        assert after["dup1.bin"][1] == after["dup2.bin"][1] == b"\x00x"
+        assert after["nul.bin"][1] == b"a\x00b"
+        assert after["latin.txt"][1] == b"caf\xe9\n"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def upload_case(tmp_path: Path) -> tuple[dict[str, Any], str]:
+    """Two paths with the same text and a deletion, the text stored in the scratch directory as a snapshot keeps it."""
+    text = b"same\n"
+    sha = gitobj.blob_sha(text)
+    stored = snapshot.blob_path(tmp_path, sha)
+    stored.parent.mkdir(parents=True, exist_ok=True)
+    stored.write_bytes(text)
+    entries = [
+        {"path": "gone.txt", "mode": gitobj.FILE_MODE, "type": "blob", "sha": None},
+        {"path": "x.txt", "mode": gitobj.FILE_MODE, "type": "blob", "sha": sha},
+        {"path": "y.txt", "mode": gitobj.FILE_MODE, "type": "blob", "sha": sha},
+    ]
+    return {"entries": entries, "parent_tree": "p" * 40}, sha
+
+
+def test_a_refused_tree_with_inline_texts_is_built_from_blobs(tmp_path: Path) -> None:
+    """Review 2 of ADR-798: GitHub refusing the tree that carries the texts inline (a body too large, a text it does
+    not take) is no failure of the commit: the texts go as blobs, each content once, and the tree is built again."""
+    data, sha = upload_case(tmp_path)
+    transport = answering(
+        httpx.Response(422, json={"message": "Invalid tree info"}),
+        httpx.Response(201, json={"sha": sha}),
+        httpx.Response(201, json={"sha": "t" * 40}),
+    )
+
+    async def body() -> None:
+        async with mock_client(transport) as client:
+            await commit._upload(client, "o/r", data, tmp_path, tree_sha="t" * 40)
+
+    asyncio.run(body())
+    seen = transport.seen  # type: ignore[attr-defined]
+    assert [request.url.path.rsplit("/", 1)[-1] for request in seen] == ["trees", "blobs", "trees"]
+    first, last = json.loads(seen[0].content)["tree"], json.loads(seen[2].content)["tree"]
+    assert [entry.get("content") for entry in first] == [None, "same\n", "same\n"]
+    assert [entry.get("sha") for entry in last] == [None, sha, sha]
+
+
+def test_a_tree_refused_for_a_moment_or_without_inline_texts_fails_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data, sha = upload_case(tmp_path)
+
+    async def upload(*answers: httpx.Response) -> None:
+        async with mock_client(answering(*answers)) as client:
+            await commit._upload(client, "o/r", data, tmp_path, tree_sha="t" * 40)
+
+    with pytest.raises(GitHubError) as moment:  # retryable: the pipeline tries the commit again
+        asyncio.run(upload(httpx.Response(502)))
+    assert moment.value.retryable
+    monkeypatch.setattr(commit, "INLINE_BYTES", 0)
+    with pytest.raises(GitHubError) as refused_tree:  # no text went inline: GitHub's refusal stands
+        asyncio.run(upload(httpx.Response(201, json={"sha": sha}), httpx.Response(422, json={"message": "No."})))
+    assert refused_tree.value.kind == "unprocessable"
+
+
+def test_inline_text_is_utf8_without_nul() -> None:
+    assert commit.inline_text("é\n".encode()) == "é\n"
+    assert commit.inline_text(b"a\x00") is None
+    assert commit.inline_text(b"\xff") is None
 
 
 @pytest.mark.parametrize(
@@ -331,7 +438,9 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
         r.guest.export_override = lambda write: "0" * 64
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
         r.guest.export_override = None
-        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait
+        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait; the repository's fresh
+        # answer of the checkout (ADR-798) is dropped, so the pre-check asks GitHub for it
+        r.ok.env.context.github_settings.cache.clear()
         github.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 502})
         assert refused(await r.ok.gave_up(await r.run(sid, "github.commit", params))) == "upstream_error"
         github.faults({"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502})

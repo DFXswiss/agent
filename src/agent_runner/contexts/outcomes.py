@@ -16,9 +16,10 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the task's
    operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open while
    the owner still writes in the session's workgroup - KONZEPT E-67, ADR-636, `credentials.acting.writing_owner`; else
-   the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). `merged` with
-   `merged_at`, `closed` with `closed_at`, else `open`; a refused or failed read is retried after `RECHECK` (logged with
-   its kind, never with repository or number);
+   the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). The reads are
+   background work of type `outcomes` (ADR-798: they never use the last 30 % of the account's budget; below it the read
+   fails `rate_limited` and is retried). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or
+   failed read is retried after `RECHECK` (logged with its kind, never with repository or number);
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
@@ -40,7 +41,7 @@ from psycopg.rows import dict_row
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
-from agent_runner.github import app, identity, ops
+from agent_runner.github import app, identity, ops, quota
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -148,6 +149,7 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     if owner is None and session.owner_id is not None:
         raise Unread("owner_gone")  # the task owner no longer writes in the session's workgroup
     operation = cast(Any, Reader(owner, session.wg_id, task_id=session.task_id, session_id=session.id))
+    caller = quota.CALLER.set(("outcomes", session.id))  # background work: never the last 30 % (ADR-798)
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)
@@ -163,6 +165,8 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
         raise Unread("github_not_found") from None
     except GitHubError as error:
         raise Unread(f"github_{error.kind}") from None
+    finally:
+        quota.CALLER.reset(caller)
 
 
 class Unread(Exception):

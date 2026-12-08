@@ -219,7 +219,8 @@ ANSWER_GIVE_UP_S = 120.0
 long enough for a short hang of the guest's control process, short of the loop of `ANSWER_WINDOW_S`."""
 ACCEPTED_EXPIRY_S = 1740.0
 """The hub expires an operation 30 min in `accepted` without `executing` (03 §12); acceptance is never earlier than
-the request, so an operation whose request is older than this (with a minute of margin) is not executed any more."""
+the request, nor than the end of its hold, so an operation whose request - or, after a hold, whose hold's end - is older
+than this (with a minute of margin) is not executed any more (`_accepted_age`)."""
 STORE_ATTEMPTS = 3
 HOLD_S = 900.0
 """A held operation waits at most 15 min from its request (KOR-25)."""
@@ -480,7 +481,7 @@ class Pipeline:
             op = await self._moving(op)
         if op.state == "received":
             op = await self._register(op)
-        if op.state == "accepted" and op.age >= ACCEPTED_EXPIRY_S:
+        if op.state == "accepted" and self._accepted_age(op) >= ACCEPTED_EXPIRY_S:
             op = await self._expire(op, "timeout")
         elif op.state == "accepted":
             op = await self._execute(op)
@@ -616,6 +617,14 @@ class Pipeline:
         return checked, error, step
 
     # -- held operations (KOR-25) --------------------------------------------------------------------------------
+
+    def _accepted_age(self, op: Operation) -> float:
+        """Seconds counted against `ACCEPTED_EXPIRY_S`: since the request, or since the end of a hold (ADR-798: an
+        operation held for GitHub's quota for more than 29 min was registered at the reset and then expired at once
+        as `timeout` - 2026-12-07, 21:56 UTC - although the hub's 30 min count from its decision, after the hold)."""
+        if op.held_ended_at is None:
+            return op.age
+        return max(0.0, self.env.wall() - op.held_ended_at.timestamp())
 
     def _since_start(self, op: Operation) -> float:
         """Seconds counted against the registration expiry: since the request, or since the end of a hold."""

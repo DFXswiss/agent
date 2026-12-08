@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-pin-put.response.json",
+  "title": "PUT /v1/tasks/{task}/pin response",
+  "description": "The caller's pin of the task (ADR-715), stored centrally: `pinned_at` is the time of the pin; a repeated pin keeps its time. A task the caller cannot read is 404 not_found, like an unknown one.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "pinned_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "task_id",
+    "pinned_at"
+  ],
+  "additionalProperties": false
+}
