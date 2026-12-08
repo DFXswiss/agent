@@ -26,6 +26,7 @@ from agent_runner.crypto.agent import CROCKFORD32
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
+from agent_runner.telegram import linkcode
 
 from .conftest import Tool, make_tool, pair_user
 from .fakes import telegram as fake
@@ -111,7 +112,7 @@ def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
         "bot_username": "my_orchestrator_bot",
         "notice": telegrambot.NOTICE,
     }
-    assert fake.state(hub).use == {123456789: account.id}
+    assert fake.state(hub).use == {account.id: 123456789}
     code, shown = tool.run("telegram", "status")
     assert code == 0, shown
     bot = shown["bot"]
@@ -145,7 +146,7 @@ def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
     assert after["bot"]["accounts"] == []
     # another bot starts its state again, as the hub's mirror does
     assert after["state"] == {"bot_id": 987654321, "state": "unchecked", "state_at": None, "refused": 0, "blocked": 0}
-    assert fake.state(hub).use == {987654321: account.id}
+    assert fake.state(hub).use == {account.id: 987654321}
     captured = capfd.readouterr()
     no_token_anywhere(hub, done, shown, same, again, after, captured.out, captured.err)
 
@@ -174,10 +175,17 @@ def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(
 
 
 def test_a_bot_of_another_account_is_in_use(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """Only a bot another account's row CLAIMS (its serving device reported `ok`) is in use; a bot it only names is
+    not (as `agent_hub.telegram.store.mirror` decides)."""
     assert connect(tool, "--confirm-notice")[0] == 0
     other_user = hub.add_user()
     other = make_tool(tmp_path / "other")
     pair_user(other, hub, other_user)
+    # named but not claimed yet: the other account may store it too
+    assert connect(other, "--confirm-notice")[0] == 0
+    assert other.run("telegram", "disconnect")[1] == {"ok": True, "status": "disconnected"}
+    # the first account's device confirmed the bot: its row claims it
+    fake.state(hub).claimed.add(account.id)
     code, refused = connect(other, "--confirm-notice")
     assert (code, refused["error"]) == (1, "bot_in_use")
     assert "@BotFather" in refused["next"]
@@ -436,7 +444,7 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
     assert (stored["kind"], stored["device_id"]) == ("telegram.link", device)
     # the device gets only the hash of the code, never the code
     assert opened(hub, request) == {"code_hash": expected_hash(found)}
-    assert telegrambot.code_hash(found) == expected_hash(found)
+    assert linkcode.code_hash(found) == expected_hash(found)
     assert found not in json.dumps(stored["envelope"])
     respond(hub, request, {"step": "done"}, final=True)
     assert tool.run("telegram", "link", "--request", request)[1] == {

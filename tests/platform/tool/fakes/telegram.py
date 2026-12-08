@@ -2,9 +2,10 @@
 `agent_hub.telegram`):
 
 - `PUT /v1/me/credentials/telegram_bot` needs the plaintext `bot_id` (`400 request_invalid`, pointer `/bot_id`,
-  without it; and for every other kind with it); the bot of another user is `409 id_conflict` with reason
-  `bot_in_use` and nothing is stored; the mirror `use` keeps one user per bot, a write with another bot starts its
-  state again (`unchecked`, zero counters: `agent_hub.telegram.store.mirror`), and a deleted record frees it;
+  without it; and for every other kind with it); a bot another user's row claims (`claimed`: that user's serving
+  device reported `ok`) is `409 id_conflict` with reason `bot_in_use` and nothing is stored, a bot another user only
+  names is not; a write with another bot starts its state again (`unchecked`, zero counters, unclaimed:
+  `agent_hub.telegram.store.mirror`), and a deleted record frees it (its row is marked removed, E-66);
 - `GET /v1/me/telegram`: `{"telegram": null}` without a record, else the state the device reported (`reports`, by
   default `unchecked` with zero counters);
 - `GET /v1/me/orchestrator`: `orchestrator` of the user (`hosted`, by default none).
@@ -38,8 +39,11 @@ def contracts() -> Contracts:
 
 @dataclass
 class Telegram:
-    use: dict[int, str] = field(default_factory=dict)
-    """`bot_id` → the user whose record names it (`hub.telegram_bot_use`)."""
+    use: dict[str, int] = field(default_factory=dict)
+    """User → the `bot_id` their record names (`hub.telegram_bot_use`, the rows without `removed_at`); two users may
+    name one bot while neither holds the claim."""
+    claimed: set[str] = field(default_factory=set)
+    """The users whose row claims its bot (the serving device reported `ok`, `agent_hub.telegram.store.report`)."""
     reports: dict[str, Json] = field(default_factory=dict)
     hosted: dict[str, Json] = field(default_factory=dict)
     """The answer `orchestrator` of `GET /v1/me/orchestrator` per user."""
@@ -70,16 +74,16 @@ def install(hub: HubFake) -> None:
         user = cast(str, request.user)
         if bot_id is None:
             return original_put(request, plain, kind)
-        if found.use.get(bot_id, user) != user:
+        # only another user's CLAIMED row holds the bot (`agent_hub.telegram.store.mirror`)
+        if any(found.use[other] == bot_id for other in found.claimed if other != user):
             return 409, {"error": "id_conflict", "detail": {"reason": "bot_in_use"}}
         status, answer = original_put(request, plain, kind)
-        if status == 200:
-            for other, owner in list(found.use.items()):
-                if owner == user and other != bot_id:
-                    # another bot: the mirror's row starts again (`agent_hub.telegram.store.mirror`)
-                    del found.use[other]
-                    found.reports.pop(user, None)
-            found.use[bot_id] = user
+        if status == 200 and found.use.get(user) != bot_id:
+            if user in found.use:
+                # another bot: the mirror's row starts again, unclaimed (`agent_hub.telegram.store.mirror`)
+                found.reports.pop(user, None)
+                found.claimed.discard(user)
+            found.use[user] = bot_id
         return status, answer
 
     def delete(request: Request, body: Any, kind: str) -> tuple[int, Any]:
@@ -87,16 +91,17 @@ def install(hub: HubFake) -> None:
         if hub.credentials.pop((user, kind), None) is None:
             return 404, {"error": "not_found"}
         if kind == KIND:
-            for bot, owner in list(found.use.items()):
-                if owner == user:
-                    del found.use[bot]
+            # the row is marked removed and loses its claim (E-66): it names no bot of the user any more
+            found.use.pop(user, None)
+            found.claimed.discard(user)
+            found.reports.pop(user, None)
         return 200, {}
 
     def telegram(request: Request, body: Any) -> tuple[int, Any]:
         user = cast(str, request.user)
         if user in found.raw:
             return 200, found.raw[user]
-        bot = next((bot for bot, owner in found.use.items() if owner == user), None)
+        bot = found.use.get(user)
         report = found.reports.get(user, {"state": "unchecked", "state_at": None, "refused": 0, "blocked": 0})
         answer = {"telegram": None if bot is None else {"bot_id": bot, **report}}
         contracts().validate(TELEGRAM_RESPONSE, answer)
@@ -114,7 +119,7 @@ def install(hub: HubFake) -> None:
 
     hub.override("r_credential_put", put)
     deleting = r"/v1/me/credentials/(?P<kind>[a-z_]+)"
-    # the delete of `fakes.credkey` with the bot's mirror freed, as the hub deletes the row with the record
+    # the delete of `fakes.credkey` with the bot's mirror freed, as the hub marks the row removed with the record
     hub.routes[:] = [route for route in hub.routes if route[:2] != ("DELETE", deleting)]
     hub.add_route("DELETE", deleting, delete)
     hub.add_route("GET", r"/v1/me/telegram", telegram)

@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import hmac
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -43,7 +42,7 @@ from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.agent import parse_code
-from agent_runner.crypto.encoding import b64u_encode, body_json, is_b64u
+from agent_runner.crypto.encoding import body_json, is_b64u
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.db import session
@@ -53,10 +52,10 @@ from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot
+from agent_runner.telegram.linkcode import code_hash
 
 KIND = "telegram.link"
 COMMAND = "/start"
-LABEL = b"telegram-link\x00"
 CODE_LENGTH = 8
 MAX_MISSES = 5
 MAX_SENDERS = 1000
@@ -84,10 +83,6 @@ class Link:
     """A `/start` matched: no second link (set before the record is written)."""
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     """The request was answered: its handler returns."""
-
-
-def code_hash(code: str) -> str:
-    return b64u_encode(hashlib.sha256(LABEL + code.encode()).digest())
 
 
 def links(context: Any) -> dict[str, Link]:

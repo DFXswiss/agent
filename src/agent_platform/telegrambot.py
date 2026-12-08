@@ -32,7 +32,6 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sys
 from collections.abc import Mapping
@@ -52,7 +51,8 @@ from agent_platform.credentials import (
 )
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.agent import crockford32
-from agent_runner.crypto.encoding import b64u_encode, format_time
+from agent_runner.crypto.encoding import format_time
+from agent_runner.telegram.linkcode import code_hash
 
 KIND = "telegram_bot"
 PATH = f"/v1/me/credentials/{KIND}"
@@ -98,11 +98,6 @@ def parse_username(text: str | None) -> str | None:
 
 def new_link_code() -> str:
     return crockford32(os.urandom(LINK_CODE_BYTES))
-
-
-def code_hash(code: str) -> str:
-    """`b64u(SHA-256("telegram-link\\0" || code))`."""
-    return b64u_encode(hashlib.sha256(b"telegram-link\x00" + code.encode("ascii")).digest())
 
 
 def deep_link(username: str | None, code: str) -> str | None:
