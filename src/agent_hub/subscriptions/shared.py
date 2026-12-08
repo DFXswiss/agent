@@ -2,18 +2,19 @@
 `shared` in `GET /v1/me/subscriptions` (`agent_hub.subscriptions.usage.shared_rows`) and of the rows with the source
 `shared` the figures of `GET /v1/me/subscriptions/summary` count (`agent_hub.subscriptions.summary`).
 
-- `usable_by(connection, user, platform)`: every further `claude_subscription` record of another owner whose use
-  mirror (`hub.subscription_use`, ADR-090 section 3) names an organization the caller is an active member of
-  (`agent_hub.orgs.logs.member_orgs`) and its owner is an active member of as well (2026-12-07: the mirror alone
-  would let an outsider name any organization), or puts it into the operator's pool while the verified platform log
-  grants the operator's subscriptions to one of those organizations (ADR-079) and its owner holds the platform role
-  `operator` there. That is the rule the runner applies to the sealed use (ADR-090 section 3); the hub knows only the
-  mirror, which the owner's client writes with the record, so the list follows the mirror. Newest change first, then ID
-  descending (as the own records), at most `MAX_SHARED`, with `truncated` when the bound cut more. `via()`: whether
-  the pool counts for the caller and the organizations the use names that the caller and the owner share, sorted -
-  never another organization of the owner. `owner_shown()` (ADR-754): the owner's ID while one of those organizations
-  makes it usable - the caller reads the owner's member name in that organization anyway -, none when only the pool
-  does (the operator's pool stays without owner).
+- `usable_by(connection, user, platform)`: every further `claude_subscription` record of another owner whose use mirror
+  (`hub.subscription_use`, ADR-090 section 3) names an organization the caller is an active member of
+  (`agent_hub.orgs.logs.member_orgs`) and its owner is an active member of as well (2026-12-07: the mirror alone would
+  let an outsider name any organization), or puts it into the operator's pool while the verified platform log grants the
+  operator's subscriptions to one of those organizations (ADR-079) and its owner holds the platform role `operator`
+  there. That is the rule the runner applies to the sealed use (ADR-090 section 3), narrowed by the owner's membership,
+  which the runner does not check (see `USABLE`); the hub knows only the mirror, which the owner's client writes with
+  the record, so the list follows the mirror. Newest change first, then ID descending (as the own records), at most
+  `MAX_SHARED`, with `truncated` when the bound cut more. `via()`: whether the pool counts for the caller and the
+  organizations the use names that the caller and the owner share, sorted - never another organization of the owner.
+  `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
+  owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
+  owner).
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 
 This module imports nothing of the subscriptions area: `summary` and `usage` both use it.
@@ -46,8 +47,10 @@ USABLE = (
     " ORDER BY c.updated_at DESC, c.id DESC"
 )
 """The candidates and, per record, the organizations its use names that both the caller and its owner are active
-members of: the mirror is written by the owner's client, so an organization the owner does not belong to never counts
-(a device of that organization would never fetch the record either, `store.shared_for`)."""
+members of: the mirror is written by the owner's client, so an organization the owner does not belong to never counts.
+That is narrower than what a device fetches (`store.shared_for`: the device is eligible for the owner through any
+organization they share) and what the runner then allows (`Pool.allowed`, by the sealed use): on a device that serves
+several organizations a session may use a record this list leaves out (ADR-703 section 1)."""
 
 
 @dataclass(frozen=True)
