@@ -708,8 +708,8 @@ class Area:
         found.started = format_time(self.workvms.deps.now())
         found.workvm_id, found.ready_ms, found.state = vm.id, int((self.clock() - begun) * 1000), "running"
         self.log(f"runner.ci vm_ready check_id={found.check_id} workvm_id={vm.id} ready_ms={found.ready_ms}")
-        await self._report(found, "running")
-        try:  # from here on the VM goes on every path
+        try:  # from here on the VM goes on every path, also a cancel during the report of the start
+            await self._report(found, "running")
             await self._execute(vm, found)
         finally:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, found)))

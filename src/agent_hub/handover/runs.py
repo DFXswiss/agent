@@ -14,7 +14,8 @@ after it uploaded the sealed copy of the workspace the run uses as an object of 
    and the answer names no `handed_to`: the run starts on the session's device as today.
 
 The target device finds the run in `handed_runs` of its device state (`listing`) while the operation is `accepted`
-(booked on it until a heartbeat or connect of it came `target.SAMPLE`, 15 s, after the run started). It reads the
+(booked on it until a heartbeat or connect of it came `target.SAMPLE`, 15 s, after the run started), and with `cancel`
+once its task closed, its session ended or the hub ended the operation without a final step of the target. It reads the
 copy (`readable`), reports the operation's steps, writes the run's events and stores its log for the session as the
 session's device would (`reporter`, `handed_session`). The copy is released when the operation ends (`ended`). A
 restart of either runner changes nothing here: the target fails a run it lost as the pipeline fails one found
@@ -181,20 +182,27 @@ def ended(connection: Connection, operation: UUID, now: datetime) -> None:
         release(connection, row[0], now)
 
 
-def listing(connection: Connection, device: UUID) -> list[dict[str, str]]:
+def listing(connection: Connection, device: UUID, now: datetime) -> list[dict[str, str]]:
     """`handed_runs` of the device (`common.json#/$defs/handed_run`): each run handed to it while it has not started,
     with `decided_at` (the device skips one near the expiry of an accepted operation), and each run - started or not -
-    whose task closed or whose session ended with `cancel` (`task_closed`, `session_ended`): the device ends it."""
+    whose task closed or whose session ended with `cancel` (`task_closed`, `session_ended`): the device ends it. A run
+    another party ended - the hub (`failover.sweep.end_operations` with the session's end, `operations.jobs.expire`)
+    or the session's device - without a final step of the device is listed with `cancel` for `OUT_KEEP` after its
+    end too (`task_closed` while its task is closed, else `session_ended`): the run it may still execute is stopped.
+    A run the device ended itself is not listed."""
     rows = connection.execute(
         "SELECT o.id, o.session_id, o.task_id, o.wg_id, o.handed_object, o.decided_at, o.state,"
         " t.state = 'closed', s.state IN ('stopped', 'failed') FROM hub.operation o JOIN hub.task t ON t.id = o.task_id"
-        " JOIN hub.session s ON s.id = o.session_id WHERE o.handed_to = %s AND o.state = ANY(%s)"
-        " ORDER BY o.created_at, o.id",
-        (device, list(OPEN)),
+        " JOIN hub.session s ON s.id = o.session_id WHERE o.handed_to = %s AND (o.state = ANY(%s)"
+        " OR (o.state IN ('succeeded', 'failed', 'expired') AND o.finished_at > %s AND NOT EXISTS (SELECT 1"
+        " FROM hub.operation_transition x WHERE x.operation_id = o.id AND x.by_id = o.handed_to"
+        " AND x.state IN ('succeeded', 'failed', 'expired')))) ORDER BY o.created_at, o.id",
+        (device, list(OPEN), now - OUT_KEEP),
     ).fetchall()
     found: list[dict[str, str]] = []
     for row in rows:
-        cancel = "task_closed" if row[7] else "session_ended" if row[8] else None
+        ended_by_another = row[6] not in OPEN
+        cancel = "task_closed" if row[7] else "session_ended" if row[8] or ended_by_another else None
         if row[6] != "accepted" and cancel is None:
             continue  # it runs: nothing to tell the device
         item = {

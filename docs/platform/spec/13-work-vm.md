@@ -936,7 +936,9 @@ whose device would not start its VM now may run on another device:
   device. A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
   it is never started twice. The hub lists a run while it has not started, with `decided_at` (it expires the run 30
   minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
-  (`task_closed`, `session_ended`): the target then ends it.
+  (`task_closed`, `session_ended`): the target then ends it. A run the hub ended itself (the session's end on a
+  failed device, the expiry of an accepted run) or the session's device ended, without a final step of the target, is
+  listed with `cancel` for an hour after its end.
 - **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
   the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
   device ends such a run from it instead of reading the hub's operation and takes only that attested result. While

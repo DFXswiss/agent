@@ -23,6 +23,7 @@ from agent_runner.handover.ci import KEPT_S, UNASKED_S, CiHandover, Forbidden
 from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.workvm import records
 from tests.platform.contracts.harness import Contracts
 
 from ..workvm.kit import World
@@ -877,6 +878,33 @@ def test_a_handed_check_cancelled_while_it_runs_ends_cancelled(world: World, tmp
     assert [state for state, _answer in reports] == ["running", "ended"]
     assert reports[-1][1]["state"] == "cancelled"
     assert reports[-1][1]["reason"] == "superseded"
+
+
+def test_a_handed_check_stopped_while_it_reports_its_start_deletes_its_vm(world: World, tmp_path: Path) -> None:
+    """The daemon's shutdown (`Area.close`) cancels the check during its slow `running` report to the hub: the VM it
+    obtained is deleted and the check reports its end."""
+    archive = tmp_path / "head.tar.gz"
+    archive.write_bytes(head_archive())
+    reports: list[tuple[str, Mapping[str, Any]]] = []
+    reporting = asyncio.Event()
+
+    async def report(state: str, answer: Mapping[str, Any]) -> None:
+        reports.append((state, dict(answer)))
+        if state == "running":
+            reporting.set()
+            await asyncio.Event().wait()  # the hub does not answer before the shutdown
+
+    async def body(area: Area) -> tuple[str, str, str | None]:
+        assert await area.take(HANDOVER, HandedOwner(**OWNER), check(), archive, report)
+        [found] = area.checks.values()
+        await reporting.wait()
+        await area.close()
+        assert found.workvm_id is not None
+        assert found.job_id is None  # the job never started
+        return found.state, str(found.reason), await records.delete_reason(area.db, found.workvm_id)
+
+    assert _run(world, body) == ("error", "vm_lost", "ci_ended")
+    assert [state for state, _answer in reports] == ["running", "ended"]
 
 
 async def _room_here(area: Area) -> None:

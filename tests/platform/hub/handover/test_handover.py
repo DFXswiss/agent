@@ -693,6 +693,29 @@ def test_a_handed_run_is_listed_to_end_when_its_task_closes_or_its_session_ends(
     assert listed["cancel"] == "task_closed"
 
 
+def test_a_handed_run_the_hub_ended_is_listed_to_end_on_the_target(scene: Scene) -> None:
+    """The failover sweep ends the operation with the session (`failed`, `device_failed`): the target still runs it
+    and finds it with `cancel` for `OUT_KEEP`; a run the target finished itself is never listed again."""
+    task, session = scene.session()
+    operation, _answer = scene.run(session, scene.copy(task, session))
+    finished, _answer = scene.run(session, scene.copy(task, session), memory_mib=4096)
+    assert scene.step(operation, "executing", scene.room)[0][1] == "ok"
+    assert [status for _seq, status, _error in scene.finish(finished, session, scene.room)] == ["ok", "ok", "ok"]
+    assert "handed_runs" not in scene.state(scene.room)  # one runs, one ended on the target: nothing to tell
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        assert sweep.end_operations(connection, [UUID(session)], scene.now(), Effects()) == 1
+    assert scene.ops.state(operation) == "failed"
+    [listed] = scene.state(scene.room)["handed_runs"]
+    assert (listed["operation_id"], listed["cancel"]) == (operation, "session_ended")
+    scene.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = %s, status = 'completed' WHERE id = %s", scene.now(), task
+    )
+    [listed] = scene.state(scene.room)["handed_runs"]
+    assert (listed["operation_id"], listed["cancel"]) == (operation, "task_closed")
+    with scene.desk.hub.pool.connection() as connection:
+        assert runs.listing(connection, UUID(scene.room.id), scene.now() + runs.OUT_KEEP) == []  # listed an hour
+
+
 def test_the_source_learns_the_start_of_a_check_and_the_end_of_a_run(scene: Scene) -> None:
     task, session = scene.session()
     handover, _answer = scene.check(session, scene.copy(task, session))

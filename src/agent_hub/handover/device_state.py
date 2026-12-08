@@ -2,7 +2,7 @@
 contracts/changes/ADR-631.md).
 
 - `handed_runs`: the `test.run`s of sessions of other devices the hub handed to this device and that have not started
-  (`agent_hub.handover.runs.listing`);
+  and those it must end with `cancel` (`agent_hub.handover.runs.listing`);
 - `ci_handovers`: the CI checks other devices handed to this device that are `booked` or `running`, with the
   controller's `cancel` once the source asked for it (`agent_hub.handover.checks.listing`);
 - `ci_handovers_out`: the CI checks this device handed away that are open or ended in the last hour, with their state
@@ -28,7 +28,7 @@ from agent_hub.handover import checks, runs, target
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """Both fields for the device of `request` (module docstring)."""
-    handed = runs.listing(request.connection, request.device_id)
+    handed = runs.listing(request.connection, request.device_id, request.now)
     found = checks.listing(request.connection, request.device_id)
     away = checks.listing_out(request.connection, request.device_id, request.now)
     ended = runs.listing_out(request.connection, request.device_id, request.now)
