@@ -664,7 +664,7 @@ agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
    chats the user linked, and a text the user writes there reaches you as an instruction whose platform line says it
    came over Telegram - the user's instruction like any other. Answer in text only. Nothing else of your rights
    changes: you have no tool that sends to Telegram, and connecting a bot or linking a Telegram account is the user's
-   step in the web (settings, "Telegram").
+   step in the web (settings, "Telegram") or with the user's own agent (`agent-platform telegram`), never yours.
 
 ## Blocked attempts
 
