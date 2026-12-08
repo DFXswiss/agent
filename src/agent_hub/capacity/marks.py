@@ -21,6 +21,12 @@ for every ending session. A new operation of the task's sessions fails its regis
 `AUDIT_LOCK` and the task lock): the transaction rolls back, so no `rejected` operation and no params event is stored,
 the bound never counts it, and the runner registers it again later.
 
+**The gate** (`AGENT_HUB_CAPACITY_MOVE`): only with it on are marks requested (`agent_hub.capacity.rebalance`), listed
+to the device (`listing`, called by `agent_hub.sessions.device_state` behind the gate), prompts held back (`held`) and
+operations refused (`refuse_operation`). With it off an open mark is still settled by the device's answer, cleared by
+`expire` and by the end of the session, whose carry-over completes the move and repeats a cut turn, so switching the
+gate off strands no mark.
+
 **The answer** (`settle`, outbox item `session_release`): the first answer of a request is recorded (`release_outcome`),
 also when the mark was already cleared. A `cutting` names the cut turn's prompt, and the hub takes the cut and the
 prompt from it, not from its mark (`prompts.record_cut`; the device's `stopped`/`device_short` end of a cut session

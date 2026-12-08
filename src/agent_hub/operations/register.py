@@ -16,8 +16,9 @@ registration runs in one transaction:
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code) the original decision is
    answered again with `"replayed": true`, otherwise `409 id_conflict`.
-4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). While the task moves off a device short of
-   room (ADR-631: a release mark of one of its sessions is open, or its main session is `stopping` with
+4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). Only behind the gate of ADR-631
+   (`AGENT_HUB_CAPACITY_MOVE`, the argument `capacity_move`), while the task moves off a device short of
+   room (a release mark of one of its sessions is open, or its main session is `stopping` with
    `device_short` and no person asked to stop it, `session.control` `stop`), the registration is refused with
    `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is stored: the runner registers it
    again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop operations are accepted. Then the checks
