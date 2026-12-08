@@ -33,6 +33,7 @@ def test_the_tool_prints_the_task_facts_of_the_shared_fixture() -> None:
         "running": True,
         "device_id": main["device_id"],
         "vm_id": main["vm_id"],
+        "model_id": main["model_id"],
     }
     assert tasks.device_failure(main) is None
 

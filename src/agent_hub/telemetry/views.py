@@ -33,6 +33,7 @@ VIEWS = (
     "github",
     "workgroups",
     "pulls",
+    "starts",
     "wg-settings",
     "monitoring",
     "monitoring.unassigned",

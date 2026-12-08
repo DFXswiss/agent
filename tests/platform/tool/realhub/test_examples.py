@@ -189,6 +189,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<run_id>": "tr-" + "0" * 12,
         "<browser_id>": "br-" + "0" * 12,
         "<vm_id>": "vm-" + "0" * 8,  # an unknown VM: refused on the merits (KOR-70)
+        "<account id>": "0123456789abcdef" * 2,  # a Cloudflare account: 32 hex digits (ADR-524)
+        "<project>": "docs-site",  # a Cloudflare Pages project name
         "https://agent.dfx.swiss": real.origin,
     }, ada
 

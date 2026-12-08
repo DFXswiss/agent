@@ -3,12 +3,14 @@
 `Bill` wraps the usage helper (`tests/platform/hub/usage/support.py`: the outbox scene with the org devices `device`
 and `other_device` assigned to `wg`, sessions, usage pushes). `platform(device)` turns a scene device into a platform
 device (DFX hardware) the way the hub stores one (`kind = platform`, no owning org). `price_list` is a valid document;
-`add_prices` stores it as a version.
+`dfx_price_list` adds every other model the test catalog offers through DFX access at the catalog's price, as
+`agent-hub billing price-list add` requires (`missing_models`); `add_prices` stores a document as a version.
 """
 
 from __future__ import annotations
 
 import copy
+import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
@@ -17,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.billing import jobs
 from agent_hub.crypto.encoding import format_time
+from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import usage_body
@@ -46,6 +49,26 @@ FLASH = "deepseek/deepseek-v4.1-flash-1017"
 def price_list(**changes: Any) -> Json:
     document = copy.deepcopy(PRICES)
     document.update(changes)
+    return document
+
+
+def _catalog_prices() -> dict[str, Json]:
+    """The catalog price of every model the test catalog offers through DFX access (`platform` and `subscription`, the
+    access kinds `missing_models` reads)."""
+    catalog = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
+    offered = [model for kind in ("platform", "subscription") for model in catalog["access"][kind]["allowed"]]
+    return {model: dict(catalog["models"][model]["price_per_mtok"]) for model in offered}
+
+
+def dfx_price_list(**changes: Any) -> Json:
+    """`price_list` that names, after its own models, every other model of the catalog's DFX access at the catalog's
+    price: the list `agent-hub billing price-list add` takes (`missing_models`)."""
+    document = price_list(**changes)
+    models = document["tokens"]["models"]
+    document["tokens"]["models"] = {
+        **models,
+        **{key: value for key, value in _catalog_prices().items() if key not in models},
+    }
     return document
 
 
