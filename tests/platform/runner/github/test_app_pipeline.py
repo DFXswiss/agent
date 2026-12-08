@@ -474,10 +474,10 @@ def test_an_executor_ends_repo_not_accessible_when_the_app_is_not_installed(
         async def __aenter__(self) -> Any:
             raise app.NotInstalled(HIDDEN, SLUG)
 
-        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+        async def __aexit__(self, *_exc: object) -> None:  # never entered
             return None
 
-    async def unused(_ctx: Any, _client: Any) -> dict[str, Any]:  # pragma: no cover - never called
+    async def unused(_ctx: Any, _client: Any) -> dict[str, Any]:  # never called
         return {}
 
     monkeypatch.setattr(ops, "data_client", lambda *_args: NotInstalledClient())
@@ -499,7 +499,7 @@ def test_the_next_step_of_an_app_token_is_to_install_the_app() -> None:
 
 
 def test_the_poster_of_an_app_is_its_bot_without_asking_github() -> None:
-    def answer(_request: httpx.Request) -> httpx.Response:  # pragma: no cover - never asked
+    def answer(_request: httpx.Request) -> httpx.Response:  # never asked
         raise AssertionError("GET /user asked")
 
     async def main() -> int:

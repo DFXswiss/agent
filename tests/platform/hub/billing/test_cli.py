@@ -14,7 +14,7 @@ import pytest
 from agent_hub import cli as hub_cli
 from agent_hub.billing import cli
 from agent_hub.crypto.encoding import format_time
-from tests.platform.hub.billing.support import Bill, price_list
+from tests.platform.hub.billing.support import Bill, dfx_price_list
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.orgs.support import new_id
 
@@ -57,12 +57,12 @@ def _file(tmp_path: Path, document: Any, name: str = "prices.json") -> str:
 
 def test_price_lists_are_added_and_shown(run: Any, bill: Bill, tmp_path: Path) -> None:
     now = bill.hub.clock()
-    document = price_list(valid_from=format_time(now))
+    document = dfx_price_list(valid_from=format_time(now))
     code, out, err = run("price-list", "add", "--file", _file(tmp_path, document))
     assert (code, err) == (0, "")
     assert out == [{"version": 1, "valid_from": format_time(now), "exhausted_orgs": []}]
     later = format_time(now + timedelta(days=1))
-    code, out, _err = run("price-list", "add", "--file", _file(tmp_path, price_list()), "--valid-from", later)
+    code, out, _err = run("price-list", "add", "--file", _file(tmp_path, dfx_price_list()), "--valid-from", later)
     assert (code, out[0]["version"], out[0]["valid_from"]) == (0, 2, later)
     code, out, _err = run("price-list", "show")
     assert code == 0
@@ -77,17 +77,17 @@ def test_price_list_refusals(run: Any, bill: Bill, tmp_path: Path) -> None:
     cases = [
         (_file(tmp_path, "not json", "text.json"), "the price list file is not JSON"),
         (str(tmp_path / "missing.json"), "must be a readable file"),
-        (_file(tmp_path, price_list(currency="EUR"), "eur.json"), "currency must be USD"),
-        (_file(tmp_path, price_list(valid_from=format_time(now - timedelta(days=1))), "past.json"), "must not lie"),
+        (_file(tmp_path, dfx_price_list(currency="EUR"), "eur.json"), "currency must be USD"),
+        (_file(tmp_path, dfx_price_list(valid_from=format_time(now - timedelta(days=1))), "past.json"), "must not lie"),
     ]
-    incomplete = price_list(valid_from=format_time(now))
+    incomplete = dfx_price_list(valid_from=format_time(now))
     del incomplete["tokens"]["models"]["claude-opus-5-5"]
     cases.append((_file(tmp_path, incomplete, "incomplete.json"), "no entry for the DFX model claude-opus-5-5"))
     for path, message in cases:
         code, out, err = run("price-list", "add", "--file", path)
         assert (code, out) == (1, []), message
         assert message in err
-    code, _out, err = run("price-list", "add", "--file", _file(tmp_path, price_list()), "--valid-from", "soon")
+    code, _out, err = run("price-list", "add", "--file", _file(tmp_path, dfx_price_list()), "--valid-from", "soon")
     assert code == 1
     assert "--valid-from must be a time with a zone" in err
 
@@ -97,7 +97,7 @@ def test_a_list_that_would_exhaust_orgs_needs_confirm(
     run: Any, bill: Bill, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("AGENT_HUB_BILLING_START_CREDIT_USD", "0")
-    path = _file(tmp_path, price_list(valid_from=format_time(bill.hub.clock())))
+    path = _file(tmp_path, dfx_price_list(valid_from=format_time(bill.hub.clock())))
     code, out, err = run("price-list", "add", "--file", path)
     assert (code, out) == (1, [])
     assert "organizations would have no credit" in err
