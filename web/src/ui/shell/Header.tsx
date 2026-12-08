@@ -47,7 +47,7 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
   return (
     <>
       <header
-        className="col-span-2 row-start-1 grid h-16 min-w-0 grid-cols-[4rem_minmax(0,1fr)] sm:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]"
+        className="col-span-2 row-start-1 grid h-16 min-w-0 grid-cols-[8rem_minmax(0,1fr)] sm:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]"
         data-testid="shell.header"
       >
         <Link
@@ -57,12 +57,12 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
           data-testid="shell.brand"
         >
           <DfxLogo label={t('shell.logo.alt')} />
-          <span className="hidden font-bold tracking-tight sm:inline" data-testid="shell.brand.text">
+          <span className="font-bold tracking-tight" data-testid="shell.brand.text">
             {t('shell.brand')}
           </span>
         </Link>
         <div
-          className="col-span-2 col-start-1 row-start-1 flex h-16 min-w-0 justify-end border-b border-gray-200 bg-white pl-16 pr-2 sm:pl-40 sm:pr-4 lg:col-span-1 lg:col-start-2 lg:pl-0"
+          className="col-span-2 col-start-1 row-start-1 flex h-16 min-w-0 justify-end border-b border-gray-200 bg-white pl-32 pr-2 sm:pl-40 sm:pr-4 lg:col-span-1 lg:col-start-2 lg:pl-0"
           data-testid="shell.header.actions"
         >
           <HeaderNoticeSlot.Provider value={noticeSlot}>

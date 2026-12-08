@@ -121,7 +121,7 @@ test.describe('on a phone', () => {
   });
 });
 
-test('all conditional header actions fit the fixed bar at 360 and 375 px', async ({ page, baseURL }) => {
+test('the header actions of a platform member fit the fixed bar at 360 and 375 px', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
   const user = await PageUser.open(page, done.recoveryCode);

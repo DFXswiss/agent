@@ -327,19 +327,20 @@ describe('layout', () => {
       'row-start-1',
       'grid',
       'h-16',
-      'grid-cols-[4rem_minmax(0,1fr)]',
+      'grid-cols-[8rem_minmax(0,1fr)]',
       'sm:grid-cols-[10rem_minmax(0,1fr)]',
       'lg:grid-cols-[15rem_minmax(0,1fr)]',
     );
     expect(own.getByTestId('shell.header')).not.toHaveClass('contents');
-    expect(own.getByTestId('shell.brand.text')).toHaveClass('hidden', 'sm:inline');
+    expect(own.getByTestId('shell.brand.text')).toHaveClass('font-bold', 'tracking-tight');
+    expect(own.getByTestId('shell.brand.text')).not.toHaveClass('hidden', 'sm:inline');
     expect(own.getByTestId('shell.header.actions')).toHaveClass(
       'col-span-2',
       'h-16',
       'justify-end',
       'lg:col-span-1',
       'lg:col-start-2',
-      'pl-16',
+      'pl-32',
       'sm:pl-40',
     );
     expect(actions).toHaveClass('h-16', 'gap-0', 'sm:gap-1');

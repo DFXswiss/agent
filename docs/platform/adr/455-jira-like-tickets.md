@@ -210,8 +210,8 @@ sent with `direction: in`), `task unlink --task --link`, `task links --task`.
 
 ### 5. Table view of the dashboard
 
-The dashboard (ADR-108, route `/o/:org/tasks`) has one view switch "List | Table | Board"; the list stays the default
-and is unchanged. The board is a further mode of the same switch. The table:
+The dashboard (ADR-108, route `/o/:org/tasks`) has one view switch "List | Table | Board"; the list stays the default,
+and its rows show each task's hub status mark (ADR-108). The board is a further mode of the same switch. The table:
 
 - **Rows** are the tasks of the dashboard with its hub filters and paging (unchanged); **columns** are chosen by the
   user: number, title, status, urgency, person, topic, GitHub organisation, repository, labels, workgroup, created, last

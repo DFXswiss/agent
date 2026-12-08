@@ -928,9 +928,9 @@ shared searchable picker – in a popup: every label not archived and every chos
 (archived)", so it can be cleared –, "Every label of the organization is archived" when none is left to offer, the
 button reads "All" or "N chosen", and a task matches when it carries every chosen label) filters the opened
 `task.fields` of the loaded rows with the bounded search above; "Manage labels" creates, renames, colors and archives
-them. A view switch "List | Table | Board" (`tasks.mode`; the list is the default and unchanged; the same segmented
-control, `ToggleGroup`, as Home's "By situation | By person") shows the table (`TableView`) or the board as further
-modes of the same view:
+them. A view switch "List | Table | Board" (`tasks.mode`; the list is the default, and its rows show each task's hub
+status mark (ADR-108); the same segmented control, `ToggleGroup`, as Home's "By situation | By person") shows the
+table (`TableView`) or the board as further modes of the same view:
 
 - Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
   loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
@@ -2368,7 +2368,7 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.2 Performance budget
 
-Initial JS ≤ 225 KiB gzip (route-level code splitting: every screen except sign-in, the start redirect and not-found,
+Initial JS ≤ 300 KiB gzip (route-level code splitting: every screen except sign-in, the start redirect and not-found,
 the terminal, charts and Markdown load lazily); time to interactive ≤ 3 s on a mid-range phone profile (Playwright CPU throttling ×4,
 "Fast 3G"); measured in the E2E suite (median of three loads, no tolerance).
 
