@@ -474,6 +474,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
+  'src/ui/screens/starts/StartsScreen.tsx': {
+    count: 1,
+    reason: 'the number of sessions per model in the header of "Who started whom" (one entry per model, a handful)',
+  },
   'src/ui/subscriptions/ProviderList.tsx': {
     count: 5,
     reason:

@@ -93,7 +93,9 @@ const PR = 'https://github.com/example-org/example-repo/pull/6371';
 const LINKS_OUTPUT =
   `SEC-020: ${PR}\n\nNot a link: javascript:alert(1)\n\n` +
   '| ID | Pull request | Note |\n| --- | --- | --- |\n' +
-  `| SEC-020 | ${PR} | ${'a long cell without breaks '.repeat(4).trim()} |\n| SEC-021 | – | ok |`;
+  // the note is one word of about 600 px: no space or hyphen where a line may break (the URL breaks after its
+  // hyphens), so the table is wider than a phone and must scroll in its own box
+  `| SEC-020 | ${PR} | ${'alongcellwithoutbreaks'.repeat(4)} |\n| SEC-021 | – | ok |`;
 
 test('links bare URLs of prompts and outputs and shows tables in a scroll box', async ({ page, baseURL }) => {
   await freshUser(page, baseURL!, { poolReady: 2 });

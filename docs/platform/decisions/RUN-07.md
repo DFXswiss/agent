@@ -127,7 +127,9 @@ Small decisions of the package that runs every `request_operation` through "regi
 33. M1: journal bodies with a NUL character or a lone surrogate anywhere, or nested deeper than 64, are refused as
     malformed records (PostgreSQL `jsonb` would refuse them and roll back the whole journal page forever).
 34. M3: an `accepted` operation whose request is older than 29 min (the hub expires `accepted` after 30 min; one
-    minute margin) is not executed: `expired` `timeout` with event and transition.
+    minute margin) is not executed: `expired` `timeout` with event and transition. Amended by ADR-798 §5
+    (2026-12-08): for a held operation the 29 min count from the end of its hold (`Pipeline._accepted_age`), since
+    the hub's 30 min count from its decision, which comes after the hold.
 35. M4: the final transaction (and every final write) is tried 3 times on store errors (1 s, 2 s); only then the
     error propagates (the row stays `executing`, which the next run ends `failed timeout` without executing again).
 36. M5/L1: error codes are restricted to the closed list (`OPERATION_ERROR_CODES`, compared with the contract):
