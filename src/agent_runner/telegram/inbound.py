@@ -285,9 +285,9 @@ async def _start(item: _Item, bot: Bot) -> str:
     of a linked account (Telegram's client sends it when the chat with the bot is opened again) is no link attempt: it
     is settled without an answer, counted neither as a wrong code of the open request nor `refused`. Any other `/start`
     of a linked account that links nothing (a wrong code - still a miss of that sender -, a barred sender, no open
-    request) is settled without an answer and not counted `refused`; a stranger's is. A `/start` whose text Telegram did
-    not take for a pause set meanwhile is kept (`held`, `_fixed`; no other path keeps a `/start`): at the next pass it is
-    not compared again (its request is answered) but gets that text (`_owed`)."""
+    request) is settled without an answer and not counted `refused`; a stranger's is. A `/start` whose text Telegram
+    did not take for a pause set meanwhile is kept (`held`, `_fixed`; no other path keeps a `/start`): at the next pass
+    it is not compared again (its request is answered) but gets that text (`_owed`)."""
     context, owner, verdict = item.context, item.owner, item.verdict
     if item.client.paused() > 0:
         return WAIT
