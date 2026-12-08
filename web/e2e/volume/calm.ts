@@ -26,7 +26,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { WEB_DIR } from '../fixtures/env.ts';
-import { horizontalOverflow } from '../helpers/layout-checks.ts';
+import { horizontalOverflow, settled } from '../helpers/layout-checks.ts';
 import {
   CALM_ALLOW,
   type CalmFigures,
@@ -223,13 +223,6 @@ export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[]
     ...raw.states.map((item) => `C8 raw state ${item}`),
     ...raw.uuids.map((item) => `C9 UUID ${item}`),
   ];
-}
-
-/** Two painted frames: the page has answered a change of the viewport (as `settled` of `layout-checks.ts`). */
-async function settled(page: Page): Promise<void> {
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))),
-  );
 }
 
 /**
