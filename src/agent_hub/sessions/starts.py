@@ -26,8 +26,9 @@ and the tasks a person pinned to its top.
   creators are looked up for the listed tasks only (after the limit).
 - `pin` / `unpin` (`PUT` / `DELETE /v1/tasks/{task}/pin`, `task:read`): the caller's own pin of a task it reads
   (`404 not_found` otherwise), stored centrally (`hub.task_pin`, rule E-50: the same order in every browser and in the
-  agent tool). A repeated pin keeps its time and a repeated unpin changes nothing (`unchanged`); each change writes one
-  audit row on the task (`task.pin` / `task.unpin`, no detail). A deleted task deletes its pins.
+  agent tool). The hub does not delete (E-66): an unpin sets the pin's `unpinned_at` and keeps the row, a later pin
+  adds a new row; only open pins (`unpinned_at` null) count. A repeated pin keeps its time and a repeated unpin changes
+  nothing (`unchanged`); each change writes one audit row on the task (`task.pin` / `task.unpin`, no detail).
 
 Rows hold metadata only; the titles stay in the tasks' sealed `task.meta` events.
 """
@@ -43,6 +44,7 @@ import psycopg
 from agent_hub.attention.read import DONE_WINDOW, readable_workgroups
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
@@ -78,7 +80,7 @@ _LISTED = (
 )
 _OVERVIEW = "(p.task_id IS NOT NULL OR t.state <> 'closed' OR t.closed_at >= %(since)s)"
 _ONE = "t.id = %(task)s"
-_PIN = "LEFT JOIN hub.task_pin p ON p.task_id = t.id AND p.user_id = %(user)s"
+_PIN = "LEFT JOIN hub.task_pin p ON p.task_id = t.id AND p.user_id = %(user)s AND p.unpinned_at IS NULL"
 Creator = tuple[UUID, str, UUID | None]
 """`(author, kind, asking session)` of a task (module docstring)."""
 
@@ -174,15 +176,15 @@ def pin(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         task = readable_task(connection, user, task_id)
-        # one statement for a new pin and a repeated one (also a concurrent repeat): the stored time is kept, and
+        # one statement for a new pin and a repeated one (also a concurrent repeat): the open pin's time is kept, and
         # `xmax = 0` tells a row this statement inserted from one it found
         pinned_at, inserted = cast(
             tuple[datetime, bool],
             connection.execute(
-                "INSERT INTO hub.task_pin AS p (user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s)"
-                " ON CONFLICT (user_id, task_id) DO UPDATE SET pinned_at = p.pinned_at"
+                "INSERT INTO hub.task_pin AS p (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)"
+                " ON CONFLICT (user_id, task_id) WHERE unpinned_at IS NULL DO UPDATE SET pinned_at = p.pinned_at"
                 " RETURNING p.pinned_at, p.xmax = 0",
-                (user, task_id, task.org_id, now),
+                (uuid7(), user, task_id, task.org_id, now),
             ).fetchone(),
         )
         if inserted:
@@ -197,10 +199,13 @@ def unpin(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         task = readable_task(connection, user, task_id)
-        deleted = connection.execute(
-            "DELETE FROM hub.task_pin WHERE user_id = %s AND task_id = %s RETURNING task_id", (user, task_id)
+        # the pin is ended, not deleted (E-66)
+        ended = connection.execute(
+            "UPDATE hub.task_pin SET unpinned_at = %s WHERE user_id = %s AND task_id = %s AND unpinned_at IS NULL"
+            " RETURNING id",
+            (now, user, task_id),
         ).fetchone()
-        if deleted is None:
+        if ended is None:
             unchanged()
         else:
             audit(connection, Actor("user", user), "task.unpin", task, now, detail={})

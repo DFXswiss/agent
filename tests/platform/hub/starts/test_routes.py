@@ -293,23 +293,40 @@ def test_a_pin_is_stored_centrally_and_audited(situation: Situation) -> None:
     ) == [(situation.desk.org,)]
     assert tree(situation, reader)["tasks"][0]["pinned_at"] == pinned_at
     assert _audit(situation, created) == [("task.pin", reader.id)]
+    hub.clock.advance(10)
     removed = unpin(reader, created)
     assert removed.status_code == 200
     assert removed.json() == {"task_id": created, "pinned_at": None}
-    assert unpin(reader, created).json() == {"task_id": created, "pinned_at": None}  # nothing to remove: no row
+    hub.clock.advance(10)
+    assert unpin(reader, created).json() == {"task_id": created, "pinned_at": None}  # no open pin: nothing changes
     assert _audit(situation, created) == [("task.pin", reader.id), ("task.unpin", reader.id)]
     assert tree(situation, reader)["tasks"][0]["pinned_at"] is None
+    # the hub does not delete (E-66): the unpin ended the row, it is still there with the time of the first unpin
+    ended = situation.desk.rows(
+        "SELECT pinned_at, unpinned_at FROM hub.task_pin WHERE user_id = %s AND task_id = %s", reader.id, created
+    )
+    assert len(ended) == 1
+    assert ended[0][1] is not None
+    assert ended[0][1] > ended[0][0]
+    # a new pin is a new row; the ended one stays as it is
+    hub.clock.advance(10)
+    renewed = pin(reader, created).json()["pinned_at"]
+    assert renewed != pinned_at
+    assert tree(situation, reader)["tasks"][0]["pinned_at"] == renewed
+    assert situation.desk.rows(
+        "SELECT count(*), count(unpinned_at) FROM hub.task_pin WHERE user_id = %s AND task_id = %s", reader.id, created
+    ) == [(2, 1)]
     # a task the caller cannot read is unknown to it, for a pin and for its removal
     hidden = task(situation, wg=hidden_workgroup(situation))
     assert pin(reader, hidden).status_code == 404
     assert unpin(reader, hidden).status_code == 404
     assert pin(reader, new_id()).status_code == 404
     assert pin(scene.stranger, created).status_code == 404
-    # a deleted task takes its pins with it
-    pin(reader, created)
+    # a deleted task neither deletes its pins nor is blocked by them (no foreign key); they are never listed again
     situation.desk.execute("DELETE FROM hub.session WHERE task_id = %s", created)
     situation.desk.execute("DELETE FROM hub.task WHERE id = %s", created)
-    assert situation.desk.rows("SELECT count(*) FROM hub.task_pin WHERE task_id = %s", created) == [(0,)]
+    assert situation.desk.rows("SELECT count(*) FROM hub.task_pin WHERE task_id = %s", created) == [(2,)]
+    assert all(entry["task"]["task_id"] != created for entry in tree(situation, reader)["tasks"])
 
 
 def test_the_read_sees_one_snapshot(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
