@@ -1,7 +1,7 @@
 """U-HUB-telegram: the paths of the hub's Telegram code the other files of the suite leave out, on real PostgreSQL.
 
 - A stored `telegram_bot` record without its mirror row (a record of the new kind may exist before the mirror, see
-  `0092_telegram_bot`): a repeat of its bytes is `400 request_invalid` (`stored_bot` finds no `bot_id`), and the next
+  `0093_telegram_bot`): a repeat of its bytes is `400 request_invalid` (`stored_bot` finds no `bot_id`), and the next
   version writes the mirror row again.
 - Acceptance 6 for exception texts: every refusal the Telegram code raises on the real path - `bot_in_use` with the
   database's unique violation as its context, a repeat under another bot, a missing `bot_id`, a device write naming

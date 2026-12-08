@@ -1,4 +1,4 @@
-"""Migration `0092_telegram_bot` (ADR-706) on real PostgreSQL: it applies on the schema before it with data and on a
+"""Migration `0093_telegram_bot` (ADR-706) on real PostgreSQL: it applies on the schema before it with data and on a
 fresh database; the change notices know the kind `telegram_bot` and keep every earlier kind (`cloudflare_pages` of
 `0090_cloudflare_pages_credential` too), the device requests the kind `telegram.link`; a user
 holds one `telegram_bot` record (the primary index `credential_owner_primary`), and `hub.telegram_bot_use` holds one
@@ -21,7 +21,7 @@ from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEM = "0092_telegram_bot"
+STEM = "0093_telegram_bot"
 ALICE = "0190f0f0-0000-7000-8000-0000000000a1"
 BOB = "0190f0f0-0000-7000-8000-0000000000b1"
 DEVICE = "0190f0f0-0000-7000-8000-0000000000d1"
