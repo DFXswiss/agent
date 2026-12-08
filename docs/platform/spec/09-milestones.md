@@ -148,7 +148,7 @@ verification detects a tampered row.
 ### M2f – Smartphone and UX completion
 WPs: responsive layouts for all screens, mobile navigation, touch targets, offline/reconnect indicators,
 accessibility checks, i18n completeness, security page with build hash.
-Acceptance: R-6.6 (E2E-29, event times `HH:MM:SS.mmm`) green; all E2E web scenarios also pass in a mobile viewport project (Chromium device emulation); no
+Acceptance: R-6.6 (E2E-29, event times `HH:MM:SS`; accepted at the time as `HH:MM:SS.mmm`, amended by [ADR-796](../adr/796-calm-pages.md) C7) green; all E2E web scenarios also pass in a mobile viewport project (Chromium device emulation); no
 horizontal scrolling at 360 px width; event latency hub → browser p95 < 300 ms on LAN.
 
 Exit gate for M2: coverage 100 %, contract tests green, all M2 E2E scenarios green on T1; device-link scenarios

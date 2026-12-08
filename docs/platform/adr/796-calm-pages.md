@@ -247,18 +247,27 @@ are on the allow-list and an open deviation in [KONZEPT part D](../KONZEPT.md#d-
 
 §12.4 of 06-web.md said: event times are absolute local `HH:MM:SS.mmm`, a relative label only secondary in lists. C7
 replaces that. Changed with this ADR: 06-web.md §12.4 and requirement R-6.6 of
-[01-requirements.md](../spec/01-requirements.md). Amended by this ADR, each read with C7 from now on and changed in
-the text by the change that converts the code beside it:
+[01-requirements.md](../spec/01-requirements.md), the row E2E-29 of [07-testing.md](../spec/07-testing.md) and the
+acceptance line of R-6.6 in [09-milestones.md](../spec/09-milestones.md): each now states `HH:MM:SS`.
 
-- [07-testing.md](../spec/07-testing.md), row E2E-29 ("event timestamps shown as `HH:MM:SS.mmm`") and its spec
-  `e2e/platform/specs/e2e-29-smartphone.spec.ts`: the pass criterion is `HH:MM:SS`;
-- [09-milestones.md](../spec/09-milestones.md), the acceptance line of R-6.6: the same;
-- the decision notes [WEB-05](../decisions/WEB-05.md) point 13, [WEB-11](../decisions/WEB-11.md) and
-  [WEB-12](../decisions/WEB-12.md) (chart tooltip and data table) and the acceptance record
-  [M2](../acceptance/M2.md): they record what was built and accepted then and stay as records;
-- the code that formats or documents the old form: `formatEventTime` in `web/src/core/i18n/format.ts`,
-  `web/src/ui/task-tabs/chat/EventTime.tsx`, `web/src/ui/whiteboard/Time.tsx` and `History.tsx`,
-  `web/src/ui/charts/DataTable.tsx`, `web/src/ui/screens/audit/AuditView.tsx` and `web/e2e/audit.spec.ts`.
+Not changed, on purpose: the decision notes [WEB-05](../decisions/WEB-05.md) point 13,
+[WEB-11](../decisions/WEB-11.md) and [WEB-12](../decisions/WEB-12.md) (chart tooltip and data table) and the
+acceptance record [M2](../acceptance/M2.md). They record what was built and accepted then and stay as records; this
+ADR amends them.
+
+The code still shows the old form wherever it calls `formatEventTime` of `web/src/core/i18n/format.ts`, on the
+screens this change does not convert. That is planned, not forgotten: each work package converts the call sites of
+its own screens with the tests that assert the old form, and its routes stay on the allow-list of the guard until it
+has. [calm-pages-work-packages.md](../calm-pages-work-packages.md) section 10 names every file and its package:
+
+| Code | Amended by |
+|---|---|
+| `web/src/core/i18n/format.ts`: the function for the log form `HH:MM:SS` beside `formatEventTime` | added once by WP-2 unless the time label of `web/src/ui/calm/` already brought it; every other package reuses it |
+| `web/src/ui/task-tabs/chat/EventTime.tsx` and the other times of a task and a session; `e2e/platform/specs/e2e-29-smartphone.spec.ts` | WP-2 |
+| `web/src/ui/screens/audit/AuditView.tsx`, `web/e2e/audit.spec.ts`, `web/src/ui/charts/DataTable.tsx` | WP-4 |
+| `web/src/ui/whiteboard/Time.tsx`, `web/src/ui/whiteboard/History.tsx` | WP-6 |
+| the times of the other screens (task lists, organization, account, invitations, notifications, public pages) | the package of each screen, WP-1, WP-3, WP-5, WP-6, WP-7 |
+| `formatEventTime` itself and its unit tests | removed by WP-8 once no call site is left |
 
 The time formats of the protocols (header times with milliseconds, `agent-request-v1` in whole seconds,
 [04-crypto.md](../spec/04-crypto.md) §1) are not times for people and do not change.

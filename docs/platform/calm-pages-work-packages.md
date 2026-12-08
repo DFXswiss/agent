@@ -507,8 +507,42 @@ assignment follows the imports of `web/src/ui` at the base of #796; a package ch
 Two packages that touch one of these in different lines merge without a decision; a conflict there is resolved by
 keeping both sides.
 
-`web/src/ui/calm/`, `web/src/ui/lists/`, `web/src/ui/shell/`, `web/src/ui/names/` and the time formatting in
-`web/src/core/i18n/format.ts` belong to no page package (section 2 point 3).
+`web/src/ui/calm/`, `web/src/ui/lists/`, `web/src/ui/shell/` and `web/src/ui/names/` belong to no page package
+(section 2 point 3).
+
+**The old time format in the code (C7, ADR-796 §7).** Until its package is merged, a screen still shows times with
+milliseconds through `formatEventTime` of `web/src/core/i18n/format.ts`. The conversion is split so that no two
+packages change one file:
+
+- **`web/src/core/i18n/format.ts` – WP-2 changes it, once.** WP-2 has the most log times (chat, terminal, operations),
+  so it adds the function for the log form `HH:MM:SS` (date in front when not today) beside `formatEventTime`, with
+  its unit tests, in a small pull request before its pages (section 2 point 3) – unless the time label of
+  `web/src/ui/calm/` already brought that function, then nobody adds it. The addition changes no existing output, so
+  no other screen and no other test moves. Every other package reuses the function or the time label and does not
+  edit `format.ts`.
+- **Each package converts the call sites of its own screens** and the tests that assert the old form there. The call
+  sites at the base of #796 (a package searches for `formatEventTime` in its files again when it starts):
+
+| Package | Files that show or state the old form |
+|---|---|
+| WP-1 | `web/src/ui/screens/home/AttentionItem.tsx`, `web/src/ui/screens/tasks/TaskItem.tsx`, `web/src/ui/screens/tasks/TableView.tsx`, `web/e2e/devices/ticketing.spec.ts` |
+| WP-2 | `web/src/ui/task-tabs/chat/EventTime.tsx`, `web/src/ui/task-tabs/terminal/look.tsx`, `web/src/ui/task-tabs/history/HistoryTab.tsx`, `web/src/ui/task-tabs/operations/OperationsTab.tsx`, `web/src/ui/task-tabs/consumption/ConsumptionTab.tsx`, `web/src/ui/task-tabs/details/DetailsTab.tsx`, `web/src/ui/screens/task/DeviceFailureNotice.tsx`, `web/src/ui/countdown/parts.tsx`, `web/src/ui/claude-items/mac.state.tsx`, `web/src/ui/claude-items/parts/Hook.tsx`, `web/src/ui/browser/BrowserTab.tsx`, `web/src/ui/browser/ClaudeState.tsx`, `web/tests/ui/claude-look.test.tsx`, `e2e/platform/specs/e2e-29-smartphone.spec.ts` |
+| WP-3 | `web/src/ui/screens/members/OpenInvites.tsx`, `web/src/ui/screens/members/InviteSection.tsx`, `web/src/ui/screens/workgroups/WorkgroupsScreen.tsx`, `web/src/ui/screens/devices/DevicesScreen.tsx`, `web/src/ui/screens/devices/AddDevice.tsx`, `web/src/ui/screens/wg-settings/SupportSection.tsx`, `web/src/ui/settings/sections/billing/index.tsx` |
+| WP-4 | `web/src/ui/screens/audit/AuditView.tsx`, `web/e2e/audit.spec.ts`, `web/src/ui/charts/DataTable.tsx`, `web/src/ui/screens/monitoring/units.ts` |
+| WP-5 | `web/src/ui/settings/sections/passkeys/PasskeyList.tsx`, `web/src/ui/settings/sections/passkeys/ThisBrowser.tsx`, `web/src/ui/settings/sections/agents/index.tsx`, `web/src/ui/settings/sections/agents/SecurityActivity.tsx`, `web/src/ui/settings/sections/credentials/CredentialList.tsx`, `web/src/ui/screens/platform-invites/PlatformInvitesScreen.tsx` |
+| WP-6 | `web/src/ui/whiteboard/Time.tsx`, `web/src/ui/whiteboard/History.tsx`, `web/src/ui/screens/notifications/NotificationsScreen.tsx`, `web/src/ui/screens/orchestrator/OrchestratorScreen.tsx`, `web/src/ui/screens/support/SupportScreen.tsx`, `web/src/ui/pulls/Involved.tsx` (the directory `web/src/ui/pulls/` belongs to WP-6) |
+| WP-7 | `web/src/ui/screens/invite/InviteScreen.tsx`, `web/src/ui/screens/invite/org/OrgInvite.tsx` |
+| WP-8 | `web/src/ui/shell/RemoteAgentBanner.tsx`; then, when no call site is left, `formatEventTime` itself with `web/tests/core/i18n-time.test.ts` and its part of `web/tests/core/i18n.test.ts` |
+
+- **`web/src/ui/subscriptions/served.ts`** belongs to the pages converted in #796. If it still calls
+  `formatEventTime` after #796, WP-2 converts it together with the session header that shows its text.
+- **`e2e/platform/specs/e2e-29-smartphone.spec.ts`** checks the time of a chat item, a terminal position, a
+  whiteboard entry and a notification, which belong to WP-2 and WP-6. WP-2 owns the file: it makes the check accept
+  `HH:MM:SS` with or without milliseconds, so the spec holds whichever of the two packages merges first; WP-8 tightens
+  it to no milliseconds when it removes `formatEventTime`. Nothing is lost meanwhile: the guard checks C7 on every
+  route that has left the allow-list.
+- The time formats of the protocols in `web/src/core/encoding/time.ts` and `web/src/core/crypto/fields.ts` are not
+  times for people and stay.
 
 ## 11. Overview
 
