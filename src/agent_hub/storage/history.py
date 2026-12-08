@@ -161,9 +161,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "subscription_use": (Kept(_user("owner_id"), ("credential_id",)),),
         "subscription_account": (Kept(_user("owner_id"), ("credential_id",), watched=("account_ref", "source")),),
         "subscription_need": (Kept(_user("owner_id"), ("credential_id",), watched=("cause", "blocker", "device_id")),),
-        # tokens per person and slot: an update only adds, so only a delete loses something
+        # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
         "subscription_usage": (
-            Kept(_user("owner_id"), ("credential_id", "slot", "user_id", "session_id"), events="DELETE"),
+            Kept(_user("owner_id"), ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),
         ),
         "subscription_sample": (Kept(_user("owner_id"), ("credential_id", "bucket")),),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),

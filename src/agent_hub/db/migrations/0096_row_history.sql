@@ -210,8 +210,8 @@ CREATE TRIGGER subscription_quota_history AFTER UPDATE OR DELETE ON hub.subscrip
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', 'windows,unreadable', '');
 CREATE TRIGGER subscription_sample_history AFTER UPDATE OR DELETE ON hub.subscription_sample
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id,bucket', '', '', '');
-CREATE TRIGGER subscription_usage_history AFTER DELETE ON hub.subscription_usage
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id,slot,user_id,session_id', '', '', '');
+CREATE TRIGGER subscription_usage_history AFTER UPDATE OR DELETE ON hub.subscription_usage
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id,slot,user_id,session_id', '', 'owner_id,org_id', '');
 CREATE TRIGGER subscription_use_history AFTER UPDATE OR DELETE ON hub.subscription_use
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', '', '');
 CREATE TRIGGER task_link_history AFTER UPDATE OR DELETE ON hub.task_link

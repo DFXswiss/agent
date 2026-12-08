@@ -15,8 +15,9 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.test_schema import APPEND_ONLY
+from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 HASH = "a" * 64
@@ -191,6 +192,20 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)
     expected.append(("task", "task_status", "O", 1 | 2 | 4 | 16, "task_status"))
+    # rule E-66: the keep tables are append-only as well (migrations 0096_row_history, 0097_removed_archives); the
+    # history of a deleted or overwritten row after the change (`agent_hub.storage.history`, 0 = after) ...
+    for table in KEEP_TABLES:
+        expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, "refuse_change"))
+        expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
+    for table, triggers in HISTORY.items():
+        for kept in triggers:
+            kind = 1 | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
+            expected.append((table, f"{table}_{kept.suffix}", "O", kind, "keep_row"))
+    # ... the move of a deleted row of a bulk table into its archive ...
+    for table in ARCHIVED:
+        expected.append((table, f"{table}_removed", "O", 1 | 8, f"{table}_removed"))
+    # ... and the anonymous UI counters, never deleted, also by the previous hub code
+    expected.append(("ui_health_daily", "ui_health_daily_kept", "O", 1 | 2 | 8, "keep_in_place"))
     assert sorted(rows) == sorted(expected)
 
 
