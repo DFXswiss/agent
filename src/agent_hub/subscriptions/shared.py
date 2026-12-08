@@ -15,9 +15,11 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   of an organization is placed on are exactly those the list shows its members through that organization. The runner
   still checks the sealed use on top (ADR-090 section 3): the hub can only narrow it.
 - `usable_by(connection, user, platform)`: the rule over the organizations the caller is an active member of
-  (`agent_hub.orgs.logs.member_orgs`), without the caller's own records (they are listed as such), at most
-  `MAX_SHARED`, with `truncated` when the bound cut more. `via()`: whether the pool counts for the caller and the
-  organizations the use names that the caller and the owner share, sorted - never another organization of the owner.
+  (`agent_hub.orgs.logs.member_orgs`), without the caller's own records (they are listed as such), newest change
+  first, then ID descending - every one, with no bound (ADR-788 section 2 l: what a session may be placed on is
+  shown; the page windows the list, ADR-086 section 2 as amended). `via()`: whether the pool counts for the caller
+  and the organizations the use names that the caller and the owner share, sorted - never another organization of the
+  owner.
   `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
   owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
   owner).
@@ -40,10 +42,6 @@ from agent_hub.orgs.logs import member_orgs
 
 Connection = psycopg.Connection[Any]
 OPERATOR = "operator"
-MAX_SHARED = 100
-"""The most subscriptions of other owners one answer lists (ADR-086 section 2): the newest changes first. The operator's
-pool and the shares of a user's organizations hold a few dozen; the bound keeps the answer and the page's plain list
-(no `WindowedList`, ADR-086 section 1) bounded whatever they grow to."""
 OWNER_IN_ORG = (
     "EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner} AND m.org_id::text = {org}"
     " AND m.removed_seq IS NULL)"
@@ -115,25 +113,14 @@ class Shared:
         return str(self.owner) if self.orgs else None
 
 
-@dataclass(frozen=True)
-class Usable:
-    """The subscriptions of other owners the caller's sessions may use, at most `MAX_SHARED`, and whether the bound cut
-    more of them (`truncated`, ADR-086 section 2)."""
-
-    found: list[Shared]
-    truncated: bool
-
-
-def usable_by(connection: Connection, user: UUID, platform: PlatformState | None) -> Usable:
-    """The subscriptions of other owners the caller's sessions may use (module docstring)."""
+def usable_by(connection: Connection, user: UUID, platform: PlatformState | None) -> list[Shared]:
+    """The subscriptions of other owners the caller's sessions may use, every one (module docstring)."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
-    found = [
+    return [
         Shared(release.id, release.owner, bool(release.pooled), release.named)
         for release in released_in(connection, orgs, platform)
         if release.owner != user
     ]
-    # the own records are left out before the cut (`MAX_SHARED`)
-    return Usable(found[:MAX_SHARED], len(found) > MAX_SHARED)
 
 
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:

@@ -555,9 +555,6 @@
   "src/agent_hub/subscriptions/sessions.py": {
    "SERVED_MAX": "answer"
   },
-  "src/agent_hub/subscriptions/shared.py": {
-   "MAX_SHARED": "open"
-  },
   "src/agent_hub/subscriptions/summary.py": {
    "MAX_AHEAD_S": "time"
   },
@@ -1639,6 +1636,7 @@
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/task_modes/properties/tasks/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/assigned/maxItems": "answer",
+   "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
    "/oneOf/1/properties/ci_handovers/maxItems": "answer",
    "/oneOf/1/properties/ci_handovers_out/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",

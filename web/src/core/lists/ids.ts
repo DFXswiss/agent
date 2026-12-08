@@ -38,6 +38,9 @@ export const LIST_IDS = [
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',
+  // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
+  // every one, never cut (ADR-788 section 2 l)
+  'subscriptions.shared',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

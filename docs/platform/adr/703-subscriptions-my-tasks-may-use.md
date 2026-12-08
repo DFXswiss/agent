@@ -53,11 +53,11 @@ The user decided (2026-12-03):
    the caller could use: no primary record of another person, no record "measure only", no use of another
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
    order, not what may be used.
-   The answer lists at most 100 of them, the newest changes first (`MAX_SHARED`, ADR-086 §2), and says so with
-   `shared_truncated` when the bound left some out; the page then notes that only the 100 most recently changed are
-   listed and counted, and `subscriptions list` gives the flag. The page shows them in a plain list, which that bound
-   keeps small (ADR-086 §1; amended by ADR-754: one plain list per organization they are usable through, the
-   operator's pool last).
+   The answer lists them, the newest changes first (amended by
+   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l, 2026-12-08: every one, no longer at most
+   100 with `shared_truncated` - what a session may be placed on is shown), and so do `subscriptions list` and the
+   counts. The page shows them grouped (amended by ADR-754: one list per organization they are usable through, the
+   operator's pool last), each group a windowed list (ADR-086 §1, list `subscriptions.shared`).
 2. **What is shown: numbers, never the owner** (amended by
    [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md), 2026-12-07: one shared with an organization
    the caller and the owner are both active members of names its owner, `owner_id`, shown by the member name; the

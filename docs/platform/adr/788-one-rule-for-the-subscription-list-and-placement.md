@@ -8,8 +8,9 @@ Status: Accepted (2026-12-08)
 
 Amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) (its known limit),
 [ADR-703](703-subscriptions-my-tasks-may-use.md) §1, [ADR-090](090-every-subscription-logged-in-centrally.md) §3,
-[ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §8 (duplicates) and
-[ADR-641](641-choose-the-model-of-every-task.md) §4 (the model picker's pool).
+[ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §8 (duplicates),
+[ADR-641](641-choose-the-model-of-every-task.md) §4 (the model picker's pool) and
+[ADR-086](086-volume-resilience.md) §2 (the list of shared subscriptions is no longer bounded).
 
 ## Context
 
@@ -36,8 +37,7 @@ nothing is widened; where the placement took a subscription the list left out, t
    - the model picker (`GET /v1/orgs/{org}/models`, `choice.shared_with`) with the task's organization;
    - the duplicate check (`accounts`) through the same membership condition (`shared.OWNER_IN_ORG`).
    So for a session of organization O the subscriptions the hub releases are exactly those the list shows every
-   member of O through O (or through the pool while O is granted) - up to the list's bound of 100, which the answer
-   says (§2 l). The runner (`operator.Pool.allowed`) uses a shared
+   member of O through O (or through the pool while O is granted) - all of them: the list is not cut (§2 l). The runner (`operator.Pool.allowed`) uses a shared
    subscription for a session of O only when its row names O **and** its sealed use allows O.
 2. **Every difference found, and its decision.**
 
@@ -54,7 +54,7 @@ nothing is widened; where the placement took a subscription the list left out, t
    | i | The caller's own records: the list leaves them out of `shared`; the placement uses them for the owner's own sessions. | Kept: they are listed as the caller's own records. |
    | j | Sealed use and mirror: the runner checks the sealed use, the hub only the mirror (the owner's client writes both). | Kept (§3): the runner's check stays on top; a sealed use wider than the mirror is now bounded by the rows' `orgs`, a narrower one lists a subscription the runner refuses (ADR-703 §1). |
    | k | Usage attribution (`subscriptions.outbox`): a `usage` item is kept on a further record whose mirror names the session's organization or the pool. | Kept: it records what already ran - a turn that ended while a release ended must still be counted (E-66); it places nothing. |
-   | l | The list's bound: the list names at most 100 subscriptions of other owners, the newest changes first (`MAX_SHARED`, ADR-086 §2), and says `shared_truncated` when it cut more (the page notes it, the tool gives the flag); the release has no bound. | Kept: a bound of the presentation, not of the release - the answer says that more exist, so nothing usable is hidden without notice. Cutting the placement instead cannot follow it: the list's cut is per person over all of their organizations, the placement's per organization of a session. A person with more than 100 usable subscriptions of others is told so; whether the bound should rise is the owner's decision (ADR-086). |
+   | l | The list's bound: the list named at most 100 subscriptions of other owners, the newest changes first (`MAX_SHARED`, ADR-086 §2), and said `shared_truncated` when it cut more; the release has no bound. | The owner's decision (2026-12-08): "A documented exception (A) would break that rule, so it is not acceptable as the end state" - the list is no longer cut. `shared` names every subscription the caller's sessions may use, `MAX_SHARED` and `shared_truncated` are gone (contract change SUB-SHARED-ALL), the page shows each group as a windowed list (`WindowedList`, list `subscriptions.shared`, ADR-086 §1) and the agent tool lists all of them. These are subscriptions the owners validly release (the rule of §1), so showing them is what the rule asks. Cutting the placement instead could not follow the list: its cut was per person over all of their organizations, the placement's per organization of a session. |
 
 3. **The runner's own check of the sealed use stays** (ADR-090 §3: the runner trusts only the sealed body). It changes
    in one point: it is applied in addition to the hub's `orgs` (`Pool._listed` and `Pool._sealed`), so the hub can only
@@ -91,7 +91,11 @@ nothing is widened; where the placement took a subscription the list left out, t
 - Sessions of an organization that may use the operator's pool only through a device's environment list lose the
   shared subscriptions of the pool until the organization is granted in the platform log (case c).
 - The device state grows by the organization IDs per shared row; the hub already knew them (ADR-090 consequences).
-- Contract change SUB-RELEASE-ORGS (`contracts/changes/SUB-RELEASE-ORGS.md`).
+- Contract changes SUB-RELEASE-ORGS (`contracts/changes/SUB-RELEASE-ORGS.md`) and SUB-SHARED-ALL
+  (`contracts/changes/SUB-SHARED-ALL.md`).
+- `GET /v1/me/subscriptions` and the summary grow with the number of shared subscriptions (a few dozen today): bounded
+  by structure - each owner holds at most 200 records -, not by a cut. The page renders at most 200 rows of a group at
+  once (`WindowedList`); the volume gate measures it with 400 (`scripts/hub_test_volume.py`).
 
 ## Alternatives considered
 

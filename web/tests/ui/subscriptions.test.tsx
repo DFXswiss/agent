@@ -1096,8 +1096,13 @@ describe('the page', () => {
     );
     const groups = within(apart).getAllByTestId('subscriptions.shared.group');
     expect(groups.map((group) => group.dataset.org)).toEqual([t.org, 'pool']);
-    expect(within(groups[0]!).getByRole('list')).toHaveAccessibleName(/^Shared with the organization \S+$/);
-    expect(within(groups[1]!).getByRole('list')).toHaveAccessibleName("The operator's pool");
+    expect(groups[0]).toHaveAccessibleName(/^Shared with the organization \S+$/);
+    expect(groups[1]).toHaveAccessibleName("The operator's pool");
+    // each group a windowed list (ADR-788 section 2 l)
+    expect(within(groups[0]!).getByTestId('subscriptions.shared.list').closest('[data-list]')).toHaveAttribute(
+      'data-list',
+      'subscriptions.shared',
+    );
     expect(within(apart).queryByText(/Team/)).toBeNull();
     expect(
       within(apart)
@@ -1153,10 +1158,9 @@ describe('the page', () => {
     toggle(account(id(1)), true);
     expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toBeInTheDocument();
     expect(within(account(id(1))).queryByTestId('subscriptions.account.mine')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.shared.truncated')).toBeNull();
     cleanup();
-    // only shared ones: no own list above them; the hub's bound left some out, and the page says so
-    // (an older hub names no owner: the organization's share is then "Shared subscription" as well)
+    // only shared ones: no own list above them (an older hub names no owner: the organization's share is then "Shared
+    // subscription" as well, and its `shared_truncated` is not read - no note of a cut, ADR-788 section 2 l)
     const older = both.shared.map((item) => ({ ...item, owner_id: undefined }));
     t.client.on(LIST, () => ({ subscriptions: [], shared: older, shared_truncated: true }));
     summary(t, figures(others));
@@ -1166,13 +1170,64 @@ describe('the page', () => {
     const details = screen.getByTestId('subscriptions.section.details');
     // one list per group (the organization, the pool), none of own subscriptions
     expect(within(details).getAllByRole('list')).toHaveLength(2);
-    expect(screen.getByTestId('subscriptions.shared.truncated')).toHaveTextContent(
-      'Only the 100 most recently changed are listed and counted',
-    );
+    expect(within(details).queryByText(/most recently changed/)).toBeNull();
     expect(within(details).getAllByTestId('subscriptions.account')).toHaveLength(2);
     expect(within(account(id(71))).getByTestId('subscriptions.account.toggle')).toHaveTextContent(
       `Shared subscriptionID: ${id(71)}`,
     );
+  });
+
+  it('lists every shared subscription, more than 100, in a windowed list (ADR-788 section 2 l)', async () => {
+    const t = await world();
+    const keys = Array.from({ length: 150 }, (_, index) => id(200 + index));
+    const row = (key: string) => ({
+      id: key,
+      via: { pool: false, orgs: [t.org] },
+      owner_id: t.ada.id,
+      reading: { fetched_at: iso(FRESH), unreadable: false, windows: [] },
+      state: { usable: true, binding: null, release: null },
+      fable_state: { usable: true, binding: null, release: null },
+      tasks: [],
+    });
+    t.client.on(LIST, () => ({ subscriptions: [], shared: keys.map(row) }));
+    const counted = keys.map((key) =>
+      sub(key, {
+        source: 'shared',
+        measured_at: iso(FRESH),
+        state: 'usable',
+        figure: figure(50, true, NOW + H),
+        factors: [factor('five_hour', 50, NOW + H, 50)],
+      }),
+    );
+    const parts = keys.map((key) => part(key, 50));
+    summary(
+      t,
+      answer(
+        NOW,
+        variant(NOW, counted, {
+          sections: [
+            section('workspace', parts, { headline: headline(50, keys.length, FRESH), counted: keys.length, usable: 150 }),
+          ],
+        }),
+      ),
+    );
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    await screen.findAllByTestId('subscriptions.section');
+    const workspace = category('workspace');
+    // every one counts and is listed: no cut, no note of one
+    expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('150 subscriptions');
+    toggle(workspace, true);
+    const list = screen.getByTestId('subscriptions.shared.list');
+    // windowed (ADR-086 section 1): 100 rows rendered at first, the rest behind a button that names how many
+    expect(list).toHaveAttribute('data-total', '150');
+    expect(list).toHaveAttribute('data-shown', '100');
+    expect(within(list).getAllByTestId('subscriptions.account')).toHaveLength(100);
+    const more = screen.getByTestId('subscriptions.shared.list.older');
+    expect(more).toHaveTextContent('50');
+    fireEvent.click(more);
+    expect(list).toHaveAttribute('data-shown', '150');
+    expect(within(list).getAllByTestId('subscriptions.account').map((found) => found.dataset.key)).toEqual(keys);
+    expect(screen.queryByTestId('subscriptions.shared.list.older')).toBeNull();
   });
 
   it('shows the page in German', async () => {

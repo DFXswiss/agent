@@ -3,7 +3,7 @@
 import { test } from './fixtures.ts';
 import { openView } from './views.ts';
 
-export const COVERS = ['route:/subscriptions', 'route:/subscriptions/usage'];
+export const COVERS = ['route:/subscriptions', 'route:/subscriptions/usage', 'list:subscriptions.shared'];
 
 test('route:/subscriptions', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -11,6 +11,8 @@ test('route:/subscriptions', async ({ volume }, info) => {
     path: '/subscriptions',
     ready: (page) => page.getByTestId('subscriptions.page'),
     primary: (page) => page.getByTestId('subscriptions.add'),
+    // the shared subscriptions are windowed per group (ADR-788 section 2 l); measured with the page
+    also: ['list:subscriptions.shared'],
   });
 });
 

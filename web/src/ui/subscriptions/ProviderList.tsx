@@ -16,8 +16,9 @@
 //    not verify (`unverifiable`, ADR-082 section 9.14) is named "not verifiable" with its code and why – never a
 //    nameless usable subscription – and is in no total of the first level (counted apart as "n not verifiable").
 //    The subscriptions of other owners the user's sessions may use (ADR-703, `source` `shared`) follow the own ones
-//    apart, under "Used by your tasks, owned by others", grouped by the organization they are usable through and the
-//    operator's pool last (ADR-754, `sharedGroups`): one shared with an organization is "Subscription of <owner>" with
+//    apart, under "Used by your tasks, owned by others", every one (never cut, ADR-788 section 2 l), grouped by the
+//    organization they are usable through and the operator's pool last (ADR-754, `sharedGroups`), each group a
+//    windowed list (`WindowedList`, ADR-086 section 1): one shared with an organization is "Subscription of <owner>" with
 //    the owner's member name of that organization, one of the pool "Shared subscription", each with its ID; they offer
 //    no change (no login, no link to "Manage subscriptions"); their third level links to "Who used how much", the one
 //    place of the user's own use and tasks on them (rule E-61).
@@ -56,6 +57,7 @@ import {
   type Totals,
 } from '../../core/subscriptions/summary';
 import { useI18n } from '../i18n';
+import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { NoName, personName } from '../names/names';
 import { useAppEnv } from '../shell/context';
 import { OLD_MS, OwnerNames, useTexts, useWhen } from './texts';
@@ -289,12 +291,15 @@ function Account({
   now,
   onLogin,
   fable,
+  as: Root = 'li',
 }: {
   readonly entry: Entry;
   readonly now: number;
   readonly onLogin: OnLogin;
   /** The switch "Fable" (its (i) names the windows the figure combines). */
   readonly fable: boolean;
+  /** `li` in a plain list; `div` inside the `<li>` of a windowed list (`SharedRow`). */
+  readonly as?: 'li' | 'div';
 }) {
   const { t, age, rowName, sharedText, netText } = useTexts();
   const when = useWhen();
@@ -321,7 +326,7 @@ function Account({
           ? 'not-measured'
           : 'status';
   return (
-    <li
+    <Root
       data-testid="subscriptions.account"
       data-key={row.key}
       data-status={row.status}
@@ -467,7 +472,7 @@ function Account({
           </div>
         )}
       </div>
-    </li>
+    </Root>
   );
 }
 
@@ -520,17 +525,12 @@ function Accounts({
           {t('subscriptions.shared.title')}
         </span>
         <span className="block text-xs text-gray-600">{t('subscriptions.shared.hint')}</span>
-        {/* every shared row carries `shared` (`sharedRows`) */}
-        {shared.some((entry) => entry.row.shared!.truncated) && (
-          <span className="block text-xs font-semibold text-amber-900" data-testid="subscriptions.shared.truncated">
-            {t('subscriptions.shared.truncated')}
-          </span>
-        )}
-        {/* by the organization they are usable through, the operator's pool last; each once (ADR-754) */}
+        {/* every one the user's sessions may use, never cut (ADR-788 section 2 l), by the organization they are usable
+            through, the operator's pool last; each once (ADR-754) */}
         {sharedGroups(shared.map((entry) => entry.row)).map((group) => {
-          const entries = group.rows.map((row) => byKey.get(row.key)!);
+          const entries = group.rows.map((row) => ({ entry: byKey.get(row.key)!, now, fable, onLogin }));
           return group.org === null ? (
-            <SharedGroup key="pool" title={t('subscriptions.shared.group.pool')} entries={entries} items={items} />
+            <SharedGroup key="pool" title={t('subscriptions.shared.group.pool')} items={entries} />
           ) : (
             <SharedGroup
               key={group.org}
@@ -539,8 +539,7 @@ function Accounts({
                   {t('subscriptions.shared.group.org')} <OrgName org={group.org} />
                 </>
               }
-              entries={entries}
-              items={items}
+              items={entries}
               org={group.org}
             />
           );
@@ -550,22 +549,49 @@ function Accounts({
   );
 }
 
-/** One group of the subscriptions of other owners (`Accounts`): its heading and its list, named by the heading. */
+/** One row of a list of subscriptions of other owners (`SharedGroup`): the subscription with what its line needs. */
+interface SharedItem {
+  readonly entry: Entry;
+  readonly now: number;
+  readonly fable: boolean;
+  readonly onLogin: OnLogin;
+}
+
+/** Rows shown at first and added by a move, and the most ever rendered, of a list of shared subscriptions. */
+const SHARED_PAGE = 50;
+const SHARED_MAX_ROWS = 200;
+
+const sharedKey = (item: SharedItem) => item.entry.row.key;
+const sameShared = (a: SharedItem, b: SharedItem) =>
+  a.entry === b.entry && a.now === b.now && a.fable === b.fable && a.onLogin === b.onLogin;
+
+/** A row of `SharedGroup`: the subscription's line inside the `<li>` of the windowed list. */
+function SharedRow({ item }: RowProps<SharedItem>) {
+  return <Account entry={item.entry} now={item.now} fable={item.fable} onLogin={item.onLogin} as="div" />;
+}
+
+/** One group of the subscriptions of other owners (`Accounts`): its heading and its list, named by the heading. The
+ *  list is windowed (ADR-086 section 1): the hub lists every subscription the user's sessions may use, never cut
+ *  (ADR-788 section 2 l), so a group may be long. */
 function SharedGroup({
   title,
-  entries,
   items,
   org,
 }: {
   readonly title: ReactNode;
-  readonly entries: readonly Entry[];
-  readonly items: (entries: readonly Entry[]) => ReactNode;
+  readonly items: readonly SharedItem[];
   /** The organization of the group, none for the operator's pool. */
   readonly org?: string;
 }) {
   const label = useId();
   return (
-    <div className="pt-1" data-testid="subscriptions.shared.group" data-org={org ?? 'pool'}>
+    <div
+      role="group"
+      aria-labelledby={label}
+      className="pt-1"
+      data-testid="subscriptions.shared.group"
+      data-org={org ?? 'pool'}
+    >
       <span
         id={label}
         className="block pt-1 text-xs font-semibold text-gray-700"
@@ -573,9 +599,18 @@ function SharedGroup({
       >
         {title}
       </span>
-      <ul aria-labelledby={label} className="flex flex-col divide-y divide-gray-100">
-        {items(entries)}
-      </ul>
+      <WindowedList
+        listId="subscriptions.shared"
+        items={items}
+        getKey={sharedKey}
+        Row={SharedRow}
+        same={sameShared}
+        newest="start"
+        page={SHARED_PAGE}
+        maxRows={SHARED_MAX_ROWS}
+        testId="subscriptions.shared.list"
+        className="flex flex-col divide-y divide-gray-100"
+      />
     </div>
   );
 }

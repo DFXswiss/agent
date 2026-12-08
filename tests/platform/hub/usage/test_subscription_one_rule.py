@@ -1,6 +1,7 @@
 """U-HUB-usage (ADR-788): one rule decides which subscriptions of other owners the list `GET /v1/me/subscriptions`
-`shared` shows and which the hub releases to the placement (`GET /v1/device/state` `subscriptions.shared`, the model
-picker `GET /v1/orgs/{org}/models`) - `agent_hub.subscriptions.shared.released_in`.
+`shared` shows - every one, never cut (section 2 l) - and which the hub releases to the placement (`GET
+/v1/device/state` `subscriptions.shared`, the model picker `GET /v1/orgs/{org}/models`) -
+`agent_hub.subscriptions.shared.released_in`.
 
 For every difference the two had before (ADR-788 section 2) one subscription is neither listed nor placed, and a still
 released one is both: for a session of the organization the set the device state releases equals the set its members
@@ -13,7 +14,6 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import b64u_encode
@@ -159,21 +159,28 @@ def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter)
     assert _listed(writer) == _placed(meter, [org], platform, org) == {pooled}
 
 
-def test_the_lists_bound_is_said_and_cuts_no_release(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-788 section 2 l: the list names at most `MAX_SHARED` (ADR-086 section 2), the newest changes first, and says
-    `shared_truncated` when it cut more; the release - and with it the placement - is not cut by that bound."""
-    writer, reader, org = meter.scene.writer, meter.scene.reader, meter.desk.org
-    older = _record(meter, reader, primary=False)
-    _use(meter, older, reader, orgs=[org])
-    newer = _record(meter, reader, primary=False)
-    _use(meter, newer, reader, orgs=[org])
-    meter.execute(
-        "UPDATE hub.credential SET updated_at = %s WHERE id = %s", meter.hub.clock() + timedelta(seconds=1), newer
-    )
-    monkeypatch.setattr(shared, "MAX_SHARED", 1)
+def test_more_than_a_hundred_are_all_listed_and_all_placeable(meter: Meter) -> None:
+    """ADR-788 section 2 l (the owner's decision of 2026-12-08): the list is never cut - more than the former bound of
+    100 are all listed, newest change first, and all of them are released to the placement; the summary counts them
+    all as well."""
+    writer, reader, admin, org = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.desk.org
+    records = []
+    for index in range(130):
+        record = _record(meter, reader if index % 2 else admin, primary=False)
+        _use(meter, record, reader if index % 2 else admin, orgs=[org])
+        meter.execute(
+            "UPDATE hub.credential SET updated_at = %s WHERE id = %s",
+            meter.hub.clock() + timedelta(seconds=index),
+            record,
+        )
+        records.append(record)
     answer = writer.browser.get("/v1/me/subscriptions").json()
-    assert ([row["id"] for row in answer["shared"]], answer["shared_truncated"]) == ([newer], True)
-    assert _placed(meter, [org], None, org) == {older, newer}
+    assert "shared_truncated" not in answer
+    assert [row["id"] for row in answer["shared"]] == records[::-1]
+    assert _listed(writer) == _placed(meter, [org], None, org) == set(records)
+    summary = writer.browser.get("/v1/me/subscriptions/summary").json()
+    counted = {item["key"] for item in summary["general"]["subscriptions"] if item["source"] == "shared"}
+    assert counted == set(records)
 
 
 def test_an_organization_the_log_does_not_grant_gets_no_pool(meter: Meter) -> None:

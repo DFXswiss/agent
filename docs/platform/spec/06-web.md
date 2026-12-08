@@ -469,9 +469,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   grouped by the organization they are usable through ("Shared with the organization <name>", the first organization
   their use names, by organization ID) and the operator's pool last, without any action that changes them, their
   third level with a link to "Who used how much",
-  the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (at most the
-  100 most recently changed; when the hub's bound left some out, a note under them says
-  so); refreshed every minute. Every account names the source of its
+  the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one, never
+  cut, ADR-788 §2 l: each group a windowed list, `subscriptions.shared`, §12.4); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
   place of its forms (ADR-642). The page has the switch "Fable only (5h, week and week of Fable)" at the top (off by
