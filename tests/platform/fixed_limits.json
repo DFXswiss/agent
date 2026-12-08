@@ -263,6 +263,7 @@
   },
   "src/agent_hub/config.py": {
    "DEFAULT_CONTEXT_MAX_OBJECT_BYTES": "size",
+   "DEFAULT_LOG_MAX_OBJECT_BYTES": "size",
    "DEFAULT_SUBAGENT_LIMITS": "time",
    "DEFAULT_SUBAGENT_MAX_DEPTH": "time",
    "DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS": "time",
@@ -283,6 +284,7 @@
    "MAX_SUBAGENT_SETTING": "time",
    "MAX_TOKENS": "size",
    "context_max_object_bytes": "size",
+   "log_max_object_bytes": "size",
    "max_depth": "setting",
    "max_runtime_seconds": "setting",
    "max_total": "setting",
@@ -303,6 +305,7 @@
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
+   "log_max_object_bytes": "size",
    "max_object_bytes": "size"
   },
   "src/agent_hub/contexts/watch.py": {

@@ -233,7 +233,7 @@ async def _continue(
     actor_typed: bool = False,
 ) -> None:
     """One recorded pause whose org has credit again (step 2); the continuation is attributed to the person of the
-    interrupted turn (`actor_id`, `acting.continuation`, HOT-28; for the audit only, KONZEPT E-67)."""
+    interrupted turn (`actor_id`, `acting.continuation`, HOT-28; for the audit only, KONZEPT E-68)."""
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
     audit = None

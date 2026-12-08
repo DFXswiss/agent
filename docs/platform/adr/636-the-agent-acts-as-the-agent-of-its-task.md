@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-05)
 
-- [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [A11](../KONZEPT.md#a-11), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
+- [KONZEPT](../KONZEPT.md): [E-68](../KONZEPT.md#e-68), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [A11](../KONZEPT.md#a-11), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
 - Summary: what an operation of a session may do, and with which connection, follows from its task (the task owner's records, the workgroup's and organization's settings), never from the person whose prompt, typed text or continuation started the turn. A typed turn, a prompt of any writer and a continuation of the platform get the same access. The owner's own GitHub connection acts only where the owner released it to the workgroup; a session reads only its own workgroup; the owner's released DFX debug sign-in serves every turn of the owner's tasks. The person of the turn is kept for the audit, for a typed turn the writer whose verified SSH connection carried the keys.
 
-Decision for [E-67](../KONZEPT.md#e-67). (Numbered after its pull request, `adr/README.md`.)
+Decision for [E-68](../KONZEPT.md#e-68). (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 - Since ADR-070 (HOT-14) an operation used the personal connection of the **acting user**, the verified author of the
@@ -158,7 +158,7 @@ Decision for [E-67](../KONZEPT.md#e-67). (Numbered after its pull request, `adr/
 - **ADR-484 / ADR-544 / [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56)**: "a typed turn acts for nobody (no personal credential)" is replaced by
   point 5.
 - **ADR-524 section 3**: the owner's instruction is no longer required for the Cloudflare Pages token either; the
-  release to the workgroup and the project list suffice, as for the debug sign-in. This follows the rule of E-67
+  release to the workgroup and the project list suffice, as for the debug sign-in. This follows the rule of E-68
   itself ("jede andere Operation", "nie aus der Person"); it is no exception like 1B, 2C or 3A, because the token is
   used only in the owner's own tasks. `credentials.released.open_released` asks no person of the turn for either kind
   (`tests/platform/runner/cfpages/test_executors.py`).
@@ -180,13 +180,13 @@ Decision for [E-67](../KONZEPT.md#e-67). (Numbered after its pull request, `adr/
   without a release. This change builds on it: one `credentials.acting.identity_user` (the task owner, with or without
   an acting user), ADR-628's refusal, counter and alarm (`github.identity.foreign`) and its hub checks stay, and the
   release (1B) is added.
-- #680 ("typed text acts as the attached person") attributes a typed turn's **rights** to the attached person; E-67
+- #680 ("typed text acts as the attached person") attributes a typed turn's **rights** to the attached person; E-68
   decided against that: the person is named only in the audit (point 5 here).
 - #608 (merged first) gave the conflict watch reads that act for the person of the session's last turn and skipped
   the read without one (`actor_gone`), like the keeper of before. This change makes the watch read as its keeper
   acts, for the writing task owner (ADR-608 section 2 above).
 - #566 (merged first) kept the organization level from a support person who instructs a session of a released
-  workgroup, by the person of the turn (a known non-member, or an unknown one while released). With E-67 the person
+  workgroup, by the person of the turn (a known non-member, or an unknown one while released). With E-68 the person
   decides nothing, so this change keeps its protection by the workgroup alone: while the release is active, no turn
   of the workgroup's sessions reads the organization level, a member's turn included (point 3).
 

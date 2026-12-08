@@ -1,7 +1,7 @@
-"""Whose personal connection an operation uses, and who a turn is attributed to (KONZEPT E-67, ADR-636; A15 and E-19,
+"""Whose personal connection an operation uses, and who a turn is attributed to (KONZEPT E-68, ADR-636; A15 and E-19,
 ADR-070 as amended; 05-runner.md section 12 step 3).
 
-A session's agent acts as the agent of its task (KONZEPT E-67): which operations it may use and with which
+A session's agent acts as the agent of its task (KONZEPT E-68): which operations it may use and with which
 connections follows from the task, its workgroup and organization - never from the person whose prompt or typed text
 started the turn. A typed turn, a prompt of any writer of the task and a continuation of the platform get the same
 access. A personal connection is still one person's own: an operation opens only the **task owner's** records, and the
@@ -15,7 +15,7 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
 - **Whose GitHub records** (`identity_user`, `task_owner`): the task owner (`operation.owner_id`, the session's
   `credential_owner`), with or without an acting user. Company records are no personal connection; whether the task
   may use one is decided by `github.identity.usable` with the owner as the human of ADR-078 section 2.
-- **Release** (`released`, `opened`, `opened_identity`; KONZEPT E-67 point 1B): the owner's own `github` record opens
+- **Release** (`released`, `opened`, `opened_identity`; KONZEPT E-68 point 1B): the owner's own `github` record opens
   for an operation only while its sealed body names the operation's workgroup in `use.wgs` (the owner sets it with
   `agent-platform credentials release-github`, like the release of a mailbox or a debug sign-in), else
   `CredentialUnavailable("not_released")` (`NOT_RELEASED` names the remedy). The release lives on the owner's primary
@@ -25,7 +25,7 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   release decides whether the task's agent may act with it at all. A person's own read on their own device
   (`own_read`, `github.pull_status`) needs no release: no task acts there; neither does a copy of the operator's
   account stored as the owner's record (`source:"operator"`, ADR-053), which is no personal connection of the owner.
-- **Typed turn** (`prompt_accepted` with `typed_by`; KONZEPT E-67, ADR-636): text typed into a main session's pane is
+- **Typed turn** (`prompt_accepted` with `typed_by`; KONZEPT E-68, ADR-636): text typed into a main session's pane is
   attributed to the one person attached to write (`terminal.attached.writer`: the verified requester of a terminal
   connection the hub paired with `write`, `terminal.connect`); nobody when no or several writers are attached. The
   turn is marked typed (`runner.session.turn_typed`, `typed_turn`): it has no verified instruction text, so the switch
@@ -420,7 +420,7 @@ def task_owner(session: Owned) -> str | None:
 
 def identity_user(operation: Acting) -> str | None:
     """The person whose GitHub records the operation may open: the task owner (module docstring); None while unknown.
-    The acting user of the turn plays no part (KONZEPT E-67)."""
+    The acting user of the turn plays no part (KONZEPT E-68)."""
     return operation.owner_id
 
 

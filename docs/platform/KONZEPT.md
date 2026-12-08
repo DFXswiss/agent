@@ -1366,7 +1366,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
   erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
-  (Prompts bleiben signierte Ereignisse; geändert durch [E-67](#e-67): ein getippter Turn handelt wie jeder Turn als
+  (Prompts bleiben signierte Ereignisse; geändert durch [E-68](#e-68): ein getippter Turn handelt wie jeder Turn als
   Agent des Tasks, die tippende Person wird nur im Audit genannt),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
   aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
@@ -1653,13 +1653,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
   nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
   Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
-  Turn handelt seit [E-67](#e-67) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  Turn handelt seit [E-68](#e-68) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
   einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
-  **Geändert durch [E-67](#e-67):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
+  **Geändert durch [E-68](#e-68):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
   Agent des Tasks.
 - **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
   eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
@@ -1978,7 +1978,33 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-67"></a>
 
-### E-67 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
+### E-67 – Der Hub speichert, was er braucht, nichts doppelt, und löscht nichts
+
+- **Datum:** 2026-12-08
+- **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
+  was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code). Ein Kontext-Checkpoint
+  ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät. Protokolle behalten
+  ihre eigene Grenze. Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden. Code, der
+  Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
+- **Wortlaut:** „Alles, was der Hub macht, muss grundsätzlich gespeichert werden … Aber nichts soll doppelt
+  gespeichert werden. Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein. Wenn etwas schon in der
+  Datenbank ist, muss es nicht nochmal gespeichert werden. Alles soll gespeichert werden. Nichts soll doppelt
+  gespeichert sein.“ – und auf die Frage, ob der Hub die Checkpoints einer abgeschlossenen Aufgabe sofort löschen
+  soll: „wir löschen nichts!“ – präzisiert: „Manuelles Löschen zum Aufräumen ist erlaubt. Der Code selber, der löscht
+  nichts. Wir bauen keinen Code, der Dinge löscht. Wenn du mal aufräumen musst, weil da Müll rumliegt, dann mach das.“
+- **Bezug:** [E-66](#e-66) bleibt unverändert, ebenso ihre offenen Abweichungen ([Offene Abweichungen](#d-offen)).
+  Folgt der Regel „nur, was git nicht hält“ vom 30. November ([ADR-111](adr/111-bounded-hub-storage.md)). Gemessene
+  Ursache: Kontext-Checkpoints waren 78 von 99 GB der Hub-Datenbank, der grösste (1585 MiB) zu 95 % Claude Codes
+  `file-history` (Kopien der Dateien vor jeder Bearbeitung).
+- **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
+  nicht mehr, und der Runner lässt sie aus dem Archiv eines älteren Gasts weg; ein Checkpoint ist höchstens 32 MiB
+  gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
+  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+
+<a id="e-68"></a>
+
+### E-68 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
 
 - **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
 - **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
@@ -2080,7 +2106,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
   Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“). Entschieden durch
-  [E-67](#e-67) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
+  [E-68](#e-68) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
 <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
   Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt. Das Ausführungsgerät ist Technik, kein
@@ -2096,7 +2122,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
-  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-67](#e-67): der Agent
+  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-68](#e-68): der Agent
   handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
   eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>
