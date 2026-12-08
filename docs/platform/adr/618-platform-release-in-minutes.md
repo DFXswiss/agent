@@ -1,10 +1,11 @@
 # ADR-618: A platform release in minutes, with one command
 
-Status: Accepted (2026-12-04)
+Status: Accepted (2026-12-04); partly superseded by [ADR-758](758-three-environments-each-follows-its-branch.md)
+(2026-12-07): who starts a release and which commit an environment runs (section 3 and the Consequences bullet on it)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: A routine release of the hub and every runner device is one command of the operator. The hub's way back is a restore point taken only when the release has a pending migration, as a physical copy instead of a dump and exports; the runner devices are prepared in parallel while they serve, switch with the first device alone and then the others in parallel, drain their operations before the restart instead of ending them with `timeout`, and build their images only when the inputs changed. The device tooling lives in this repository (`scripts/release/runner_update.py`) and works for any number of devices.
+- Summary: A routine release of the hub and every runner device is one command. The hub's way back is a restore point taken only when the release has a pending migration, as a physical copy instead of a dump and exports; the runner devices are prepared in parallel while they serve, switch with the first device alone and then the others in parallel, drain their operations before the restart instead of ending them with `timeout`, and build their images only when the inputs changed. The device tooling lives in this repository (`scripts/release/runner_update.py`) and works for any number of devices.
 
 The owner, 2026-12-04: "das geht so nicht, updates müssen schnell und unkompliziert sein, diese arbeitsweise ist
 absolut untragbar" (on a release whose 24 minutes on the hub were 23 minutes of backup, followed by every runner device
@@ -150,8 +151,9 @@ differs.
   admits the runners of the release before it.
 - The hub, each runner and each image can run different commits at once: each component runs the newest commit that
   changed it. `current`, the hub's `RELEASE_COMMIT` and `components.json` of a device say which.
-- Release automation after every merge to `develop` is not part of this decision: `develop` moves many times a day and
-  a release still needs the operator's decision which commit to ship.
+- Who starts a release: superseded by [ADR-758](758-three-environments-each-follows-its-branch.md) (owner,
+  2026-12-07). The text here said that a release needs the operator's decision which commit of `develop` to ship;
+  since then each environment follows its own branch by itself, and the merge into that branch is the release.
 - Way back of the runner store stays forward-only beyond the switch (ADR-504 §8): the store clone goes back only when
   the new daemon never started; otherwise the previous release starts on the new store and the clone is kept for a
   restore by hand until the next switch of the device clones the store again. A release with a runner store

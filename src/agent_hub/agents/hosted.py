@@ -15,7 +15,9 @@ makes by hand; what is new here:
   an analysis or as a captured task (`400 request_invalid` `/orchestrator`). Closing one is closing its task: its
   session ends, its agent is revoked (`session_ended`), the others stay as they are.
 - **Its fixed profile**: the task's snapshot is the built-in `orchestrator` (`profiles.model`), set at the creation and
-  never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent).
+  never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent;
+  the snapshot comes only with this creation, never by a change of a task's profile, and the task's own snapshot
+  decides the lock).
 - **No extra gesture** (decision of the owner, ADR-320 section 2): the confirmation of a pairing of the session of one
   of these tasks needs the browser session of the user, not the pairing-tagged login (`skip_gesture`); the hub still
   checks everything else of ADR-082 (the person's browser session, the task owner, the private organization, the
@@ -47,6 +49,7 @@ from agent_hub.agents import orchestrator, store
 from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL
 
 Connection = psycopg.Connection[Any]
@@ -151,9 +154,14 @@ def is_hosted_session(connection: Connection, session_id: UUID) -> bool:
     return row is not None
 
 
-def locked(connection: Connection, task_id: UUID) -> None:
-    """`403 forbidden` (reason `orchestrator`): the profile of a hosted orchestrator's task never changes."""
-    if is_hosted_task(connection, task_id):
+def locked(connection: Connection, task_id: UUID, name: str | None) -> None:
+    """`403 forbidden` (reason `orchestrator`) for a change of the task's profile to `name`: the built-in
+    `orchestrator` comes only with the creation of a hosted orchestrator (`tasks.service._profile_snapshot`), never
+    by a change, and a task with that snapshot never changes it. So the snapshot means "created as a hosted
+    orchestrator"; the task's own snapshot decides, as for its agent's limit in `keys.resolve_agent`. A task without
+    a row has no snapshot: only `name` decides."""
+    row = connection.execute("SELECT agent_profile->>'name' FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    if ORCHESTRATOR in (None if row is None else row[0], name):
         raise HubError("forbidden", detail={"reason": "orchestrator"})
 
 

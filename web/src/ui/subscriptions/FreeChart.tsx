@@ -21,12 +21,12 @@ import { RangeSwitch } from '../charts/RangeSwitch';
 import { ChartWithPreview } from './FreePreview';
 import { useTexts } from './texts';
 
-/** The chart with, next to the range switch, the switch "Preview as long as the range" (on by default, ADR-091 section
- *  3d): on, the chart continues the course by how every line recovers if nothing more is used from now on, as far
- *  after now as the range reaches before it ("now" in the middle of the axis, the hub's `ahead`), with one sentence of
- *  explanation above it and the milestones of the next 7 days below (`FreePreview.tsx`, the hub's `preview`); off, the
- *  chart is the course alone, "now" at its right end. `now` is the page's clock: the milestones count the time to a
- *  mark from it, as the page writes a release. */
+/** The chart with, next to the range switch, the switch "Preview" (on by default, ADR-091 section 3d): on, the chart
+ *  continues the course by how every line recovers if nothing more is used from now on, as far after now as the range
+ *  reaches before it ("now" in the middle of the axis, the hub's `ahead`), with one sentence of explanation above it
+ *  and the milestones of the next 7 days below (`FreePreview.tsx`, the hub's `preview`); off, the chart is the course
+ *  alone, "now" at its right end. `now` is the page's clock: the milestones count the time to a mark from it, as the
+ *  page writes a release. */
 export function FreeChart({
   variant,
   range,
