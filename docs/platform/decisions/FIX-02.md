@@ -103,12 +103,29 @@ Later change (#613, ADR-070 addendum): the person of the interrupted turn that s
 again when the continuation is stored (`credentials.acting.still_acting`); a person whom the verified log no longer
 gives `wg:write` on the session's workgroup is not taken over, and the continuation acts for nobody.
 
-Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-68](../KONZEPT.md#e-68)):
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-69](../KONZEPT.md#e-69)):
 no person acts in a turn any more. A continuation keeps the person of the interrupted turn (and whether that turn was
-typed) for the audit only (`credentials.acting.continue_turn`, migration `0078_continuation_actor_typed`); its access
+typed) for the audit only (`credentials.acting.continue_turn`, migration `0079_continuation_actor_typed`); its access
 comes from the task, so a continuation without a person keeps the same access. The same holds for section 7: the
 signing key is one of a record of the same account that the task owner may use (`commit.account_signer`), not one
 the acting user may use.
+
+Later change (2026-12-08, production 2026-12-07/08: most subscriptions at their five-hour or weekly limit, tasks idle
+after "API Error: Request rejected (429)" until a person wrote, reviewer subagents failed): "that pause continues it"
+did not hold. The model pause recorded a session that was already `idle` after the refused turn as not interrupted
+(`model.fallback.check`: `interrupted` only for `working`) and ended at the release without a continuation, while
+`model.retry` dropped its row because the pause held the session; and three continuations cover about 14 minutes, far
+less than a subscription's limit. A credit pause did the same to such a session. Changed: an `idle` session whose
+continuation is due counts as interrupted, so the model pause continues it (and marks the retry handed over, so the
+turn is not continued twice); `model.retry` keeps its row due while a credit or model pause holds the session and
+continues it after a credit pause itself; a `rate_limit` is tried again every 15 minutes (`limits.PROBE_S`) after the three
+continuations, for up to 8 days; the task list shows the wait through the model pause's `session_wait` with its release
+time (the retry reports no wait of its own: at the hub a `wait_until` means the session holds its prompts, which a
+retry does not); subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed
+(`agent_exited`) - their continuation waits while their access is used up and is due at once when it is free again
+(`retry.align`, every run of the model fallback), their turn stays their instruction's turn, the continued turn's
+answer is its result, and the parent's next instruction waits for that turn as behind any running turn
+(`subagent.stop` ends the wait).
 
 ## 6. Measurement
 

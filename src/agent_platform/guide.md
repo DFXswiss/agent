@@ -457,7 +457,7 @@ Saved views keep the dashboard's filters, columns and sort on the hub (private, 
 ```sh
 agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id> --sort number:asc
 # --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
-# or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
+# or field:<field_id>; --mode list|table|board, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
 # --search <text> (stored as filters.search: the view's one title filter, the web's search field and title column
 # alike; an older view's title filter is read as the search when it has none), --not-unique, --number-range 10:250, --created 2026-01-01: and --activity :2026-11-30 (either
@@ -905,6 +905,24 @@ them in its context: on DFX devices and own devices the runner puts them into th
 them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), which Claude Code reads at the start of
 every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
 A running session keeps the rules it started with.
+
+**Organization skills**
+
+```sh
+agent-platform org skills show --org <org_id> [--wg <wg_id>]     # the source a session uses and the newest starts
+agent-platform org skills set --org <org_id> [--wg <wg_id>] --repo example-org/team-skills --ref main --manifest skills.json
+agent-platform org skills clear --org <org_id> [--wg <wg_id>]    # admins; --wg removes only that workgroup's override
+```
+
+Organization skills (ADR-433, rule E-68): an admin names a GitHub repository of the team's Claude Code skills, a branch
+or a full commit SHA and the path of its manifest `{"version": 1, "skills": ["<dir>", ...]}`; `--wg` sets an override
+for one workgroup. There is no default: without a setting no session gets skills. Every session of the organization -
+main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
+GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
+platform writes (the sender line, a session or ping notice). The session's chat and the org audit
+(`session.skills`) name the commit; a source that cannot be read fails the session `skills_unavailable` and notifies
+the admins - a session never starts without the skills. `show` lists the newest starts with their commit or error.
 
 **Mailboxes**
 

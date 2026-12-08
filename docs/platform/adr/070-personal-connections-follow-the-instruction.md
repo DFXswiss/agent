@@ -1,6 +1,6 @@
 # ADR-070: A personal connection follows the person who gave the instruction
 
-Status: Accepted (2026-11-24); superseded in its rule by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-68](../KONZEPT.md#e-68)): an
+Status: Accepted (2026-11-24); superseded in its rule by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-69](../KONZEPT.md#e-69)): an
 operation uses the task owner's released connection, never the connection of the person who gave the instruction; that
 person is named only in the audit.
 Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): a GitHub operation acts only with an identity of the task or of the task owner; ADR-636 keeps that, adds the release to the workgroup and no longer requires a known person of the turn.

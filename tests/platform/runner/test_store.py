@@ -130,7 +130,7 @@ TABLES = {
         # subagent's last accepted prompt
         "resume_reason",
         "prompt_turn",
-        # 0076_session_turn_typed (ADR-636): the current turn holds text typed into the pane
+        # 0077_session_turn_typed (ADR-636): the current turn holds text typed into the pane
         "turn_typed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
@@ -188,7 +188,7 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
-        # 0077_operation_actor_typed (ADR-636): the operation came from a typed turn
+        # 0078_operation_actor_typed (ADR-636): the operation came from a typed turn
         "actor_typed",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
@@ -284,7 +284,7 @@ TABLES = {
     "operator_binding": ["session_id", "file_name", "bound_at"],
     "billing_meter": ["vm_id", "measured_through"],
     "operator_origin": ["session_id", "bound_at"],
-    # actor_id: 0040; actor_typed: 0078_continuation_actor_typed (ADR-636)
+    # actor_id: 0040; actor_typed: 0079_continuation_actor_typed (ADR-636)
     "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
     # 0022 (KOR-50, ADR-081 sections 2-4): used-up and refused accesses, the model pauses of main sessions
     "access_limit": ["access_key", "kind", "until", "readable", "limited_at", "identity"],
@@ -300,10 +300,10 @@ TABLES = {
         "suspended",
         "resumed_at",
         "actor_id",  # 0040 (HOT-28)
-        "actor_typed",  # 0078_continuation_actor_typed (ADR-636)
+        "actor_typed",  # 0079_continuation_actor_typed (ADR-636)
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
-    # 0078_continuation_actor_typed (ADR-636): whether that turn was typed
+    # 0079_continuation_actor_typed (ADR-636): whether that turn was typed
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
@@ -468,6 +468,8 @@ TABLES = {
     # 0055 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
     "github_enablement": ["identity_id", "wg_id"],
     "github_enablement_known": ["id"],
+    # 0076_skill_settings (ADR-433): the newest settings.skills event per organization and target
+    "skill_settings": ["org_id", "target_id", "event_id", "scope_seq", "author_sig", "sealed"],
     # 0026 (KOR-46, ADR-083): withdrawals this device carried out and reported
     "prompt_withdrawal": ["event_id", "withdrawn_at"],
     # 0029 (KOR-35, ADR-086): usage deltas of a session merged over 10 s
@@ -645,6 +647,27 @@ def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn:
             "SELECT epoch, source, wrapped_by FROM runner.scope_key WHERE scope_id = %s", (owner,)
         ).fetchall()
     assert rows == [(2, "wrap", None)]
+
+
+def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:
+    """`0076_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
+    no consumer for; the org scopes start again from 0, a workgroup scope keeps its cursor."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "0066_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    org, wg = uid(), uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("INSERT INTO runner.log_head VALUES (%s, 0, 'hash')", (org,))
+        conn.execute("INSERT INTO runner.inbox_cursor VALUES (%s, 41), (%s, 17)", (org, wg))
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows: dict[str, int] = dict(
+            conn.execute("SELECT scope_id::text, scope_seq FROM runner.inbox_cursor").fetchall()
+        )
+    assert rows == {org: 0, wg: 17}
 
 
 def test_mig01_constraints_with_fixtures(runner_dsn: str) -> None:

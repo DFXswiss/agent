@@ -14,7 +14,7 @@
   `credentials release-dfx-debug --wg <wg>... | --none` changes only the release; it does the job of `mailbox release`
   for the one `dfx_debug` record of the user, which has no `--id` and no hub release mirror (ADR-110 section 2). The
   list shows the API URL and the released workgroups, never the address or the signature.
-- `credentials release-github --wg <wg>... | --none` (KONZEPT E-68, ADR-636): the same job for the own GitHub
+- `credentials release-github --wg <wg>... | --none` (KONZEPT E-69, ADR-636): the same job for the own GitHub
   connection (the primary `github` record, `use.wgs`): only in these workgroups do the agents of the user's tasks act
   with it. Both commands are `release_record` for their kind: the record is opened (also when the device that made a
   connection wrote it), changed and sealed again as the user, pinned to the version read; `github status` and the list
@@ -56,7 +56,9 @@
   waiting card's next step names it, so a held operation goes on with the new connection.
 - `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
   the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
-  subscription record itself.
+  subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
+  chooses it; `devicereq.serving_device`): a device whose login program is missing is never chosen, and without
+  another one the answer is `no_device` with `login_cli_missing`.
 """
 
 from __future__ import annotations
@@ -87,9 +89,11 @@ from agent_platform.devicereq import (
     GITHUB_OAUTH_APP,
     GITHUB_SIGN_IN,
     REQUEST,
+    SUBSCRIPTION_LOGIN,
     choose_device,
     finish,
     resume,
+    serving_device,
     show_in_browser,
     submit,
     wait,
@@ -314,7 +318,7 @@ def _not_releasable(kind: str, code: str) -> PlatformError:
 
 def release_record(account: Account, kind: str, args: Any) -> dict[str, Any]:
     """The one job of `credentials release-dfx-debug` and `credentials release-github`: release the user's record of
-    `kind` - the debug sign-in (ADR-110 section 2) or the own GitHub connection, its primary record (KONZEPT E-68,
+    `kind` - the debug sign-in (ADR-110 section 2) or the own GitHub connection, its primary record (KONZEPT E-69,
     ADR-636) - to exactly these workgroups (`--none`: to none), so the agents of the user's tasks there may use it.
     The record - also one the device that made a GitHub connection wrote - is opened, its release (`use.wgs`) changed
     and sealed again as the user; the secret is not asked for again. A missing record or one that does not open is
@@ -534,7 +538,9 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
         return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
     if args.code:
         raise PlatformError("invalid_argument")
-    prepared = submit(account, choose_device(account, args.device), "claude.login", {"mode": args.mode})
+    # only a device whose login program is there (`subscription_login`, as the web chooses it), never any device
+    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True)
+    prepared = submit(account, (device, keys), "claude.login", {"mode": args.mode})
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], "authorize the Claude login at")

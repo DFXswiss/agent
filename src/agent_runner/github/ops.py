@@ -3,7 +3,7 @@
 - `client_of(context, body, label)`: the client of an opened body; its rate gate is the GitHub account's
   (`quota_owner`, HOT-52), so every record of one account shares one quota.
 - `actor_client(context, operation)`: a client with the token of the **task owner**'s own primary record while it is
-  released to the workgroup (`credentials.acting`, KONZEPT E-68, ADR-636; the only place that decides it and opens the
+  released to the workgroup (`credentials.acting`, KONZEPT E-69, ADR-636; the only place that decides it and opens the
   credential; HOT-14, ADR-070) - decrypted from the credential cache only for the duration of the block.
 - `identity_body(context, operation, data)` / `identity_client(context, operation, data)`: the body of, and a client
   with the token of, the GitHub identity a pre-check resolved for the task (`identity.Resolved.data()` in the pre-check
@@ -132,7 +132,8 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
     tokens = app.tokens_for(settings)
     async with jwt_client(context, found) as signer:
         grant = await tokens.grant(signer, found, scope, settings.wall())
-    client = settings.client(grant.token, f"installation:{grant.installation_id}")
+    # its kept answers are the installation's, repository's and permission set's, not the hourly token's (ADR-809)
+    client = settings.client(grant.token, f"installation:{grant.installation_id}", cache_key=grant.cache_key)
     client.source, client.company_app, client.bot_id = app.SOURCE, found.slug, found.user_id
     client.app_permissions = dict(grant.permissions)
     async with client:
@@ -160,7 +161,7 @@ async def app_installation_lists(
         async with jwt_client(context, found) as signer:
             for number in await tokens.every(signer, found):
                 grant = await tokens.grant(signer, found, app.Scope(None, None), settings.wall(), installation=number)
-                async with settings.client(grant.token, f"installation:{number}") as client:
+                async with settings.client(grant.token, f"installation:{number}", cache_key=grant.cache_key) as client:
                     lists.append(await client.items(path, key=key))
     return lists
 

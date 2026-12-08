@@ -120,7 +120,7 @@ def pull_answer(**changes: Any) -> dict[str, Any]:
 def test_read_leaves_closed_foreign_and_unreadable_pull_requests_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     answers: list[dict[str, Any]] = []
 
-    async def read_pull(_client: Any, _repo: str, _number: int) -> dict[str, Any]:
+    async def read_pull(_client: Any, _repo: str, _number: int, **_kw: Any) -> dict[str, Any]:
         return answers.pop(0)
 
     async def tip(_client: Any, _repo: str, _ref: str) -> str:
@@ -185,7 +185,8 @@ def computed(tmp_path: Path, result: dict[str, tuple[str, str]]) -> keeper.Compu
 
 def test_a_merge_commit_github_answers_differently_is_not_made(tmp_path: Path) -> None:
     new = {"README.md": ("100644", gitobj.blob_sha(b"new\n"))}
-    blobs: Any = Client({"POST /repos/": {"sha": C}})
+    # the text goes inline, GitHub builds another tree, the text goes as a blob and GitHub stores another one
+    blobs: Any = Client({"GET /repos/": {"tree": {"sha": A}}, "POST /repos/": {"sha": C}})
     with pytest.raises(keeper.Skip, match="blob_mismatch"):
         run(keeper.merge_commit(blobs, REPO, PULL, computed(tmp_path / "1", new), SIGNER))
     same = computed(tmp_path / "2", {})  # only a deletion: no blob to upload

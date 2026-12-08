@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-25) – supersedes [ADR-017](017-subagent-limits.md) (fixed limits, one-shot children) and the
 one-shot end, the 30-minute runtime and the single ping of [ADR-038](038-runner-subagent-control.md); supersedes
 decision 11 of `decisions/KOR-40.md` ("subagents stay one-shot"); amended by
-[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-68](../KONZEPT.md#e-68)): the person of a
+[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-69](../KONZEPT.md#e-69)): the person of a
 child's instruction is kept for the audit only; the child's reads and connections follow its task.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the prompt of a child, each further instruction and the child's answer are sealed between the parent's guest and the child's guest; the executor on the runner device starts, resumes and ends the child and no longer hands over or reads the prompt (§4a). Until then this decision holds as written.
 
@@ -40,7 +40,9 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   and instruction, `ref` = the child), and the child waits for the next instruction. Like a main session, an idle
   child is suspended after the device's idle time (`AGENT_RUNNER_SESSION_IDLE_SECONDS`, the existing idle rule) and
   resumed with its conversation by the next instruction. A turn that ends with `StopFailure` ends the child `failed`
-  `agent_exited` as before.
+  `agent_exited` as before. (Amended 2026-12-08, FIX-02 later change:) a `StopFailure` on a retryable model error
+  (a provider rate limit, an overload, a server error) does not end the instruction's turn; the platform continues it
+  (`model.retry`), and the child fails only when the platform gives up.
 - **Follow-up instruction** - operation `subagent.instruct {session_id, prompt}` (prompt 1-32768 characters, own
   record, audit and `operation.*` rows like every operation; duplicate protection through the idempotency key, the
   guest's `prompt_id` = the operation ID, so a repeated delivery never types twice). The runner checks locally that

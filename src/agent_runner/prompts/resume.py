@@ -145,6 +145,18 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
     )
 
 
+async def child_model(env: SessionEnv, desired: Desired) -> Desired:
+    """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
+    model or the owner's default, never the child's own; HOT-31, ADR-641 section 2) - at its resume and when a stalled
+    start is set up again (`startguard.reconcile`). One that asked for none keeps what `desired_of` found: the task's
+    model as a required model (ADR-641 section 2) or the owner's default."""
+    if desired.depth == 0:
+        return desired
+    async with env.transaction() as conn:
+        model = await instructions.requested_model(conn, desired.session_id)
+    return desired if not model else replace(desired, model_id_pref=model, model_required=True)
+
+
 class Resumer:
     def __init__(self, env: SessionEnv) -> None:
         self.env = env
@@ -228,7 +240,7 @@ class Resumer:
     ) -> str:
         env = self.env
         sid = session.id
-        desired = await self._child_model(desired_of(env, session))
+        desired = await child_model(env, desired_of(env, session))
         placed: VmRow | Exception
         try:
             placed = await self._place(session, desired)
@@ -275,16 +287,6 @@ class Resumer:
         self.attempts.pop(sid, None)
         env.line(f"resumed session_id={sid}")
         return RESUMED
-
-    async def _child_model(self, desired: Desired) -> Desired:
-        """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
-        model or the owner's default, never the child's own; HOT-31). One that asked for none keeps what `desired_of`
-        found: the task's model as a required model (ADR-641 section 2) or the owner's default."""
-        if desired.depth == 0:
-            return desired
-        async with self.env.transaction() as conn:
-            model = await instructions.requested_model(conn, desired.session_id)
-        return desired if not model else replace(desired, model_id_pref=model, model_required=True)
 
     async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
         """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room."""

@@ -1366,7 +1366,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
   erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
-  (Prompts bleiben signierte Ereignisse; geändert durch [E-68](#e-68): ein getippter Turn handelt wie jeder Turn als
+  (Prompts bleiben signierte Ereignisse; geändert durch [E-69](#e-69): ein getippter Turn handelt wie jeder Turn als
   Agent des Tasks, die tippende Person wird nur im Audit genannt),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
   aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
@@ -1653,13 +1653,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
   nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
   Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
-  Turn handelt seit [E-68](#e-68) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  Turn handelt seit [E-69](#e-69) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
   einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
-  **Geändert durch [E-68](#e-68):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
+  **Geändert durch [E-69](#e-69):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
   Agent des Tasks.
 - **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
   eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
@@ -2004,7 +2004,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-68"></a>
 
-### E-68 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
+### E-68 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
+
+- **Datum:** 2026-12-02
+- **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,
+  die ein Team heute als Claude-Code-Skills in einem eigenen Repository pflegt, gelten deshalb in jeder Session der
+  Plattform, ohne dass eine Person sie in Prompts kopiert: Ein Administrator der Organization nennt die Quelle der
+  Skills (für die ganze Organization, wahlweise abweichend für eine Workgroup), und jede Session – Hauptagent,
+  Subagent, neu gestartete Session – erhält den vollständigen Satz auf einen Commit festgelegt und unveränderbar. Eine
+  Quelle, die nicht gelesen werden kann, fällt laut auf; eine Session startet nie still ohne die Skills. Ohne
+  Einstellung eines Administrators gibt es keine Skills, die Plattform setzt keine Quelle voraus.
+- **Wortlaut:** „All DFX employees shall develop exclusively on agent.dfx.swiss, never locally.“ (Entscheid des
+  Auftraggebers vom 2026-12-02, im Auftrag des Tasks wiedergegeben)
+- **Bezug:** verallgemeinert [E-32](#e-32) („nichts läuft lokal“) auf die Regeln und das Wissen eines Teams; ergänzt
+  das standardisierte Harness ([§10 Punkt 1](#k-10-b1)) und die persönlichen Regeln (E-48); die Quelle liegt zentral
+  und versiegelt wie alle Einstellungen ([E-50](#e-50)); die Vertraulichkeit folgt [§5 Punkt 2](#k-5-b2) und
+  [§5 Punkt 4](#k-5-b4).
+- **Umsetzung:** gebaut – [ADR-433](adr/433-organization-skill-sets.md).
+
+<a id="e-69"></a>
+
+### E-69 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
 
 - **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
 - **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
@@ -2106,7 +2126,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
   Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“). Entschieden durch
-  [E-68](#e-68) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
+  [E-69](#e-69) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
 <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
   Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt. Das Ausführungsgerät ist Technik, kein
@@ -2122,7 +2142,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
-  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-68](#e-68): der Agent
+  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-69](#e-69): der Agent
   handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
   eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>
