@@ -164,9 +164,19 @@ async def unlinked(conn: AsyncConnection[Any], owner: str) -> None:
     )
 
 
-async def set_state(conn: AsyncConnection[Any], owner: str, state: str) -> None:
+async def set_state(conn: AsyncConnection[Any], owner: str, state: str, record: tuple[int, str] | None = None) -> None:
+    """Set the owner's state; with `record` (`(version, record ID)` of the record the state was learned with) only while
+    the row still belongs to that record, so a state of a former token never lands on a newer record's row (the status
+    names the row's record, `bridge._send_status`)."""
+    if record is None:
+        await conn.execute(
+            "UPDATE runner.telegram_poll SET state = %s, updated_at = now() WHERE owner_id = %s", (state, owner)
+        )
+        return
     await conn.execute(
-        "UPDATE runner.telegram_poll SET state = %s, updated_at = now() WHERE owner_id = %s", (state, owner)
+        "UPDATE runner.telegram_poll SET state = %s, updated_at = now()"
+        " WHERE owner_id = %s AND record_version = %s AND record_id = %s",
+        (state, owner, *record),
     )
 
 

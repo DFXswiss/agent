@@ -204,7 +204,8 @@ async def send(
 
 async def mirror_once(context: Any, owner: str, idle: float, every: float) -> float:
     """One pass for an owner; the seconds until the next (`idle` when there is nothing to mirror to, `every` after a
-    pass, the wait of a `429`). `Revoked` sets the state `token_revoked`."""
+    pass, the wait of a `429`). `Revoked` names the record whose token Telegram refused; the bridge sets the state
+    `token_revoked` only while the row belongs to that record."""
     sync = runtime(context)
     async with session(context.pool) as conn:
         poll = await store.poll(conn, owner)
@@ -217,27 +218,44 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
         paused = bot.pause_of(context, owner, found.bot_id).remaining()
         if paused > 0:  # the bot waits after a `429` (also one of the poller): nothing is read, no gap text is lost
             return paused
-        due = await pending(context, sync.storage_key, current, found.accounts)
-        if due.gone:
-            await _gaps(context, owner, client, current.id, due.gone)
-        waiting: set[int] = set()
-        now = datetime.now(UTC)
-        for message in due.messages:
-            for account in found.accounts:
-                if account.chat_id in waiting or not _due(message, account):
-                    continue
-                async with session(context.pool) as conn:
-                    row = await store.out(conn, current.id, message.message_id, account.chat_id)
-                if row is not None and row.state in store.OUT_FINAL:
-                    continue
-                if row is not None and row.next_at is not None and row.next_at > now:
-                    waiting.add(account.chat_id)  # its later messages wait behind it: the order holds
-                    continue
-                outcome = await send(
-                    context, owner, client, current.id, message=message, chat_id=account.chat_id, row=row
-                )
-                if isinstance(outcome, float):
-                    return outcome
-                if outcome == RETRY:
-                    waiting.add(account.chat_id)
+        try:
+            return await _mirror(
+                context, owner, client, storage_key=sync.storage_key, current=current, chats=found.accounts, every=every
+            )
+        except Revoked:
+            raise Revoked((found.version, found.record_id)) from None
+
+
+async def _mirror(
+    context: Any,
+    owner: str,
+    client: TelegramClient,
+    *,
+    storage_key: bytes,
+    current: LocalSession,
+    chats: tuple[Account, ...],
+    every: float,
+) -> float:
+    """Send what is due to the linked chats (module docstring): `every`, or the wait of a `429`."""
+    due = await pending(context, storage_key, current, chats)
+    if due.gone:
+        await _gaps(context, owner, client, current.id, due.gone)
+    waiting: set[int] = set()
+    now = datetime.now(UTC)
+    for message in due.messages:
+        for account in chats:
+            if account.chat_id in waiting or not _due(message, account):
+                continue
+            async with session(context.pool) as conn:
+                row = await store.out(conn, current.id, message.message_id, account.chat_id)
+            if row is not None and row.state in store.OUT_FINAL:
+                continue
+            if row is not None and row.next_at is not None and row.next_at > now:
+                waiting.add(account.chat_id)  # its later messages wait behind it: the order holds
+                continue
+            outcome = await send(context, owner, client, current.id, message=message, chat_id=account.chat_id, row=row)
+            if isinstance(outcome, float):
+                return outcome
+            if outcome == RETRY:
+                waiting.add(account.chat_id)
     return every

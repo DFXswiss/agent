@@ -659,8 +659,7 @@ def test_the_passes_of_an_owner(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
         assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
         await rig.record()
         await bridge.targets(rig.context)
-        async with rig.env.pool.connection() as conn:
-            await store.reported(conn, ALICE, ("ok", 0, 0))
+        await rig.served()
         await rig.output("hello", "m1")
         rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
         assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
@@ -734,11 +733,12 @@ def test_the_fixed_texts() -> None:
     assert TOKEN
 
 
-def test_ok_names_the_record_version_it_checked(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """With `ok` the status names the record and the version whose token `getMe` checked (`record_id`,
-    `record_version`); every other state names none. The hub refuses an `ok` of an older version than its own (`409
-    version_conflict`): the row is not `served` until the hub takes a status again, and once the newer version is
-    cached the next pass checks it with `getMe` and reports `ok` for it."""
+def test_every_status_names_the_record_it_belongs_to(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every status names the record and the version it belongs to (`record_id`, `record_version`), and `ok` also the
+    bot `getMe` confirmed for that version. The hub refuses a status of an older version than its own (`409
+    version_conflict`), whatever its state - so a late `token_revoked` of a former token never replaces the hub's
+    `unchecked` of a newer one -: the row is not `served` until the hub takes a status again, and once the newer version
+    is cached the next pass checks it with `getMe` and reports `ok` for it."""
 
     async def body(rig: Rig) -> None:
         await rig.record()
@@ -750,18 +750,27 @@ def test_ok_names_the_record_version_it_checked(store_dsn: str, monkeypatch: pyt
         version, record_id = cached
         assert await poll(rig) == 0.0
         assert rig.hub.checked_records == [(record_id, version)]
+        assert rig.hub.confirmed == [BOT_ID]
         async with rig.env.pool.connection() as conn:
             await store.set_state(conn, ALICE, "unreachable")
         assert await bridge.report(rig.context, ALICE)
-        assert rig.hub.checked_records[-1:] == [(None, None)]
-        async with rig.env.pool.connection() as conn:
-            await store.set_state(conn, ALICE, "ok")
+        assert (rig.hub.checked_records[-1], rig.hub.confirmed[-1]) == ((record_id, 1), None)  # no `bot_id`
+        assert rig.hub.statuses[-1] == (ALICE, {"state": "unreachable", "refused": 0, "blocked": 0})
         # the owner wrote version 2 (a new token of the same bot); the device has not fetched it yet
         newer = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=2, record_id=record_id)
         rig.hub.records[(ALICE, bot.KIND)] = newer
+        taken = len(rig.hub.statuses)
+        async with rig.env.pool.connection() as conn:
+            await store.set_state(conn, ALICE, "token_revoked")  # learned with the token of version 1
         assert await bridge.report(rig.context, ALICE)
         assert rig.hub.checked_records[-1:] == [(record_id, 1)]
+        assert len(rig.hub.statuses) == taken  # refused: the hub keeps its state of version 2
         assert "code=version_conflict" in rig.env.log()
+        assert not (await row(rig)).served
+        async with rig.env.pool.connection() as conn:
+            await store.set_state(conn, ALICE, "ok")
+        assert await bridge.report(rig.context, ALICE)
+        assert rig.hub.checked_records[-1:] == [(record_id, 1)]
         found = await row(rig)
         assert (found.served, found.retired, found.reported[0]) == (False, False, "unreachable")
         await cache.fetch(rig.context, ALICE, bot.KIND)
@@ -771,6 +780,41 @@ def test_ok_names_the_record_version_it_checked(store_dsn: str, monkeypatch: pyt
         assert rig.hub.checked_records[-1:] == [(record_id, 2)]
         found = await row(rig)
         assert (found.served, found.confirmed_version, found.reported[0]) == (True, 2, "ok")
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_revoked_former_token_leaves_the_newer_record_unchecked(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mirror holds the token of version 1 when the poller takes version 2, and Telegram then refuses the former
+    token (`401`): the row of version 2 stays `unchecked` - its own `getMe` decides -, so no `token_revoked` of the
+    former token is reported for the newer record (the status names the row's record)."""
+
+    async def body(rig: Rig) -> None:
+        found = bridge.bridge_for(rig.context)
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        await rig.served()
+        cached = await bot.cached(rig.context, ALICE)
+        assert cached is not None
+        await rig.output("hello", "m1")
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        original = mirror.pending
+
+        async def moved(*args: Any, **kwargs: Any) -> mirror.Due:
+            async with rig.env.pool.connection() as conn:  # the poller takes version 2 meanwhile
+                await store.set_record(conn, ALICE, 2, BOT_ID, cached[1])
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr(mirror, "pending", moved)
+        assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
+        assert rig.bot.calls == ["sendMessage"]
+        current = await row(rig)
+        assert (current.state, current.record_version) == ("unchecked", 2)
+        assert await bridge.report(rig.context, ALICE, force=True)
+        assert rig.hub.sessions == []  # `unchecked` is never reported
 
     run(store_dsn, monkeypatch, body)
 
@@ -788,8 +832,7 @@ def test_the_mirrors_backoff_starts_again_after_a_pass(store_dsn: str, monkeypat
         await rig.record()
         await rig.session()
         await bridge.targets(rig.context)
-        async with rig.env.pool.connection() as conn:
-            await store.reported(conn, ALICE, ("ok", 0, 0))
+        await rig.served()
         await rig.output("hello", "m1")
         rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
         assert await found.mirror_pass(ALICE, wait) == bridge.IDLE_S  # `Revoked`: no reset

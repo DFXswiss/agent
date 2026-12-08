@@ -42,12 +42,12 @@ TWO = [
 
 
 async def ready(rig: Rig, accounts: list[dict[str, Any]] | None = None) -> None:
-    """The owner's record and session, served: the hub took a status of this device with the session."""
+    """The owner's record and session, served: the poller took the record, `getMe` confirmed it and the hub took a
+    status of this device with the session."""
     await rig.record(bot_body(accounts=accounts))
     await rig.session()
     await bridge.targets(rig.context)
-    async with rig.env.pool.connection() as conn:
-        await store.reported(conn, ALICE, ("ok", 0, 0))
+    await rig.served()
 
 
 async def once(rig: Rig) -> float:

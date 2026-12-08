@@ -49,10 +49,11 @@ unconfigured default): it gets no row and no task until the credential refresh b
   with the remaining wait before any request), and the poller ends a batch at the pause, before its next update.
 - the **mirror** (`telegram.mirror.mirror_once`).
 
-**Status** (ADR-706 section 6, 05-runner.md section 17.8 item 6, `report`): `{session_id, state, refused, blocked}`
-(with `ok` also the `bot_id` that `getMe` confirmed, on which the hub claims the bot, and the record it checked,
-`record_id` and `record_version`: the hub refuses an `ok` of another record or an older version than its own with
-`409 version_conflict`, and the row stops being `served` until the hub takes a status again) goes to the hub
+**Status** (ADR-706 section 6, 05-runner.md section 17.8 item 6, `report`): `{session_id, state, refused, blocked,
+record_id, record_version}` - with every state the record the state belongs to, and with `ok` also the `bot_id` that
+`getMe` confirmed, on which the hub claims the bot (the hub refuses a status of another record or an older version
+than its own with `409 version_conflict`, and the row stops being `served` until the hub takes a status again) - goes
+to the hub
 (`PUT /v1/device/telegram/{owner}`) when it changed since the last report, once after every start of the daemon and
 before every poll (`serving`) - never while `unchecked`, the hub's own state until a device reports and again after a
 new record version of the same bot, never while the row belongs to another record or version than the cached one
@@ -153,9 +154,9 @@ def following(found: list[str], current: str) -> str:
     return found[(found.index(current) + 1) % len(found)] if current in found else found[0]
 
 
-async def _set_state(context: Any, owner: str, state: str) -> None:
+async def _set_state(context: Any, owner: str, state: str, record: tuple[int, str] | None = None) -> None:
     async with session(context.pool) as conn:
-        await store.set_state(conn, owner, state)
+        await store.set_state(conn, owner, state, record)
 
 
 async def _failed(context: Any, owner: str, error: TelegramError, backoff: Backoff) -> float:
@@ -351,15 +352,28 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
 
 
 async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
-    """`PUT /v1/device/telegram/{owner}` with the status of `poll` and its session (with `ok` the `bot_id` that `getMe`
-    confirmed and the record and version it checked, `record_id` and `record_version`: the hub refuses an `ok` of an
-    older version, `409 version_conflict`): `SENT` (the row is `served`), `REFUSED` (the row is no longer `served`; a
-    `403` also retires the owner here with the next candidate session) or `UNREACHABLE`."""
+    """`PUT /v1/device/telegram/{owner}` with the status of `poll` and its session, with every state the record it
+    belongs to (`record_id`, `record_version`: the hub refuses a status of another record or an older version than its
+    own, `409 version_conflict`, so a late state of a former token never replaces the `unchecked` of a newer one) and
+    with `ok` also the `bot_id` that `getMe` confirmed: `SENT` (the row is `served`), `REFUSED` (the row is no longer
+    `served`; a `403` also retires the owner here with the next candidate session) or `UNREACHABLE`.
+
+    The record is the row's (`record_id`, `record_version`): `_reportable` sends only while it is the cached one, and
+    `ok` only while `getMe` confirmed that version (`confirmed_version == record_version`); every other state was set
+    for the row's record - `set_record` starts each new record at `unchecked`, which is never reported, and a state
+    learned with another record's token is not written to the row (`store.set_state` with `record`)."""
     owner = poll.owner_id
     state, refused, blocked = poll.status
-    body: dict[str, object] = {"session_id": poll.session_id, "state": state, "refused": refused, "blocked": blocked}
-    if state == "ok":  # `_reportable`: only for the confirmed version of the cached record
-        body.update(bot_id=poll.bot_id, record_id=poll.record_id, record_version=poll.confirmed_version)
+    body: dict[str, object] = {
+        "session_id": poll.session_id,
+        "state": state,
+        "refused": refused,
+        "blocked": blocked,
+        "record_id": poll.record_id,
+        "record_version": poll.record_version,
+    }
+    if state == "ok":  # the bot `getMe` named, on which the hub claims it
+        body["bot_id"] = poll.bot_id
     try:
         await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
     except HubRefusal as refusal:
@@ -460,11 +474,13 @@ class Bridge:
 
     async def mirror_pass(self, owner: str, backoff: Backoff) -> float:
         """One pass of the mirror; a pass that ran through resets the backoff, so a later failure waits from its start
-        again (the poller resets it after each `getUpdates` that Telegram answered)."""
+        again (the poller resets it after each `getUpdates` that Telegram answered). A revoked token is `token_revoked`
+        only while the row still belongs to the record the mirror opened: the poller may have taken a newer record in
+        the meantime, whose state is `unchecked` until its own `getMe`."""
         try:
             delay = await mirror.mirror_once(self.context, owner, IDLE_S, MIRROR_S)
-        except Revoked:
-            await _set_state(self.context, owner, "token_revoked")
+        except Revoked as revoked:
+            await _set_state(self.context, owner, "token_revoked", revoked.record)
             return IDLE_S
         except CredentialUnavailable:
             return IDLE_S

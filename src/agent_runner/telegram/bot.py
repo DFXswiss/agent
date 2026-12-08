@@ -42,7 +42,13 @@ PAUSES = "telegram_pauses"
 
 
 class Revoked(Exception):
-    """Telegram refused the bot's token (`401`): the bridge stops polling and sending until the record changes."""
+    """Telegram refused the bot's token (`401`): the bridge stops polling and sending until the record changes.
+    `record`: `(version, record ID)` of the record whose token was refused, when the raiser names it (the mirror: its
+    state is then set only while the row belongs to that record, `store.set_state`)."""
+
+    def __init__(self, record: tuple[int, str] | None = None) -> None:
+        super().__init__()
+        self.record = record
 
 
 @dataclass(frozen=True)

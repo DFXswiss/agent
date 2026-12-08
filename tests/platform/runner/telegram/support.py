@@ -32,7 +32,7 @@ from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.sync import outbox
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, inbound
+from agent_runner.telegram import bot, inbound, store
 
 from ..credentials import kit
 from ..credentials.kit import ALICE, BOB, CredHub, Env, kit_env, make_record, pid
@@ -68,7 +68,8 @@ OUTPUT_TS = "2026-11-25T10:00:00.000Z"
 VM = "vm-00000001"
 ORCHESTRATOR = {"name": "orchestrator", "operations": [], "reads": "all"}
 CONFIRMED = ("bot_id", "record_id", "record_version")
-"""The fields a report `ok` carries besides the status: the confirmed bot and the record version it checked."""
+"""The fields a report carries besides the status: the record it belongs to (with every state) and, with `ok`, the
+confirmed bot."""
 Json = dict[str, Any]
 NORMAL = "normal"
 
@@ -198,8 +199,10 @@ class TelegramHub(CredHub):
     without their session, `bot_id` and record, `sessions` the session, `confirmed` the `bot_id` and `checked_records`
     the record and version of every report (also a refused one); `serving` (when set) the session the hub names - a
     report of another one is `403 device_not_assigned`, a report for an owner without a record (no `bot_ids` entry)
-    `404 not_found`, an `ok` of another record or an older version than the stored one `409 version_conflict`, and an
-    `ok` whose `bot_id` is not the stored one `400 request_invalid`, as the hub's rules answer them."""
+    `404 not_found`, a report of any state for another record or an older version than the stored one `409
+    version_conflict`, and an `ok` whose `bot_id` is not the stored one `400 request_invalid`, as the hub's rules
+    answer them. The request contract (`device-telegram-put.request.json`, checked first) requires `record_id` and
+    `record_version` with every state and `bot_id` with `ok` only."""
 
     routed: list[tuple[str, str]]
     """Every request the hub double answered, `(method, path)`."""
@@ -209,8 +212,8 @@ class TelegramHub(CredHub):
     confirmed: list[int | None]
     """The `bot_id` of every report (None without one); an `ok` must name the owner's stored one (`bot_ids`)."""
     checked_records: list[tuple[str | None, int | None]]
-    """The `(record_id, record_version)` of every report (None without them); an `ok` of another record or an older
-    version than the stored one is `409 version_conflict` (`record_outdated`), as the hub answers it."""
+    """The `(record_id, record_version)` of every report; a report of another record or an older version than the
+    stored one is `409 version_conflict` (`record_outdated`) whatever its state, as the hub answers it."""
     serving: str | None
 
     def setup(self) -> None:
@@ -232,7 +235,7 @@ class TelegramHub(CredHub):
                 return 403, {"error": "device_not_assigned"}
             if parts[3] not in self.bot_ids:  # the serving device of an owner without a `telegram_bot` record
                 return 404, {"error": "not_found"}
-            refused = self._confirmation_refused(parts[3], body) if body["state"] == "ok" else None
+            refused = self._status_refused(parts[3], body)
             if refused is not None:
                 return refused
             kept = {key: value for key, value in body.items() if key not in ("session_id", *CONFIRMED)}
@@ -240,10 +243,10 @@ class TelegramHub(CredHub):
             return 200, {}
         return super().route(method, target, body)
 
-    def _confirmation_refused(self, owner: str, body: Json) -> tuple[int, dict[str, Any]] | None:
-        """The hub's answer to an `ok` it does not take: of another record or an older version than the stored one
-        (`409 version_conflict`), or naming another bot than the stored one (`400 request_invalid` `/bot_id`); without
-        the record (deleted at the hub) `404 not_found`."""
+    def _status_refused(self, owner: str, body: Json) -> tuple[int, dict[str, Any]] | None:
+        """The hub's answer to a status it does not take: of another record or an older version than the stored one,
+        whatever its state (`409 version_conflict`), or an `ok` naming another bot than the stored one (`400
+        request_invalid` `/bot_id`); without the record (deleted at the hub) `404 not_found`."""
         record = self.records.get((owner, bot.KIND))
         if record is None:
             return 404, {"error": "not_found"}
@@ -251,7 +254,7 @@ class TelegramHub(CredHub):
         if body["record_id"] != stored["id"] or body["record_version"] < int(stored["version"]):
             detail = {"expected": int(stored["version"]), "reason": "record_outdated"}
             return 409, {"error": "version_conflict", "detail": detail}
-        if body["bot_id"] != self.bot_ids[owner]:
+        if body["state"] == "ok" and body["bot_id"] != self.bot_ids[owner]:
             return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}
         return None
 
@@ -282,6 +285,18 @@ class Rig:
         )
         self.hub.bot_ids[owner] = int(written["bot_id"])
         await cache.fetch(self.context, owner, bot.KIND)
+
+    async def served(self, owner: str = ALICE) -> None:
+        """The owner's row as a pass of the poller leaves it once the hub took its status: the cached record taken
+        (`store.set_record`), its version confirmed by `getMe`, the state `ok` and the row `served`."""
+        cached = await bot.cached(self.context, owner)
+        assert cached is not None
+        version, record_id = cached
+        async with self.env.pool.connection() as conn:
+            await store.set_record(conn, owner, version, self.hub.bot_ids[owner], record_id)
+            await store.confirm_bot(conn, owner, version)
+            await store.set_state(conn, owner, "ok")
+            await store.reported(conn, owner, ("ok", 0, 0))
 
     async def rows(self, sql: str, *params: object) -> list[tuple[Any, ...]]:
         return await self.env.rows(sql, *params)
