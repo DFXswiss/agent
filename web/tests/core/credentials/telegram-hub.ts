@@ -36,22 +36,21 @@ interface Stored {
   version: number;
 }
 
-/** One entry of the list of `GET /v1/me/orchestrator` for a phase and a session device (no session: `session`
- *  false), with the hub's `number` and the task `task`. */
-export function hostedEntry(
+/** The user's hosted orchestrator as `GET /v1/me/orchestrator` names it, for a phase and a session device (no session:
+ *  `session` false) and the state of its task. */
+function hostedEntry(
   t: CredWorld,
   phase: string,
   device: string | null,
-  session = true,
-  number = 1,
-  task = ORCH_TASK,
+  session: boolean,
+  taskState: string,
 ): Record<string, unknown> {
   return {
-    task_id: task,
-    number,
+    task_id: ORCH_TASK,
+    number: 1,
     org_id: t.org,
     wg_id: t.wg,
-    task_state: 'working',
+    task_state: taskState,
     created_at: T0,
     session: session ? { session_id: SESSION, state: 'running', device_id: device } : null,
     agent: null,
@@ -67,14 +66,20 @@ export function hostedEntry(
   };
 }
 
-/** The answer of `GET /v1/me/orchestrator` with `entries` (newest first), as the hub gives it. */
-export function listed(...entries: Record<string, unknown>[]) {
-  return { orchestrator: entries[0] ?? null, orchestrators: entries };
-}
+/** The answer of `GET /v1/me/orchestrator` while the user has no hosted orchestrator. */
+export const noOrchestrator = () => ({ orchestrator: null, orchestrators: [] });
 
-/** The answer of `GET /v1/me/orchestrator` with one orchestrator in a phase with a session device. */
-export function orchestrator(t: CredWorld, phase: string, device: string | null, session = true) {
-  return listed(hostedEntry(t, phase, device, session));
+/** The answer of `GET /v1/me/orchestrator` with the user's one hosted orchestrator (ADR-763) in a phase with a session
+ *  device; `orchestrators` holds it only while its task is not closed, as the hub gives it. */
+export function orchestrator(
+  t: CredWorld,
+  phase: string,
+  device: string | null,
+  session = true,
+  taskState = 'working',
+) {
+  const entry = hostedEntry(t, phase, device, session, taskState);
+  return { orchestrator: entry, orchestrators: taskState === 'closed' ? [] : [entry] };
 }
 
 export class TelegramHub {
@@ -87,7 +92,7 @@ export class TelegramHub {
   failDelete: HubError | null = null;
   deleted = 0;
   status: unknown = { telegram: null };
-  hosted: unknown = listed();
+  hosted: unknown = noOrchestrator();
 
   constructor(readonly t: CredWorld) {
     const path = '/v1/me/credentials/telegram_bot';

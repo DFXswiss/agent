@@ -16,10 +16,10 @@
 // - A write that meets a concurrent one (`version_conflict`, `epoch_stale`) is built once more on the stored record.
 // - `loadTelegramStatus`: `GET /v1/me/telegram` - the state the hub keeps of the bot, shown as it is (E-58).
 // - The link of a Telegram account (`telegram.link`, a device request to the device of the hosted orchestrator's main
-//   session): `linkDevice` names that device from the first entry of the list of `GET /v1/me/orchestrator`
-//   (`loadHosted`, newest first), the user's newest hosted orchestrator whose task is not closed whatever its phase, as
-//   the hub's `newest_main_device` takes it. Only a running, connecting or paused one with a device gives its device;
-//   any other phase, or one without a device, is `no_orchestrator` - an older orchestrator never takes the link.
+//   session): `linkDevice` names that device from the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
+//   `orchestrator` through `loadHosted`, also when its task is closed). Only a running, connecting or paused one with a
+//   device gives its device; none, any other phase (also `closed`), or one without a session or device is
+//   `no_orchestrator`.
 //   `newLinkCode` draws the 8-character Crockford-32 code, `codeHash` is
 //   `b64u(SHA-256("telegram-link\0" || code))`, `startLink` seals and posts `{code_hash}`; the code itself never leaves
 //   the browser except in the deep link the user opens (`deepLink`).
@@ -305,11 +305,11 @@ export const deepLink = (username: string, code: string): string =>
 /** The device of the hosted orchestrator's main session that takes the link, or why there is none. */
 export type LinkDevice = { readonly device: string } | { readonly missing: 'no_orchestrator' };
 
-/** Names the device of the newest hosted orchestrator of `GET /v1/me/orchestrator` (module comment). */
+/** Names the device of the user's hosted orchestrator of `GET /v1/me/orchestrator` (module comment). */
 export async function linkDevice(context: RequestsContext): Promise<LinkDevice> {
-  const newest = (await loadHosted(context.client)).entries[0];
-  const device = newest?.session?.deviceId ?? null;
-  if (newest === undefined || device === null || !LINK_PHASES.includes(newest.status.phase))
+  const found = await loadHosted(context.client);
+  const device = found?.session?.deviceId ?? null;
+  if (found === null || device === null || !LINK_PHASES.includes(found.status.phase))
     return { missing: 'no_orchestrator' };
   return { device };
 }

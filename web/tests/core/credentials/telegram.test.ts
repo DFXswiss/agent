@@ -34,8 +34,6 @@ import {
   account,
   BOT_ID,
   botBody,
-  hostedEntry,
-  listed,
   orchestrator,
   OTHER_TOKEN,
   RECORD_ID,
@@ -45,9 +43,6 @@ import {
 } from './telegram-hub';
 
 const NOW = Date.parse('2026-11-21T12:00:00.000Z');
-/** An older hosted orchestrator and the device of its main session. */
-const OLDER_TASK = '0190f000-0000-7000-8000-0000000000c4';
-const OLDER_DEVICE = '0190f000-0000-7000-8000-0000000000c5';
 
 describe('the body', () => {
   it('names the bot ID of a token of the form only', () => {
@@ -399,43 +394,27 @@ describe('the link of a Telegram account', () => {
     expect(deepLink('fake_test_bot', 'ABCD2345')).toBe('https://t.me/fake_test_bot?start=ABCD2345');
   });
 
-  it('names the device of a running, connecting or paused hosted orchestrator only', async () => {
+  it('names the device of the hosted orchestrator only while it is running, connecting or paused', async () => {
     const { t, hub } = await telegramWorld();
-    expect(await linkDevice(t.context)).toEqual({ missing: 'no_orchestrator' });
+    expect(await linkDevice(t.context)).toEqual({ missing: 'no_orchestrator' }); // none
     for (const phase of ['running', 'connecting', 'paused']) {
       hub.hosted = orchestrator(t, phase, t.device.id);
       expect(await linkDevice(t.context)).toEqual({ device: t.device.id });
     }
-    for (const hosted of [
-      orchestrator(t, 'ended', t.device.id),
-      orchestrator(t, 'starting', t.device.id),
-      orchestrator(t, 'running', null),
-      orchestrator(t, 'running', t.device.id, false),
-    ]) {
-      hub.hosted = hosted;
-      expect(await linkDevice(t.context)).toEqual({ missing: 'no_orchestrator' });
+    for (const phase of ['ended', 'starting', 'stopping', 'waiting']) {
+      hub.hosted = orchestrator(t, phase, t.device.id);
+      expect(await linkDevice(t.context), phase).toEqual({ missing: 'no_orchestrator' });
     }
+    hub.hosted = orchestrator(t, 'closed', t.device.id, true, 'closed'); // named also when its task is closed
+    expect(await linkDevice(t.context)).toEqual({ missing: 'no_orchestrator' });
+    hub.hosted = orchestrator(t, 'running', null); // no device
+    expect(await linkDevice(t.context)).toEqual({ missing: 'no_orchestrator' });
+    hub.hosted = orchestrator(t, 'running', t.device.id, false); // no session
+    expect(await linkDevice(t.context)).toEqual({ missing: 'no_orchestrator' });
+    hub.hosted = { orchestrators: [] }; // no `orchestrator`
+    await expect(linkDevice(t.context)).rejects.toMatchObject({ code: 'header_invalid' });
     hub.hosted = new HubError('unavailable', 503);
     await expect(linkDevice(t.context)).rejects.toMatchObject({ code: 'unavailable' });
-  });
-
-  it('takes the newest of several orchestrators whatever its phase; an older one never takes the link', async () => {
-    const { t, hub } = await telegramWorld();
-    const older = hostedEntry(t, 'running', OLDER_DEVICE, true, 1, OLDER_TASK);
-    hub.hosted = listed(hostedEntry(t, 'paused', t.device.id, true, 2), older);
-    expect(await linkDevice(t.context)).toEqual({ device: t.device.id });
-    for (const newest of [
-      hostedEntry(t, 'ended', t.device.id, true, 2),
-      hostedEntry(t, 'starting', t.device.id, true, 2),
-      hostedEntry(t, 'stopping', t.device.id, true, 2),
-      hostedEntry(t, 'waiting', t.device.id, true, 2),
-      hostedEntry(t, 'running', null, true, 2),
-    ]) {
-      hub.hosted = listed(newest, older);
-      expect(await linkDevice(t.context), JSON.stringify(newest.status)).toEqual({ missing: 'no_orchestrator' });
-    }
-    hub.hosted = listed(older);
-    expect(await linkDevice(t.context)).toEqual({ device: OLDER_DEVICE });
   });
 
   it('seals the hash of the code to the device; the code itself is never sent', async () => {
