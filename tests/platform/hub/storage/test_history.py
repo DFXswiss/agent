@@ -479,7 +479,38 @@ def test_a_github_app_of_an_unknown_record_is_exported_to_nobody(migrated_db: Hu
         admin.execute("SET session_replication_role = replica")  # neither the cascade nor the history fires
         admin.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
     writer.execute("DELETE FROM hub.github_app")
-    assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("org", None)]
+    assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("hub", None)]
+
+
+def test_a_github_app_of_a_users_record_is_the_users(writer: Connection) -> None:
+    """R4: the live record of a user names the user (`owner_kind` other than `org`)."""
+    user = _principal(writer)
+    record = _credential(writer, user, "github", "user")
+    writer.execute(
+        "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 4, 'app', %s, %s)",
+        (record, user, FIXED_NOW),
+    )
+    writer.execute("DELETE FROM hub.github_app")
+    assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("user", user)]
+
+
+def test_a_change_of_a_secret_alone_applies_and_keeps_nothing(writer: Connection) -> None:
+    """R4: the BEFORE trigger of a credential returns the row when only its secret changed: the update applies."""
+    user = _principal(writer)
+    record = _credential(writer, user, "anthropic_api_key", "user")
+    assert writer.execute("UPDATE hub.credential SET ct = %s WHERE id = %s", (b"rotated", record)).rowcount == 1
+    assert writer.execute("SELECT ct FROM hub.credential WHERE id = %s", (record,)).fetchone() == (b"rotated",)
+    assert _history(writer, "credential") == []
+
+
+def test_a_row_without_an_owner_belongs_to_the_hub(writer: Connection) -> None:
+    """R2: a ceremony before its user (a login) has no owner ID: kept as `hub`, so every export carries it."""
+    writer.execute(
+        "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at) VALUES (%s, 'login', %s, %s, %s)",
+        (uuid7(), bytes(32), FIXED_NOW, FIXED_NOW + timedelta(seconds=300)),
+    )
+    writer.execute("DELETE FROM hub.ceremony")
+    assert [(row[3], row[4]) for row in _history(writer, "ceremony")] == [("hub", None)]
 
 
 def test_the_rows_of_a_cascade_are_kept(writer: Connection) -> None:

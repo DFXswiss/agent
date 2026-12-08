@@ -19,7 +19,9 @@
 -- is read from the old row (the old values belong to its scope then). `credential` names a credential record's owner:
 -- the live record's, else the one the record's own history row names. That row exists before the record's cascade
 -- reaches its children, because the triggers of `hub.credential` run BEFORE the change (they return the row
--- unchanged, so the change itself is the same); `row_history_credential` finds it.
+-- unchanged, so the change itself is the same); `row_history_credential` finds it. A row without an owner ID (an
+-- open pairing, a ceremony before its user, a record the history does not know) is kept as `hub`: it belongs to no
+-- org, and every export carries it.
 --
 -- `hub.ui_health_daily` (anonymous daily counters, ADR-086 section 5) is no longer purged: the job is gone, and the
 -- trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing.
@@ -105,16 +107,15 @@ BEGIN
     IF NOT FOUND THEN
       SELECT h.sel_kind, h.sel_id INTO kind, sel FROM hub.row_history h
         WHERE h.table_name = 'credential' AND h.op = 'delete' AND h.row_key ->> 'id' = old_row ->> columns[1]
-        ORDER BY h.changed_at DESC LIMIT 1;
-      IF NOT FOUND THEN
-        kind := 'org';
-        sel := NULL;
-      END IF;
+        ORDER BY h.changed_at DESC LIMIT 1;  -- none: no owner (below)
     END IF;
   ELSIF kind = 'owner' THEN
     kind := CASE WHEN EXISTS (SELECT 1 FROM hub.org o WHERE o.id = sel) THEN 'org' ELSE 'user' END;
   END IF;
-  IF kind = 'hub' THEN
+  -- a row without an owner (an open pairing, a ceremony before its user, a record unknown to the history) belongs
+  -- to no org: the whole hub, so every export carries it
+  IF kind = 'hub' OR sel IS NULL THEN
+    kind := 'hub';
     sel := NULL;
   END IF;
   INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)

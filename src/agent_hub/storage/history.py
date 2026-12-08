@@ -26,7 +26,8 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
    `credential` (the ID is a credential record's: its owner, also when a cascade of the record's delete removed it -
    then the owner its own history row names, which the record's BEFORE DELETE trigger wrote);
 1. the columns of the selected ID (`row_history.sel_id`; empty for `hub`), read from the old row: the old values
-   belong to the scope the row had;
+   belong to the scope the row had; a row whose ID is empty (or whose owner is unknown) is kept as `hub`, so every
+   export carries it;
 2. the key columns (`row_history.row_key`);
 3. the excluded columns (secrets): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
