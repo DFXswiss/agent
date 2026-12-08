@@ -138,16 +138,16 @@ def _foreign_manager_env() -> list[str]:
 def _generators_setting(names: list[str]) -> list[str]:
     """The names of the system environment generators in effect (`ENV_GENERATOR_DIRS`) whose output sets one of
     `names`. As systemd does, a name is taken by the first directory that holds an executable file or a mask of it (a
-    link to /dev/null, which runs nothing); a file that is not executable is skipped and hides nothing, and one that
-    cannot be started runs nothing. Each runs as systemd runs it, with stdin from /dev/null and a time limit
-    (`GENERATOR_TIMEOUT_S`): one that hangs fails the run naming it."""
+    link to /dev/null or an empty file, which runs nothing); a file that is not executable is skipped and hides
+    nothing, and one that cannot be started runs nothing. Each runs as systemd runs it, with stdin from /dev/null and
+    a time limit (`GENERATOR_TIMEOUT_S`): one that hangs fails the run naming it."""
     effective: dict[str, Path | None] = {}
     for directory in ENV_GENERATOR_DIRS:
         if directory.is_dir():
             for path in sorted(directory.iterdir()):
                 if path.name in effective:
                     continue
-                if path.is_symlink() and os.path.realpath(path) == os.devnull:
+                if os.path.realpath(path) == os.devnull or (path.is_file() and path.stat().st_size == 0):
                     effective[path.name] = None
                 elif path.is_file() and os.access(path, os.X_OK):
                     effective[path.name] = path

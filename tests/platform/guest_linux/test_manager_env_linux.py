@@ -23,7 +23,8 @@ IDLE = ETC / "91-agent-test-idle"
 RESTING = ETC / "92-agent-test-resting"
 SHADOWED = "93-agent-test-shadowed"
 BROKEN = ETC / "94-agent-test-broken"
-FILES = (GENERATOR, IDLE, RESTING, ETC / SHADOWED, RUN / SHADOWED, BROKEN, RUN / GENERATOR.name)
+EMPTIED = "95-agent-test-emptied"
+FILES = (GENERATOR, IDLE, RESTING, ETC / SHADOWED, RUN / SHADOWED, BROKEN, ETC / EMPTIED, RUN / EMPTIED, RUN / GENERATOR.name)
 
 
 def _shown() -> str:
@@ -73,7 +74,22 @@ def test_a_file_that_is_not_executable_hides_no_generator(generators: None) -> N
     _write(RUN / SHADOWED, "not a generator\n", 0o644)
     _write(ETC / SHADOWED, f"#!/bin/sh\necho '  {OTHER}=1'\n", 0o755)
     _write(BROKEN, f"#!/nonexistent/interpreter\necho {OTHER}=1\n", 0o755)
+    # an empty file is a mask, as a link to /dev/null is: the executable of its name in a later directory runs not
+    _write(RUN / EMPTIED, "", 0o644)
+    _write(ETC / EMPTIED, f"#!/bin/sh\necho {OTHER}=1\n", 0o755)
     assert conftest._generators_setting([OTHER]) == [SHADOWED]
+
+
+def test_a_variable_set_environment_set_goes_without_a_mask(generators: None) -> None:
+    """A variable set with `systemctl set-environment` is cleared by `unset-environment` alone, without a drop-in or a
+    mask; on a clean manager environment the fixture changes nothing."""
+    subprocess.run(["systemctl", "set-environment", f"{NAME}=1"], check=True)
+    assert f"{NAME}=1" in _shown()
+    conftest._clear_manager_env()
+    assert NAME not in _shown()
+    assert not (RUN / GENERATOR.name).is_symlink()
+    conftest._clear_manager_env()  # nothing foreign left: nothing to do
+    assert NAME not in _shown()
 
 
 def test_a_variable_no_generator_sets_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
