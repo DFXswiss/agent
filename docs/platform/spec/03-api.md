@@ -662,7 +662,7 @@ stays.
 
 #### 4.6.5 Device failure (KOR-58, ADR-087)
 
-- **Failed device.** Offline (no fresh heartbeat) since `device.offline_since` for at least
+- **Failed device.** Offline (no fresh heartbeat of a connection that has not ended, §6.2) since `device.offline_since` for at least
   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` (default 300, at least twice `AGENT_HUB_DEVICE_ONLINE_SECONDS`; hub clock only).
 - **Interrupted.** The job `failover.sweep` (15 s) marks the active sessions there (start chain, `working`, `resuming`,
   `stopping`): `session_row.interrupted_at` (null again once the session ended), audit
@@ -1177,7 +1177,13 @@ Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_
 A hint carries no content; the runner always fetches the data by signed HTTP. On (re)connect the runner first
 reconciles, then pushes its outbox, then pulls all cursors. Reconnect backoff: 1 s doubling to 30 s with ±20 %
 jitter, reset after 30 s of stable connection (legacy `cmd_sync` rule). Hub-side: a device is online while
-heartbeats arrive (30 s); the hub never queues hints for offline devices (reconcile covers them).
+heartbeats arrive (30 s); the hub never queues hints for offline devices (reconcile covers them). The hub keeps the time
+of a device's last heartbeat when its connection ends (disconnect, expiry of the online window, a hub restart, a newer
+connection that replaces it): every device row that carries `last_seen_at` returns it with `online: false` while the
+device is away, and `null` only for a device without an audited contact (for a device that was offline when hub
+migration `0095_device_presence_kept` ran, the last contact the hub recorded in its audit is carried over: the time the
+hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval after the last
+heartbeat; `device_presence.disconnected_at`, 02-data-model.md §2.1).
 
 ## 7. Guest control protocol (runner host ↔ guest agent)
 
@@ -1297,7 +1303,7 @@ as `workvm.call` and are not reads (no `platform.read`, no read audit).
 > assigned to W and the answer `unavailable` otherwise; only who evaluates it changes
 > (`agent_runner.queries.rights` today).
 
-Read scope (ADR-089 as amended by ADR-636, KONZEPT E-66 point 2C): a session reads its own org (workgroup names,
+Read scope (ADR-089 as amended by ADR-636, KONZEPT E-67 point 2C): a session reads its own org (workgroup names,
 members of either `list_members` scope, org whiteboard; while the own workgroup is released to support, ADR-096, no
 turn reads them, whoever started it, because support persons write in its tasks: `forbidden` "This workgroup is
 released to support, so its sessions read only this workgroup, not the organization level (workgroup names, members,
@@ -1348,7 +1354,7 @@ stored as `rejected` without H2–H6 (still audited). Every outcome writes `oper
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
 identity). The hub stores both on the operation and in its audit and returns them with the operation rows. With H2a
-(as amended by ADR-636, KONZEPT E-66) it denies (`rights_denied`) a `github_identity` that is neither an own record of
+(as amended by ADR-636, KONZEPT E-67) it denies (`rights_denied`) a `github_identity` that is neither an own record of
 the task owner nor - never in a private organization, ADR-113 - a company record of an organization the owner is an
 active member of; `triggered_by` decides nothing: one that names no active member of the task's organization is
 accepted, and the audit then names nobody. It also denies a `github.*` registration without
@@ -1389,7 +1395,7 @@ default none; the CI area drives the platform browser of `agent-ci setup` only f
 `16-ci-runners.md` §17.9). Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
 owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose
-instruction started the turn (KONZEPT E-66, ADR-636, which replaces HOT-14's acting user here; `05-runner.md` §12 step
+instruction started the turn (KONZEPT E-67, ADR-636, which replaces HOT-14's acting user here; `05-runner.md` §12 step
 3; `github_not_connected`, `repo_not_accessible` - the latter is held with one next step, below). `github.list_repositories` marks every entry `allowed` when the
 list is empty. Retry: retryable failures (network, GitHub 5xx, 429, secondary rate limit) are retried
 by the runner inside the same operation: 3 attempts, delays 2 s, 8 s, 30 s (respecting `Retry-After`); then
@@ -1399,7 +1405,7 @@ GitHub identity (KOR-47, ADR-078 §§2–4): every `github.*` type except `githu
 acts with – the parameter, the session's, the task's, the workgroup's default, the organization's default, for the
 writes of a task's branch (`github.commit`, `github.push`, `github.rebase`, `github.create_branch`,
 `github.create_pull_request`, `github.merge_base`) an identity that signs (a company record's GitHub App counts as one:
-GitHub signs its commits, ADR-681 section 4) and may write the repository itself (not only through its fork) while the own primary identity does not sign (FIX-03), the own primary identity of the task owner while the owner released it to the workgroup (ADR-636, E-66 point 1B), the operator's account – among
+GitHub signs its commits, ADR-681 section 4) and may write the repository itself (not only through its fork) while the own primary identity does not sign (FIX-03), the own primary identity of the task owner while the owner released it to the workgroup (ADR-636, E-67 point 1B), the operator's account – among
 the identities that human (the task owner, whoever instructs) may use (own records,
 company records of the task's organization, the operator's account for members of its organization). An explicit
 choice (parameter, session, task) the human may not use is `identity_forbidden` (not held); one whose record is gone or
@@ -1407,7 +1413,7 @@ does not open is `github_not_connected` and held below; without any usable ident
 connection - on a device that may hold the task owner's credential key (a `cred` reader of the owner in the
 verified logs); on any other device that connection can never arrive, and the operation is rejected at once with
 `identity_unavailable` naming the cause and the repair (ADR-082 section 9.1). The human of ADR-078 is the task owner
-(ADR-636, KONZEPT E-66), whoever started the turn; the owner's own records act only while their sealed body releases
+(ADR-636, KONZEPT E-67), whoever started the turn; the owner's own records act only while their sealed body releases
 them to the session's workgroup (`use.wgs`, `agent-platform credentials release-github`), else they are skipped, and
 without another identity the operation is rejected `identity_unavailable` with that remedy (not held); they act only
 while the owner still writes in the workgroup by the verified log, else the operation is rejected `identity_unavailable`
@@ -1475,7 +1481,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 | `human.approval` | `{question}` | as `human.question` | – | – | `{}` – as `human.question`, the view offers approve / decline (`needs_decision/approval`); the answer prompt starts with `Approved.` or `Declined.` |
 | `person.request` | `{person,title,text,urgency?}` | `person` a user ID, title 1–120 chars single line, text 1–4000 chars; main sessions only (as `human.question`); the registration carries `person_request` `{task_id,assignee_id,urgency?,meta_event}` (the task's `task.meta` sealed by the device); the hub refuses `params_invalid` without it, for the task owner (the session asks as the agent of its task, ADR-636) or for anybody who is no active member or does not read the workgroup (ADR-351) | – | – | `{task_id}` – the hub captured the task for the person when it accepted (`request_task_id`), owned by the task owner; the person is notified, each answer on its whiteboard and its close ping the session (`whiteboard.entry`, level `task`, `ref` = entry or task) |
 | `mail.find` (KOR-74, ADR-099 §4) | `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}` | `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0) | – | – | `{mailbox:{id,name,email}, messages:[{id,folder,from,to,subject,date,size,text?,links?,text_truncated?}], waited_seconds, timed_out}` – executed by the device over IMAP without a VM; waits for a matching mail that arrived at or after `since` (default two minutes before the request); `not_found` names the released mailboxes; read only |
-| `dfx.debug` (DBG-01, ADR-110 §4) | `{table, select, where?, groupBy?, orderBy?, limit, offset?}` | the DTO of the DFX API's `POST /support/debug`: `table` `^[a-z_][a-z0-9_]{0,63}$`; `select` 1–100 items (`column`, `jsonb` with `jsonbPath`, `aggregate`); `where` a tree of `leaf`/`and`/`or`/`not` (depth ≤ 5, ≤ 50 leaves); `groupBy`/`orderBy` ≤ 20; `limit` 1–10000; `offset` 0–1000000; every turn of a task of the owner of the `dfx_debug` sign-in released to the session's workgroup, whoever instructs it (ADR-636, E-66 point 3A) | – | – | `{table, keys, rows, rows_total, truncated}` – executed by the device without a VM, read only (no `poll`); refusals of the endpoint as `params_invalid`, `limit_exceeded`, `upstream_error` |
+| `dfx.debug` (DBG-01, ADR-110 §4) | `{table, select, where?, groupBy?, orderBy?, limit, offset?}` | the DTO of the DFX API's `POST /support/debug`: `table` `^[a-z_][a-z0-9_]{0,63}$`; `select` 1–100 items (`column`, `jsonb` with `jsonbPath`, `aggregate`); `where` a tree of `leaf`/`and`/`or`/`not` (depth ≤ 5, ≤ 50 leaves); `groupBy`/`orderBy` ≤ 20; `limit` 1–10000; `offset` 0–1000000; every turn of a task of the owner of the `dfx_debug` sign-in released to the session's workgroup, whoever instructs it (ADR-636, E-67 point 3A) | – | – | `{table, keys, rows, rows_total, truncated}` – executed by the device without a VM, read only (no `poll`); refusals of the endpoint as `params_invalid`, `limit_exceeded`, `upstream_error` |
 | `cloudflare.pages_deploy` (CFP-01, ADR-524 §4) | `{project, branch, commit_hash, commit_message, dir, functions?, digest?, smoke_path?}` | `project` a Pages project name on the token owner's list; `branch` `^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`; `commit_hash` 40 hex; `commit_message` 1–2000 chars; `dir`, `functions` relative paths below `/workspace` of the session's work VM (no `.`, `..` or `.git` segment), `smoke_path` a file of `dir`, relative to it; `digest` 64 hex; every turn of a task of the owner (ADR-636), with the owner's `cloudflare_pages` token released to the session's workgroup; class `merge` | – (idempotency key only) | – | `{project, branch, environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes, digest, functions, smoke:{url, ok, status, attempts, probe, matched}}` – the device packs `dir` (and `functions`, the output of `wrangler pages functions build --outfile`) from the VM, refuses incomplete packs and wrangler configurations (`params_invalid`), uploads with Cloudflare's Direct Upload, waits for the stage `deploy` and smoke-tests the real address; retryable only before the create request left the device (or when its connection was never made, or for a `429`); a lost answer, a successful answer without a readable deployment and a runner that stopped during the operation (`timeout`, not retryable) say to check the project's deployments first |
 | `cloudflare.pages_rollback` (CFP-01, ADR-524 §5) | `{project, deployment_id}` | `project` as above; `deployment_id` a Cloudflare deployment ID; the same access as the deploy; class `merge` | – (idempotency key only) | – | `{project, deployment_id, previous_deployment_id, url, address, smoke}` – `POST …/deployments/{id}/rollback`; an unknown deployment ⇒ `not_found`; retryable by the same rule as the deploy, for the rollback request |
 | `mac.request` / `mac.release` (ADR-325) | `{purpose, duration_minutes?, scope?}` / `{scope?}` | purpose 1–500, duration 15–10080 minutes (default 240), scope `task`/`session` (a subagent always `session`) | – | – | `{mac_id, state, scope, box, model, chip, cpus, memory_gib, disk_gib, account, until, created, ready_ms}` / `{released, mac_id?}`; without a free box the request waits (`pending`, `mac.state` `waiting`), no box in the stock ⇒ `workvm_unavailable` (17-dedicated-mac.md §2) |
@@ -1602,7 +1608,7 @@ same pair and kind under another link ID).
 | Invitation expiry | user 72 h, device 24 h, max 30 d (UI-selectable) |
 | Device request expiry | 15 min |
 | Event ciphertext | ≤ 256 KiB; terminal ≤ 64 KiB |
-| SSE heartbeat / WS heartbeat | 15 s / 15 s; device online window 30 s |
+| SSE heartbeat / WS heartbeat | 15 s / 15 s; device online window 30 s (a device's last heartbeat time is kept after it, §6.2) |
 | Open browser live streams | 8 per user and hub process (`429 rate_limited`, `Retry-After: 15`) |
 | MCP `request_operation` wait | 20 s; `get_operation` ≤ 30 s |
 | MCP reads per session (guest) | token bucket: burst 120, 2/s (`rate_limited`); journaled refusals per session: the same bucket |

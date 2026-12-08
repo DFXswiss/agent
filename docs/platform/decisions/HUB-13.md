@@ -80,8 +80,11 @@ and request audit rows have no org: credentials belong to a user, not to an org)
 
 17. One item per device and org (`org_id` is single in the contract), `wg_ids` = the workgroups of that org in which
     the device is assigned and the user has access; newest enrolment first, then device and org ID descending;
-    `online` = heartbeat within `AGENT_HUB_DEVICE_ONLINE_SECONDS`, `last_seen_at` = last heartbeat of the current
-    connection or null.
+    `online` = a connection that has not ended with a heartbeat within `AGENT_HUB_DEVICE_ONLINE_SECONDS`,
+    `last_seen_at` = last heartbeat of the newest connection, also after it ended (migration
+    0095_device_presence_kept), for a device offline when that migration ran the last contact the hub
+    recorded in its audit (the time the hub saw the connection end), or null only for a device without an audited
+    contact.
 
 ## Ownership
 

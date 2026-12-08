@@ -4,7 +4,7 @@
 //   context after the text. Wendy's prompt carries a forged look-alike of Ada's line in its text: the real line names
 //   Wendy, says that the person changed and that the text imitates the platform line.
 // - Without the creator: Ada ends the session and leaves; Wendy's prompt continues the same conversation.
-// - Consequences: the session acts as the agent of its task (KONZEPT E-66, ADR-636): Wendy's GitHub comment runs at
+// - Consequences: the session acts as the agent of its task (KONZEPT E-67, ADR-636): Wendy's GitHub comment runs at
 //   once with Ada's released account - nothing waits for Wendy, who has no GitHub - and the operation, its audit rows
 //   and the session name Wendy (triggered by), for the audit only.
 // - Queue: during a slow turn Ada and Wendy queue one prompt each; both see "2 instructions waiting" in event order
@@ -234,7 +234,7 @@ test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, ac
           (
             await orchestrator.hubQuery<{ online: boolean }>(
               `SELECT count(*) > 0 AS online FROM hub.device_presence p JOIN hub.session s ON s.device_id = p.device_id` +
-                ` WHERE s.task_id = '${uuid(task)}'`,
+                ` WHERE s.task_id = '${uuid(task)}' AND p.disconnected_at IS NULL`,
             )
           )[0]!.online,
         { timeout: 120_000, intervals: [2000] },

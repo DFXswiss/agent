@@ -1949,7 +1949,7 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   is offered only while an eligible device can run a sign-in (`can` of `GET /v1/me/devices`, which the hub computes:
   `github.device_flow` or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists
   only such devices; otherwise the section says the sign-in is not set up and offers the token alone.
-- **Release (ADR-636, KONZEPT E-66 point 1B):** a connected account shows checkboxes of the workgroups of the user's
+- **Release (ADR-636, KONZEPT E-67 point 1B):** a connected account shows checkboxes of the workgroups of the user's
   organizations with explicit access (and those it is released to already); "Save the release" opens the primary
   record, replaces its sealed `use {wgs}` and stores it again as the user with `expected_version` (one retry after a
   concurrent write; `core/github/release.ts`). The agents of the user's tasks act with the account only in the checked

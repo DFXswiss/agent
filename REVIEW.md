@@ -52,6 +52,14 @@ shows at most a link to that place, such as "Go to your AI subscriptions". Each 
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
+## The hub does not delete (E-66)
+
+This is a general rule of the owner ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)), in the owner's words: „der hub darf
+nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben
+ein vollständiges löschverbot!“ The hub must not delete. All data
+the hub receives that is informative or useful in any way is under a complete deletion ban. A change that makes the hub
+delete such data is a defect.
+
 ## Text only (E-46)
 
 A change that records or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. The live transmission of terminal text that is stored nowhere is not a defect ([E-46](docs/platform/KONZEPT.md#e-46), note of 2026-12-04). `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings.
@@ -73,7 +81,7 @@ it. No test of this repository catches these mistakes. Each of these is a defect
   credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,
   [03-api.md](docs/platform/spec/03-api.md); none when that turn had none, or when that person no longer writes in the
   session's workgroup when the continuation is stored) for the audit; its access follows the task, never that person
-  ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66), ADR-636). Its instruction still comes from the platform, not from a
+  ([KONZEPT E-67](docs/platform/KONZEPT.md#e-67), ADR-636). Its instruction still comes from the platform, not from a
   person (#280, #312).
 - **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
   already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).
