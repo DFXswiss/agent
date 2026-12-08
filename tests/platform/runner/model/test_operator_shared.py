@@ -296,12 +296,14 @@ def test_the_hubs_list_names_the_organizations_of_each_shared_subscription(
         assert sorted(pool.entries()) == [name]
         assert await operator.pick(context, ORG) is None
         assert pool.ended(name, ORG)
-        # listed by a hub before ADR-788 (no `orgs`): no entry for a new session, but no known end of a running one
+        # listed by a hub before ADR-788 (no `orgs`): read, but no choice for a new session; a running one stays by its
+        # sealed use and has no known end
         listing(monkeypatch, [(record, ALICE)], orgs=None)
         await operator.refresh_shared(context, pool)
-        assert (pool.entries(), pool.released, pool.unknown) == ({}, {}, frozenset({name}))
+        assert (sorted(pool.entries()), pool.released, pool.unknown) == ([name], {}, frozenset({name}))
         assert await operator.pick(context, ORG) is None
         assert not pool.ended(name, ORG)
+        assert (pool.former(name, ORG), pool.former(name, OTHER)) == (True, False)
         # no longer listed: no entry
         listing(monkeypatch, [])
         await operator.refresh_shared(context, pool)

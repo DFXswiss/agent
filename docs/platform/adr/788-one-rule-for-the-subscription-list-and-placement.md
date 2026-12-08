@@ -73,7 +73,8 @@ nothing is widened; where the placement took a subscription the list left out, t
      `model_access_unavailable`, as for a withdrawn own access.
    - Only a known end counts: a pool that has not read a list yet, an entry still released that cannot be opened
      right now (a failed fetch, an expired token) and an entry the list names in a row without valid `orgs` (a hub
-     before this change, `Pool.unknown`) keep the existing rules (`Pool.ended`).
+     before this change, `Pool.unknown`: still read, so a session already on it stays by its sealed use, `Pool.former`)
+     keep the existing rules (`Pool.ended`).
 5. **Roll-out.** Hub first (ADR-090 consequences): it sends `orgs` and `api` 5. A runner before this change ignores
    `orgs`; it already gets only records the rule releases for one of its organizations, so case (a) ends for it as
    soon as the hub is updated, case (b) with the runner's update. A runner of this change towards an older hub places

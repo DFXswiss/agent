@@ -28,9 +28,11 @@ import pytest
 from agent_runner.model import access, fallback, gateways, limits, operator, pauses, provision
 from agent_runner.model.operator import Entry, Pool, Use
 
+from ..credentials.kit import ALICE, Env
+from ..credentials.subscription_kit import SubscriptionHub, subscription_body
 from ..sessions.kit import desired
-from .fallback_kit import FKit, entry, state
-from .kit import ALICE
+from .fallback_kit import FKit, entry, fallback_kit, state
+from .kit import model_env
 from .test_fallback import controls, mark, run, running, transitions
 from .test_operator import token
 
@@ -254,6 +256,42 @@ def test_only_a_running_main_session_is_paused_for_an_ended_release(
         own=False,
         desired_state=state(entry(1, to_platform=False, model_access_pref=SUB)),
     )
+
+
+def test_a_session_on_a_subscription_listed_by_an_older_hub_keeps_the_former_rules(store_dsn: str) -> None:
+    """ADR-788 section 5: a hub before ADR-788 lists the subscription without `orgs`. A session already running on it
+    stays on it by its sealed use - also on a pool without any token file for its organization -, while no new session
+    is placed on it; with the hub's `orgs` back, nothing changed for it."""
+
+    async def body(env: Env) -> None:
+        hub = SubscriptionHub(env.hub).install()
+        record = hub.add(subscription_body(token=SHARED_TOKEN, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        name = operator.SHARED_PREFIX + record
+        row = {"subscription_id": record, "owner_id": ALICE}
+        released = state(entry(1, to_platform=False), subscriptions={"api": 5, "shared": [{**row, "orgs": [ORG]}]})
+        async with fallback_kit(env, None, files=(), own=False, desired_state=released) as found:
+            sid = await running(found)
+            pool = await operator.refreshed(found.context)
+            assert pool is not None
+            assert pool.bindings == {sid: name}
+            before = len(found.credentials())
+            found.set_desired(state(entry(1, to_platform=False), subscriptions={"api": 4, "shared": [row]}))
+            await renew(found, sid)
+            assert (pool.released, pool.unknown, sorted(pool.entries())) == ({}, frozenset({name}), [name])
+            assert pool.former(name, ORG)
+            assert not pool.allowed(name, ORG)  # no new session is placed on it
+            assert await operator.pick(found.context, ORG) is None
+            assert len(found.credentials()) == before  # nothing withdrawn, nothing renewed
+            assert sid not in access.provisions(found.context).withdrawn
+            assert (await found.stored(sid)).state == "working"
+            assert "operator_access_revoked" not in found.log()
+            assert "shared_release_ended" not in found.log()
+
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            await body(env)
+
+    asyncio.run(main())
 
 
 def _target_env(pool: Pool, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:

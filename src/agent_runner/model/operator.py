@@ -65,7 +65,8 @@ runner log and the metrics.
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`): the record is
   fetched and verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
   organization that both the hub releases it for - `orgs` of its row, the one rule of the hub's list and of this
-  placement (ADR-788; a row without valid `orgs` releases nothing) - and its **sealed** `use` allows - `orgs` names
+  placement (ADR-788; a row without valid `orgs` releases nothing for a new session, `Pool.former`) - and its
+  **sealed** `use` allows - `orgs` names
   it, or `pool` and the owner holds the platform role `operator` while the organization may use the operator's pool by
   the rule of the token files (`allows`). The hub names an organization for the pool only while the verified platform
   log grants it, so an organization the environment list alone grants gets the token files only (ADR-788 section 2 c,
@@ -275,8 +276,8 @@ class Pool:
     """`sub-<record ID>` -> the organizations the hub releases it for (`orgs` of its row of `subscriptions.shared`,
     the one rule of list and placement, ADR-788); None while no desired state with that list was read."""
     unknown: frozenset[str] = frozenset()
-    """`sub-<record ID>` listed in a row without valid `orgs` (a hub before ADR-788): released for no new session, and
-    no known end for a running one (`ended`)."""
+    """`sub-<record ID>` listed in a row without valid `orgs` (a hub before ADR-788): read, but released for no new
+    session; a session already running on it stays by the former rules (`former`) and has no known end (`ended`)."""
 
     def __repr__(self) -> str:
         return f"Pool(files={sorted(self.files)!r}, shared={sorted(self.shared)!r}, problem={self.problem!r})"
@@ -293,6 +294,13 @@ class Pool:
         if use is None:
             return name in self.files and self.allows(org_id)
         return self._listed(name, org_id) and self._sealed(use, org_id)
+
+    def former(self, name: str, org_id: str | None) -> bool:
+        """A session of `org_id` already running on `name` may stay on it by the former rules: the list names it in a
+        row without valid `orgs` (`unknown`, a hub before ADR-788) and its sealed use allows the organization. Never a
+        choice for a new session (`allowed`)."""
+        use = self.uses.get(name)
+        return name in self.unknown and use is not None and self._sealed(use, org_id)
 
     def _listed(self, name: str, org_id: str | None) -> bool:
         """The hub's list releases the shared entry for the organization (ADR-788)."""
@@ -975,12 +983,13 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     listed = found or []
     released = {SHARED_PREFIX + record: orgs for record, _owner, orgs in listed if orgs is not None}
     pool.released = None if found is None else released
-    # a row without `orgs` releases nothing: no entry for a new session, no known end for a running one (`ended`)
+    # a row without `orgs` releases nothing for a new session (`allowed`), but its entry is read, so a session already
+    # running on it keeps the former rules (`former`) and has no known end (`ended`)
     pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)
     kept = {
         SHARED_PREFIX + record_id
-        for record_id, owner, orgs in listed
-        if orgs is not None and await _shared_entry(context, pool, record_id, owner)
+        for record_id, owner, _orgs in listed
+        if await _shared_entry(context, pool, record_id, owner)
     }
     for name in [name for name in pool.shared if name not in kept]:
         del pool.shared[name]

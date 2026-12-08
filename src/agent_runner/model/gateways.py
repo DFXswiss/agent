@@ -177,14 +177,17 @@ async def operator_target(
     pool = await operator.refreshed(env.context)
     assert pool is not None  # `operator.bound` found a binding
     org = await hosted.org_for(env.context, session)
-    if not pool.serves(org):
+    # an entry of a hub before ADR-788 (a row without `orgs`) keeps a session already on it by the former rules
+    former = pool.former(name, org)
+    if not pool.serves(org) and not former:
         if pool.ended(name, org):
             return _ended(env, session, name)
         _line(env, f"operator_access_revoked session_id={session.id}")
         return None
     model = revocation.model_of(env.context, session)
     week = await required_week(env, session)
-    usable = pool.allowed(name, org) and not pool.refuses(name, model) and pool.week_full(name, week) is None
+    stays = pool.allowed(name, org) or former
+    usable = stays and not pool.refuses(name, model) and pool.week_full(name, week) is None
     current = pool.current(name) if usable else None
     if current is None:
         other = pool.choose(exclude=(name,), org_id=org, model=model, week=week)
