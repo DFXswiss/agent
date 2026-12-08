@@ -237,9 +237,15 @@ def test_the_previous_hub_code_keeps_the_rule(hub: HubHarness, scene: Scene) -> 
     expiry = "DELETE FROM hub.device_presence WHERE last_heartbeat_at <= %s"
     assert _old_code(hub, expiry, hub.clock.advance(_window(hub) + 1)) == 0
     assert _row(hub, device) == (TWO, again, ended)
-    # the row of a connection that has not ended is still the previous code's to delete while it serves
-    _connect(hub, device, ONE)
-    assert _old_code(hub, "DELETE FROM hub.device_presence WHERE device_id = %s", device) == 1
+    # its delete of a connection that has not ended reports the row (it audits the going offline once) and the row
+    # comes back as ended with its last contact time
+    live, _ = _connect(hub, device, ONE)
+    gone = "DELETE FROM hub.device_presence WHERE device_id = %s RETURNING device_id"
+    assert _old_code(hub, gone, device) == 1
+    kept = _row(hub, device)
+    assert kept[:2] == (ONE, live)
+    assert kept[2] is not None
+    assert _old_code(hub, gone, device) == 0  # now ended: its next delete finds nothing
 
 
 def test_a_device_that_never_connected_has_no_last_contact(scene: Scene) -> None:

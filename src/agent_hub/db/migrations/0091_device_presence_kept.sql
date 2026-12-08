@@ -17,17 +17,28 @@
 -- - a heartbeat of an ended connection (only `last_heartbeat_at` changes on a row with `disconnected_at` set) is
 --   skipped: the previous code finds no row and closes that socket, as it did when the row was gone;
 -- - the row of an ended connection is never deleted: the disconnect and expiry of the previous code skip it, so they
---   neither delete its last contact time nor audit `device.disconnect` a second time. A row of a connection that has
---   not ended is still deleted by that code while it serves.
--- The reads of the previous code do not know the column: while it serves, it counts a row the new code ended as online
--- until its last heartbeat is older than the online window (`AGENT_HUB_DEVICE_ONLINE_SECONDS`, 30 s) - for scheduling,
--- the DFX issuer, its device lists, the end of an interruption and its connect's online signal. That is the window the
--- previous code already had for a socket that dropped without a close; it ends with the rollout.
+--   neither delete its last contact time nor audit `device.disconnect` a second time;
+-- - the row of a connection that has not ended, which the disconnect or expiry of the previous code deletes (also when
+--   it stops at the rollout and closes its sockets), is written back at once as ended (`disconnected_at` = the
+--   database time) with its last contact time: that code still sees the row it deleted and audits the going offline
+--   once, and nothing is lost.
+-- The reads of the previous code do not know the column: while it serves, every read of it that asks whether a device
+-- is online counts a row the new code ended as online until its last heartbeat is older than the online window
+-- (`AGENT_HUB_DEVICE_ONLINE_SECONDS`, 30 s) - among them scheduling and placement, the failover sweep and watchdog,
+-- the DFX issuer, the model quotas, usage polling, session controls, the task queue, notifications, its device lists
+-- and its connect's online signal. That is the window the previous code already had for a socket that dropped without
+-- a close; it ends with the rollout.
 
 ALTER TABLE hub.device_presence ADD COLUMN disconnected_at timestamptz NULL;
 
 CREATE FUNCTION hub.device_presence_kept() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'DELETE' AND TG_WHEN = 'AFTER' THEN
+    INSERT INTO hub.device_presence
+      (device_id, hub_instance, connected_at, last_heartbeat_at, inbox_drained, disconnected_at)
+      VALUES (OLD.device_id, OLD.hub_instance, OLD.connected_at, OLD.last_heartbeat_at, OLD.inbox_drained, now());
+    RETURN NULL;
+  END IF;
   IF TG_OP = 'DELETE' THEN
     IF OLD.disconnected_at IS NOT NULL THEN
       RETURN NULL;
@@ -45,4 +56,6 @@ END
 $$;
 REVOKE ALL ON FUNCTION hub.device_presence_kept() FROM PUBLIC;
 CREATE TRIGGER device_presence_kept BEFORE UPDATE OR DELETE ON hub.device_presence
+  FOR EACH ROW EXECUTE FUNCTION hub.device_presence_kept();
+CREATE TRIGGER device_presence_kept_after AFTER DELETE ON hub.device_presence
   FOR EACH ROW EXECUTE FUNCTION hub.device_presence_kept();

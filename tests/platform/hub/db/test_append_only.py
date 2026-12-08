@@ -184,6 +184,8 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # the other triggers: the guard of the kept presence rows before every update and delete, also against the
     # previous hub code (migration 0091_device_presence_kept);
     expected.append(("device_presence", "device_presence_kept", "O", 1 | 2 | 8 | 16, "device_presence_kept"))
+    # and after a delete, which writes the deleted row back as ended (0 = after)
+    expected.append(("device_presence", "device_presence_kept_after", "O", 1 | 8, "device_presence_kept"))
     # the numbering of tasks and subagents before an insert (KOR-52, migration 0037; 4 = insert)
     expected.append(("session", "session_agent_path", "O", 1 | 2 | 4, "session_agent_path"))
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
