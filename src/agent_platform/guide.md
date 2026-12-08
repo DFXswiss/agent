@@ -1194,7 +1194,8 @@ orchestrator's conversation then also runs there: its text answers are mirrored 
 such a chat becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end
 encrypted: what is written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user
 this and pass `--confirm-notice` only after they agreed. The bot's token (from @BotFather) goes on stdin, never on the
-command line, and the tool never prints it; a bot serves one account only (`bot_in_use`). Linking an account needs the
+command line, and the tool never prints it; a bot serves one account only (`bot_in_use`). A new token of the same
+bot (after `token_revoked`) keeps the linked accounts; another bot starts without them. Linking an account needs the
 hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code and the link to the bot; the
 Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
 60` tells whether it was linked (`linked`, `waiting`, `expired`); a Telegram account that sent five wrong codes is

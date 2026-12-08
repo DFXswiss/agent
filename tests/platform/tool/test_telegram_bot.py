@@ -131,15 +131,16 @@ def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
     assert body is not None
     assert body["token"] == TOKEN
     assert credentials.valid_body(telegrambot.KIND, body)
-    # a new connect replaces the stored record (its accounts as well), as the web does
+    # a new connect replaces the stored record, as the web does: the same bot keeps its linked accounts
     with_accounts(tool, hub, device, 555)
     assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [555]
     report = {"state": "ok", "state_at": LINKED_AT, "refused": 2, "blocked": 1}
     fake.state(hub).reports[account.id] = report
-    # the same bot again keeps the reported state (the hub's mirror row is unchanged)
+    # the same bot again keeps the reported state (the hub's mirror row is unchanged) and the accounts
     code, same = connect(tool, "--confirm-notice")
     assert (code, same["version"]) == (0, 3)
     assert tool.run("telegram", "status")[1]["state"] == {"bot_id": 123456789, **report}
+    assert tool.run("telegram", "status")[1]["bot"]["accounts"] == [{"user_id": 555, "linked_at": LINKED_AT}]
     code, again = connect(tool, "--confirm-notice", token=OTHER_TOKEN)
     assert (code, again["version"], again["bot_id"]) == (0, 4, 987654321)
     code, after = tool.run("telegram", "status")
@@ -149,6 +150,61 @@ def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
     assert fake.state(hub).use == {account.id: 987654321}
     captured = capfd.readouterr()
     no_token_anywhere(hub, done, shown, same, again, after, captured.out, captured.err)
+
+
+def test_a_new_token_of_a_record_that_does_not_open_starts_without_accounts(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """S8 of Review 1: only an opened record of the same bot hands its accounts on; one whose author the reader's rule
+    does not admit is replaced without them."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    with_accounts(tool, hub, device, 555)
+    hub.credentials[(account.id, telegrambot.KIND)]["record"]["header"]["author"] = uuid7()
+    code, done = connect(tool, "--confirm-notice")
+    assert (code, done["version"]) == (0, 3)
+    assert tool.run("telegram", "status")[1]["bot"]["accounts"] == []
+
+
+def test_connect_builds_again_on_a_record_that_changed_meanwhile(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link the device wrote between the read and the write of a new token is never lost."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    real = credentials.read_record
+    linked = iter((888, 999))
+
+    def racing(account_: Account, kind: str) -> Any:
+        found = real(account_, kind)
+        user = next(linked, None)
+        if user is not None:  # the device links an account right after this read
+            with_accounts(tool, hub, device, user)
+        return found
+
+    monkeypatch.setattr(telegrambot, "read_record", racing)
+    code, done = connect(tool, "--confirm-notice")
+    # both attempts met a concurrent link: nothing written over it, the hub's conflict is reported
+    assert (code, done["error"], done["hub_error"]) == (1, "hub_refused", "version_conflict")
+    assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [888, 999]
+    linked = iter((111,))
+    code, done = connect(tool, "--confirm-notice")
+    assert (code, done["version"]) == (0, 5)
+    assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [888, 999, 111]
+
+
+def test_kept_accounts() -> None:
+    body = {
+        "token": TOKEN,
+        "bot_id": 123456789,
+        "bot_username": None,
+        "accounts": [account_row(555)],
+        "notice_confirmed_at": LINKED_AT,
+    }
+    assert telegrambot.kept_accounts(body, 123456789) == [account_row(555)]
+    assert telegrambot.kept_accounts(body, 987654321) == []
+    assert telegrambot.kept_accounts(None, 123456789) == []
+    assert telegrambot.kept_accounts({**body, "accounts": "x"}, 123456789) == []
 
 
 def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(

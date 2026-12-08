@@ -12,9 +12,11 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   /v1/me/telegram`: `state`, `state_at`, `refused`, `blocked`; null without a bot), shown as it is.
 - `telegram connect --confirm-notice [--username NAME]`: the token from stdin only (trimmed; never an argument, never
   printed or logged), checked for the form `<bot ID>:<30-64 characters>`; `--confirm-notice` states that the user
-  read `NOTICE` (without it nothing is stored); a new body without accounts, `PUT /v1/me/credentials/telegram_bot` with
-  the plaintext `bot_id` (a stored record is replaced). Another user's bot is `bot_in_use` (the hub's `409
-  id_conflict` with reason `bot_in_use`).
+  read `NOTICE` (without it nothing is stored); a new body, `PUT /v1/me/credentials/telegram_bot` with the plaintext
+  `bot_id` (a stored record is replaced): a new token of the same bot keeps the linked accounts of the stored record,
+  another bot - or a record that does not open - starts without accounts (`kept_accounts`, the web client's rule); a
+  record that changed meanwhile is read again. Another user's bot is `bot_in_use` (the hub's `409 id_conflict` with
+  reason `bot_in_use`).
 - `telegram link [--wait N]`: needs the stored bot and the user's hosted orchestrator running, connecting or paused
   with a device (`GET /v1/me/orchestrator`; otherwise `no_device` with reason `no_orchestrator`); draws the
   8-character Crockford-32 code (40 random bits), sends the device request `telegram.link {code_hash}` with `code_hash =
@@ -48,6 +50,7 @@ from agent_platform.credentials import (
     TELEGRAM_USERNAME_RE,
     put_record,
     read_record,
+    valid_telegram_bot,
 )
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.agent import crockford32
@@ -162,27 +165,50 @@ def _refused_bot(error: PlatformError) -> PlatformError:
     return error
 
 
+CHANGED: dict[str, Any] = {"changed": True}
+"""The guard's answer when the stored record is no longer the one the new version was built on."""
+
+
+def kept_accounts(base: Mapping[str, Any] | None, bot_id: int) -> list[Any]:
+    """The linked accounts a new token keeps: those of the stored record when it opens, has the contract's form and
+    names the same bot; none for another bot, without a record or for a record that does not open (the rule of
+    `connectTelegram` in the web client)."""
+    if base is None or not valid_telegram_bot(dict(base)) or base["bot_id"] != bot_id:
+        return []
+    return list(base["accounts"])
+
+
+def _connect_once(account: Account, fields: dict[str, Any], bot_id: int) -> dict[str, Any]:
+    """One attempt: the new body with the accounts `kept_accounts` keeps of the record just read, written only on that
+    record (a record that changed meanwhile is read again, so a concurrent link is never lost)."""
+    _record, base = read_record(account, KIND)
+
+    def same_base(_new: Mapping[str, Any], _stored: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        return CHANGED if current != base else None
+
+    body = {**fields, "accounts": kept_accounts(base, bot_id)}
+    return put_record(account, KIND, body, same_base, lambda: {"bot_id": bot_id})
+
+
 def connect(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if not args.confirm_notice:
         raise PlatformError("invalid_argument", reason="notice_not_confirmed")
     username = parse_username(args.username)
     token, bot_id = parse_token(context.read_stdin())
-    body = {
+    fields = {
         "token": token,
         "bot_id": bot_id,
         "bot_username": username,
-        "accounts": [],
         "notice_confirmed_at": format_time(datetime.now(UTC)),
     }
     try:
-        stored = put_record(account, KIND, body, plain=lambda: {"bot_id": bot_id})
+        for _attempt in range(WRITE_ATTEMPTS):
+            stored = _connect_once(account, fields, bot_id)
+            if stored is not CHANGED:
+                return {**stored, "bot_id": bot_id, "bot_username": username, "notice": NOTICE}
     except PlatformError as error:
         raise _refused_bot(error) from None
-    return {**stored, "bot_id": bot_id, "bot_username": username, "notice": NOTICE}
-
-
-CHANGED: dict[str, Any] = {"changed": True}
-"""The guard's answer when the stored record is no longer the one the new version was built on."""
+    raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
 def _unlink_once(account: Account, telegram_user: int) -> dict[str, Any]:
