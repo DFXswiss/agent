@@ -2,7 +2,7 @@
 // 08-monitoring.md section 6.2), as a calm page with its sub-pages (ADR-796):
 //
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page: the figures – devices, online, VMs, VMs that need
-//   attention (memory alarms and VMs set aside), devices with low capacity – and at most ten devices as one row each
+//   attention (the hub's count of memory alarms), devices with low capacity – and at most ten devices as one row each
 //   (name, online state in words, VMs, warning, CPU and memory as bars), ordered by a click on a column;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its values (kind, state, reachability,
@@ -418,11 +418,12 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       ...(counts.online < counts.devices && { tone: 'warn' as const }),
     },
     { id: 'vms', label: t('platform-fleet.figure.vms'), value: units.number(counts.vms) },
+    // rule E-58: the hub's count of the VMs with a memory alarm, the one the warning below names – no sum of the page
     {
       id: 'attention',
       label: t('platform-fleet.figure.attention'),
-      value: units.number(counts.attention),
-      ...(counts.attention > 0 && { tone: 'bad' as const }),
+      value: units.number(counts.alarms),
+      ...(counts.alarms > 0 && { tone: 'bad' as const }),
     },
     {
       id: 'low',

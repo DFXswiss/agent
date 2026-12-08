@@ -1,8 +1,8 @@
 // The overview "Who used how much", the page `/subscriptions/usage` of the category "AI subscriptions" (ADR-103,
 // `core/subscriptions/usage.ts`, `SubscriptionUsageScreen`; its heading `UsageHeader` is the page's own), as a calm
 // page (ADR-796): the period switch (the running 5-hour window, the running week or a chosen span), then the figures
-// that answer the page's question – how many subscriptions, how many are full, nearly full, in use and unused, and
-// the period –, then the ten fullest subscriptions that were used, one row each (`UsageRow`: name, used share, time to
+// that answer the page's question – how many subscriptions the hub lists, how many of them are in use and unused
+// (rule E-58: numbers of the hub's rows, no level of the page's own), and the period –, then the ten fullest subscriptions that were used, one row each (`UsageRow`: name, used share, time to
 // the reset, the people who used most of it). "Show all {n}" leads to the full list (`/subscriptions/usage/all`), the
 // unused subscriptions are one line that leads to that list filtered by them, and a row leads to the page of its
 // subscription, where its people, their tokens (input, output, cache read, cache write, total) and their sessions
@@ -93,18 +93,8 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
   const all = `/subscriptions/usage/all${state.query}`;
   const figures: Figure[] = [
     { id: 'all', label: t('subusage.figure.all'), value: count(counts.all) },
-    {
-      id: 'full',
-      label: t('subusage.figure.full'),
-      value: measured ? count(counts.full) : '–',
-      ...(counts.full > 0 && { tone: 'bad' as const }),
-    },
-    {
-      id: 'near',
-      label: t('subusage.figure.near'),
-      value: measured ? count(counts.near) : '–',
-      ...(counts.near > 0 && { tone: 'warn' as const }),
-    },
+    // rule E-58: the hub delivers no state "full" or "nearly full", so the page counts none; the bars of the rows and
+    // their order (the fullest first, by the hub's measured share) carry it
     { id: 'used', label: t('subusage.figure.used'), value: count(counts.used) },
     { id: 'unused', label: t('subusage.figure.unused'), value: count(counts.unused) },
     { id: 'period', label: t('subusage.period'), value: t(`subusage.period.${state.period}`) },

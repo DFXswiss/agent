@@ -56,7 +56,7 @@ describe('the use of a subscription', () => {
 });
 
 describe('the counts of the page', () => {
-  it('counts all, the ones that need a login, the unverified ones and the two uses', () => {
+  it('counts all and, per status, the rows that carry exactly that status (rule E-58: no rule of the page)', () => {
     const items = [
       sub('a', 'logged_in', { primary: true, use: null }),
       sub('b', 'login_needed', { use: { pool: true, orgs: [] } }),
@@ -65,7 +65,13 @@ describe('the counts of the page', () => {
       sub('e', 'unchecked', { use: null }),
       sub('f', 'logged_in'),
     ];
-    expect(manageCounts(items)).toEqual({ all: 6, login: 2, unverified: 2, shared: 1, measure: 2 });
-    expect(manageCounts([])).toEqual({ all: 0, login: 0, unverified: 0, shared: 0, measure: 0 });
+    expect(manageCounts(items)).toEqual({
+      all: 6,
+      status: { login_needed: 1, not_logged_in: 1, unverifiable: 1, unchecked: 1, logged_in: 2 },
+    });
+    expect(manageCounts([])).toEqual({
+      all: 0,
+      status: { login_needed: 0, not_logged_in: 0, unverifiable: 0, unchecked: 0, logged_in: 0 },
+    });
   });
 });

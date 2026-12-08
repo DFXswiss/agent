@@ -1,8 +1,8 @@
 // The Claude subscriptions of the user with "Add a subscription" (KOR-69, ADR-090; rules E-30, E-31), the page
 // "Manage subscriptions" as a calm page (ADR-796): "Add a subscription" and "Add several subscriptions" first
 // (KOR-73, ADR-100: `AddSeveral` when the device runs logins side by side; each finished login reads the list again
-// while the batch stays open), then the figures – how many subscriptions, how many need a login, how many could not
-// be verified, how many sessions may use and how many are only measured – and the ten subscriptions that need
+// while the batch stays open), then the figures – how many subscriptions the list holds and how many of them carry
+// each status (rule E-58: numbers of rows, no rule of the page's own) – and the ten subscriptions that need
 // attention first (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to
 // the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by use and state). The
 // list is the one of `loadSubscriptions`, read again after every change; the rows stay while it is read, so an open
@@ -23,7 +23,7 @@ import { useAppEnv } from '../shell/context';
 import { AddSeveral } from './AddSeveral';
 import { AddSubscription } from './AddSubscription';
 import { useParallel } from './fields';
-import { SubscriptionCard } from './SubscriptionCard';
+import { STATUS_TONE, SubscriptionCard } from './SubscriptionCard';
 import '../../core/i18n/lazy/subscription-login';
 
 type State =
@@ -112,20 +112,14 @@ export function SubscriptionManager() {
   const count = (value: number) => formatNumber(value, locale);
   const figures: Figure[] = [
     { id: 'all', label: t('subscription-login.figure.all'), value: count(counts.all) },
-    {
-      id: 'login',
-      label: t('subscription-login.figure.login'),
-      value: count(counts.login),
-      ...(counts.login > 0 && { tone: 'warn' as const }),
-    },
-    {
-      id: 'unverified',
-      label: t('subscription-login.figure.unverified'),
-      value: count(counts.unverified),
-      ...(counts.unverified > 0 && { tone: 'bad' as const }),
-    },
-    { id: 'shared', label: t('subscription-login.figure.shared'), value: count(counts.shared) },
-    { id: 'measure', label: t('subscription-login.figure.measure'), value: count(counts.measure) },
+    // rule E-58: one figure per status, each the number of rows that carry exactly that status, in the words of the
+    // rows; the colour of a status only while a row has it
+    ...MANAGE_STATUSES.map((status): Figure => ({
+      id: status,
+      label: t(`subscription-login.state.${status}`),
+      value: count(counts.status[status]),
+      ...(counts.status[status] > 0 && { tone: STATUS_TONE[status] }),
+    })),
   ];
   return (
     <section className="flex min-w-0 flex-col gap-3" data-testid="submanage.manager">

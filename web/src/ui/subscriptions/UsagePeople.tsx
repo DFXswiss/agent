@@ -21,7 +21,7 @@ import {
   type SubscriptionUsage,
   type UsageFigures,
 } from '../../core/subscriptions/usage';
-import { TOKEN_PARTS, tokenPart, usageLevel } from '../../core/subscriptions/usage-view';
+import { barLevel, TOKEN_PARTS, tokenPart } from '../../core/subscriptions/usage-view';
 import { selectTitle, type Title } from '../../core/tasks/directory';
 import { titles as titlesOfTasks, type TitleTarget } from '../../core/tasks/list';
 import { Disclosure } from '../calm/Disclosure';
@@ -33,6 +33,7 @@ import { useStore } from '../hooks/useStore';
 import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { useAppEnv } from '../shell/context';
 import { useTexts } from './texts';
+import { BAR_TONE } from './UsageParts';
 import '../../core/i18n/lazy/subusage';
 
 /** The sessions of a person shown at first and added per move, and the most rendered. */
@@ -90,7 +91,6 @@ export function UsageFacts({
 }) {
   const { t, locale } = useTexts();
   const when = (at: number) => exactTime(at, { locale, timeZone: localTimeZone() });
-  const level = usageLevel(usage);
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -115,7 +115,7 @@ export function UsageFacts({
           <UsageBar
             share={usage.measured.usedPercent / 100}
             label={t('subusage.row.bar', { name })}
-            tone={level === 'full' ? 'bad' : level === 'near' ? 'warn' : 'neutral'}
+            tone={BAR_TONE[barLevel(usage.measured.usedPercent)]}
             testId="subusage.measured.used"
           />
           <p className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700">

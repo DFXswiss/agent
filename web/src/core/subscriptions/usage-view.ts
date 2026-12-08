@@ -1,6 +1,7 @@
 // How "Who used how much" presents the hub's answer (`usage.ts`, ADR-103) as a calm page (ADR-796): which
-// subscriptions are full, nearly full, in use or unused, the order "fullest first", the people who used most of one,
-// and the period of the page in its address. Only presentation: every number is the hub's, nothing is estimated here.
+// subscriptions are in use or unused, the order "fullest first" by the hub's measured share, the people who used most
+// of one, and the period of the page in its address. Only presentation (rule E-58): every number is the hub's or the
+// number of rows it delivered; the page has no threshold and no level of its own, only the colour of a bar.
 import { freeLevel } from './subscriptions';
 import {
   dayOf,
@@ -46,18 +47,13 @@ export function periodQuery(period: UsagePeriod, range: DayRange | null): string
   return `?${query.toString()}`;
 }
 
-/** How full a subscription is in its measured window: `full` from 100 % used, `near` from 90 % (10 % left or less,
- *  the red level of "My subscriptions", `freeLevel`), `open` below, `unmeasured` without a reading of the window. */
-export type UsageLevel = 'full' | 'near' | 'open' | 'unmeasured';
-export const USAGE_LEVELS: readonly UsageLevel[] = ['full', 'near', 'open', 'unmeasured'];
+/** The colour of the bar of a measured window, by what is left of it: the colours of "My subscriptions"
+ *  (`freeLevel`: amber from 30 % left, red from 10 %). A colour only – the page counts and names no level of its own
+ *  (rule E-58: the hub delivers no "full" or "nearly full"). */
+export const barLevel = (usedPercent: number): 'ok' | 'warn' | 'low' => freeLevel(100 - usedPercent);
 
-export function usageLevel(usage: Pick<SubscriptionUsage, 'measured'>): UsageLevel {
-  if (usage.measured === null) return 'unmeasured';
-  if (usage.measured.usedPercent >= 100) return 'full';
-  return freeLevel(100 - usage.measured.usedPercent) === 'low' ? 'near' : 'open';
-}
-
-/** Somebody used the subscription in the span (the hub lists a person only with a use). */
+/** Somebody used the subscription in the span: the hub's list of its people is not empty (the hub lists a person only
+ *  with a use). */
 export const isUsed = (usage: Pick<SubscriptionUsage, 'people'>): boolean => usage.people.length > 0;
 
 /** The tokens the page knows of a subscription: the hub's total of an own one, else the listed people's (the caller's
@@ -80,19 +76,17 @@ export function byFullest(a: SubscriptionUsage, b: SubscriptionUsage): number {
 export const byTokens = (a: SubscriptionUsage, b: SubscriptionUsage): number =>
   usageTokens(b) - usageTokens(a) || byFullest(a, b);
 
-/** The counts the page opens with. */
+/** The counts the page opens with (rule E-58: only numbers of rows the hub delivered): every subscription of the
+ *  answer, and the ones whose list of people is, or is not, empty. */
 export interface UsageCounts {
   readonly all: number;
-  readonly full: number;
-  readonly near: number;
   readonly used: number;
   readonly unused: number;
 }
 
 export function usageCounts(list: readonly SubscriptionUsage[]): UsageCounts {
-  const level = (wanted: UsageLevel) => list.filter((usage) => usageLevel(usage) === wanted).length;
   const used = list.filter(isUsed).length;
-  return { all: list.length, full: level('full'), near: level('near'), used, unused: list.length - used };
+  return { all: list.length, used, unused: list.length - used };
 }
 
 /** The largest share of the tokens first, then the most tokens, then by ID. */

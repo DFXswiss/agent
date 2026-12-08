@@ -1,5 +1,5 @@
 // U-WEB-ui-subscriptions (KOR-75, ADR-103; calm pages ADR-796): "Who used how much" – the landing page
-// `/subscriptions/usage` with its figures (subscriptions, full, nearly full, in use, unused, the period), the ten
+// `/subscriptions/usage` with its figures (subscriptions, in use, unused, the period: rule E-58), the ten
 // fullest subscriptions in use as rows (name, used share, time to the reset, the people who used most), the unused
 // ones as one line and "Show all {n}"; its full list `/subscriptions/usage/all` with search, order and filters; the
 // page of one subscription `/subscriptions/usage/:subscription` with its span, its measured use, its total and its
@@ -143,13 +143,15 @@ describe('who used how much: the landing page', () => {
     open(t);
     await waitFor(() => expect(rows()).toHaveLength(4));
     expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=five_hour');
-    // the summary first: at most six figures
-    expect(screen.getByTestId('subusage.overview.figures').children).toHaveLength(6);
+    // the summary first: the hub's rows, the ones it lists people for and the ones it lists none for, the period – no
+    // "full" or "nearly full", a level the hub does not deliver (rule E-58)
+    expect([...screen.getByTestId('subusage.overview.figures').children].map((node) => node.textContent)).toEqual([
+      'Subscriptions5',
+      'In use4',
+      'Unused1',
+      'Period5-hour window',
+    ]);
     expect(figure('all')).toHaveTextContent('Subscriptions5');
-    expect(figure('full')).toHaveTextContent('Full1');
-    expect(within(figure('full')).getByText('1')).toHaveAttribute('data-tone', 'bad');
-    expect(figure('near')).toHaveTextContent('Nearly full1');
-    expect(within(figure('near')).getByText('1')).toHaveAttribute('data-tone', 'warn');
     expect(figure('used')).toHaveTextContent('In use4');
     expect(figure('unused')).toHaveTextContent('Unused1');
     expect(figure('period')).toHaveTextContent('Period5-hour window');
@@ -169,7 +171,6 @@ describe('who used how much: the landing page', () => {
     expect(within(own).getByTestId('subusage.row.people')).toHaveTextContent(/^you 75%, .+ 25%$/);
     expect(within(own).queryByTestId('subusage.row.foreign')).toBeNull();
     expect(own.closest('li')).toHaveAttribute('data-own', 'yes');
-    expect(own.closest('li')).toHaveAttribute('data-level', 'open');
     expect(own.closest('li')).toHaveAttribute('data-used', 'yes');
     expect(within(rows()[0]!).getByTestId('subusage.row.used')).toHaveAttribute('data-tone', 'bad');
     // another person's own subscription: named by its owner, the own use only, no reading and so no reset
@@ -214,9 +215,8 @@ describe('who used how much: the landing page', () => {
     expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=week');
     expect(screen.getByTestId('subusage.period.week')).toBeChecked();
     expect(figure('period')).toHaveTextContent('PeriodWeek');
-    expect(figure('near')).toHaveTextContent('Nearly full1');
-    expect(figure('full')).toHaveTextContent('Full0');
-    expect(within(figure('full')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+    expect(figure('used')).toHaveTextContent('In use10');
+    expect(figure('unused')).toHaveTextContent('Unused2');
     expect(keys('subusage.list')[0]).toBe(sub(9));
     const all = screen.getByTestId('subusage.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
@@ -265,9 +265,7 @@ describe('who used how much: the landing page', () => {
       `?period=range&explain=1&from=${dayOf(NOW - 6 * 86_400_000)}&to=${dayOf(NOW)}`,
     );
     expect(screen.getByTestId('subusage.estimate-note')).toHaveTextContent('measures no quota for a chosen period');
-    // no quota is measured for a chosen span: no count of full ones
-    expect(figure('full')).toHaveTextContent('Full–');
-    expect(figure('near')).toHaveTextContent('Nearly full–');
+    expect(figure('period')).toHaveTextContent('PeriodChoose');
     const calls = t.client.of(USAGE).length;
     fireEvent.change(screen.getByTestId('subusage.from'), { target: { value: '2025-01-01' } });
     expect(await screen.findByTestId('subusage.range-invalid')).toHaveTextContent('at most 92 days');
@@ -414,18 +412,15 @@ describe('who used how much: the full list', () => {
     expect(address(router)).toBe('/subscriptions/usage/all#q=subscription+of');
     expect(allKeys()).toEqual([OTHER]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    // one filter is visible beside the search, the others stand behind "More filters"
+    // the two filters stand beside the search: by what the hub lists (people or none) and by its flag `own` – no
+    // filter by a fill level of the page's own (rule E-58)
+    expect(screen.queryByTestId('calm.filter.more')).toBeNull();
+    expect(screen.queryByLabelText('Fill level')).toBeNull();
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'unused' } });
     expect(address(router)).toBe('/subscriptions/usage/all?use=unused');
     expect(allKeys()).toEqual([sub(1)]);
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'used' } });
     expect(allKeys()).toEqual([sub(2), SUB, OTHER]);
-    fireEvent.click(screen.getByTestId('calm.filter.more'));
-    fireEvent.change(screen.getByLabelText('Fill level'), { target: { value: 'near' } });
-    expect(allKeys()).toEqual([sub(2)]);
-    fireEvent.change(screen.getByLabelText('Fill level'), { target: { value: 'unmeasured' } });
-    expect(allKeys()).toEqual([OTHER]);
-    fireEvent.change(screen.getByLabelText('Fill level'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'own' } });
     expect(allKeys()).toEqual([sub(2), SUB]);
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'foreign' } });
@@ -577,7 +572,7 @@ describe('who used how much: one subscription', () => {
     });
     t.client.on(USAGE, () => ({
       period: 'week',
-      subscriptions: [foreign(t), pool, entry(t, { subscription_id: sub(3), measured: measured(92) })],
+      subscriptions: [foreign(t), pool, entry(t, { subscription_id: sub(3), measured: measured(75) })],
     }));
     open(t, `/subscriptions/usage/${OTHER}?period=week`);
     await waitFor(() => expect(people()).toHaveLength(1));
@@ -600,8 +595,9 @@ describe('who used how much: one subscription', () => {
     expect(screen.getByRole('main').textContent).not.toMatch(UUID);
     cleanup();
     open(t, `/subscriptions/usage/${sub(3)}?period=week`);
-    const near = await screen.findByTestId('subusage.subscription');
-    expect(within(near).getByTestId('subusage.measured.used')).toHaveAttribute('data-tone', 'warn');
+    // the colour of the bar is the one "My subscriptions" gives the share that is left (a quarter: amber)
+    const amber = await screen.findByTestId('subusage.subscription');
+    expect(within(amber).getByTestId('subusage.measured.used')).toHaveAttribute('data-tone', 'warn');
     // the list does not hold this own subscription: it has no name of its own
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^subscription$/);
   });

@@ -1,9 +1,11 @@
 // U-WEB-subscriptions (ADR-103, calm pages ADR-796): how "Who used how much" presents the hub's answer – the period
-// of the page in its address, how full a subscription is, which ones are used, the order "fullest first", the counts
+// of the page in its address, the colour of a bar, which ones are used, the order "fullest first", the counts
 // the page opens with, the people who used most of one and the parts of a token count.
 import { describe, expect, it } from 'vitest';
+import { freeLevel } from '../../../src/core/subscriptions/subscriptions';
 import type { PersonUsage, SubscriptionUsage, UsageFigures } from '../../../src/core/subscriptions/usage';
 import {
+  barLevel,
   byFullest,
   byShare,
   byTokens,
@@ -15,7 +17,6 @@ import {
   tokenPart,
   topPeople,
   usageCounts,
-  usageLevel,
   usageTokens,
 } from '../../../src/core/subscriptions/usage-view';
 
@@ -79,15 +80,11 @@ describe('the period of the page in its address', () => {
   });
 });
 
-describe('how full a subscription is', () => {
-  it('is full from 100 %, nearly full from 90 %, open below, unmeasured without a reading', () => {
-    expect(usageLevel(usage('a', 100))).toBe('full');
-    expect(usageLevel(usage('a', 140))).toBe('full');
-    expect(usageLevel(usage('a', 99.9))).toBe('near');
-    expect(usageLevel(usage('a', 90))).toBe('near');
-    expect(usageLevel(usage('a', 89.9))).toBe('open');
-    expect(usageLevel(usage('a', 0))).toBe('open');
-    expect(usageLevel(usage('a', null))).toBe('unmeasured');
+describe('the use of a subscription', () => {
+  it('colours the bar of a used share as "My subscriptions" colours the free share that is left', () => {
+    expect([0, 50, 80, 95, 100, 140].map((used) => barLevel(used))).toEqual(
+      [100, 50, 20, 5, 0, -40].map((free) => freeLevel(free)),
+    );
   });
 
   it('counts a subscription as used when the hub lists a person, and its tokens by the total or the listed people', () => {
@@ -118,9 +115,9 @@ describe('the order and the counts', () => {
     expect([...list].sort(byTokens).map((item) => item.subscriptionId)).toEqual(['c', 'a', 'b', 'd', 'e', 'f']);
   });
 
-  it('counts all, the full, the nearly full, the used and the unused ones', () => {
-    expect(usageCounts(list)).toEqual({ all: 6, full: 1, near: 2, used: 3, unused: 3 });
-    expect(usageCounts([])).toEqual({ all: 0, full: 0, near: 0, used: 0, unused: 0 });
+  it('counts the rows, the used and the unused ones – no level of its own (rule E-58)', () => {
+    expect(usageCounts(list)).toEqual({ all: 6, used: 3, unused: 3 });
+    expect(usageCounts([])).toEqual({ all: 0, used: 0, unused: 0 });
   });
 });
 

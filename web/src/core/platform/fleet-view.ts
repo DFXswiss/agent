@@ -1,7 +1,7 @@
 // How the platform overview of devices and VMs (`fleet.ts`, 06-web.md section 7.6) is presented as a calm page
 // (ADR-796): the figures the page opens with, what makes a device, a VM or a group of VMs need attention, the catalog
-// key of a VM's state, and the orders of the devices. Only presentation: every count, share and group is the hub's;
-// what is added up here are the hub's own counts.
+// key of a VM's state, and the orders of the devices. Only presentation: every count, share and group is the hub's
+// (rule E-58).
 import { vmMemory } from '../monitoring/memory';
 import { type Fleet, type FleetDevice, type FleetVm, GROUPS, type VmGroupEntry } from './fleet';
 
@@ -34,31 +34,22 @@ export const deviceNeedsAttention = (device: FleetDevice): boolean =>
   device.capacity_low ||
   device.group_counts.broken > 0;
 
-/** The figures the page opens with: the hub's counts of the whole platform, and the VMs that need attention – the
- *  hub's count of memory alarms and its counts of the VMs set aside on the listed devices. */
+/** The figures the page opens with (rule E-58: each a value of the hub or a number of its rows, no sum of the page's
+ *  own): the hub's counts of the whole platform, its count of the VMs with a memory alarm (`summary.memory_alarms`,
+ *  the figure "VMs that need attention" the page always showed), and the listed devices the hub flags as low on
+ *  capacity. */
 export interface FleetCounts {
   readonly devices: number;
   readonly online: number;
   readonly vms: number;
   readonly alarms: number;
-  readonly broken: number;
-  readonly attention: number;
-  /** The listed devices whose capacity is low. */
+  /** The listed devices whose capacity is low (the hub's flag `capacity_low`). */
   readonly low: number;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
-  const broken = fleet.devices.reduce((sum, device) => sum + device.group_counts.broken, 0);
   const { devices, online, vms, memory_alarms: alarms } = fleet.summary;
-  return {
-    devices,
-    online,
-    vms,
-    alarms,
-    broken,
-    attention: alarms + broken,
-    low: fleet.devices.filter((device) => device.capacity_low).length,
-  };
+  return { devices, online, vms, alarms, low: fleet.devices.filter((device) => device.capacity_low).length };
 }
 
 /** The columns the device list may be ordered by. */

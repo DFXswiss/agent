@@ -106,25 +106,10 @@ describe('what needs attention', () => {
 const EMPTY = { devices: [], vms: [], orgs: [], summary: { devices: 0, online: 0, vms: 0, memory_alarms: 0 } };
 
 describe('the figures of the page', () => {
-  it("are the hub's counts: the whole platform, the memory alarms and the VMs set aside on the listed devices", () => {
-    expect(fleetCounts(fleet)).toEqual({
-      devices: 12,
-      online: 11,
-      vms: 40,
-      alarms: 3,
-      broken: 3,
-      attention: 6,
-      low: 1,
-    });
-    expect(fleetCounts(parseFleet(EMPTY))).toEqual({
-      devices: 0,
-      online: 0,
-      vms: 0,
-      alarms: 0,
-      broken: 0,
-      attention: 0,
-      low: 0,
-    });
+  it("are the hub's (rule E-58): its summary, and the listed devices it flags as low on capacity – no sum", () => {
+    // three VMs are set aside on the listed devices: they are not added to the hub's count of memory alarms
+    expect(fleetCounts(fleet)).toEqual({ devices: 12, online: 11, vms: 40, alarms: 3, low: 1 });
+    expect(fleetCounts(parseFleet(EMPTY))).toEqual({ devices: 0, online: 0, vms: 0, alarms: 0, low: 0 });
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
   });
 });

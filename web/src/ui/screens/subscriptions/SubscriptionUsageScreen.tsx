@@ -4,7 +4,7 @@
 //   the ten fullest subscriptions that were used, the unused ones as one line; a link leads back to "My
 //   subscriptions";
 // - `/subscriptions/usage/all` (`SubscriptionUsageAllScreen`), its full list: every subscription of the answer with
-//   search, order and filters (used or unused, how full, own or another owner's);
+//   search, order and filters (used or unused, own or another owner's);
 // - `/subscriptions/usage/:subscription` (`SubscriptionUsageDetailScreen`), one subscription: its span, its measured
 //   use, its total and the people who used it, each with the tokens by kind and the sessions on request.
 //
@@ -15,7 +15,7 @@
 import { useMemo } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import type { SubscriptionRow } from '../../../core/subscriptions/subscriptions';
-import { byFullest, byShare, byTokens, isUsed, USAGE_LEVELS, usageLevel } from '../../../core/subscriptions/usage-view';
+import { byFullest, byShare, byTokens, isUsed } from '../../../core/subscriptions/usage-view';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
@@ -94,7 +94,6 @@ function Waiting({ title, subs }: { readonly title: string; readonly subs: Subsc
 
 const matchesUsage = (item: UsageItem, values: Readonly<Record<string, string>>): boolean =>
   (values.use === '' || (values.use === 'used') === isUsed(item.usage)) &&
-  (values.level === '' || usageLevel(item.usage) === values.level) &&
   (values.owner === '' || (values.owner === 'own') === item.usage.own);
 
 function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; readonly now: number }) {
@@ -125,11 +124,6 @@ function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; re
         key: 'use',
         label: t('subusage.filter.use'),
         options: ['used', 'unused'].map((value) => ({ value, label: t(`subusage.filter.use.${value}`) })),
-      },
-      {
-        key: 'level',
-        label: t('subusage.filter.level'),
-        options: USAGE_LEVELS.map((value) => ({ value, label: t(`subusage.filter.level.${value}`) })),
       },
       {
         key: 'owner',

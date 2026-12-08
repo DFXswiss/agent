@@ -7,7 +7,7 @@
 import { Link } from 'react-router-dom';
 import { formatPercent } from '../../core/monitoring/units';
 import { MAX_DAYS, PERIODS, type SubscriptionUsage } from '../../core/subscriptions/usage';
-import { topPeople, type UsageLevel, usageLevel } from '../../core/subscriptions/usage-view';
+import { barLevel, topPeople } from '../../core/subscriptions/usage-view';
 import { Disclosure } from '../calm/Disclosure';
 import { NameWithId } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -22,12 +22,8 @@ import '../../core/i18n/lazy/subusage';
 /** The people a row names; the rest is a count. */
 export const PEOPLE_SHOWN = 3;
 
-const LEVEL_TONE: Readonly<Record<UsageLevel, Tone>> = {
-  full: 'bad',
-  near: 'warn',
-  open: 'neutral',
-  unmeasured: 'neutral',
-};
+/** The colour of a bar of the used share, by what is left (`barLevel`): a colour only, the page names no level. */
+export const BAR_TONE: Readonly<Record<'ok' | 'warn' | 'low', Tone>> = { ok: 'neutral', warn: 'warn', low: 'bad' };
 
 /** The period switch and, for a chosen span, its two days; an invalid span says so (nothing is read for it). */
 export function PeriodSwitch({ state, invalid }: { readonly state: UsagePeriodState; readonly invalid: boolean }) {
@@ -168,7 +164,6 @@ export const usageKey = (item: UsageItem): string => item.usage.subscriptionId;
 export const usageAttributes = (item: UsageItem) => ({
   'data-key': item.usage.subscriptionId,
   'data-own': item.usage.own ? 'yes' : 'no',
-  'data-level': usageLevel(item.usage),
   'data-used': item.usage.people.length > 0 ? 'yes' : 'no',
 });
 
@@ -182,7 +177,6 @@ const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-80
 export function UsageRow({ item }: RowProps<UsageItem>) {
   const { t, locale } = useTexts();
   const { usage, name } = item;
-  const level = usageLevel(usage);
   const link = (
     <Link className={LINK} to={item.to} data-testid="subusage.row.link">
       {name}
@@ -215,7 +209,7 @@ export function UsageRow({ item }: RowProps<UsageItem>) {
         <UsageBar
           share={usage.measured.usedPercent / 100}
           label={t('subusage.row.bar', { name })}
-          tone={LEVEL_TONE[level]}
+          tone={BAR_TONE[barLevel(usage.measured.usedPercent)]}
           testId="subusage.row.used"
         />
       )}

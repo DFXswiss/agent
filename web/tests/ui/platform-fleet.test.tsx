@@ -223,14 +223,15 @@ describe('platform overview: the landing page', () => {
     expect(platform).toHaveTextContent('Platform');
     await waitFor(() => expect(devices()).toHaveLength(2));
     expect(screen.getByTestId('platform-fleet.live')).toHaveTextContent('every 15 s');
-    // the summary first: the hub's counts, the VMs that need attention (one alarm and one VM set aside)
+    // the summary first: the hub's counts; the VMs that need attention are its count of memory alarms alone (rule
+    // E-58: the VM set aside on a listed device is not added to it)
     expect(screen.getByTestId('platform-fleet.overview.figures').children).toHaveLength(5);
     expect(figure('devices')).toHaveTextContent('Devices2');
     expect(figure('online')).toHaveTextContent('Online1');
     expect(within(figure('online')).getByText('1')).toHaveAttribute('data-tone', 'warn');
     expect(figure('vms')).toHaveTextContent('VMs5');
-    expect(figure('attention')).toHaveTextContent('VMs that need attention2');
-    expect(within(figure('attention')).getByText('2')).toHaveAttribute('data-tone', 'bad');
+    expect(figure('attention')).toHaveTextContent('VMs that need attention1');
+    expect(within(figure('attention')).getByText('1')).toHaveAttribute('data-tone', 'bad');
     expect(figure('low')).toHaveTextContent('Devices with low capacity1');
     // the plural comes from the catalog
     expect(screen.getByTestId('platform-fleet.memory-warning')).toHaveTextContent(/^1 VM needs attention:/);
@@ -746,7 +747,8 @@ describe('platform overview: one device', () => {
     expect(red).toHaveTextContent(/^Capacity low: CPU and memory$/);
     expect(red).toHaveAttribute('data-tone', 'red');
     expect(figure('low')).toHaveTextContent('Devices with low capacity2');
-    expect(figure('attention')).toHaveTextContent('3');
+    // the three VMs set aside are on the row of their device, not in the hub's count of memory alarms
+    expect(figure('attention')).toHaveTextContent('VMs that need attention0');
     void view.router.navigate(`/platform/fleet/${DEVICE}`);
     const device = await screen.findByTestId('platform-fleet.device');
     expect(within(device).getByTestId('platform-fleet.device.capacity-low')).toHaveTextContent(

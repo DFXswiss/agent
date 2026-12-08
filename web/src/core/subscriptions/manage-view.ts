@@ -36,24 +36,16 @@ export function kindOfUse(item: Pick<Subscription, 'primary' | 'use'>): UseKind 
   return item.use.pool || item.use.orgs.length > 0 ? 'shared' : 'measure';
 }
 
-/** The counts the page opens with. */
+/** The counts the page opens with (rule E-58: numbers of rows only, no rule of the page's own): every listed
+ *  subscription, and per status the ones that carry exactly that status. */
 export interface ManageCounts {
   readonly all: number;
-  /** Need a login. */
-  readonly login: number;
-  /** Not verifiable, or not checked yet. */
-  readonly unverified: number;
-  readonly shared: number;
-  readonly measure: number;
+  readonly status: Readonly<Record<SubscriptionStatus, number>>;
 }
 
 export function manageCounts(items: readonly Subscription[]): ManageCounts {
-  const count = (test: (item: Subscription) => boolean) => items.filter(test).length;
-  return {
-    all: items.length,
-    login: count((item) => needsLogin(item.status)),
-    unverified: count((item) => item.status === 'unverifiable' || item.status === 'unchecked'),
-    shared: count((item) => kindOfUse(item) === 'shared'),
-    measure: count((item) => kindOfUse(item) === 'measure'),
-  };
+  const status = Object.fromEntries(
+    MANAGE_STATUSES.map((wanted) => [wanted, items.filter((item) => item.status === wanted).length]),
+  ) as Record<SubscriptionStatus, number>;
+  return { all: items.length, status };
 }

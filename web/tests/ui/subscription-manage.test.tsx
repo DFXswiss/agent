@@ -1,6 +1,5 @@
 // U-WEB-ui-subscriptions (KOR-69, ADR-090; calm pages ADR-796): "Manage subscriptions" as a calm page – the landing
-// page opens with "Add" and its figures (subscriptions, login needed, not verified, shared with sessions, only
-// measured), then at most ten subscriptions, the ones that need attention first, and "Show all {n}"; the full list
+// page opens with "Add" and its figures (the subscriptions, and how many carry each status: rule E-58), then at most ten subscriptions, the ones that need attention first, and "Show all {n}"; the full list
 // `/subscriptions/manage/all` has every subscription with search, order and the filters use and state, keeps its state
 // in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
 // subject of `subscription-logins.test.tsx`.
@@ -75,14 +74,20 @@ describe('Manage subscriptions: the landing page', () => {
     const manager = screen.getByTestId('submanage.manager');
     expect(manager.querySelector('button')).toBe(screen.getByTestId('submanage.add'));
     expect(screen.getByTestId('submanage.add').className).toContain('bg-blue-700');
-    expect(screen.getByTestId('submanage.overview.figures').children).toHaveLength(5);
-    expect(figure('all')).toHaveTextContent('Subscriptions12');
-    expect(figure('login')).toHaveTextContent('Login needed2');
-    expect(within(figure('login')).getByText('2')).toHaveAttribute('data-tone', 'warn');
-    expect(figure('unverified')).toHaveTextContent('Not verified1');
-    expect(within(figure('unverified')).getByText('1')).toHaveAttribute('data-tone', 'bad');
-    expect(figure('shared')).toHaveTextContent('Shared with sessions3');
-    expect(figure('measure')).toHaveTextContent('Only measured8');
+    // rule E-58: every figure is the number of rows, or of the rows that carry exactly one status, in the rows' words
+    expect([...screen.getByTestId('submanage.overview.figures').children].map((node) => node.textContent)).toEqual([
+      'Subscriptions12',
+      'Login needed1',
+      'Not logged in1',
+      'Not verifiable1',
+      'Not checked yet0',
+      'Logged in9',
+    ]);
+    expect(within(figure('login_needed')).getByText('1')).toHaveAttribute('data-tone', 'bad');
+    expect(within(figure('not_logged_in')).getByText('1')).toHaveAttribute('data-tone', 'warn');
+    expect(within(figure('unverifiable')).getByText('1')).toHaveAttribute('data-tone', 'bad');
+    expect(within(figure('unchecked')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+    expect(within(figure('logged_in')).getByText('9')).toHaveAttribute('data-tone', 'good');
     // at most ten rows: the login the provider asks for, the one never logged in, the one that does not verify, then
     // the logged-in ones with the most room first
     expect(screen.getByRole('list', { name: 'The subscriptions that need attention first' })).toBe(
@@ -137,8 +142,8 @@ describe('Manage subscriptions: the landing page', () => {
     expect(within(card).getByTestId('subcard.mailbox')).toHaveTextContent('Mailbox: box@example.com');
     expect(document.body.innerHTML).not.toContain('not-real');
     expect(screen.queryByTestId('submanage.overview.show-all')).toBeNull();
-    expect(within(figure('login')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
-    expect(within(figure('unverified')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+    expect(within(figure('login_needed')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+    expect(within(figure('unverifiable')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
   });
 
   it('gives every state its tone', () => {
@@ -166,7 +171,8 @@ describe('Manage subscriptions: the landing page', () => {
     const team = screen.getByTestId(`subcard.${id(1)}`);
     expect(within(team).getByTestId('subcard.use-kind')).toHaveTextContent('für Sessions freigegeben');
     expect(within(team).getByRole('button', { name: 'Aktionen für Team' })).toBeInTheDocument();
-    expect(figure('shared')).toHaveTextContent('Für Sessions freigegeben1');
+    expect(figure('all')).toHaveTextContent('Abos2');
+    expect(figure('login_needed')).toHaveTextContent('Anmeldung nötig0');
   });
 });
 
