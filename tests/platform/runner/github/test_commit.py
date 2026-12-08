@@ -6,6 +6,7 @@ size limits, invalid exports and the scratch directory."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -22,7 +23,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import commit, gitobj, snapshot
-from agent_runner.github.client import GitHubOptions
+from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.snapshot import SnapFile, Snapshot, SnapshotInvalid
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
@@ -32,6 +33,7 @@ from agent_runner.sessions import records as session_records
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, GitHub
 from .run10_kit import R10, MockDouble, known_user, refused, run10, world
+from .test_client import answering, mock_client
 
 SCHEMAS = SchemaSet(CONTRACTS)
 README = "README.md"
@@ -220,6 +222,9 @@ def test_files_that_are_no_text_or_beyond_the_inline_room_go_as_blobs(
         root = await checked_out(r, sid)
         (root / "a.txt").write_text("abc\n")  # 4 bytes: the whole room
         (root / "b.txt").write_text("b\n")  # beyond the room
+        (root / "c.txt").write_text("abc\n")  # the text of a.txt at another path, beyond the room: a blob (review 2)
+        (root / "dup1.bin").write_bytes(b"\x00x")
+        (root / "dup2.bin").write_bytes(b"\x00x")  # the same content again: posted once
         (root / "nul.bin").write_bytes(b"a\x00b")
         (root / "latin.txt").write_bytes(b"caf\xe9\n")
         start = len(r.journal())
@@ -227,14 +232,70 @@ def test_files_that_are_no_text_or_beyond_the_inline_room_go_as_blobs(
         assert op.state == "succeeded", op.answer
         assert op.result is not None
         posted = [line for line in r.journal()[start:] if line.startswith("POST")]
-        assert posted.count(f"POST /repos/{REPO}/git/blobs") == 3
+        assert posted.count(f"POST /repos/{REPO}/git/blobs") == 5  # b, c, dup (once), latin, nul
         after = files_of(github, op.result["commit_sha"])
-        assert after["a.txt"][1] == b"abc\n"
+        assert after["a.txt"][1] == after["c.txt"][1] == b"abc\n"
         assert after["b.txt"][1] == b"b\n"
+        assert after["dup1.bin"][1] == after["dup2.bin"][1] == b"\x00x"
         assert after["nul.bin"][1] == b"a\x00b"
         assert after["latin.txt"][1] == b"caf\xe9\n"
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def upload_case(tmp_path: Path) -> tuple[dict[str, Any], str]:
+    """Two paths with the same text and a deletion, the text stored in the scratch directory as a snapshot keeps it."""
+    text = b"same\n"
+    sha = gitobj.blob_sha(text)
+    stored = snapshot.blob_path(tmp_path, sha)
+    stored.parent.mkdir(parents=True, exist_ok=True)
+    stored.write_bytes(text)
+    entries = [
+        {"path": "gone.txt", "mode": gitobj.FILE_MODE, "type": "blob", "sha": None},
+        {"path": "x.txt", "mode": gitobj.FILE_MODE, "type": "blob", "sha": sha},
+        {"path": "y.txt", "mode": gitobj.FILE_MODE, "type": "blob", "sha": sha},
+    ]
+    return {"entries": entries, "parent_tree": "p" * 40}, sha
+
+
+def test_a_refused_tree_with_inline_texts_is_built_from_blobs(tmp_path: Path) -> None:
+    """Review 2 of ADR-798: GitHub refusing the tree that carries the texts inline (a body too large, a text it does
+    not take) is no failure of the commit: the texts go as blobs, each content once, and the tree is built again."""
+    data, sha = upload_case(tmp_path)
+    transport = answering(
+        httpx.Response(422, json={"message": "Invalid tree info"}),
+        httpx.Response(201, json={"sha": sha}),
+        httpx.Response(201, json={"sha": "t" * 40}),
+    )
+
+    async def body() -> None:
+        async with mock_client(transport) as client:
+            await commit._upload(client, "o/r", data, tmp_path, tree_sha="t" * 40)
+
+    asyncio.run(body())
+    seen = transport.seen  # type: ignore[attr-defined]
+    assert [request.url.path.rsplit("/", 1)[-1] for request in seen] == ["trees", "blobs", "trees"]
+    first, last = json.loads(seen[0].content)["tree"], json.loads(seen[2].content)["tree"]
+    assert [entry.get("content") for entry in first] == [None, "same\n", "same\n"]
+    assert [entry.get("sha") for entry in last] == [None, sha, sha]
+
+
+def test_a_tree_refused_for_a_moment_or_without_inline_texts_fails_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data, sha = upload_case(tmp_path)
+
+    async def upload(*answers: httpx.Response) -> None:
+        async with mock_client(answering(*answers)) as client:
+            await commit._upload(client, "o/r", data, tmp_path, tree_sha="t" * 40)
+
+    with pytest.raises(GitHubError) as moment:  # retryable: the pipeline tries the commit again
+        asyncio.run(upload(httpx.Response(502)))
+    assert moment.value.retryable
+    monkeypatch.setattr(commit, "INLINE_BYTES", 0)
+    with pytest.raises(GitHubError) as refused_tree:  # no text went inline: GitHub's refusal stands
+        asyncio.run(upload(httpx.Response(201, json={"sha": sha}), httpx.Response(422, json={"message": "No."})))
+    assert refused_tree.value.kind == "unprocessable"
 
 
 def test_inline_text_is_utf8_without_nul() -> None:

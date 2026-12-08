@@ -30,9 +30,11 @@ digest of the token, never the token, so an answer is only ever given to the tok
 has a lane - `write` (every write method), `background` (the types of work of `BACKGROUND_KINDS`: nobody waits for
 them at the moment) or `read` (a step a person waits for). Writes always go. Background work never uses the last
 `RESERVE_SHARE` (30 %) of the budget, reads never the last `FLOOR_READ` (5 %), which is left to writes. Below
-`FAIR_FROM` (50 %) a session that spent more than its even part of the window (`Budget.fair`: the limit without the
-last 5 %, split between the sessions that spent a request in it) waits, so one busy session cannot use up what the
-others need. A held request fails `rate_limited` with the seconds to the reset and writes them into the step's note:
+`FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
+than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
+last 5 %, split between the sessions that spent a request of their own in it - background work done for a session is
+not counted) waits, so one busy session cannot use up what the others need, and nobody waits while the budget lasts to
+the reset. A held request fails `rate_limited` with the seconds to the reset and writes them into the step's note:
 the pipeline holds or waits the step and goes on by itself at the reset, the keeper skips its round.
 
 **Fresh answers** (ADR-798 section 4, `fresh_for`): a kept answer of the repository itself (`GET /repos/{r}`, every
@@ -72,9 +74,13 @@ RESERVE_SHARE = 0.3
 FLOOR_READ = 0.05
 """Below this share reads a person waits for wait too; the rest belongs to writes (ADR-798 section 3)."""
 FAIR_FROM = 0.5
-"""Below this share a session that spent more than its even part of the window waits (`Budget.fair`)."""
+"""Below this share, while the budget is behind its window, a session that spent more than its even part of the window
+waits (`Budget.fair`, `Budget.behind`)."""
+WINDOW_S = 3600.0
+"""GitHub's window of a primary rate limit."""
 DEFAULT_WAIT_S = 60.0
-"""The wait of a held request when GitHub named no reset."""
+"""The wait when GitHub named no reset or `Retry-After`: of a held request, and of the client's refusals
+(`client.DEFAULT_RETRY_AFTER_S` is this value)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
@@ -207,10 +213,17 @@ class Budget:
             self.window = reset
             self.spent.clear()
 
-    def spend(self, session: str | None) -> None:
-        """One counted request of `session` in the current window."""
-        if session is not None:
+    def spend(self, kind: str, session: str | None) -> None:
+        """One counted request of `session` in the current window; background work done for a session (`keeper`,
+        `outcomes`) is not the session's own and is not counted for its fair share."""
+        if session is not None and kind not in BACKGROUND_KINDS:
             self.spent[session] = self.spent.get(session, 0) + 1
+
+    def behind(self, share: float, now: float) -> bool:
+        """The budget is used faster than its window passes: less of it is left than of the window (`WINDOW_S`, the
+        whole window while GitHub named no reset), so at this pace it ends before the reset."""
+        left = 1.0 if self.reset is None else (self.reset - now) / WINDOW_S
+        return share < left
 
     def fair(self) -> float:
         """A session's even part of the window: the limit without the last `FLOOR_READ`, split between the sessions
@@ -220,8 +233,9 @@ class Budget:
     def hold(self, lane: str, session: str | None, now: float) -> float | None:
         """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
         scheduler"): a write never; background work below `RESERVE_SHARE`; a read below `FLOOR_READ`, and below
-        `FAIR_FROM` while its session spent more than its even part (`fair`). The wait ends at the reset GitHub
-        named. A budget that is used up is the rate gate's (`blocked_until`: it waits a reset up to a minute away)."""
+        `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`).
+        The wait ends at the reset GitHub named. A budget that is used up is the rate gate's (`blocked_until`: it
+        waits a reset up to a minute away)."""
         if lane == "write" or self.blocked_until > now:
             return None
         share = self.share(now)
@@ -232,7 +246,8 @@ class Budget:
             return wait if share < RESERVE_SHARE else None
         if share < FLOOR_READ:
             return wait
-        if share < FAIR_FROM and session is not None and self.spent.get(session, 0) > self.fair():
+        over = session is not None and self.spent.get(session, 0) > self.fair()
+        if share < FAIR_FROM and over and self.behind(share, now):
             return wait
         return None
 

@@ -36,11 +36,11 @@ request is counted by the daemon's meter (`quota.Meter`), and `GET` answers are 
 with `If-None-Match`, whose `304` GitHub does not count.
 
 ADR-798: before every request (also a tarball's download) the budget scheduler admits it by its lane
-(`quota.Budget.hold`: writes always, background work above 30 % of the budget, reads above 5 % and within their
-session's fair part below 50 %), else it fails `rate_limited` until the reset, noted for the step. A daemon's clients
-(`GitHubSettings.client`) give a kept answer of the repository or of a commit's checks again without asking while it is
-fresh (`quota.fresh_for`; every write to the repository ends that), and a `GET` that is already on its way for the same
-token and URL is joined instead of sent again (`quota.Flights`).
+(`quota.Budget.hold`: writes always, background work above 30 % of the budget, reads above 5 % and, below 50 % while
+the budget is behind its window, within their session's fair part), else it fails `rate_limited` until the reset,
+noted for the step. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository or of a commit's
+checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends that), and a
+`GET` that is already on its way for the same token and URL is joined instead of sent again (`quota.Flights`).
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
@@ -80,7 +80,7 @@ MAX_REFUSAL_BYTES = 64 * 1024
 MAX_BODY_BYTES = 16 * 1024 * 1024
 """Upper bound of a JSON answer (pages of at most 100 items; pull-request patches are bounded by GitHub)."""
 RATE_WAIT_MAX_S = 60.0
-DEFAULT_RETRY_AFTER_S = 60.0
+DEFAULT_RETRY_AFTER_S = quota.DEFAULT_WAIT_S
 RETRY_AFTER_MAX_S = 3600.0
 PER_PAGE = 100
 SECONDARY_TEXT = "secondary rate limit"
@@ -644,7 +644,7 @@ class GitHubClient:
                 self.cache.put(key, confirmed)
                 return _from_cache(cached), confirmed
             self.meter.count(endpoint, "counted")
-            self.gate.budget(resource).spend(quota.CALLER.get()[1])
+            self.gate.budget(resource).spend(*quota.CALLER.get())
             if 200 <= status < 300:
                 data = _parse(raw)
                 etag = answer_headers.get("etag")
@@ -744,7 +744,7 @@ class GitHubClient:
             response = await self._client.send(request, stream=True)
             try:
                 self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
-                self.gate.budget("core").spend(quota.CALLER.get()[1])
+                self.gate.budget("core").spend(*quota.CALLER.get())
                 exhausted = self._note_limit(response.headers)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")

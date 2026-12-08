@@ -88,17 +88,18 @@ commit only writes git objects (`contents: write`), also one that changes `.gith
 asked by the push that moves the branch to it (ADR-681 section 2), never by the commit.
 
 Executor: every added or modified file is read from the snapshot and checked against its SHA. A UTF-8 text without a
-NUL byte goes inline into the tree (`content` instead of `sha`, up to `INLINE_BYTES` per commit; ADR-798: a commit of
-many files cost one request per file before); every other file is posted with `POST /repos/{r}/git/blobs` (base64),
-each answer's SHA compared with the local one. Then `POST /repos/{r}/git/trees` with `base_tree` = the parent tree,
-deletions (`sha: null`) first, then the files; GitHub's tree SHA must equal the local one - when it does not and texts
-went inline, they are posted as blobs and the tree is built again from the SHAs; a mismatch then is `tree_mismatch`
-(not retryable); `POST /repos/{r}/git/commits {message, tree, parents: [parent], author, committer,
-signature?}` - for a GitHub App committer only `{message, tree, parents}` (above). An identity that may only read the
-repository commits in its fork (HOT-33, `fork.route` in the pre-check: the parent is the head of the branch in the
-fork, the fork is created at execution when there is none yet, `fork.ensure`); the workspace directory stays the
-repository's and the result names the fork (`fork`). For every committer that is no GitHub App, author and committer
-are sent (explicit attribution, also for the acting identity) with one runner time (UTC, whole seconds;
+NUL byte goes inline into the tree (`content` instead of `sha`, decided per path, up to `INLINE_BYTES` per commit;
+ADR-798: a commit of many files cost one request per file before); every other file is posted with `POST
+/repos/{r}/git/blobs` (base64), each content once, each answer's SHA compared with the local one. Then `POST
+/repos/{r}/git/trees` with `base_tree` = the parent tree, deletions (`sha: null`) first, then the files; GitHub's tree
+SHA must equal the local one - when GitHub refuses a tree with inline texts (not for a moment: a retryable failure is
+the pipeline's) or builds another one, the texts are posted as blobs and the tree is built again from the SHAs; a
+mismatch then is `tree_mismatch` (not retryable); `POST /repos/{r}/git/commits {message, tree, parents: [parent],
+author, committer, signature?}` - for a GitHub App committer only `{message, tree, parents}` (above). An identity that
+may only read the repository commits in its fork (HOT-33, `fork.route` in the pre-check: the parent is the head of the
+branch in the fork, the fork is created at execution when there is none yet, `fork.ensure`); the workspace directory
+stays the repository's and the result names the fork (`fork`). For every committer that is no GitHub App, author and
+committer are sent (explicit attribution, also for the acting identity) with one runner time (UTC, whole seconds;
 `signing.Person`); a GitHub App's commit sends neither, GitHub sets `<slug>[bot]`. The co-authors follow the message
 as `Co-authored-by: <login> <email>` trailer lines after one blank line (a message that ends with a line feed gets one
 more, one that does not gets two) and the trailers end with a line feed (`full_message`). With `signing:"key"` the
@@ -793,11 +794,11 @@ async def _blob(github: GitHubClient, repo: str, sha: str, content: bytes) -> No
 async def _tree(
     github: GitHubClient, repo: str, base: str, entries: Sequence[Mapping[str, Any]], inline: Mapping[str, str]
 ) -> object:
-    """`POST /git/trees` on `base` with the entries, those of `inline` with their text as `content` instead of
-    their SHA; GitHub's tree SHA."""
+    """`POST /git/trees` on `base` with the entries, those whose path `inline` names with their text as `content`
+    instead of their SHA; GitHub's tree SHA."""
     tree = [
-        {**{name: value for name, value in entry.items() if name != "sha"}, "content": inline[entry["sha"]]}
-        if entry["sha"] in inline
+        {**{name: value for name, value in entry.items() if name != "sha"}, "content": inline[entry["path"]]}
+        if entry["path"] in inline
         else dict(entry)
         for entry in entries
     ]
@@ -807,30 +808,40 @@ async def _tree(
 
 async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scratch: Any, *, tree_sha: str) -> None:
     """The new files and the tree of a commit (module docstring, "Executor"): texts inline in the tree up to
-    `INLINE_BYTES`, every other file a blob; the tree built again from blobs when GitHub's differs; `tree_mismatch` when
-    it still does."""
+    `INLINE_BYTES`, decided per path, every other file a blob; the tree built again from blobs when GitHub refuses the
+    tree with inline texts or builds another one; `tree_mismatch` when it still differs."""
     entries: list[dict[str, Any]] = list(data.get("entries", []))
     upload = data.get("upload")
     inline: dict[str, str] = {}
+    posted: set[str] = set()
     room = INLINE_BYTES
     for entry in entries:
-        if entry["sha"] is None or (upload is not None and entry["sha"] not in upload):
+        sha = entry["sha"]
+        if sha is None or (upload is not None and sha not in upload):
             continue
         try:
-            content = await bulkio.run(snapshot.read_blob, scratch, entry["sha"])
+            content = await bulkio.run(snapshot.read_blob, scratch, sha)
         except snapshot.SnapshotInvalid:
             raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
         text = inline_text(content)
         if text is not None and len(content) <= room:  # inline in the tree: no request of its own (ADR-798)
-            inline[entry["sha"]] = text
+            inline[entry["path"]] = text
             room -= len(content)
-            continue
-        await _blob(github, repo, entry["sha"], content)
-    made = await _tree(github, repo, data["parent_tree"], entries, inline)
+        elif sha not in posted:
+            await _blob(github, repo, sha, content)
+            posted.add(sha)
+    try:
+        made = await _tree(github, repo, data["parent_tree"], entries, inline)
+    except GitHubError as error:
+        if not inline or error.retryable:
+            raise
+        made = None  # GitHub refused the texts inline (too large a body, a text it does not take): as blobs below
     if made != tree_sha and inline:
-        # GitHub stored an inline text otherwise than its bytes: the blobs one by one, then the tree again
-        for sha, text in inline.items():
-            await _blob(github, repo, sha, text.encode("utf-8"))
+        # GitHub refused or stored an inline text otherwise than its bytes: the blobs one by one, then the tree again
+        for entry in entries:
+            if entry["path"] in inline and entry["sha"] not in posted:
+                await _blob(github, repo, entry["sha"], inline[entry["path"]].encode("utf-8"))
+                posted.add(entry["sha"])
         made = await _tree(github, repo, data["parent_tree"], entries, {})
     if made != tree_sha:
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")

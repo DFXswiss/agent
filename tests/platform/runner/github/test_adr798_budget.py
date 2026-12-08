@@ -70,24 +70,41 @@ def test_writes_always_go_background_keeps_the_last_30_percent_reads_the_last_5(
     assert used_up.hold("read", "s", now) is None  # the rate gate waits for a used-up budget, not the scheduler
 
 
-def test_below_half_a_session_gets_no_more_than_its_even_part() -> None:
+def test_below_half_and_behind_its_window_a_session_gets_no_more_than_its_even_part() -> None:
     now = 100.0
     spent = {"busy": 2400, "quiet": 10}
+    early = 3500.0  # 94 % of the window is left, 50 % of the budget: at this pace it ends before the reset
     assert budget(2499, spent=spent).fair() == LIMIT * 0.95 / 2
-    assert budget(2499, spent=spent).hold("read", "busy", now) == 900.0
-    assert budget(2499, spent=spent).hold("read", "quiet", now) is None
-    assert budget(2499, spent=spent).hold("read", None, now) is None  # outside a session
-    assert budget(2500, spent=spent).hold("read", "busy", now) is None  # half is left: nobody is held for it
-    assert budget(2499, spent=spent).hold("write", "busy", now) is None
+    assert budget(2499, reset=early, spent=spent).hold("read", "busy", now) == 3400.0
+    assert budget(2499, reset=early, spent=spent).hold("read", "quiet", now) is None
+    assert budget(2499, reset=early, spent=spent).hold("read", None, now) is None  # outside a session
+    assert budget(2500, reset=early, spent=spent).hold("read", "busy", now) is None  # half is left: nobody is held
+    assert budget(2499, reset=early, spent=spent).hold("write", "busy", now) is None
+    assert budget(2499, reset=1000.0, spent=spent).hold("read", "busy", now) is None  # 25 % of the window left
+    nameless = quota.Budget(limit=LIMIT, remaining=2499)
+    nameless.spent.update(spent)
+    assert nameless.hold("read", "busy", now) == quota.DEFAULT_WAIT_S  # no reset named: the whole window is left
     assert quota.Budget().fair() == 0.0
+
+
+def test_working_sessions_are_not_held_while_the_budget_lasts_to_the_reset() -> None:
+    """Review 2 of ADR-798: 30 sessions, 24 of them nearly idle, 2 502 requests spent at minute 38 of the window -
+    the budget lasts to the reset at this pace, so the six working sessions go on."""
+    spent = {f"idle-{n}": 20 for n in range(24)} | {f"busy-{n}": 337 for n in range(6)}
+    now, reset = 38 * 60.0, quota.WINDOW_S
+    found = budget(LIMIT - 2502, reset=reset, spent=spent)
+    assert found.fair() < 337
+    assert all(found.hold("read", f"busy-{n}", now) is None for n in range(6))
 
 
 def test_a_new_window_starts_with_nothing_spent() -> None:
     found = quota.Budget()
     found.opened(1000.0)
-    found.spend("s")
-    found.spend("s")
-    found.spend(None)
+    found.spend("github.get_checks", "s")
+    found.spend("github.commit", "s")
+    found.spend("keeper", "s")  # background work done for the session is not its own
+    found.spend("outcomes", "s")
+    found.spend("other", None)
     assert found.spent == {"s": 2}
     found.opened(1000.0)
     assert found.spent == {"s": 2}

@@ -4,7 +4,7 @@ Status: Accepted (2026-12-08)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
-- Summary: The REST quota of the one account all sessions work through ran out again on 2026-12-07 and 2026-12-08 although ADR-370 was in place. ADR-370 made unchanged reads free; what is left are writes and reads of things that change. This decision measures the consumers, makes a commit cost three requests whatever the number of files, schedules every request by lane (writes first, background work never below 30 %, reads never below 5 %, a fair share per session below 50 %), gives the repository and the checks of a commit again without asking while they are fresh, sends the same read once when several sessions ask at the same time, and stops held operations from expiring at the reset. GitHub's webhooks and the organization's GitHub App are decided as the next steps with a checklist for the owner. Supersedes in part ADR-370 (sections 2 and 4).
+- Summary: The REST quota of the one account all sessions work through ran out again on 2026-12-07 and 2026-12-08 although ADR-370 was in place. ADR-370 made unchanged reads free; what is left are writes and reads of things that change. This decision measures the consumers, makes a commit of text files cost two writes whatever their number, schedules every request by lane (writes first, background work never below 30 %, reads never below 5 %, a fair share per session below 50 % while the budget would not last to the reset), gives the repository and the checks of a commit again without asking while they are fresh, sends the same read once when several sessions ask at the same time, and stops held operations from expiring at the reset. GitHub's webhooks and the organization's GitHub App are decided as the next steps with a checklist for the owner. Supersedes in part ADR-370 (sections 2 and 4).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -77,7 +77,7 @@ query that names it for an hour of normal load is
 first check after the release (Consequences).
 
 Estimate for 2026-12-08 08:00-09:00 from the two tables (an average commit in this repository changes eight files, an
-average poll of a session waiting for CI changes both check reads): commits about 1 800 (164 x 11), pull request reads
+average poll of a session waiting for CI changes both check reads): commits about 1 800 (167 x 11), pull request reads
 about 1 300, pushes about 450, check reads about 350, comments about 400, bundles and checkouts about 600, the rest
 and the keeper about 500 - some 5 400 counted requests, which matches a quota that ran out before the hour ended. With
 this decision commits fall to about 500 and the check and repository reads to about a third.
@@ -101,12 +101,14 @@ work `outcomes`. The figures of the Context are the platform's operation journal
 double; the production split by endpoint comes from the query above after the release, and section 6 is built against
 it.
 
-### 2. A commit costs three requests
+### 2. A commit of text files costs two writes
 
 `github.commit` sends every changed file that is UTF-8 text without a NUL byte inline in `POST /git/trees`
-(`content` instead of `sha`, up to 2 MiB per commit, `commit.INLINE_BYTES`); only other files are posted as blobs. The
-tree SHA GitHub answers must still equal the local one; if it does not while texts went inline, the texts are posted as
-blobs and the tree is built again from the SHAs, so a difference in how GitHub stores a text never fails a commit. The
+(`content` instead of `sha`, decided per path, up to 2 MiB per commit, `commit.INLINE_BYTES`); every other file, and
+every text beyond those 2 MiB, is posted as a blob, each content once. A commit then writes the tree and the commit,
+plus one blob per file that is no text or does not fit. The tree SHA GitHub answers must still equal the local one; if
+GitHub refuses the tree that carries texts inline (a retryable failure aside) or builds another one, the texts are
+posted as blobs and the tree is built again from the SHAs, so neither fails a commit. The
 keeper's merge commit and `github.rebase` keep their blobs for now (follow-up 4).
 
 ### 3. One budget scheduler per quota owner
@@ -121,9 +123,12 @@ installation, an App's JWT) before it is sent (`quota.Budget.hold`). Its lane co
 | `read` | the reads of operations and of everything a person waits for | at least 5 % (`FLOOR_READ`) |
 | `background` | the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`) | at least 30 % (`RESERVE_SHARE`, ADR-370's 20 % raised) |
 
-Below 50 % (`FAIR_FROM`) a read of a session that spent more than its even part of the window - the limit without the
-last 5 %, split between the sessions that spent a request in it (`Budget.fair`) - waits too, so one session cannot use
-up what the others need. A held request fails `rate_limited` with the seconds to the reset and writes them into the
+Below 50 % (`FAIR_FROM`), and only while the budget is used faster than its window passes - less of it left than of
+the hour (`Budget.behind`), so that at this pace it would end before the reset - a read of a session that spent more
+than its even part of the window waits too: the limit without the last 5 %, split between the sessions that spent a
+request of their own in it (`Budget.fair`; what the keeper and the outcome reads do for a session is not counted). One
+session cannot use up what the others need, and nobody waits while the budget lasts to the reset (Review 2: with 30
+sessions, six of them working, 2 502 requests spent at minute 38 nobody is held). A held request fails `rate_limited` with the seconds to the reset and writes them into the
 step's note (ADR-370 section 4): a pre-check is held, an executor waits, the keeper skips its round - all go on by
 themselves at the reset, nobody is asked. The central executor runs one daemon (ADR-538), so its gates are the one
 scheduler per quota owner of the platform; a device of an organization keeps its own until D-538-1.
@@ -205,7 +210,7 @@ files after a checkout: eight requests before, five after - the repository was f
 - **`git` over HTTPS for commits and pushes.** A Git push (`git-receive-pack`) does not count against the REST quota,
   and the runner already speaks Git's smart HTTP without the `git` binary for fetches (HOT-58, `gitwire`), so ADR-015's
   reason - no binary, nothing of the repository runs - would hold for a native push as well. Not taken now: with
-  section 2 a commit costs two writes, so the gain is small, a second write path doubles what branch protections, fork
+  section 2 a commit of text files costs two writes, so the gain is small, a second write path doubles what branch protections, fork
   routing and the verification of commits must be proven against, and a commit of a GitHub App is only signed by
   GitHub when GitHub creates it through the API (ADR-681 section 4). To be looked at again if the meter shows commits
   and pushes on top after this release.
@@ -220,9 +225,9 @@ files after a checkout: eight requests before, five after - the repository was f
 
 ## Consequences
 
-- A commit's cost no longer grows with its files; ten sessions waiting for CI cost a third of what they cost; background
-  work stops at 30 %, reads at 5 %, writes go on; one busy session cannot use up the rest; no operation expires because
-  it waited for the quota.
+- A commit's cost no longer grows with its text files; ten sessions waiting for CI cost a third of what they cost;
+  background work stops at 30 %, reads at 5 %, writes go on; one busy session cannot use up the rest while the budget
+  would not last to the reset; no operation expires because it waited for the quota.
 - A session sees the checks of a head and the repository's metadata at most 60 s and 5 min old; a write of the
   platform to the repository makes them current at once.
 - ADR-370 section 4 (the keeper's reserve of 20 %) and the "not taken" of section 2 (`git` over HTTPS, GraphQL) are
