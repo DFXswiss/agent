@@ -200,6 +200,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_entry": ("record", "the platform log (append-only)"),
         "task_transition": ("record", "the state changes of a task"),
         "session_transition": ("record", "the state changes of a session"),
+        "device_load": (
+            "record",
+            "the load measurements of the devices, kept without a bound by decision (ADR-819 section 3, E-66): one row"
+            " per device and heartbeat with a measurement, every 15 s - 5 760 rows per device and day, about 2.1"
+            " million per device and year, on the order of 150 MB per device and year with its index",
+        ),
         "operation_transition": ("record", "the state changes of an operation"),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

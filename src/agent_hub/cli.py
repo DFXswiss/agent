@@ -68,7 +68,7 @@ class HubServer(uvicorn.Server):
 
 
 PLACEMENT_LOGGER = "agent_hub.scheduler"
-"""The logger of the placement log line `scheduler.placed` (ADR-626 §2)."""
+"""The logger of the placement log lines `scheduler.placed` and `scheduler.waiting` (ADR-819 section 11)."""
 
 
 def log_config() -> dict[str, Any]:
