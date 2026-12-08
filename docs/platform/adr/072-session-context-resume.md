@@ -272,7 +272,8 @@ compacted transcripts resume across VMs. Damaged lines are never reported. Detai
 ## Consequences
 - Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device, and
   after close until the next retention pass deletes the closed task's checkpoint (addendum 2026-12-08 of ADR-111).
-- The hub stores large opaque objects (MB to GB per task); quotas and the cascade bound it.
+- The hub stores opaque objects of at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB since the ADR-111 addendum of
+  2026-12-08), one complete checkpoint per task; quotas, the retention and the cascade bound it.
 - The transcript format is internal to Claude Code and may change; the version rule and the reported fallback keep
   a broken format visible instead of losing the task.
 - The `RESTART_LINE` path of RUN-05 stays only as the reported emergency path.
