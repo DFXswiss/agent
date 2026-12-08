@@ -53,10 +53,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (contexts.expire)",
         ),
         "context_chunk": (
-        "retention",
-        "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds"
-        " (0080_context_chunk_autovacuum)",
-    ),
+            "retention",
+            "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds"
+            " (0080_context_chunk_autovacuum)",
+        ),
         "context_start_failure": (
             "entity",
             "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
