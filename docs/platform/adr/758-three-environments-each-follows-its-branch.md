@@ -135,12 +135,17 @@ In this order, for the head commit of the environment's branch; the running hub 
    read of the plan decides the way back. `migrate --plan` takes no lock and sees only committed rows, while the
    migrate transaction holds the advisory lock `MIGRATE_LOCK` of `agent_hub.db.migrate` until it has ended on the
    server - also after its client lost the connection. So the timer first waits until no backend holds that lock
-   (`pg_locks`, `locktype = 'advisory'`), and only then runs `migrate --plan --list` of the new image:
+   in the hub's database (`pg_locks` with `locktype = 'advisory'`, `database` the hub database, `classid = 0`,
+   `objid = 742180100`, `objsubid = 1`), at most two minutes; a lock still held then counts as an unknown answer
+   (below), and the timer keeps checking. Only once the lock is free does it run `migrate --plan --list` of the new
+   image:
    - the same pending versions as in step 2: rolled back, start the previous image as above;
    - nothing pending any more: the migration is applied, take the way back of step 6 for an applied migration
      (restore point, then the previous image);
-   - anything else - the lock check or the plan red (the database is still unreachable, or a fault of the host
-     that stays), or another set of pending versions: whether the migration is applied is unknown. No image starts,
+   - anything else - the lock still held after two minutes (for example a backend whose client is gone stays idle
+     in its transaction until the server notices), the lock check or the plan red (the database is still
+     unreachable, or a fault of the host that stays), or another set of pending versions: whether the migration is
+     applied is unknown. No image starts,
      the hub stays stopped, the timer raises an alert that says so and repeats the lock check and the plan until
      they answer; a fault that stays needs a person. Meanwhile no newer head of the branch starts a release.
    A release whose step 2 had nothing pending needs no second read: its schema did not change (apart from the
