@@ -40,15 +40,15 @@ settled): its drafts are not read again.
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
    GitHub refuses for good: `lasting`) is nothing to work on - all final and left alone. When GitHub cannot say
-   now - `mergeable` still unknown, no identity (also while the person of the last turn or the task owner, whose
-   identities the keeper uses, ADR-628, no longer writes in the workgroup), a passing refusal, the account's quota
-   below its reserve (`client.low()`, HOT-52) - the check is repeated in the next tick.
+   now - `mergeable` still unknown, no identity (also while the task owner, whose identities the check
+   uses like the keeper, `acting.writing_owner`, ADR-636, no longer writes in the workgroup), a passing refusal,
+   the account's quota below its reserve (`client.low()`, HOT-52) - the check is repeated in the next tick.
 
 **What happens**: every case is counted once (`Counts.found`, metric `agent_runner_device_target_moved_idle_total`,
 since the daemon started) and reported as outbox audit `runner.alert` `{alert: "target_moved_idle", value: <answers
 in a row>}` with the task and the session, which the people of the workgroup see in its audit; the log line
 `runner.github moved_target found` names the session. The session then gets the platform's answer `ANSWER` (sender
-line `speaker.PLATFORM_RULE`, stored with the person of its last turn, `credentials.acting.continuation`, cause
+line `speaker.PLATFORM_RULE`, attributed to the person of its last turn, `credentials.acting.continue_turn`, cause
 `branch`, one prompt ID per turn end, `answer_id`, so a repeated hand-over is the same prompt to the guest; a
 suspended session is resumed for it, as for the keeper's notice), under the deliverer's lock, only while no prompt of
 a person waits for it (that prompt starts the next turn anyway) and no credit or model pause holds it. A guest that
