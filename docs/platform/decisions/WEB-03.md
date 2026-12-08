@@ -68,8 +68,8 @@ basic form, §13; 04-crypto.md §5.1, §5.3, §5.4; 03-api.md §4.1, §4.3; ADR-
     around single-statement `if` bodies that only one suite executes; JSX branches reached by only one suite are
     covered in the other too. (d) Since #789 (2026-12-08, the owner's decision) the branches of `src/ui/**` count from
     Vitest alone as well (`isUnitBranched`, `gateBranches` in `web/e2e/fixtures/`): the same reprint gives the browser
-    data extra branch ranges in the screens (78 such arms in 29 files at #789, none reachable by a test), and Vitest's
-    thresholds hold `src/ui/**` at 100 % of lines, branches, functions and statements. The files of `src/ui/**` stay in
+    data a second copy of branch ranges in the screens (78 such arms in 29 files at #789), so an arm that Vitest
+    covers counts as open until a browser test also happens to take that path; Vitest's thresholds hold `src/ui/**` at 100 % of lines, branches, functions and statements. The files of `src/ui/**` stay in
     the merge for their lines; every other file outside the core keeps its merged branches.
 19. **Foreign test files adapted.** WEB-01/WEB-02 tests that asserted "empty so far" registries or the exact slice
     list now assert containment; WEB-01 specs that used `/` as "a page showing not-found" use `/nowhere`, and the

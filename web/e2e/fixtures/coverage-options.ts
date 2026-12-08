@@ -1,6 +1,7 @@
 // Coverage options shared by Vitest (vitest-monocart-coverage) and Playwright (monocart-coverage-reports): both
 // write raw V8 data that is mapped onto the TypeScript sources of `src/` and merged into one gate (07-testing.md
-// section 3: `src/**` 100 % lines and branches, Vitest + Playwright merged).
+// section 3: 100 % lines and branches outside `src/core/**`, Vitest + Playwright merged; the branches of `src/ui/**`
+// from Vitest alone, decision WEB-03 18).
 import type { CoverageReportOptions } from 'monocart-coverage-reports';
 
 // Inside node_modules/: generated, git-ignored and outside the repository hygiene scan (raw data holds absolute paths).
@@ -49,8 +50,9 @@ export const isBrowserGated = (path: string): boolean => isAppSource(path) && !p
 
 /**
  * `src/ui/**` stays in the merge for its lines, but its branches count from Vitest alone (decision WEB-03 18d): the
- * bundler's reprint gives the browser data extra branch ranges there as well, which no test can reach, and Vitest's
- * thresholds hold the branches of `src/ui/**` at 100 % (`vitest.config.ts`).
+ * bundler's reprint gives the browser data a second copy of branch ranges there as well, so an arm Vitest covers
+ * counts as open until a browser test also takes that path; Vitest's thresholds hold the branches of `src/ui/**` at
+ * 100 % (`vitest.config.ts`).
  */
 export const isUnitBranched = (path: string): boolean => isAppSource(path) && path.startsWith('src/ui/');
 
