@@ -36,7 +36,10 @@ import type { Selector, Slice, Store } from '../store';
 
 export type MonitoringContext = Pick<TasksContext, 'store' | 'client' | 'now'>;
 
-/** The overview is read again at most this often for entities it does not list yet. */
+/**
+ * The overview is read again at most this often for entities it does not list yet; "Who started whom" reads its tree
+ * again on the same window for sessions of tasks it does not list yet (ADR-715).
+ */
 export const RELOAD_MS = 15_000;
 
 export type LoadStatus = 'loading' | 'ready' | 'error';

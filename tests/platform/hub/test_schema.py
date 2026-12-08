@@ -325,6 +325,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_by", U),
         ("created_at", TS),
     ],
+    # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
+    # times; an unpin ends the row, the hub does not delete it (E-66)
+    "task_pin": [
+        ("id", U),
+        ("user_id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("pinned_at", TS),
+        ("unpinned_at", TS),
+    ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
         ("task_id", U),
@@ -674,7 +684,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("oom_kills", BI),
         ("mem_state", T),
         ("mem_alarms", A),
-        # the CPU health measured inside the guest (CPU-HEALTH, migration 0096_cpu_health)
+        # the CPU health measured inside the guest (CPU-HEALTH, migration 0097_cpu_health)
         ("cpu_busy_ratio", R),
         ("cpu_job_busy_ratio", R),
         ("cpu_psi_some_avg10", R),
@@ -682,7 +692,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("load1", R),
         ("cpu_probe", T),
     ],
-    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 0096_cpu_health)
+    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 0097_cpu_health)
     "job_memory": [
         ("device_id", U),
         ("job_id", T),
@@ -888,7 +898,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uptime_seconds", BI),
         ("reachable", BOOL),
         ("state", T),
-        # CPU-HEALTH (migration 0096_cpu_health)
+        # CPU-HEALTH (migration 0097_cpu_health)
         ("cpu_busy_ratio_avg", R),
         ("cpu_busy_ratio_max", R),
         ("cpu_job_busy_ratio_avg", R),
@@ -898,7 +908,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("load1_avg", R),
         ("load1_max", R),
         ("cpu_psi_some_total_usec", BI),
-        # the memory inside a VM or work VM as series (migration 0096_cpu_health)
+        # the memory inside a VM or work VM as series (migration 0097_cpu_health)
         ("guest_mem_total_bytes_avg", BI),
         ("guest_mem_total_bytes_max", BI),
         ("guest_mem_available_bytes_avg", BI),
@@ -1317,6 +1327,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
+        ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1348,7 +1359,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
-        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0096_cpu_health
+        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0097_cpu_health
         ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
         ("job_memory", "(ended_at)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
@@ -1379,6 +1390,9 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
         ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
+        # ADR-715, migration 0096_task_pins: the open pins of a person in an organization, and the pins of a task
+        ("task_pin", "(user_id, org_id, pinned_at DESC) WHERE (unpinned_at IS NULL)"),
+        ("task_pin", "(task_id)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
@@ -1515,7 +1529,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
         ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
-        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0096_cpu_health
+        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0097_cpu_health
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",
@@ -1598,6 +1612,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
             assert granted == {"SELECT", "INSERT"}, table
+        elif table == "task_pin":
+            # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table

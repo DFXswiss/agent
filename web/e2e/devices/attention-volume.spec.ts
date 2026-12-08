@@ -7,6 +7,7 @@ import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { setOnline } from '../helpers/director.ts';
 import { freshUser, sendPrompt } from '../helpers/tasks.ts';
+import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
 
 /** Tasks created (thousands: far more than a page of the hub and the window of the view). */
@@ -26,6 +27,7 @@ const RATE = 7;
 const CHUNK = 50;
 
 async function instrument(page: Page): Promise<void> {
+  watchTitlePulls(page);
   await page.addInitScript(() => {
     const w = window as unknown as { __long: { start: number; duration: number }[]; __gaps: number[] };
     w.__long = [];
@@ -69,7 +71,9 @@ const group = (page: Page) => page.getByTestId('attention.group.situation:stuck'
 const total = (page: Page) => group(page).evaluate((node) => Number((node as HTMLElement).dataset.total));
 const rendered = (page: Page) => group(page).getByTestId('attention.item').count();
 
+/** The quiet window starts once everything is shown, the titles of the shown entries too (`titlesSettled`). */
 async function quiet(page: Page, label: string): Promise<void> {
+  await titlesSettled(page);
   const start = await probe(page, 0);
   await page.waitForTimeout(2000);
   const end = await probe(page, start.now);

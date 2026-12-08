@@ -6,7 +6,7 @@
 // as a follow-up, the check passes and the login ends; the other one is given up to the relay ("sign in myself"), names
 // the reason and ends with the pasted code. No mailbox password reaches the page.
 import { expect, test } from '../fixtures/test.ts';
-import { answer } from '../helpers/credentials.ts';
+import { answer, answerOpen } from '../helpers/credentials.ts';
 import { freshUser } from '../helpers/tasks.ts';
 
 const PASSWORD = 'mailbox-password-of-the-suite';
@@ -46,9 +46,10 @@ test('two subscriptions log in side by side with progress, a check for humans an
   const progress = page.getByTestId('subbatch.progress');
   await expect(progress).toBeVisible();
 
-  // both logins are open at the hub at once; the device double answers each by its request
-  const first = await answer(user.device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
-  const second = await answer(user.device, [{ body: { step: 'progress', stage: 'browser_started' } }], {
+  // both logins are open at the hub at once; the device double answers each by its request (the page opens them one
+  // after the other: each is answered once it reached the hub)
+  const first = await answerOpen(user.device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const second = await answerOpen(user.device, [{ body: { step: 'progress', stage: 'browser_started' } }], {
     skip: [first.request_id],
   });
   const [auto, manual] = (first.body as LoginBody).mode === 'automatic' ? [first, second] : [second, first];
