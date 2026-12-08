@@ -72,7 +72,8 @@ checkpoint becomes due again, so a new object with a new ID is uploaded (review 
 `upload_refused`; a restore on this device still uses it, review no. 6). A missing commit never makes a checkpoint
 visible: the hub lists only committed objects. An object larger than the hub allows (`quota_exceeded` with scope
 `object`, ADR-111 addendum 2026-12-07) is named with the limit and its size (`upload_refused code=quota_exceeded
-scope=object limit=… size=…`); the hub removed what it had received of it, and the runner keeps that limit, so a later
+scope=object limit=… size=…`); what the hub received of it stays until `contexts.expire` removes it after 6 hours
+without a chunk, as for every interrupted upload, and the runner keeps that limit, so a later
 object larger than it is refused here before a chunk leaves the device (`local=1`). A runner restart forgets the limit;
 the first such object after it asks the hub again.
 
