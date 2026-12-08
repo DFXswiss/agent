@@ -1107,7 +1107,7 @@
         },
         "ci_handovers_out": {
           "type": "array",
-          "description": "ADR-631 section 8: the CI checks this device handed to another device (ci.handover) until the hub forgets them (an hour after their end): the device answers the controller's result from them. Absent: none",
+          "description": "ADR-631 section 8: the CI checks this device handed to another device (ci.handover) while open and for an hour after their end (the hub keeps every one): the device answers the controller's result from them. Absent: none",
           "items": {
             "$ref": "../common.json#/$defs/ci_handover_out"
           },

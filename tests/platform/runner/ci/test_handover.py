@@ -132,7 +132,7 @@ def test_a_check_that_would_not_start_is_handed_and_answered_from_the_hub(world:
         # the same files: the gzip header carries the second it was written (`head_archive` builds a new one)
         assert gzip.decompress(archive) == gzip.decompress(head_archive())
         assert memory == 8192
-        with pytest.raises(LinkRefused, match="not_found"):  # gone, or the hub forgot it
+        with pytest.raises(LinkRefused, match="not_found"):  # gone, or the hub no longer lists it
             await area.handle("result", {"check_id": check_id})
         handover.answers[HANDOVER] = {"state": "running"}
         assert (await area.handle("result", {"check_id": check_id}))["state"] == "running"

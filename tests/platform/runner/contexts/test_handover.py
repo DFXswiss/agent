@@ -539,7 +539,7 @@ def test_a_kept_handover_the_hub_lists_is_joined_in_any_state_and_an_unlisted_on
         assert len(sent) == 2
         assert state(handover, kept) == "running"
         assert not handover.waiting("standard")
-        await handover.reconcile({**MOVE, "ci_handovers_out": [listed]}, Area())  # the hub forgot the gone one
+        await handover.reconcile({**MOVE, "ci_handovers_out": [listed]}, Area())  # the hub no longer lists the gone one
         assert not handover.unanswered(other)
         assert not handover.waiting("large")
         assert await lossy.hand() is None  # a new handover of the key: lost again, kept
@@ -625,7 +625,7 @@ def test_a_listed_kept_handover_whose_key_is_not_asked_again_is_cancelled(rig: R
     """N-1: the area never stored a check it refused `handover_deferred`, so no controller `cancel` reaches its kept
     handover. Listed open, and its key not asked for `UNASKED_S` since the hub first listed it (the controller dropped
     the key), it is cancelled `superseded` and the next `check` of the key is decided anew. One listed ended is not
-    cancelled: it stays joinable until the hub forgets it."""
+    cancelled: it stays joinable until the hub no longer lists it."""
 
     async def body(env: Any) -> None:
         ck, owner = await setup(env)

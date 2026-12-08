@@ -11,28 +11,29 @@ sealed object of the owner's session (`objects.upload`) and asks the hub for a d
 forwards its `cancel` (`cancel`, `POST /v1/device/ci-handovers/{handover}/cancel`; a forward that fails is kept in
 `cancels` and sent again on every `reconcile` until the hub took it or lists the check ended, gone or not at all).
 Without a target, or when the hub refused the handover (a `4xx` refusal rolls the booking back), the check stays
-queued (the hub deleted the object). A handover whose answer was lost (a timeout, a transport error, a `5xx`: the hub
-may have booked it all the same) is kept per check key with the check's size (`pending`): the area backs off no size
+queued (the hub released the copy, kept). A handover whose answer was lost (a timeout, a transport error, a `5xx`: the
+hub may have booked it all the same) is kept per check key with the check's size (`pending`): the area backs off no size
 for it (`unanswered`), its capacity probe answers `fits` for that size whatever the hint (`waiting`), and the next
 `check` of the key sends the same body again (`repeat`, before the admission decides: the same handover ID and object
 ID, no new room request or upload), and the hub answers a repeated `handover_id` as the first one
 (`agent_hub.handover.checks`), so a booking it made is handed once and never booked a second time. Once the hub lists
 the handover in `ci_handovers_out` (`reconcile`), the next `check` of the key joins it without a request - also once it
 is listed ended (the check takes the target's result) or gone (`never_ran` or `not_found`, as for any handed check) -
-and the entry goes when that `check` took it or the hub no longer lists it (it forgets a check an hour after its end).
-One listed open whose key no `check` asks for `UNASKED_S` is cancelled `superseded` (the controller dropped the key).
-Each lost send restarts the entry's clock (`Kept.at`); only a device state received `KEPT_S` after the last lost send
-that does not list it drops it (`_list_kept`: the hub lists a booking for at least `KEPT_S` from its commit, so it was
-never booked) - never the clock alone - and its size then no longer `fits`. Else the source gives up on
+and the entry goes when that `check` took it or the hub no longer lists it (an hour after the check's end; the hub
+keeps every one). One listed open whose key no `check` asks for `UNASKED_S` is cancelled `superseded` (the
+controller dropped the key). Each lost send restarts the entry's clock (`Kept.at`); only a device state received
+`KEPT_S` after the last lost send that does not list it drops it (`_list_kept`: the hub lists a booking for at least
+`KEPT_S` from its commit, so it was never booked) - never the clock alone - and its size then no longer `fits`. Else the
+source gives up on
 a kept handover only when the hub refuses the repeat with a `4xx` (the first send may have booked it: recorded as
 handed away - `outgoing`, `fresh` - and cancelled, `superseded`, sent again like every cancel until the hub took it; a
 `404` answers that the hub never booked it, and the record goes) or answers it with `target: null` (nothing booked).
 `pending` lives in memory only: after a restart
 of the runner a booking whose answer was lost is not known here (as D-14). A check `gone` with `started_at` (the
-target lost it in a restart after it started) and a handover the hub forgot answer `None` (`not_found`), as a check
-this runner lost in a restart does: the controller marks the status `error` (decision D-14 stays open). One `gone`
-without `started_at` never ran there (`never_ran`: no CI area there, a booking the hub expired, or a copy the target
-cannot read now - `restore_failed`, `context_unavailable`): the area takes it back and keeps it queued at the
+target lost it in a restart after it started) and a handover the hub no longer lists answer `None` (`not_found`), as
+a check this runner lost in a restart does: the controller marks the status `error` (decision D-14 stays open). One
+`gone` without `started_at` never ran there (`never_ran`: no CI area there, a booking the hub expired, or a copy the
+target cannot read now - `restore_failed`, `context_unavailable`): the area takes it back and keeps it queued at the
 controller until its own admission would start its VM (`agent_runner.ci.area.Area.result`). The controller sets the
 commit status itself, as for every check.
 
@@ -306,7 +307,7 @@ class CiHandover:
     async def cancel(self, handover: str, reason: str) -> None:
         """Forward the controller's cancel; a failure keeps it in `cancels`, and `reconcile` sends it again until the
         hub took it (the hub keeps the first reason, so a repeat changes nothing there). A `404` says the hub knows no
-        such handover (a refused repeat cancelled one it never booked, or one it forgot): nothing to repeat, and a
+        such handover (a refused repeat cancelled one it never booked): nothing to repeat, and a
         record it never listed goes."""
         try:
             await self.env.hub.request("POST", f"/v1/device/ci-handovers/{handover}/cancel", {"reason": reason})
@@ -345,7 +346,7 @@ class CiHandover:
         for item in _items(desired.get("ci_handovers_out")):
             if isinstance(item.get("handover_id"), str):
                 listed[item["handover_id"]] = item
-        # the hub forgets a check an hour after its end: so does this device (a fresh one is kept until listed)
+        # the hub no longer lists a check an hour after its end: nor does this device (a fresh one is kept until listed)
         for forgotten in [found for found in self.outgoing if found not in listed and found not in self.fresh]:
             self.outgoing.pop(forgotten, None)
         self.fresh -= set(listed)
@@ -374,8 +375,8 @@ class CiHandover:
         One the hub lists was booked: it is in `outgoing` now (with its state and result) and the next `check` of its
         key joins it, whatever its state - unless it is listed open and no `check` asked for the key `unasked_s` after
         its first listing, then it goes and its cancel is forwarded (`UNASKED_S`). One the hub listed and no longer
-        lists (it forgot it an hour after its end) goes. One never listed goes only when this state came `kept_s`
-        after its last lost send (`KEPT_S`): a booking is listed for at least that long from its commit."""
+        lists (an hour after its end) goes. One never listed goes only when this state came `kept_s` after its last
+        lost send (`KEPT_S`): a booking is listed for at least that long from its commit."""
         now, cancels = self.clock(), []
         for key, kept in list(self.pending.items()):
             handover = str(kept.body["handover_id"])

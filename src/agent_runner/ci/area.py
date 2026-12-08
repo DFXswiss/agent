@@ -65,7 +65,7 @@ When the hub sends `capacity_move` and the admission would not start a check's V
 the controller's head archive through the hub to a device with room (the owner resolved here with `pull` as today);
 `result` then answers from the hub's listing (`not_found` once the target lost a started check in a restart), and
 `cancel` is forwarded. When the hub takes no handover (`target: null`, or the handover failed), `check` refuses with
-`handover_deferred` and the hub has dropped the copy: the controller keeps the check queued, and `capacity` answers
+`handover_deferred` (the hub released the copy, kept): the controller keeps the check queued, and `capacity` answers
 `fits: False` for that size for `DEFER_S` seconds or until the hint comes on again - except after a handover whose
 answer was lost (`CiHandover.unanswered`): no back-off, `capacity` answers `fits` for its size whatever the hint
 (`CiHandover.waiting`), and the next `check` of the key sends it again with the same handover ID before the admission
@@ -589,7 +589,7 @@ class Area:
             await self._resume(found)
             return found.answer()
         answer = self.handover.answer(found.handover_id)
-        if answer is None:  # the target lost it in a restart, or the hub forgot it: as a check lost here
+        if answer is None:  # the target lost it in a restart, or the hub no longer lists it: as a check lost here
             found.ended_at = found.ended_at or self.clock()  # pruned with the ended checks
             raise LinkRefused("not_found")
         if answer.get("state") in FINAL and found.ended_at is None:
