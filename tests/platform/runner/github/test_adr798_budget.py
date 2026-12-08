@@ -54,6 +54,47 @@ def test_lanes_follow_the_method_and_the_type_of_work() -> None:
     assert quota.lane_of("GET", "other") == "read"
 
 
+def test_a_step_that_began_writing_reads_in_the_write_lane() -> None:
+    """Review 2 of ADR-798: the reads that finish a step after its write (the verification of the commits a push
+    brought) are never held, so a pushed commit is never named unverified because the budget crossed 5 % meanwhile."""
+    quota.wrote()  # no running step: nothing to mark
+    note = quota.Note()
+    token = quota.NOTE.set(note)
+    try:
+        assert quota.lane_of("GET", "github.push") == "read"
+        assert quota.lane_of("GET", "keeper") == "background"
+        quota.wrote()
+        assert note.wrote
+        assert quota.lane_of("GET", "github.push") == "write"
+        assert quota.lane_of("GET", "keeper") == "write"
+    finally:
+        quota.NOTE.reset(token)
+
+
+def test_a_push_verifies_its_commits_below_the_read_floor(github: GitHub) -> None:
+    async def body() -> None:
+        gate = RateGate()
+        gate.budgets["core"] = budget(100, reset=github.clock() + 600)  # 2 %: below the floor of reads
+        client, _ = make(github, gate=gate)
+        note = quota.Note()
+        tokens = quota.NOTE.set(note), caller("github.push", "s")
+        try:
+            async with client:
+                with pytest.raises(GitHubError):  # a read before any write of the step waits for the reset
+                    await client.request("GET", f"/repos/{REPO}/commits/{head(github)}")
+                ref = {"ref": "refs/heads/pushed", "sha": head(github)}
+                assert (await client.request("POST", f"/repos/{REPO}/git/refs", body=ref)).status == 201
+                gate.budgets["core"] = budget(100, reset=github.clock() + 600)
+                answer = await client.request("GET", f"/repos/{REPO}/commits/{head(github)}")
+        finally:
+            quota.NOTE.reset(tokens[0])
+            quota.CALLER.reset(tokens[1])
+        assert answer.status == 200
+        assert note.wrote
+
+    run(body)
+
+
 def test_writes_always_go_background_keeps_the_last_30_percent_reads_the_last_5() -> None:
     now = 100.0
     assert budget(1).hold("write", "s", now) is None

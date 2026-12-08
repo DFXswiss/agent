@@ -119,7 +119,7 @@ installation, an App's JWT) before it is sent (`quota.Budget.hold`). Its lane co
 
 | Lane | What | Goes while the budget's share left is |
 |---|---|---|
-| `write` | every `POST`, `PATCH`, `PUT`, `DELETE` | always (until GitHub's own 0, where the gate waits for the reset as before) |
+| `write` | every `POST`, `PATCH`, `PUT`, `DELETE`, and every further request of a step (a pre-check or an executor's attempt) that sent one - a step that began writing finishes, such as the verification reads after a push (`Note.wrote`) | always (until GitHub's own 0, where the gate waits for the reset as before) |
 | `read` | the reads of operations and of everything a person waits for | at least 5 % (`FLOOR_READ`) |
 | `background` | the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`) | at least 30 % (`RESERVE_SHARE`, ADR-370's 20 % raised) |
 

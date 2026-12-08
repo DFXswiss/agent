@@ -27,7 +27,8 @@ asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered w
 digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to.
 
 **Budget scheduler** (ADR-798 section 3, `Budget.hold`, asked by the client before every request): every request
-has a lane - `write` (every write method), `background` (the types of work of `BACKGROUND_KINDS`: nobody waits for
+has a lane - `write` (every write method, and every further request of a step that sent one: a step that began
+writing finishes), `background` (the types of work of `BACKGROUND_KINDS`: nobody waits for
 them at the moment) or `read` (a step a person waits for). Writes always go. Background work never uses the last
 `RESERVE_SHARE` (30 %) of the budget, reads never the last `FLOOR_READ` (5 %), which is left to writes. Below
 `FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
@@ -156,9 +157,11 @@ def token_key(token: str | None) -> str:
 
 
 def lane_of(method: str, kind: str) -> str:
-    """The lane of a request (module docstring, "Budget scheduler"): `write` for every write method, `background` for
-    the work of `BACKGROUND_KINDS`, else `read` (a step a person waits for)."""
-    if method.upper() in WRITES:
+    """The lane of a request (module docstring, "Budget scheduler"): `write` for every write method and for every
+    request of a step that already sent a write (`Note.wrote`: the verification reads after a push, for example),
+    `background` for the work of `BACKGROUND_KINDS`, else `read` (a step a person waits for)."""
+    note = NOTE.get()
+    if method.upper() in WRITES or (note is not None and note.wrote):
         return "write"
     return "background" if kind in BACKGROUND_KINDS else "read"
 
@@ -276,15 +279,24 @@ class Note:
     """How many seconds from the time it was noted a quota of the running step's account stays used up (`noted`; the
     longest wait noted). Seconds, not a time: the pipeline's clock need not be the client's. `transient`: a request
     of the step found GitHub unreachable or answering with a server error (`unavailable`), which a later try may not
-    meet (after a quota's reset many waiting steps ask GitHub at once)."""
+    meet (after a quota's reset many waiting steps ask GitHub at once). `wrote`: the step sent a write (`wrote`), so
+    its further reads are in the write lane (`lane_of`): a step that began writing finishes, never held halfway."""
 
     seconds: float | None = None
     transient: bool = False
+    wrote: bool = False
 
 
 NOTE: ContextVar[Note | None] = ContextVar("github_quota_note", default=None)
 CALLER: ContextVar[tuple[str, str | None]] = ContextVar("github_caller", default=("other", None))
-"""The type of work and the session of the requests that follow (operation type, `keeper`, `other`)."""
+"""The type of work and the session of the requests that follow (operation type, `keeper`, `outcomes`, `other`)."""
+
+
+def wrote() -> None:
+    """Mark the running step's note: it sent a write (`Note.wrote`)."""
+    note = NOTE.get()
+    if note is not None:
+        note.wrote = True
 
 
 def noted(seconds: float) -> None:
