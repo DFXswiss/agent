@@ -82,7 +82,12 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
   }, [items, text, query, locale, matches, values, sort]);
   const count = (value: number) => formatNumber(value, locale);
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid={testId}>
+    // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
+    <main
+      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4"
+      data-calm-page="full-list"
+      data-testid={testId}
+    >
       <header className="flex flex-col gap-1">
         <Link
           className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"

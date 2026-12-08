@@ -60,6 +60,8 @@ describe('FullListPage', () => {
   it('shows the back link, the heading, the count and every row in the given order', () => {
     mount(page());
     expect(screen.getByRole('main')).toBe(screen.getByTestId('calm.list'));
+    // the marker by which the calm-page guard knows a full-list sub-page (C4)
+    expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
     const back = screen.getByRole('link', { name: 'AI subscriptions' });
     expect(back).toBe(screen.getByTestId('calm.list.back'));
     expect(back).toHaveAttribute('href', '/subscriptions');
