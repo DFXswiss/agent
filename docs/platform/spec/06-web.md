@@ -2528,8 +2528,8 @@ after the configuration check (`ui/app/boot.tsx`).
 - No test-only code paths in production builds: no `import.meta.env.MODE === 'test'` branches in `src/`; test
   configuration only through the public config and the hub test server. A build check fails if the production bundle
   contains the string `__TEST__` or exposes globals on `window`.
-- Coverage: `src/core` 100 % lines/branches in Vitest alone; whole `src` 100 % lines/branches merged from Vitest and
-  Playwright (monocart), gate details in `07-testing.md`.
+- Coverage: `src/core` and `src/ui` 100 % lines/branches in Vitest alone; whole `src` 100 % lines/branches merged from
+  Vitest and Playwright (monocart), gate details in `07-testing.md`.
 - Playwright coverage per screen (web-level specs; full-chain scenarios in `07-testing.md`): invitation (user/platform,
   PRF/no PRF, cancel variants), login/unlock, recovery, passkey add/remove, first task countdown (on time, delayed,
   offline), chat and controls, read-only rights, terminal follow/history, whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
