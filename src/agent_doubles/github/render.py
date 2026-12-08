@@ -215,7 +215,7 @@ def repository(
         "deployments_url": f"{api}/deployments",
         "created_at": stamp,
         "updated_at": stamp,
-        "pushed_at": stamp,
+        "pushed_at": stamp if repo.pushed is None else iso(repo.pushed),
         "git_url": f"git://{urls.host}/{repo.full_name}.git",
         "ssh_url": f"git@{urls.host}:{repo.full_name}.git",
         "clone_url": f"{web}.git",
