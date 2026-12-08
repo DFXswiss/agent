@@ -1,0 +1,543 @@
+// U-WEB-ui-starts (ADR-715, 06-web.md section 5.3a): "Who started whom" in jsdom against the core test world and a
+// fake hub - the tree over several levels from one request (no request per session), the header with the time of the
+// data and the sessions per model, the creators, a pin stored at the hub that orders the tasks also in another
+// browser, the live update when a session starts (in a listed task at once, in a new task by one new read, at most
+// once per window of the monitoring overview), an orchestrator outside the tree, the notes of a cut answer, failures, and the tab "Sessions"
+// of a task as the tree of that one task with its link to the organization's.
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
+import { createStore, type Store } from '../../src/core/store';
+import { RELOAD_MS } from '../../src/core/store/slices/monitoring';
+import { setIdentity, setSession } from '../../src/core/store/slices/me';
+import { addKeys, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
+import { I18nProvider } from '../../src/ui/i18n';
+import { FAMILY, StartsScreen } from '../../src/ui/screens/starts/StartsScreen';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
+import { T0 } from '../core/log/world';
+import { FakeClient, sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+
+const T1 = '0190f000-0000-7000-8000-000000000101';
+const T2 = '0190f000-0000-7000-8000-000000000102';
+const T3 = '0190f000-0000-7000-8000-000000000103';
+const AGENT = '0190f000-0000-7000-8000-0000000000c2';
+const FABLE = 'claude-fable-5-2';
+const OPUS = 'claude-opus-5-5';
+
+const at = (second: number): string => new Date(Date.UTC(2026, 10, 21, 12, 0, second)).toISOString();
+const sid = (n: number): string => `0190f000-0000-7000-8000-${(0xa00 + n).toString(16).padStart(12, '0')}`;
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+interface Session {
+  readonly session_id: string;
+  readonly task_id: string;
+  readonly parent_session_id: string | null;
+  readonly model_id: string | null;
+  readonly created_at: string;
+}
+
+const node = (n: number, task: string, parent: number | null, model: string | null = OPUS): Session => ({
+  session_id: sid(n),
+  task_id: task,
+  parent_session_id: parent === null ? null : sid(parent),
+  model_id: model,
+  created_at: at(n),
+});
+
+/** The hub of the test: the tasks with their creators, the sessions and the pins of the person (central, E-50). */
+class Hub {
+  readonly pins = new Map<string, string>();
+  sessions: Session[] = [];
+  tasks: { task: Record<string, unknown>; creator: unknown }[] = [];
+  more = 0;
+  cut = false;
+  failure: HubError | null = null;
+  clock = 200;
+  /** How far the browser's clock moves while a read runs (milliseconds). */
+  tick = 0;
+  /** What happens in the browser while a read runs, by the number of that read (1 is the first). */
+  during: ((read: number) => void) | null = null;
+  /** The next read fails with this (once). */
+  failNext: HubError | null = null;
+  reads = 0;
+
+  constructor(readonly t: TaskWorld) {}
+
+  serve(client: FakeClient): void {
+    client.on(`GET /v1/orgs/${this.t.org}/session-starts`, (_body, target) => {
+      this.reads += 1;
+      this.t.clock.now += this.tick;
+      this.during?.(this.reads);
+      const once = this.failNext;
+      this.failNext = null;
+      if (once !== null) throw once;
+      if (this.failure !== null) throw this.failure;
+      const only = new URLSearchParams(target.split('?')[1] ?? '').get('task');
+      const tasks = this.tasks
+        .filter((item) => only === null || item.task.task_id === only)
+        .map((item) => ({ ...item, pinned_at: this.pins.get(item.task.task_id as string) ?? null }))
+        .sort(
+          (a, b) =>
+            Number(b.pinned_at !== null) - Number(a.pinned_at !== null) ||
+            (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''),
+        );
+      const listed = new Set(tasks.map((item) => item.task.task_id));
+      return {
+        generated_at: at(this.clock),
+        tasks,
+        more: this.more,
+        sessions: this.sessions.filter((item) => listed.has(item.task_id)),
+        sessions_cut: this.cut,
+      };
+    });
+    for (const task of [T1, T2, T3]) {
+      client.on(`PUT /v1/tasks/${task}/pin`, () => {
+        this.clock += 1;
+        this.pins.set(task, at(this.clock));
+        return { task_id: task, pinned_at: at(this.clock) };
+      });
+      client.on(`DELETE /v1/tasks/${task}/pin`, () => {
+        this.pins.delete(task);
+        return { task_id: task, pinned_at: null };
+      });
+    }
+  }
+}
+
+/** A world with three tasks: T1 created by the person (a tree four levels deep), T2 by an orchestrator that is T3's
+ *  main session, T3 by an agent without a session. */
+async function setup(): Promise<{ t: TaskWorld; hub: Hub }> {
+  const t = await taskWorld();
+  t.clock.now = Date.parse(at(300));
+  const hub = new Hub(t);
+  const row = (task: string, number: number | null) =>
+    taskRow(t, { task_id: task, ...(number === null ? {} : { number }), last_activity_at: at(number ?? 1) });
+  hub.tasks = [
+    { task: row(T1, 3), creator: { kind: 'user', id: t.me.id, session: null } },
+    { task: row(T2, 2), creator: { kind: 'agent', id: AGENT, session: node(30, T3, null, FABLE) } },
+    { task: row(T3, null), creator: { kind: 'agent', id: AGENT, session: null } },
+  ];
+  // the title of T1 as the event reader verified it; T2 and T3 have none in this browser
+  const title: EventEntry = {
+    org: t.org,
+    scopeId: t.wg,
+    scopeSeq: 1,
+    receivedAt: null,
+    event: { header: {} } as never,
+    status: 'verified',
+    code: null,
+    header: { id: 'title-1', ts: at(0), kind: 'task.meta', task: T1, author: t.me.id } as never,
+    body: { title: 'Review the login flow' },
+  };
+  putEvents(t.store, t.wg, [title]);
+  hub.sessions = [
+    node(1, T1, null, FABLE),
+    node(2, T1, 1),
+    node(3, T1, 2),
+    node(4, T1, 3),
+    node(5, T1, 1, null),
+    node(20, T2, null),
+    node(30, T3, null, FABLE),
+  ];
+  hub.serve(t.client);
+  return { t, hub };
+}
+
+function wrap(store: Store, context: TaskWorld['context'], children: ReactNode) {
+  const app = { store, tasks: context } as never;
+  return (
+    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
+    </AppEnvProvider>
+  );
+}
+
+function mount(t: TaskWorld, query = '', store: Store = t.store, context: TaskWorld['context'] = t.context) {
+  return render(
+    wrap(
+      store,
+      context,
+      <MemoryRouter initialEntries={[`/o/${t.org}/starts${query}`]}>
+        <Routes>
+          <Route path="/o/:org/starts" element={<StartsScreen />} />
+          <Route path="*" element={<p data-testid="elsewhere">elsewhere</p>} />
+        </Routes>
+      </MemoryRouter>,
+    ),
+  );
+}
+
+/** Another browser of the same person: its own store and client, the same hub. */
+function otherBrowser(t: TaskWorld, hub: Hub): { store: Store; context: TaskWorld['context']; client: FakeClient } {
+  const store = createStore();
+  setSession(store, t.me.id, { keyId: 'session.y', expiresAt: T0 + 3600_000 });
+  setIdentity(store, t.me.identity);
+  ensureOrg(store, t.org);
+  setLog(store, t.org, t.world.log!);
+  addKeys(store, t.org, t.world.held.get(t.me.id)!);
+  const client = new FakeClient();
+  hub.serve(client);
+  return { store, client, context: { ...t.context, store, client } };
+}
+
+const nodes = () => screen.getAllByTestId('starts.node');
+const keyOf = (element: HTMLElement) => [element.dataset.key, Number(element.dataset.depth)];
+const starts = (client: FakeClient, t: TaskWorld) => client.of(`GET /v1/orgs/${t.org}/session-starts`);
+
+describe('who started whom', () => {
+  it('shows the whole tree from one request with its header', async () => {
+    const { t } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    expect(nodes().map(keyOf)).toEqual([
+      [`user:${t.me.id}`, 0],
+      [sid(1), 1],
+      [sid(2), 2],
+      [sid(3), 3],
+      [sid(4), 4],
+      [sid(5), 2],
+      [`agent:${AGENT}`, 0],
+      [sid(30), 1],
+      [sid(20), 2],
+    ]);
+    // one request for the whole tree, never one per task or session
+    expect(starts(t.client, t)).toHaveLength(1);
+    expect(t.client.calls.filter((call) => /^\/v1\/(tasks|sessions)\//.test(call.target))).toEqual([]);
+    // the header: the time of the data and the sessions, in total and per model
+    expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 7 sessions$/);
+    expect(
+      screen.getAllByTestId('starts.total').map((item) => [item.dataset.model, item.dataset.count, item.textContent]),
+    ).toEqual([
+      [OPUS, '4', 'Opus 5.54'],
+      [FABLE, '2', 'Fable 5.22'],
+      ['', '1', 'Model unknown1'],
+    ]);
+    // a node: its short ID, the model in colour and name, its start time and what it started
+    const main = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(1))!;
+    expect(within(main).getByText('0190f000-0000')).toBeTruthy();
+    const badge = within(main).getByTestId('starts.model');
+    expect(badge.textContent).toBe('Fable 5.2');
+    expect(badge.className).toContain(FAMILY.fable.badge);
+    expect(main.className).toContain(FAMILY.fable.edge);
+    expect(within(main).getByTestId('starts.time').textContent).toMatch(/^\d\d:00:01\.000$/);
+    expect(within(main).getByTestId('starts.started').dataset.count).toBe('2');
+    expect(within(main).getByTestId('starts.task').textContent).toBe('Review the login flow');
+    const titles = screen.getAllByTestId('starts.task').map((item) => item.textContent);
+    expect(titles).toEqual(['Review the login flow', 'Task without a title', 'Task #2']);
+    expect(within(main).getByTestId('starts.task').getAttribute('href')).toBe(`/o/${t.org}/t/${T1}`);
+    expect(within(main).getByTestId('starts.link').getAttribute('href')).toBe(`/o/${t.org}/s/${sid(1)}`);
+    const leaf = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(4))!;
+    expect(within(leaf).queryByTestId('starts.started')).toBeNull();
+    expect(within(leaf).queryByTestId('starts.pin')).toBeNull();
+    expect(
+      within(screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(5))!).getByTestId(
+        'starts.model',
+      ).textContent,
+    ).toBe('Model unknown');
+    // the orchestrator is T3's main session: the task it created hangs below it
+    const orchestrator = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(30))!;
+    expect(within(orchestrator).getByTestId('starts.started').dataset.count).toBe('1');
+    // the creators at the top
+    expect(screen.getAllByTestId('starts.origin').map((item) => item.dataset.origin)).toEqual(['user', 'agent']);
+    // named the way people and agents are named everywhere (`personName`): never by a piece of the ID, which stays in
+    // the tooltip
+    const agent = screen.getAllByTestId('starts.origin')[1]!;
+    expect(agent.textContent).toContain('Created by Name not known yet');
+    expect(agent.textContent).not.toContain('0190f000');
+    expect(within(agent).getByTestId('starts.origin.name').dataset.id).toBe(AGENT);
+    expect(screen.queryByTestId('starts.more')).toBeNull();
+    expect(screen.queryByTestId('starts.cut')).toBeNull();
+  });
+
+  it('stores a pin at the hub: the task moves to the top, also in another browser of the person', async () => {
+    const { t, hub } = await setup();
+    const first = mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
+    const pin = () =>
+      screen
+        .getAllByTestId('starts.pin')
+        .find((item) => item.closest('[data-session]')!.getAttribute('data-session') === sid(30))!;
+    expect(pin().getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(pin());
+    await waitFor(() => expect(pin().getAttribute('aria-pressed')).toBe('true'));
+    expect(hub.pins.has(T3)).toBe(true);
+    expect(nodes()[0]!.dataset.key).toBe(`agent:${AGENT}`);
+    first.unmount();
+    // another browser: its own store, the same person and hub
+    const other = otherBrowser(t, hub);
+    mount(t, '', other.store, other.context);
+    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
+    expect(nodes()[0]!.dataset.key).toBe(`agent:${AGENT}`);
+    expect(pin().getAttribute('aria-pressed')).toBe('true');
+    expect(pin().textContent).toBe('Remove the pin');
+    fireEvent.click(pin());
+    await waitFor(() => expect(pin().getAttribute('aria-pressed')).toBe('false'));
+    expect(hub.pins.size).toBe(0);
+    expect(other.client.of(`DELETE /v1/tasks/${T3}/pin`)).toHaveLength(1);
+  });
+
+  it('says when a pin could not be stored', async () => {
+    const { t } = await setup();
+    t.client.on(`PUT /v1/tasks/${T1}/pin`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('starts.pin')[0]!);
+    await waitFor(() => expect(screen.getByTestId('starts.pin.error')).toBeTruthy());
+    expect(starts(t.client, t)).toHaveLength(1);
+  });
+
+  it('updates live: a session of a listed task at once, a new task by one new read', async () => {
+    const { t, hub } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes()).toHaveLength(9));
+    const row = (n: number, task: string, parent: number | null, extra: Partial<SessionRow> = {}) =>
+      sessionRow(t, {
+        session_id: sid(n),
+        task_id: task,
+        parent_session_id: parent === null ? null : sid(parent),
+        model_id: FABLE,
+        created_at: at(n),
+        ...extra,
+      }) as unknown as SessionRow;
+    // a subagent started below the deepest session: shown without a request
+    act(() => putSession(t.store, row(240, T1, 4), [], t.clock.now));
+    await waitFor(() => expect(nodes().map(keyOf)).toContainEqual([sid(240), 5]));
+    expect(screen.getByText('Level 5')).toBeTruthy();
+    expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 8 sessions$/);
+    expect(starts(t.client, t)).toHaveLength(1);
+    // a session of a task the read did not list (created after it): one new read brings the task, once the window of
+    // the monitoring overview has passed since the last read
+    const T4 = '0190f000-0000-7000-8000-000000000104';
+    hub.tasks.push({ task: taskRow(t, { task_id: T4, number: 4 }), creator: null });
+    hub.sessions.push(node(250, T4, null));
+    t.clock.now += RELOAD_MS;
+    act(() => putSession(t.store, row(250, T4, null), [], t.clock.now));
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
+    await waitFor(() => expect(nodes().map((item) => item.dataset.key)).toContain(sid(250)));
+    expect(nodes().map((item) => item.dataset.key)).toContain('unknown');
+    expect(screen.getAllByTestId('starts.origin').at(-1)!.textContent).toContain('Creator not recorded');
+  });
+
+  it('reads again for new tasks at most once per window of the monitoring overview', async () => {
+    const { t } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes()).toHaveLength(9));
+    const unlisted = (n: number, task: string) =>
+      sessionRow(t, { session_id: sid(n), task_id: task, created_at: at(n) }) as unknown as SessionRow;
+    // the window has passed since the first read; the session below is in the store when the next read is sent: once
+    // that read is in, it stops asking
+    t.clock.now += RELOAD_MS;
+    act(() => putSession(t.store, unlisted(250, '0190f000-0000-7000-8000-000000000104'), [], t.clock.now));
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
+    // still unlisted after the read (e.g. beyond the hub's 200 tasks); a later new task waits for the window
+    act(() => putSession(t.store, unlisted(450, '0190f000-0000-7000-8000-000000000105'), [], t.clock.now));
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(starts(t.client, t)).toHaveLength(2);
+  });
+
+  it('asks again after a read that failed or that a new task outran', async () => {
+    const { t, hub } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes()).toHaveLength(9));
+    // a window passes per read; the sessions below are of tasks no answer lists (beyond the hub's limit, say)
+    hub.tick = RELOAD_MS;
+    hub.failNext = new HubError('unavailable', 503);
+    const unlisted = (n: number, second: number) =>
+      sessionRow(t, {
+        session_id: sid(n),
+        task_id: `0190f000-0000-7000-8000-${(0x200 + n).toString(16).padStart(12, '0')}`,
+        created_at: at(second),
+      }) as unknown as SessionRow;
+    // while the third read runs, a session of a new task arrives that started before the answer's time (it committed
+    // just after the hub's snapshot)
+    hub.during = (read) => {
+      if (read === 3) act(() => putSession(t.store, unlisted(460, 100), [], t.clock.now));
+    };
+    t.clock.now += RELOAD_MS;
+    act(() => putSession(t.store, unlisted(450, 150), [], t.clock.now));
+    // the second read fails and the page asks again by itself; the third one is outrun by the new session and asks
+    // once more; the fourth holds every session of the store
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(4), { timeout: 4000 });
+    expect(hub.reads).toBe(4);
+    // every session was in the store when the last read was sent: nothing asks any more
+    hub.tick = 0;
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(starts(t.client, t)).toHaveLength(4);
+  }, 20_000);
+
+  it('shows an orchestrator whose own task is not listed as the node at the top', async () => {
+    const { t, hub } = await setup();
+    hub.tasks = hub.tasks.filter((item) => item.task.task_id === T2);
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    expect(nodes().map(keyOf)).toEqual([
+      [`session:${sid(30)}`, 0],
+      [sid(20), 1],
+    ]);
+    const top = screen.getAllByTestId('starts.session')[0]!;
+    expect(top.textContent).toContain('Orchestrator');
+    expect(within(top).queryByTestId('starts.link')).toBeNull();
+    expect(within(top).queryByTestId('starts.pin')).toBeNull();
+  });
+
+  it('names a session that asked a person with person.request as such, not as an orchestrator', async () => {
+    const { t, hub } = await setup();
+    // the hub names the person the session acted for (`user`) and the asking session
+    hub.tasks = [
+      { task: taskRow(t, { task_id: T2 }), creator: { kind: 'user', id: t.me.id, session: node(30, T3, null) } },
+    ];
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    expect(nodes().map(keyOf)).toEqual([
+      [`session:${sid(30)}`, 0],
+      [sid(20), 1],
+    ]);
+    const top = screen.getAllByTestId('starts.session')[0]!;
+    expect(top.textContent).toContain('Session that asked a person');
+    expect(top.textContent).not.toContain('Orchestrator');
+    // in a cycle the asking session is an origin node with the same label
+    hub.tasks = [
+      { task: taskRow(t, { task_id: T1 }), creator: { kind: 'user', id: t.me.id, session: node(20, T2, null) } },
+      { task: taskRow(t, { task_id: T2 }), creator: { kind: 'user', id: t.me.id, session: node(1, T1, null) } },
+    ];
+    hub.sessions = [node(1, T1, null), node(20, T2, null)];
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() =>
+      expect(screen.getByTestId('starts.origin').textContent).toContain('Session that asked a person'),
+    );
+  });
+
+  it('shows an orchestrator of a cycle of creators once, as the node at the top', async () => {
+    const { t, hub } = await setup();
+    hub.tasks = [
+      { task: taskRow(t, { task_id: T1 }), creator: { kind: 'agent', id: AGENT, session: node(20, T2, null, FABLE) } },
+      { task: taskRow(t, { task_id: T2 }), creator: { kind: 'agent', id: t.me.id, session: node(1, T1, null) } },
+    ];
+    hub.sessions = [node(1, T1, null), node(20, T2, null, FABLE)];
+    mount(t);
+    await waitFor(() => expect(nodes()).toHaveLength(3));
+    const top = screen.getByTestId('starts.origin');
+    expect(top.dataset.origin).toBe('session');
+    expect(top.textContent).toContain('Orchestrator');
+    expect(within(top).getByTestId('starts.model').textContent).toBe('Fable 5.2');
+    expect(top.className).toContain(FAMILY.fable.edge);
+    expect(within(top).getByTestId('starts.started').dataset.count).toBe('1');
+    expect(nodes().map(keyOf)).toEqual([
+      [`session:${sid(20)}`, 0],
+      [sid(1), 1],
+      [sid(20), 2],
+    ]);
+  });
+
+  it('names the limits of a cut answer and an empty one', async () => {
+    const { t, hub } = await setup();
+    hub.more = 12;
+    hub.cut = true;
+    mount(t);
+    await waitFor(() => expect(screen.getByTestId('starts.more').dataset.count).toBe('12'));
+    expect(screen.getByTestId('starts.cut').textContent).toBe('Only the first 5,000 sessions are shown.');
+    hub.tasks = [];
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.getByTestId('starts.empty')).toBeTruthy());
+  });
+
+  it('shows a failure of the read and keeps the last tree', async () => {
+    const { t, hub } = await setup();
+    hub.failure = new HubError('unavailable', 503);
+    mount(t);
+    await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('unavailable'));
+    expect(screen.queryByTestId('starts.loading')).toBeNull();
+    hub.failure = null;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(nodes()).toHaveLength(9));
+    hub.failure = new HubError('forbidden', 403);
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('forbidden'));
+    expect(nodes()).toHaveLength(9);
+  });
+
+  it('shows the loading state until the answer arrives', async () => {
+    const { t } = await setup();
+    let release: (value: unknown) => void = () => undefined;
+    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => new Promise((resolve) => (release = resolve)));
+    const view = mount(t);
+    expect(screen.getByTestId('starts.loading')).toBeTruthy();
+    view.unmount();
+    release({ generated_at: at(1), tasks: [], more: 0, sessions: [], sessions_cut: false });
+  });
+});
+
+describe('the tab "Sessions" of a task', () => {
+  it('is the start tree of the task and links to the one of the organization', async () => {
+    const { t } = await setup();
+    const row = (n: number, parent: number | null, created = at(n)) =>
+      sessionRow(t, {
+        session_id: sid(n),
+        task_id: T1,
+        parent_session_id: parent === null ? null : sid(parent),
+        depth: parent === null ? 0 : 1,
+        created_at: created,
+      }) as unknown as SessionRow;
+    for (const item of [row(1, null), row(2, 1), row(3, 1, 'not a time')]) putSession(t.store, item, [], t.clock.now);
+    render(
+      wrap(
+        t.store,
+        t.context,
+        <MemoryRouter>
+          <SessionsTab orgId={t.org} taskId={T1} />
+        </MemoryRouter>,
+      ),
+    );
+    expect(screen.getByTestId('sessions.starts').getAttribute('href')).toBe(`/o/${t.org}/starts`);
+    expect(screen.getByTestId('sessions.starts').textContent).toBe('Who started whom in the organization');
+    const started = screen.getAllByTestId('sessions.started');
+    expect(started.map((item) => item.dataset.count)).toEqual(['2', '0', '0']);
+    expect(started[0]!.textContent).toMatch(/^started \d\d:00:01\.000, started 2$/);
+    // a malformed time sorts first among the children (`core/sessions/tree.ts`) and is shown as received
+    expect(started[1]!.textContent).toBe('started not a time');
+    expect(started[2]!.textContent).toMatch(/^started \d\d:00:02\.000$/);
+  });
+
+  it('says on a stopped session whether its device failed', async () => {
+    const { t } = await setup();
+    const row = (n: number, state: string, reason: string | null) =>
+      sessionRow(t, {
+        session_id: sid(n),
+        task_id: T1,
+        parent_session_id: n === 1 ? null : sid(1),
+        depth: n === 1 ? 0 : 1,
+        created_at: at(n),
+        state,
+        state_reason: reason,
+      }) as unknown as SessionRow;
+    const rows = [row(1, 'working', null), row(2, 'stopped', 'device_failed'), row(3, 'stopped', null)];
+    for (const item of rows) putSession(t.store, item, [], t.clock.now);
+    render(
+      wrap(
+        t.store,
+        t.context,
+        <MemoryRouter>
+          <SessionsTab orgId={t.org} taskId={T1} />
+        </MemoryRouter>,
+      ),
+    );
+    const links = screen.getAllByTestId('sessions.link');
+    expect(links).toHaveLength(3);
+    expect(links.map((link) => within(link).queryByTestId('sessions.device-failed') !== null)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+});
