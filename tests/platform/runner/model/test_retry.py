@@ -255,6 +255,25 @@ def test_a_turn_another_continuation_took_on_is_not_continued_again(store_dsn: s
     run(store_dsn, body)
 
 
+def test_a_row_handed_over_after_this_run_listed_it_is_not_continued(store_dsn: str) -> None:
+    """Review 1 of head 21a1605: the run lists the due row, then waits for the session's lock while another
+    continuation (model pause, renewal, credit) takes the turn on and marks the row handed over; under the lock the
+    row is read again and nothing is handed over a second time."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        await failed(found, sid)
+        found.wall.now = T0 + 60
+        async with found.env.pool.connection() as conn:  # the other continuation, after this run listed the row
+            await retry.handed_over(conn, sid, at(T0 + 60))
+        async with found.deliverer.lock(sid):
+            await retry._continue(found.deliverer, sid)
+        assert found.guest.texts() == []
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + 60), at(T0 + 60))
+
+    run(store_dsn, body)
+
+
 def test_a_subagents_turn_is_continued_too_and_ends_when_the_retry_is_given_up(store_dsn: str) -> None:
     """Reviewer subagents failed on the rate limit and had to be started again: a child's turn is continued like a
     main session's, and when the platform gives up the child's instruction turn ends, so the child fails as before

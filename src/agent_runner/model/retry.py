@@ -230,7 +230,8 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
         found = await _row(conn, session_id)
-        if found is None:
+        if found is None or found[2] is not None:
+            # handed over meanwhile (this run listed it before another continuation took the turn on, `handed_over`)
             return None
         if session is None or session.state not in WAITING or await _person_waits(conn, session_id):
             await _drop(conn, session_id)
