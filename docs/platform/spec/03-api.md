@@ -548,8 +548,10 @@ The prompt is routed to the main session. Main session `idle` → device deliver
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
 checkpoint on another VM first); `stopping`/`stopped`/`failed`, or a closed task (reopened) → the hub creates a new
 main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup** - except while a move
-releases the session (its mark is open, or it is `stopping` with `device_short`): then the prompt is held back and the
-session's end creates the next one on the device with room (below). That session
+releases the session (its mark is open, or it is `stopping` with `device_short` and no person asked to stop it,
+`session.control` `stop`): then the prompt is held back and the session's end creates the next one on the device with
+room (below); after a person's stop the end creates no next session, so the prompt creates the next main session at
+once. That session
 **continues the same conversation** (ADR-072): its device state names `resume_from` = the task's previous main
 session once it had ended (a session refused for lack of capacity before it worked is skipped) and `context
 {object_id,session_id,created_at,size}` = the task's newest complete context checkpoint, unless a start from that
@@ -597,10 +599,12 @@ and identity of the request, new for every new request). The device decides (`05
 `requested_at` once with the outbox item `session_release {session_id, outcome, at, requested_at}` (the request's
 `requested_at` echoed, so a late answer is matched to its own request and never taken for a later one): `releasing` (it ends the session
 `stopping` and `stopped` with the reason `device_short` and uploads its final checkpoint) or `busy` (the session
-stays). **Held-back prompts:** while the mark is open, and while the session is `stopping` with `device_short`, a
-prompt is stored and routed to the session as always, but the hub sends no hint, lists it in no device's
-`pending_prompts` and creates no session for it (the branch that creates a new main session at once for an ending one
-is off for this case), and every operation registration of the task's sessions fails `503 unavailable` (§8.3). On
+stays). **Held-back prompts:** while the mark is open, and while the session is `stopping` with `device_short` and no
+person asked to stop it (`session.control` `stop`), a prompt is stored and routed to the session as always, but the hub
+sends no hint, lists it in no device's `pending_prompts` and creates no session for it (the branch that creates a new
+main session at once for an ending one is off for this case), and every operation registration of the task's sessions
+fails `503 unavailable` (§8.3). After a person's stop the end creates no next session (below), so a prompt creates the
+next main session at once and operations are accepted, as for every ending session. On
 `busy`, or without an answer within `RELEASE_TIMEOUT` plus the outbox's delivery window, the mark is cleared: the
 held-back prompts go to the session as today, operations are accepted again, the task stays and no cooldown starts.
 **Carry-over of a move:** every end of a released session - the device's `stopped`/`device_short`, the watchdog's
@@ -1383,7 +1387,8 @@ accepted request that named a `child_profile` stores its snapshot on the child a
 profile as `child_profile` (`null` = every right); without one the answer has no such field and the child has its
 parent's rights.
 A task that moves (ADR-631, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`): while a release mark of the task's
-main session is open, or the session is `stopping` with `device_short` (§4.6.3), every registration of the task's
+main session is open, or the session is `stopping` with `device_short` and no person asked to stop it
+(`session.control` `stop`; after a person's stop operations are accepted, §4.6.3), every registration of the task's
 sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry-After` - nothing is stored (no
 `rejected` operation, the params event rolls back), the runner keeps the row and sends it again, and the bound of a
 cut (§4.6.5) never counts it. `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on

@@ -694,3 +694,7 @@ open, it is recorded here; the sections above stay as accepted.
       ago, and only then the longest unused. An answer `busy` between turns (or no answer) sets no cooldown, but the
       session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
       every round while another session of the device is never asked.
+    - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
+      holds back its prompts and refuses its task's operations only as long as no person asked to stop it
+      (`session.control` `stop`). After a person's stop the end creates no next session, so a prompt creates the next
+      main session at once and operations are accepted, as for every ending session.

@@ -39,8 +39,9 @@ the session start a new conversation, and the runner reports that. Replays answe
 room of a task whose main session waits (`idle`, `suspended`) on a short device is computed before `append_events`
 (`rebalance.prepare`), and after `lock_task` the prompt asks the device to release the session (`rebalance.on_prompt`,
 which re-reads only the bookings). While a main session is released (its mark is open, or it is `stopping` with
-`device_short`) a prompt is stored and routed to it as always, but the hub sends no hint and creates no session: the
-session's end creates the next one, which takes it.
+`device_short` and no person asked to stop it, `session.control` `stop`) a prompt is stored and routed to it as always,
+but the hub sends no hint and creates no session: the session's end creates the next one, which takes it. After a
+person's stop the end creates no next session, so a prompt creates the next main session at once.
 
 **`close_task`** (`POST /v1/tasks/{task}/close`, `task:write`): the task becomes `closed` (audit `task.close`), every
 live session `stopping` (the device gets `session.control {action:"stop"}`), a session that never got a device

@@ -18,8 +18,9 @@ registration runs in one transaction:
    answered again with `"replayed": true`, otherwise `409 id_conflict`.
 4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). While the task moves off a device short of
    room (ADR-631: a release mark of one of its sessions is open, or its main session is `stopping` with
-   `device_short`), the registration is refused with `503 unavailable` (`detail.reason` `device_short`, `Retry-After`)
-   and nothing is stored: the runner registers it again (`agent_hub.capacity.marks.refuse_operation`). Then the checks
+   `device_short` and no person asked to stop it, `session.control` `stop`), the registration is refused with
+   `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is stored: the runner registers it
+   again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop operations are accepted. Then the checks
    run in the order of 03-api.md section 8.3; the first that fails decides:
    - H1 the session has not ended (`stopped`/`failed`) and its task is not closed - else `denied` (`rights_denied`);
    - `local_check: "rejected"` - `rejected` with the runner's error code, without H2-H6;
