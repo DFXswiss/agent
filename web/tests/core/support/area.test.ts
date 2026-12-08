@@ -164,6 +164,26 @@ describe('polling a released workgroup', () => {
     expect(third.get(hello!.scopeSeq)).toMatchObject({ status: 'verified', event: hello!.event });
   });
 
+  it('polls as the views do – the log opened again before each pull – and checks again only after a longer log', async () => {
+    const s = await supportWorld({ access: 'write' });
+    await s.write(s.a.bob, 'prompt', { text: 'Hello', attachments: [] });
+    const query = { kinds: ['prompt'], task: TASK };
+    const poll = async () => {
+      await openOrg(s.context, s.w.org);
+      await pullSupport(s.context, s.w.org, s.one, query);
+      return [...s.store.getState().events[s.one]!.entries.values()][0]!;
+    };
+    const first = await poll();
+    expect(first.status).toBe('verified');
+    // nothing new in the log: the held entry is not checked again (the same object)
+    expect(await poll()).toBe(first);
+    // the log grew (the workgroup rotates): the page is checked again with the longer log
+    await s.w.world.batch(s.a.ada, [{ type: 'rotate', scope: WG, scope_id: s.one, epoch: 2 }]);
+    const again = await poll();
+    expect(again).not.toBe(first);
+    expect(again).toMatchObject({ status: 'verified', event: first.event });
+  });
+
   it('checks the held events again when the platform log changed: a decertified author is refused', async () => {
     const s = await supportWorld({ access: 'write' });
     await s.write(s.a.bob, 'prompt', { text: 'Hello', attachments: [] });
