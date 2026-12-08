@@ -197,6 +197,22 @@ describe('layout', () => {
     );
   });
 
+  it('names a missing event head of a blocked org as none, like a missing log head', async () => {
+    let org = '';
+    const harness = await renderApp('/settings', {}, async (made) => {
+      org = (await onboard(made)).org!;
+    });
+    await screen.findByTestId('settings.page');
+    await act(async () => harness.router.navigate(`/o/${org}/x`));
+    // the log itself was refused: no event named a head
+    act(() =>
+      blockOrg(harness.app.store, org, { code: 'log_rollback', stored: null, served: { seq: 2, hash: 'g' }, lh: null }),
+    );
+    expect(screen.getByTestId('shell.blocked.evidence')).toHaveTextContent(
+      'stored head none, served head 2:g, event head none',
+    );
+  });
+
   it('makes the landing org the active one on a page outside an org opened directly (KOR-68)', async () => {
     let org = '';
     const harness = await renderApp('/settings', {}, async (made) => {
