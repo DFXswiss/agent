@@ -378,10 +378,11 @@ usage deltas of a session merged over 10 s before they become one outbox item `u
 when each was handed over, accepted and its turn ended, no text, ADR-088 §1; ADR-631 §7 (migration
 `0077_remote_children`, `agent_runner.subagents.remote`): `remote_child` – on the parent's device a child the hub
 placed on another device, with the state the hub lists for it, one small row per child kept like `session`,
-`remote_child_event` – the verified `session.output`, `session.hook` and instruction marks (`session.status`) of such
-a child, kept sealed as received and dropped a day after the child ended, `child_params` – on the child's device the
-verified `operation.params` events of `subagent.request`/`subagent.instruct` of other devices, kept sealed as received
-for a day, never while the hub still lists the instruction, and `subagent_instruction.requested_model` – on the child's
+`remote_child_event` – the verified `session.output` events and the marks (`session.status`) with which the child's
+device names the instruction a turn began and ended with (`turn_end` for the end mark) of such a child, kept sealed
+as received and dropped a day after the child ended, `child_params` – on the child's device the verified
+`operation.params` events of `subagent.request`/`subagent.instruct` of other devices, kept sealed as received for a
+day, never while the hub still lists the instruction, and `subagent_instruction.requested_model` – on the child's
 device the `model_id` of such a child's `subagent.request`, kept with its first instruction (no operation row of the
 request is there), so a resumed child keeps its requested model and its model family's week counts (HOT-31);
 HOT-28 (migration 0040): `platform_prompt` – the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the

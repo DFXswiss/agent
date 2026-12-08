@@ -3367,12 +3367,17 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
   succeeds once the hub lists it accepted by the child's device (`remote_children[].accepted`) and fails with the
   listed code once the hub lists it refused by a step `refused` of that device (`remote_children[].refused`), a stop
-  succeeds once the hub lists the child `stopping` or ended. The child's `session.output`, `session.hook` and
-  `session.status` events come through the inbox: the child's device marks the start of each instruction's turn with a
-  `session.status` event (`working`, reason `instruction_accepted`, its `instruction_id`), and the first
-  `Stop`/`StopFailure` after that mark in the child's event order ends that instruction's turn. The turn is closed,
-  the parent pinged and `get_subagent_result` answered as above only once that end settled, since the outputs of the
-  turn's last message may follow its `Stop`: `SETTLE_S` (2 s) after the parent's device first saw the end and a pull
+  succeeds once the hub lists the child `stopping` or ended. The child's `session.output` events and its turn marks
+  come through the inbox: the child's device marks the start of each instruction's turn with a `session.status` event
+  (`working`, reason `instruction_accepted`, its `instruction_id`) and, where it ends that turn itself (the end of a
+  turn the platform does not continue, or a continuation given up), its end (`idle`, reason `instruction_ended`, its
+  `instruction_id` and the `turn_ceiling` of a prompt accepted during the turn); the end mark above the start mark in
+  the child's event order ends that instruction's turn. A `Stop` or `StopFailure` of the child ends nothing on the
+  parent's device: a turn a retryable model error ended stays the instruction's turn while the child's device continues
+  it (`model.retry`), so `get_subagent_result` answers `working` and the parent gets no ping until the continued turn
+  ended, and its result is the continued answer, as for a local child; a turn's outputs at or above its
+  `turn_ceiling` are none of its result. The turn is closed, the parent pinged and `get_subagent_result` answered as
+  above only once that end settled, since the outputs of the turn's last message may follow its end: `SETTLE_S` (2 s) after the parent's device first saw the end and a pull
   begun after that moment drained the workgroup's inbox scope, at the latest `SETTLE_MAX_S` (30 s) after the first
   sight (the bounds of a local child's end); until then the turn counts as running. The end of the child - the hub
   lists it `stopped` or `failed`, or no longer lists it (then `stopped`) - settles the same way, after which

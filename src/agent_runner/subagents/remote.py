@@ -27,16 +27,21 @@ never stop, suspend, read or report it.
   ended before a restart is pinged again with the same ID. A day
   after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like
   `runner.session`), so `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
-  `session.output`, `session.hook` and `session.status` events reach this device through the inbox (`keep`, the
+  `session.output` events and its marks (`session.status`, `MARK`) reach this device through the inbox (`keep`, the
   consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
-  the start of each instruction's turn with a `session.status` event (`MARK`, `mark_accepted`); the first
-  `Stop`/`StopFailure` after that mark ends that instruction's turn (`turn_end_of`). The turn is closed and the parent
-  pinged `subagent.finished` with the ping ID of the instruction only once that end settled (`tick`, `_settled`): the
-  outputs of the turn's last message may follow its `Stop`, as transcript records follow the end of a local child's
-  turn. Until then `get_subagent_result` (`view`) answers the turn as running; then like for a local child, the final
-  text opened from the kept outputs of that turn: its last message by the child's own order, kept on the instruction
-  when the turn closed (`turn_message`, `instructions.result_message`), so a turn a person typed into the child's
-  pane afterwards is not the instruction's result (KONZEPT E-56).
+  the start of each instruction's turn (`MARK_REASON`, `mark_accepted`) and, where it ends that turn itself
+  (`instructions.turn_ended`), its end (`END_REASON`, `mark_ended`); the end mark naming the instruction above its
+  start mark ends that instruction's turn (`turn_end_of`). A `Stop` or `StopFailure` of the child ends nothing here:
+  a turn a retryable model error ended (`StopFailure` with a `stop_error` of `model.retry.RETRYABLE`) is continued on
+  the child's device and stays the instruction's turn until the continued turn ends (`model.retry`, `session_state`);
+  when the retry is given up, the child's device ends the turn with its end mark and fails the child. The turn is
+  closed and the parent pinged `subagent.finished` with the ping ID of the instruction only once that end settled
+  (`tick`, `_settled`): the outputs of the turn's last message may follow its end, as transcript records follow the
+  end of a local child's turn. Until then `get_subagent_result` (`view`) answers the turn as running; then like for a
+  local child, the final text opened from the kept outputs of that turn: its last message by the child's own order
+  and below the turn ceiling the end mark names, kept on the instruction when the turn closed (`turn_message`,
+  `instructions.result_message`), so a turn a person typed into the child's pane, during the turn or afterwards, is
+  not the instruction's result (KONZEPT E-56).
 
 **On the child's device** the hub lists the child with `parent_elsewhere` and its instructions not accepted yet
 (`child_prompts`). Their text is the parent's sealed `operation.params` event, which the inbox keeps
@@ -108,11 +113,17 @@ PARAM_TYPES = frozenset({REQUEST, INSTRUCT})
 MARK = "session.status"
 """The kind of the mark with which the child's device names the instruction a turn of a placed child began with
 (`mark_accepted`): `{state: "working", reason: "instruction_accepted", details: {instruction_id}}`, in the child's own
-event order (the existing body of `session.status`; the chat of the web shows no row for it,
-`web/src/core/chat/timeline.ts` `INSTRUCTION_MARK`)."""
+event order (the existing body of `session.status`; the chat of the web shows no row for it, nor for the end mark
+`END_REASON`, `web/src/core/chat/timeline.ts` `INSTRUCTION_MARKS`)."""
 MARK_REASON = "instruction_accepted"
-EVENT_KINDS = frozenset({"session.output", "session.hook", MARK})
-TURN_ENDS = frozenset({"Stop", "StopFailure"})
+END_REASON = "instruction_ended"
+"""The reason of the mark with which the child's device names an instruction whose turn it ended (`mark_ended`):
+`{state: "idle", reason: "instruction_ended", details: {instruction_id, turn_ceiling?}}`, in the child's own event
+order, written where the child's device ends the turn (`instructions.turn_ended`): never for a turn a retryable model
+error ended while the platform continues it (`model.retry`). `turn_ceiling` is the transcript turn of a prompt the
+child accepted during the instruction's turn (`instructions.ceiling`): no part of the instruction's result."""
+MARK_REASONS = frozenset({MARK_REASON, END_REASON})
+EVENT_KINDS = frozenset({"session.output", MARK})
 ENDING = FINAL | {"stopping"}
 SUSPENDED = frozenset({"suspended", "resuming"})
 KEEP_PARAMS = timedelta(days=1)
@@ -257,9 +268,9 @@ async def live(conn: AsyncConnection[Any]) -> list[RemoteChild]:
 
 async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -> None:
     """The inbox consumer of this area (module docstring): the `operation.params` of a subagent request or instruction
-    of another device, and the outputs and hooks of a remote child of this device, kept as received with the author's
-    verified signing key. The `operation.params` only while the hub sends `capacity_move` (`moving`): no other hub
-    places a child on this device."""
+    of another device, and the outputs and the turn marks (`MARK_REASONS`) of a remote child of this device, kept as
+    received with the author's verified signing key. The `operation.params` only while the hub sends `capacity_move`
+    (`moving`): no other hub places a child on this device."""
     from agent_runner.subagents.controller import existing  # noqa: PLC0415 - the controller imports this module
 
     header = event.header
@@ -283,13 +294,13 @@ async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -
             ),
         )
         return
-    child = await get(conn, str(header["session"]))
+    child = await get(conn, str(header["session"])) if event.kind in EVENT_KINDS else None
     if child is None:
-        return
-    found = event.body.get("event") if event.kind == "session.hook" else None
+        return  # no event of a remote child of this device (a hook ends no turn here: `turn_end_of`)
+    reason = event.body.get("reason") if event.kind == MARK else None
     details = event.body.get("details") if event.kind == MARK else None
     named = details.get("instruction_id") if isinstance(details, Mapping) else None
-    if event.kind == MARK and not (isinstance(named, str) and UUID_RE.fullmatch(named)):
+    if event.kind == MARK and not (reason in MARK_REASONS and isinstance(named, str) and UUID_RE.fullmatch(named)):
         return  # another status of the child: no mark
     await conn.execute(
         "INSERT INTO runner.remote_child_event (event_id, session_id, kind, turn_end, instruction_id, scope_seq,"
@@ -298,7 +309,7 @@ async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -
             event.event_id,
             child.session_id,
             event.kind,
-            found if found in TURN_ENDS else None,
+            END_REASON if reason == END_REASON else None,
             named,
             event.scope_seq,
             book_for(context).author_sig(event.org_id, lh, event.author),
@@ -313,10 +324,34 @@ async def mark_accepted(env: Any, conn: AsyncConnection[Any], session: LocalSess
     before every later event of that turn, so the parent's device matches the turn's end by the child's own order
     (`turn_end_of`). Called only for an instruction of the child that awaited this acceptance (`session_state`); a child
     of a local parent gets none."""
-    if session.parent_id is None or await records.get(conn, session.parent_id) is not None:
+    if not await _parent_elsewhere(conn, session):
         return
     body = {"state": "working", "reason": MARK_REASON, "details": {"instruction_id": prompt_id}}
     await session_event(conn, env.outbox, session, kind=MARK, body=body, ts=env.at())
+
+
+async def mark_ended(
+    env: Any, conn: AsyncConnection[Any], session: LocalSession, ended: list[tuple[str, int | None]]
+) -> None:
+    """On the child's device, in the transaction that ended the turn of the instructions `ended` (`(operation_id,
+    turn_ceiling)` of `instructions.turn_ended`: `session_state` at a turn end the platform does not continue,
+    `model.retry` when it gives a turn up): for a child whose parent runs on another device the event `MARK` with
+    `END_REASON` for each, after every event of that turn so far, so the parent's device closes the turn exactly where
+    this device ended it (`turn_end_of`) - never at a `StopFailure` the platform continues. A child of a local parent
+    gets none."""
+    if not ended or not await _parent_elsewhere(conn, session):
+        return
+    for instruction_id, ceiling in ended:
+        details: dict[str, Any] = {"instruction_id": instruction_id}
+        if ceiling is not None:
+            details["turn_ceiling"] = ceiling
+        body = {"state": "idle", "reason": END_REASON, "details": details}
+        await session_event(conn, env.outbox, session, kind=MARK, body=body, ts=env.at())
+
+
+async def _parent_elsewhere(conn: AsyncConnection[Any], session: LocalSession) -> bool:
+    """The session is a child whose parent runs on another device (no session row of its parent here)."""
+    return session.parent_id is not None and await records.get(conn, session.parent_id) is None
 
 
 UNREADABLE = (CryptoError, AttributeError, KeyError, TypeError, ValueError)
@@ -392,22 +427,27 @@ async def turn_message(
 ) -> tuple[bool, str | None]:
     """`(marked, message)`: whether a mark names the instruction (`mark_accepted`), and the `message_id` of the last
     message of the turn it began, by the child's own order (`scope_seq`): its outputs above the mark and below the next
-    mark - those before the turn's first `Stop`/`StopFailure` (`turn_end_of`), then the records right after it that
-    continue the transcript turn of the last of them (the outputs of a turn's last message may follow its `Stop`).
-    The first output after the `Stop` of another transcript turn - a turn a person typed into the pane - ends it; a
-    turn whose outputs all follow its `Stop` takes the transcript turn of the first of them. None without an output."""
+    start mark - those before the end mark of the instruction (`mark_ended`, `turn_end_of`), then the records right
+    after it that continue the transcript turn of the last of them (the outputs of a turn's last message may follow its
+    end). The first output after the end of another transcript turn - a turn a person typed into the pane - ends it; a
+    turn whose outputs all follow its end takes the transcript turn of the first of them. An output of a transcript turn
+    at or above the `turn_ceiling` of the end mark - a prompt the child accepted during the instruction's turn, for
+    example one a person typed while the platform waited to continue it (`model.retry`) - is none of the turn's
+    (`instructions.ceiling`, as `results.final` for a local child). None without an output."""
     cursor = await conn.execute(
         "SELECT kind, scope_seq, turn_end, instruction_id::text, author_sig, sealed FROM runner.remote_child_event"
         " WHERE session_id = %s ORDER BY scope_seq",
         (child.session_id,),
     )
     rows = await cursor.fetchall()
-    mark = next((row[1] for row in rows if row[3] == instruction_id), None)
+    mark = next((row[1] for row in rows if row[3] == instruction_id and row[2] is None), None)
     if mark is None:
         return False, None
     after = [row for row in rows if row[1] > mark]
-    bound = next((row[1] for row in after if row[0] == MARK), None)
-    stop = next((row[1] for row in after if row[2] is not None), None)
+    bound = next((row[1] for row in after if row[0] == MARK and row[2] is None), None)
+    end = next((row for row in after if row[2] is not None and row[3] == instruction_id), None)
+    stop = None if end is None else end[1]
+    ceiling = None if end is None else await _ceiling(conn, storage_key, child, end[5], end[4])
     before: list[tuple[str, int]] = []
     later: list[tuple[str, int]] = []
     for kind, seq, _end, _named, sig, sealed in after:
@@ -416,6 +456,8 @@ async def turn_message(
         with contextlib.suppress(*UNREADABLE):
             body = await _open(conn, storage_key, child.wg_id, sealed, sig)
             entry = (str(body.get("message_id", "")), results.turn_of(body))
+            if ceiling is not None and entry[1] >= ceiling:
+                continue  # a prompt accepted during the instruction's turn began this one: none of its result
             (before if stop is None or seq < stop else later).append(entry)
     run = later if not before else [before[-1], *later]
     if not run:
@@ -428,15 +470,28 @@ async def turn_message(
     return True, chosen[0]
 
 
+async def _ceiling(
+    conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, sealed: Any, sig: str
+) -> int | None:
+    """The `turn_ceiling` an end mark names (`mark_ended`), None without one or when it cannot be opened."""
+    with contextlib.suppress(*UNREADABLE):
+        found = (await _open(conn, storage_key, child.wg_id, sealed, sig))["details"].get("turn_ceiling")
+        return found if type(found) is int and found > 0 else None
+    return None
+
+
 async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id: str) -> datetime | None:
-    """When the end of the turn the child began with `instruction_id` arrived, None while it has not: the first
-    `Stop`/`StopFailure` of the child whose `scope_seq` lies above the mark naming the instruction (`mark_accepted`).
-    The child's own event order decides, never the times its events arrived here: a late end of an earlier turn lies
-    below the mark and an end before the mark belongs to an earlier turn."""
+    """When the end of the turn the child began with `instruction_id` arrived, None while it has not: the end mark
+    naming the instruction (`mark_ended`) whose `scope_seq` lies above its start mark (`mark_accepted`). Only the
+    child's device ends a turn: a `Stop` or `StopFailure` of the child ends nothing here, so a turn a retryable model
+    error ended runs on while the platform continues it on the child's device (`model.retry`), as for a local child.
+    The child's own event order decides, never the times its events arrived here."""
     cursor = await conn.execute(
         "SELECT e.received_at FROM runner.remote_child_event m JOIN runner.remote_child_event e"
-        " ON e.session_id = m.session_id AND e.turn_end IS NOT NULL AND e.scope_seq > m.scope_seq"
-        " WHERE m.session_id = %s AND m.instruction_id = %s ORDER BY m.scope_seq, e.scope_seq LIMIT 1",
+        " ON e.session_id = m.session_id AND e.instruction_id = m.instruction_id AND e.turn_end IS NOT NULL"
+        " AND e.scope_seq > m.scope_seq"
+        " WHERE m.session_id = %s AND m.instruction_id = %s AND m.turn_end IS NULL ORDER BY m.scope_seq, e.scope_seq"
+        " LIMIT 1",
         (child_id, instruction_id),
     )
     row = await cursor.fetchone()
@@ -461,7 +516,7 @@ class Remote:
         self.env = controller.env
         self.settle_s = SETTLE_S
         """The end of a remote child's turn settles no earlier than this after this device first saw it (`_settled`):
-        the outputs of the turn's last message may follow its `Stop` (the controller's `SETTLE_S`, the same job for a
+        the outputs of the turn's last message may follow its end mark (the controller's `SETTLE_S`, the same job for a
         local child's transcript records that follow the end)."""
         self.settle_max_s = SETTLE_MAX_S
         """The outer bound of that settling (the controller's `SETTLE_MAX_S`): a workgroup scope that never drains
@@ -647,8 +702,8 @@ class Remote:
 
     async def tick(self) -> None:
         """On the child's device the jobs of the children placed here (`report_jobs`); on the parent's device every
-        handed-over instruction of a remote child whose turn is still open and has a `Stop`/`StopFailure` above its own
-        mark (`turn_end_of`) that settled (`_settled`), oldest first: that instruction's turn ended and the parent is
+        handed-over instruction of a remote child whose turn is still open and has its end mark above its start mark
+        (`turn_end_of`) that settled (`_settled`), oldest first: that instruction's turn ended and the parent is
         pinged once per daemon and instruction (module docstring). Not only the newest: the child's device may have
         accepted a later instruction before this device saw the end of an earlier turn - the hub's listing and the inbox
         are two channels - and each turn is closed and pinged on its own, as `turns.Turns.ping_earlier` does for a local

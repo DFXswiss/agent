@@ -3,7 +3,8 @@
 turn (`idle`) and the child's end are handled at once instead of at the next tick. In the journal page's transaction
 it also moves the child's instructions (`instructions.py`): `prompt_accepted {prompt_id}` -> that instruction's turn
 began (for a child whose parent runs on another device also the mark that names the instruction in the child's own
-event order, `remote.mark_accepted`), `idle` -> the turn of every accepted instruction ended. Every `prompt_accepted`
+event order, `remote.mark_accepted`), `idle` -> the turn of every accepted instruction ended (for such a child also
+the mark that names each instruction whose turn this ended, `remote.mark_ended`). Every `prompt_accepted`
 of a child also counts its transcript turn (`runner.session.prompt_turn`: one above the higher of the turn of its
 newest message, `results.newest`, and the turn of the prompt before), an instruction keeps that turn as its
 `turn_floor`, and the accepted instructions before it keep it as their `turn_ceiling`, with the child's newest message
@@ -57,8 +58,9 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
             await remote.mark_accepted(journal.env, conn, session, str(prompt_id))
     elif state == "idle" and not retry.retryable(body.get("stop_error")):
         # a turn a retryable model error ended is continued by the platform (`model.retry`), which ends it itself
-        # when it gives up
-        await instructions.turn_ended(conn, session.id, at)
+        # when it gives up; a child whose parent runs on another device also marks the end in its own event order
+        ended = await instructions.turn_ended(conn, session.id, at)
+        await remote.mark_ended(journal.env, conn, session, ended)
     controller = existing(journal.env.context)
     if controller is not None:
         controller.observed(session)

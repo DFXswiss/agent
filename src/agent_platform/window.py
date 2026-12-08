@@ -827,7 +827,9 @@ def _result(view: View, body: dict[str, Any]) -> str:
 INSTRUCTION_MARK = "instruction_accepted"
 """The reason of the `session.status` with which the device of a child placed for a parent on another device names the
 instruction a turn began with (ADR-631 section 7, `agent_runner.subagents.remote.MARK`): it only orders the turn ends
-and is no line of the window, as it is no row of the web's chat (`web/src/core/chat/timeline.ts`)."""
+and is no line of the window, as it is no row of the web's chat (`web/src/core/chat/timeline.ts`); nor is the mark of
+the turn's end, `INSTRUCTION_END_MARK` (`agent_runner.subagents.remote.END_REASON`)."""
+INSTRUCTION_END_MARK = "instruction_ended"
 
 
 def _skills(body: dict[str, Any]) -> str:
@@ -840,7 +842,7 @@ def _skills(body: dict[str, Any]) -> str:
 
 
 def _status(view: View, body: dict[str, Any]) -> str:
-    if body.get("reason") == INSTRUCTION_MARK:
+    if body.get("reason") in (INSTRUCTION_MARK, INSTRUCTION_END_MARK):
         return ""
     if body.get("state") == "waiting":
         return f"! an operation waits for {body.get('waiting_for')}: see the task in the browser"

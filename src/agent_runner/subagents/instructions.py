@@ -17,7 +17,8 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
   there its result is the `ceiling_message`: the guest counts the turns of one agent start only, in the transcript
   file it reads (after a resume that followed a `/clear` in the pane it counts from 1 again), and one whose own turn
   wrote no text has no answer of its own, so the message before the next prompt is the best one there is;
-- `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended;
+- `turn_ended` (the state observer, guest `idle`; `model.retry` when it gives up a turn): every accepted instruction
+  of the child whose turn had not ended;
 - `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled.
 
 **Live** instructions are the delivered ones and those whose operation is still `executing` (its executor waits for
@@ -249,9 +250,14 @@ async def ceiling(conn: AsyncConnection[Any], child_id: str, prompt_id: str, tur
     )
 
 
-async def turn_ended(conn: AsyncConnection[Any], child_id: str, at: datetime) -> None:
-    await conn.execute(
-        "UPDATE runner.subagent_instruction SET ended_at = %s WHERE child_session_id = %s AND accepted_at IS NOT NULL"
-        " AND ended_at IS NULL",
+async def turn_ended(conn: AsyncConnection[Any], child_id: str, at: datetime) -> list[tuple[str, int | None]]:
+    """The turn of every accepted instruction of the child whose turn had not ended ended at `at`; `(operation_id,
+    turn_ceiling)` of each, oldest first (for the end mark of a child whose parent runs on another device,
+    `remote.mark_ended`)."""
+    cursor = await conn.execute(
+        "WITH ended AS (UPDATE runner.subagent_instruction SET ended_at = %s WHERE child_session_id = %s"
+        " AND accepted_at IS NOT NULL AND ended_at IS NULL RETURNING operation_id, turn_ceiling, created_at)"
+        " SELECT operation_id::text, turn_ceiling FROM ended ORDER BY created_at, operation_id",
         (at, child_id),
     )
+    return [(str(row[0]), row[1]) for row in await cursor.fetchall()]

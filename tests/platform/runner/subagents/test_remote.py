@@ -19,7 +19,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
 from agent_runner.inbox.dispatch import VerifiedEvent
-from agent_runner.model import gateways
+from agent_runner.model import gateways, retry
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.prompts.resume import child_model, desired_of
@@ -35,7 +35,7 @@ from ..sessions.kit import desired as main_desired
 from ..settle import until
 from .kit import ORG, PROMPT, PURPOSE, TASK, WG, Book, SKit, run
 from .kit import setup as kit_setup
-from .test_turns import TurnGuest, controls, settle_turn, turn_ends
+from .test_turns import TurnGuest, controls, failed_at, settle_turn, turn_ends
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
 TS = "2026-11-21T12:00:02.000Z"
@@ -73,15 +73,29 @@ def listed(child: str, parent: str, child_state: str = "working", accepted: list
     return item
 
 
-async def marks(found: SKit, child: str) -> list[str]:
-    """The instructions the device marked for the child (`remote.mark_accepted`), in outbox order."""
+async def _marks(found: SKit, child: str, reason: str) -> list[dict[str, Any]]:
+    """The `details` of the marks of `reason` the device wrote for the child, in outbox order."""
     found_marks = []
     for kind, draft in await found.ops.outbox():
         if kind != "event" or draft["header"]["kind"] != remote.MARK or draft["header"]["session"] != child:
             continue
         assert SCHEMAS.errors("events/session.status.json", draft["body"]) == []
-        found_marks.append(str(draft["body"]["details"]["instruction_id"]))
+        if draft["body"]["reason"] == reason:
+            found_marks.append(dict(draft["body"]["details"]))
     return found_marks
+
+
+async def marks(found: SKit, child: str) -> list[str]:
+    """The instructions the device marked for the child as begun (`remote.mark_accepted`), in outbox order."""
+    return [str(details["instruction_id"]) for details in await _marks(found, child, remote.MARK_REASON)]
+
+
+async def ends(found: SKit, child: str) -> list[tuple[str, int | None]]:
+    """`(instruction_id, turn_ceiling)` of the end marks the device wrote for the child (`remote.mark_ended`)."""
+    return [
+        (str(details["instruction_id"]), details.get("turn_ceiling"))
+        for details in await _marks(found, child, remote.END_REASON)
+    ]
 
 
 def test_a_child_of_a_local_parent_and_a_prompt_that_is_no_instruction_get_no_mark(rig: Rig) -> None:
@@ -164,7 +178,18 @@ class Events:
         await self.keep(sealed if seq is None else dataclasses.replace(sealed, scope_seq=seq))
 
     async def hook(self, child: str, event: str = "Stop", *, seq: int | None = None) -> None:
+        """A hook of the child (`Stop`, `StopFailure`, ...): it ends no turn on the parent's device (`turn_end_of`)."""
         sealed = await self.seal("session.hook", session=child, ref="", body={"event": event, "decision": "none"})
+        await self.keep(sealed if seq is None else dataclasses.replace(sealed, scope_seq=seq))
+
+    async def end(self, child: str, instruction: str, *, seq: int | None = None, ceiling: int | None = None) -> None:
+        """The child's device ended the turn of the instruction (`remote.mark_ended`)."""
+        details: dict[str, Any] = {"instruction_id": instruction}
+        if ceiling is not None:
+            details["turn_ceiling"] = ceiling
+        body = {"state": "idle", "reason": remote.END_REASON, "details": details}
+        assert SCHEMAS.errors("events/session.status.json", body) == []
+        sealed = await self.seal(remote.MARK, session=child, ref="", body=body)
         await self.keep(sealed if seq is None else dataclasses.replace(sealed, scope_seq=seq))
 
     async def mark(self, child: str, instruction: str, *, seq: int | None = None) -> None:
@@ -369,7 +394,7 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
         await events.hook(child, "PreToolUse")
         await found.tick()
         assert found.pinged == []  # no end of a turn yet
-        await events.hook(child, "Stop")
+        await events.end(child, request)
         await settle_remote(found)
         await found.tick()
         assert [(p.parent_session_id, p.child_session_id, p.ping_id) for p in found.pinged] == [
@@ -415,7 +440,7 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
 
 
 def test_a_remote_turn_closes_once_its_end_settled_with_the_turns_last_message(rig: Rig) -> None:
-    """Review 2 of #675: the `Stop` arrives before the turn's last message. The turn runs on - `get_subagent_result`
+    """Review 2 of #675: the turn's end arrives before the turn's last message. The turn runs on - `get_subagent_result`
     answers it as working, nothing is pinged - until its end settled (`settle_s` after the first sight and a pull begun
     after that drained the workgroup's scope); then the final text is the turn's last message and the ping is sent
     once."""
@@ -435,7 +460,7 @@ def test_a_remote_turn_closes_once_its_end_settled_with_the_turns_last_message(r
 
         await events.mark(child, request)
         await events.output(child, "Part one.", "msg_a")
-        await events.hook(child, "Stop")
+        await events.end(child, request)
         await remote_.tick()
         found.env.clock.now += remote_.settle_s - 0.5
         await remote_.tick()
@@ -482,10 +507,10 @@ def test_a_turn_typed_into_a_remote_childs_pane_is_not_the_instructions_result(r
 
         await events.mark(child, request)
         await events.output(child, "Working on it.", "msg_a", turn=3)
-        await events.hook(child, "Stop")
-        await events.output(child, "The change looks good.", "msg_b", turn=3)  # the turn's last message, after `Stop`
+        await events.end(child, request)
+        await events.output(child, "The change looks good.", "msg_b", turn=3)  # the turn's last message, after its end
         await events.output(child, "Typed answer.", "msg_typed", turn=4)  # a person typed a turn before the close
-        await events.hook(child, "Stop")
+        await events.hook(child, "Stop")  # the typed turn's end: no instruction's
         await settle_remote(found)
         async with env.pool.connection() as conn:
             kept = await instructions.get(conn, request)
@@ -505,9 +530,110 @@ def test_a_turn_typed_into_a_remote_childs_pane_is_not_the_instructions_result(r
     run(rig, body)
 
 
+def test_a_remote_turn_a_retryable_model_error_ended_runs_on_until_the_continued_turn_ended(rig: Rig) -> None:
+    """Review 1 of #675 at f960a74 (#787, FIX-02): a `StopFailure` of a remote child ends nothing on the parent's
+    device. A turn a retryable model error ended stays `working` with no ping while the child's device continues it;
+    the end mark of the continued turn closes it with the continued answer."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            return dict(answer["result"])
+
+        await events.mark(child, request)
+        await events.output(child, "Looking.", "msg_0", turn=1)
+        await events.hook(child, "StopFailure")  # `rate_limit`: the child's device continues the turn
+        await settle_remote(found)
+        found.env.clock.now += remote_.settle_max_s
+        await remote_.tick()
+        await found.tick()
+        assert found.pinged == []
+        assert await view() == {"session_id": child, "state": "working", "instruction_id": request}
+        async with env.pool.connection() as conn:
+            assert (await instructions.get(conn, request)).ended_at is None  # type: ignore[union-attr]
+        # the continued turn
+        await events.output(child, "The review found no defect.", "msg_a", turn=2)
+        await events.hook(child, "Stop")
+        await events.end(child, request)
+        await settle_remote(found)
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        answer = await view()
+        assert (answer["state"], answer["final_text"], answer["instruction_id"]) == (
+            "idle",
+            "The review found no defect.",
+            request,
+        )
+
+    run(rig, body)
+
+
+def test_a_typed_prompt_is_no_part_of_a_remote_turn_and_an_error_no_retry_helps_ends_it(rig: Rig) -> None:
+    """Review 1 of #675 at f960a74 (#787): a prompt a person typed into the pane while the platform waited to continue
+    the turn is none of its result (the end mark's `turn_ceiling`, as `results.final` for a local child), and a turn a
+    non-retryable `StopFailure` ended is closed at once by its end mark, as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            return dict(answer["result"])
+
+        async def instruct() -> str:
+            op_id, task = await _instruct(found, parent, child)
+            await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+            state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+            await task
+            found.env.clock.sleeps.clear()
+            return op_id
+
+        await events.mark(child, request)
+        await events.end(child, request)
+        await settle_remote(found)
+        second = await instruct()
+        await events.mark(child, second)
+        await events.output(child, "Cut off.", "msg_c", turn=3)
+        await events.hook(child, "StopFailure")
+        await events.output(child, "Typed meanwhile.", "msg_p", turn=4)
+        await events.hook(child, "Stop")
+        await events.end(child, second, ceiling=4)
+        await events.output(child, "Typed, its last part.", "msg_q", turn=4)
+        await settle_remote(found)
+        assert [p.ping_id for p in found.pinged][-1] == turns.ping_id(child, second)
+        assert (await view())["final_text"] == "Cut off."
+        # a model error a retry cannot help: the child's device ends the turn at once
+        third = await instruct()
+        await events.mark(child, third)
+        await events.output(child, "Partial.", "msg_d", turn=5)
+        await events.hook(child, "StopFailure")
+        await events.end(child, third)
+        await settle_remote(found)
+        assert [p.ping_id for p in found.pinged] == [
+            turns.ping_id(child, request),
+            turns.ping_id(child, second),
+            turns.ping_id(child, third),
+        ]
+        assert (await view())["final_text"] == "Partial."
+
+    run(rig, body)
+
+
 def test_the_message_of_a_remote_turn_by_the_childs_own_order(rig: Rig) -> None:
     """`remote.turn_message` and `remote.final_text` of a turn not closed yet: the outputs above the instruction's mark
-    and below the next mark; a turn whose outputs all follow its `Stop` takes the transcript turn of the first of them;
+    and below the next mark; a turn whose outputs all follow its end takes the transcript turn of the first of them;
     a marked turn without an output has none (`""`); an instruction without a mark falls back to the newest message."""
 
     async def body(env: Any) -> None:
@@ -517,7 +643,7 @@ def test_the_message_of_a_remote_turn_by_the_childs_own_order(rig: Rig) -> None:
         row = await _row(found, child)
         second, third, unmarked = uuid7(), uuid7(), uuid7()
         await events.mark(child, request, seq=10)
-        await events.hook(child, "Stop", seq=11)
+        await events.end(child, request, seq=11)
         await events.output(child, "Late answer.", "msg_a", turn=2, seq=12)
         await events.output(child, "Typed.", "msg_t", turn=3, seq=13)
         await events.mark(child, second, seq=20)
@@ -528,7 +654,7 @@ def test_the_message_of_a_remote_turn_by_the_childs_own_order(rig: Rig) -> None:
         key = env.sync.storage_key
         async with env.pool.connection() as conn:
             assert await remote.turn_message(conn, key, row, request) == (True, "msg_a")
-            assert await remote.turn_message(conn, key, row, second) == (True, "msg_s")  # no `Stop` yet
+            assert await remote.turn_message(conn, key, row, second) == (True, "msg_s")  # no end yet
             assert await remote.turn_message(conn, key, row, third) == (True, None)  # the next mark bounds it
             assert await remote.turn_message(conn, key, row, unmarked) == (False, None)
             newest = await instructions.get(conn, request)
@@ -558,7 +684,7 @@ def test_the_outer_bound_closes_a_remote_turn_whose_scope_never_drains(
         remote_ = found.controller.remote
         await events.mark(child, request)
         await events.output(child, "First answer.", "msg_a")
-        await events.hook(child, "Stop")
+        await events.end(child, request)
         await remote_.tick()
         found.env.clock.now += remote_.settle_max_s - 1
         await remote_.tick()  # the pull count is taken, no pull drains the scope afterwards
@@ -575,7 +701,7 @@ def test_the_outer_bound_closes_a_remote_turn_whose_scope_never_drains(
         state(found, remote_children=[listed(child, parent, accepted=[op_id])])
         await task
         await events.mark(child, op_id)
-        await events.hook(child, "Stop")
+        await events.end(child, op_id)
         monkeypatch.setattr(inbox_pull, "inbox_for", lambda _context: None)
         await remote_.tick()
         found.env.clock.now += remote_.settle_s
@@ -708,7 +834,7 @@ def test_a_restarted_daemon_pings_again_the_turns_of_a_live_remote_child_that_en
         notify = found.controller.notify
         found.controller.notify = None  # the daemon stops after the close of the turn, before its ping
         await events.mark(child, request)
-        await events.hook(child, "Stop")
+        await events.end(child, request)
         await settle_remote(found)
         async with env.pool.connection() as conn:
             assert (await instructions.get(conn, request)).ended_at is not None  # type: ignore[union-attr]
@@ -790,7 +916,7 @@ def test_a_ping_goes_to_no_ended_parent_and_a_failing_notifier_is_logged(rig: Ri
 
         found.controller.notify = failing
         await events.mark(child, request)
-        await events.hook(child, "Stop")
+        await events.end(child, request)
         await settle_remote(found)
         assert any(f"remote notify_failed child_session_id={child}" in line for line in found.lines)
         # the instruction's turn ended once; a second tick pings nothing more
@@ -831,14 +957,24 @@ def test_the_consumer_keeps_only_subagent_params_and_events_of_remote_children(r
         local = await found.parent(3)
         await events.output(local, "not a remote child", "msg_x")
         await events.output(child, "kept", "msg_y")
+        # a hook of the child is not kept and not taken by the consumer: only the child's device ends a turn
+        assert "session.hook" not in consumers.CONSUMERS[0].kinds
         await events.hook(child, "Stop")
+        await events.hook(child, "StopFailure")
         await events.mark(child, _request)
-        # another status of the child is no mark
+        # another status of the child is no mark, nor one with another reason that names an instruction
         status = {"state": "idle", "reason": "delivery_failed", "details": {"prompt_event_id": uuid7()}}
         await events.keep(await events.seal(remote.MARK, session=child, ref="", body=status))
+        other = {"state": "idle", "reason": "resumed", "details": {"instruction_id": _request}}
+        await events.keep(await events.seal(remote.MARK, session=child, ref="", body=other))
+        await events.end(child, _request)
         assert await env.rows(
             "SELECT kind, turn_end, instruction_id::text FROM runner.remote_child_event ORDER BY scope_seq"
-        ) == [("session.output", None, None), ("session.hook", "Stop", None), ("session.status", None, _request)]
+        ) == [
+            ("session.output", None, None),
+            ("session.status", None, _request),
+            ("session.status", remote.END_REASON, _request),
+        ]
 
     run(rig, body)
 
@@ -972,6 +1108,88 @@ def test_an_instruction_routed_here_is_handed_over_one_per_turn_with_the_parents
         assert found.pinged == []
         # each accepted instruction is marked in the child's own event order, for the parent's device
         assert await marks(found, child) == [request, first]
+        # and each turn's end, where this device ended it
+        assert await ends(found, child) == [(request, None), (first, None)]
+
+    run(rig, body)
+
+
+def test_the_childs_device_marks_a_turns_end_where_it_ends_it_never_at_a_continued_stop_failure(rig: Rig) -> None:
+    """Review 1 of #675 at f960a74 (#787, FIX-02): a turn a retryable model error ended (`StopFailure`, `stop_error`
+    `rate_limit`) is continued on the child's device and stays the instruction's turn, so the device writes no end mark
+    for it and none for the continuation; the continued turn's end is marked. A non-retryable `StopFailure` ends the
+    turn at once, with the turn ceiling of a prompt a person typed during it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error="rate_limit")
+        assert await ends(found, child) == []
+        continued = retry.prompt_id(child, await failed_at(found, child))
+        await found.state(child, "prompt_accepted", prompt_id=continued)
+        assert await marks(found, child) == [request]  # the continuation is no instruction
+        assert await ends(found, child) == []
+        await turn_ends(found, child)
+        assert await ends(found, child) == [(request, None)]
+        # an idle that ends no instruction's turn marks nothing
+        await found.state(child, "idle")
+        assert await ends(found, child) == [(request, None)]
+        # the next instruction: a person types during its turn, then a model error a retry cannot help ends it
+        first = uuid7()
+        one = await events.params(
+            first, "subagent.instruct", {"session_id": child, "prompt": "One."}, parent=ELSEWHERE_PARENT
+        )
+        prompts = [{"operation_id": first, "params_event_id": one, "triggered_by": OWNER}]
+        await found.controller.reconcile(placed_state(found, child, prompts, "working"), Book())
+        await settle_turn(found)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert [prompt_id for _sid, prompt_id, _text, _line in guest(found).registered()] == [first]
+        await found.state(child, "prompt_accepted", prompt_id=first)
+        await found.state(child, "prompt_accepted", prompt_id=uuid7())  # typed by a person
+        async with env.pool.connection() as conn:
+            kept = await instructions.get(conn, first)
+        assert kept is not None
+        assert kept.turn_ceiling is not None
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error="invalid_request")
+        assert await ends(found, child) == [(request, None), (first, kept.turn_ceiling)]
+        assert found.pinged == []  # the parent is elsewhere
+
+    run(rig, body)
+
+
+def test_the_childs_device_marks_the_end_of_a_turn_whose_continuation_was_given_up(rig: Rig) -> None:
+    """#787: when the platform gives a continued turn up (`model.retry`), it ends the turn - with its end mark for the
+    parent's device, which closes the turn there, while the child fails here as before. A child of a local parent gets
+    no end mark."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await sql(
+            env,
+            "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at)"
+            " VALUES (%s, 'overloaded', now(), %s, now())",
+            child,
+            retry.MAX_ATTEMPTS,
+        )
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error="overloaded")
+        assert await ends(found, child) == [(request, None)]
+        assert await env.rows("SELECT 1 FROM runner.turn_retry WHERE session_id = %s", child) == []
+        # a child of a local parent
+        parent = await found.parent()
+        local = uuid7()
+        op = await found.subagent(parent, child=local)
+        await found.state(local, "prompt_delivering")
+        await found.state(local, "prompt_accepted", prompt_id=op.id)
+        await turn_ends(found, local)
+        assert await ends(found, local) == []
 
     run(rig, body)
 
@@ -1213,6 +1431,19 @@ def test_unreadable_kept_events_are_skipped(rig: Rig) -> None:
         )
         async with env.pool.connection() as conn:
             assert await remote.final_text(conn, env.sync.storage_key, row) == "Only answer."
+        # an end mark that no longer opens names no turn ceiling
+        await events.mark(child, request)
+        await events.output(child, "Cut off.", "msg_c", turn=1)
+        await events.output(child, "Typed.", "msg_t", turn=2)
+        await events.end(child, request, ceiling=2)
+        async with env.pool.connection() as conn:
+            assert await remote.turn_message(conn, env.sync.storage_key, row, request) == (True, "msg_c")
+        await sql(
+            env,
+            "UPDATE runner.remote_child_event SET author_sig = 'AAAA' WHERE turn_end IS NOT NULL",
+        )
+        async with env.pool.connection() as conn:
+            assert await remote.turn_message(conn, env.sync.storage_key, row, request) == (True, "msg_t")
         # kept params that no longer open are no instruction
         op = uuid7()
         event = await events.params(op, "subagent.instruct", {"session_id": child, "prompt": "x"}, parent=parent)
@@ -1226,9 +1457,9 @@ def test_unreadable_kept_events_are_skipped(rig: Rig) -> None:
 
 
 def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig) -> None:
-    """Review of #675: an end that lies before the instruction's mark in the child's order - a `Stop` that arrives here
-    before the instruction was accepted there, or a late `Stop` of the previous turn - never ends the instruction's
-    turn; only an end above its mark does."""
+    """Review of #675: only the end mark naming the instruction above its start mark in the child's order ends the
+    instruction's turn - not an end of the previous turn that arrives late, not a `Stop` of the child, not an end
+    naming it below its start mark."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -1237,7 +1468,7 @@ def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig)
         state(found, remote_children=[listed(child, parent)])
         # the request's turn: its end above its mark
         await events.mark(child, request, seq=10)
-        await events.hook(child, "Stop", seq=11)
+        await events.end(child, request, seq=11)
         await settle_remote(found)
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
         # an instruction accepted here (the hub's listing) before anything of its turn arrived
@@ -1245,18 +1476,19 @@ def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig)
         await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
         state(found, remote_children=[listed(child, parent, accepted=[op_id])])
         await task
-        # a `Stop` arriving now, before the instruction's mark: it is no end of the instruction's turn
+        # a `Stop` arriving now, before the instruction's mark: no end of any turn here
         await events.hook(child, "Stop", seq=12)
         await found.controller.remote.tick()
-        # the mark arrives, above that `Stop`; then a late `Stop` of the previous turn (below the mark)
+        # the mark arrives; then a late end of the previous turn above it, and one naming the instruction below it
         await events.mark(child, op_id, seq=14)
-        await events.hook(child, "Stop", seq=13)
+        await events.end(child, request, seq=16)
+        await events.end(child, op_id, seq=13)
         await settle_remote(found)
         assert len(found.pinged) == 1
         async with env.pool.connection() as conn:
             assert (await instructions.get(conn, op_id)).ended_at is None  # type: ignore[union-attr]
         # the instruction's own end
-        await events.hook(child, "Stop", seq=15)
+        await events.end(child, op_id, seq=15)
         await settle_remote(found)
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
 
@@ -1266,7 +1498,7 @@ def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig)
 def test_the_tick_closes_every_open_turn_oldest_first_when_the_channels_arrive_out_of_order(rig: Rig) -> None:
     """Review of #675: the hub's listing (the acceptance of a later instruction) and the inbox (the child's marks and
     ends) are two channels. When the later instruction is accepted before a tick saw the end of the earlier turn, and
-    the events arrive out of their order, each delivered instruction with a `Stop` above its own mark is still closed
+    the events arrive out of their order, each delivered instruction with its end above its own mark is still closed
     and pinged, oldest first (as `turns.Turns.ping_earlier` for a local child)."""
 
     async def body(env: Any) -> None:
@@ -1280,10 +1512,10 @@ def test_the_tick_closes_every_open_turn_oldest_first_when_the_channels_arrive_o
         state(found, remote_children=[listed(child, parent, accepted=[op_id])])
         await task
         # the inbox brings the second turn first - its end before its mark - and the end of the first turn last
-        await events.hook(child, "Stop", seq=13)
+        await events.end(child, op_id, seq=13)
         await events.mark(child, op_id, seq=12)
         await events.mark(child, request, seq=10)
-        await events.hook(child, "Stop", seq=11)
+        await events.end(child, request, seq=11)
         await settle_remote(found)
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
         async with env.pool.connection() as conn:
@@ -1308,7 +1540,7 @@ def test_the_tick_waits_for_a_handed_over_instruction_and_an_older_hub_lists_no_
         op_id, task = await _instruct(found, parent, child)
         await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
         await events.mark(child, request)
-        await events.hook(child, "Stop")
+        await events.end(child, request)
         await settle_remote(found)  # the request's turn ends
         await found.controller.remote.tick()  # the instruction waits
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]

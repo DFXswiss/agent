@@ -257,11 +257,16 @@ describe('timeline', () => {
     expect(buildTimeline({ ...input, session: MAIN }).map((item) => item.key)).toEqual(['e2', 'e3']);
   });
 
-  it('never shows the turn mark of a subagent on another device (ADR-631 section 7), also not in the full view', () => {
+  it('never shows the turn marks of a subagent on another device (ADR-631 section 7), also not in the full view', () => {
     const mark = (seq: number) =>
       event(seq, 'session.status', {
         session: MAIN,
         body: { state: 'working', reason: 'instruction_accepted', details: { instruction_id: `i-${seq}` } },
+      });
+    const end = (seq: number) =>
+      event(seq, 'session.status', {
+        session: MAIN,
+        body: { state: 'idle', reason: 'instruction_ended', details: { instruction_id: `i-${seq}`, turn_ceiling: 3 } },
       });
     const input = {
       task: task(),
@@ -271,6 +276,7 @@ describe('timeline', () => {
         event(2, 'session.status', { session: MAIN, body: { state: 'working', reason: 'resumed' } }),
         mark(3),
         event(4, 'session.status', { session: MAIN, body: { state: 'failed' } }),
+        end(5),
       ),
     };
     const keys = (items: { key: string; kind: string }[]) =>
