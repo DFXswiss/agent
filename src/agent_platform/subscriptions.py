@@ -53,7 +53,9 @@ measure only). The token is created on the device and never printed here.
   record that exists names `subscription_id` and `resume` `subscriptions login --id <id>`, which is also the step
   after the record of a login side by side was written (below) but its login could not be sent, and after a failed
   write of that record (a send may have taken effect with its answer lost; `login --id` answers `not_found` when
-  nothing was written). A failed login of a record the device was to write left nothing behind.
+  nothing was written). A failure of the login's own send after which it may exist all the same (its answer lost,
+  `hub.may_have_taken_effect`) names its `request_id` and `resume` `subscriptions check --request <id>`, with or
+  without a record of its own. A failed login of a record the device was to write left nothing behind.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
@@ -729,7 +731,14 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
             body["email"] = entry["email"]
         return submit(account, (device, keys), "claude.login", body, slot=record_id if side else None)
     except PlatformError as error:
-        if entry["extended"]:
+        sent = error.fields.get("request_id")  # set by `submit` when the login may have been sent (its answer lost)
+        if isinstance(sent, str):
+            # the login may run: the failure names it and the command that follows it (`check` answers `not_found`
+            # when it was not sent), never a second login or another record
+            error.fields["resume"] = f"agent-platform subscriptions check --request {sent}"
+            if entry["extended"]:
+                error.fields["subscription_id"] = record_id
+        elif entry["extended"]:
             # the record is (or may be) written, its login is not sent: the failure names the record and the command
             # that sends its login, so the caller goes on with it instead of adding another one
             resume = f"agent-platform subscriptions login --id {record_id}"

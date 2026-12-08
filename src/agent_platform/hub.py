@@ -88,6 +88,16 @@ def rate_pause(error: PlatformError) -> float | None:
     return float(wait) if isinstance(wait, int) else RATE_FALLBACK_S
 
 
+def may_have_taken_effect(error: PlatformError) -> bool:
+    """Whether a write that failed with `error` may have been carried out all the same: its answer was lost or did not
+    verify, or the hub refused a repeat for the rate (the signed client's repeat after a send whose answer was lost);
+    any other verified refusal of the hub, and a key the hub does not accept, mean the hub did nothing."""
+    if error.code in ("agent_revoked", "not_paired"):
+        return False
+    hub_error = error.fields.get("hub_error")
+    return error.code != "hub_refused" or not isinstance(hub_error, str) or hub_error == "rate_limited"
+
+
 def lookup_body(secrets: InviteSecrets) -> dict[str, str]:
     """The body of `POST /v1/invites/lookup`: the code's `invite_id` and its proof `lookup_sig` (an org invitation is
     answered only with it, 03-api.md section 4.1)."""

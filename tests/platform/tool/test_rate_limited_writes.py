@@ -69,19 +69,23 @@ def test_add_waits_out_the_rate_and_writes_one_record(
 def test_add_names_the_written_record_when_its_login_cannot_be_sent(
     tool: Tool, hub: HubFake, account: User, quick: list[float]
 ) -> None:
-    """Still refused after the waits of one request (`RATE_WAIT_MAX_S`): the failure names the record it wrote and the
-    command that sends its login; that command logs it in without a second record."""
+    """Still refused after the waits of one request (`RATE_WAIT_MAX_S`): a refusal for the rate may answer a repeat of
+    a send whose answer was lost, so the failure names the record it wrote, the login's request and the command that
+    follows it; that one answers `not_found` (nothing was sent), and `login --id` logs the record in without a second
+    one."""
     parallel_device(tool, hub, account)
     hub.hooks[REQUESTS] = refused(1000)
     code, failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
     assert (code, failed["error"], failed["hub_error"], failed["retry_after"]) == (1, "hub_refused", "rate_limited", 1)
-    record = failed["subscription_id"]
+    record, request = failed["subscription_id"], failed["request_id"]
     assert list(state_of(hub).records) == [record]
-    assert failed["resume"] == f"agent-platform subscriptions login --id {record}"
+    assert failed["resume"] == f"agent-platform subscriptions check --request {request}"
     assert sum(quick) == hub_client.RATE_WAIT_MAX_S
     del hub.hooks[REQUESTS]
+    code, checked = tool.run(*failed["resume"].split()[1:])
+    assert (code, checked["error"], checked["hub_error"]) == (1, "hub_refused", "not_found"), checked
     relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
-    code, resumed = tool.run(*failed["resume"].split()[1:], "--wait", "0")
+    code, resumed = tool.run("subscriptions", "login", "--id", record, "--wait", "0")
     assert code == 0, resumed
     assert resumed["subscription_id"] == record
     assert list(state_of(hub).records) == [record]
@@ -128,6 +132,42 @@ def test_add_without_a_record_of_its_own_fails_as_before(tool: Tool, hub: HubFak
     assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden")
     assert not {"subscription_id", "resume"} & set(failed)
     assert state_of(hub).records == {}
+
+
+def test_a_login_whose_send_may_have_taken_effect_is_named(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The login's own send: the first one takes effect, its answer is lost and every send again is refused for the
+    rate. Without a record of its own the device may run the login and write the subscription all the same, so the
+    failure names the login's request and the command that follows it (not a second `add`); that command finds the
+    one login."""
+    parallel_device(tool, hub, account)
+    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    handle = hub.handle
+    sends: list[str] = []
+
+    def lost(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        if (method, target) != REQUESTS:
+            return handle(method, target, headers, raw)
+        if not sends:
+            handle(method, target, headers, raw)  # only the first send is processed, its answer is lost
+        sends.append(target)
+        signed = (headers["Agent-Key"], headers["Agent-Nonce"], headers["Agent-Time"])  # the hub signs its refusal
+        return (*LIMITED[:2], signed, LIMITED[2])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(hub, "handle", lost)
+        failed = tool.run("subscriptions", "add", "--name", "Plain", "--wait", "0")[1]
+    assert len(sends) > 1
+    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "rate_limited")
+    request = failed["request_id"]
+    assert list(relay(hub).requests) == [request]
+    assert "subscription_id" not in failed
+    assert failed["resume"] == f"agent-platform subscriptions check --request {request}"
+    code, checked = tool.run(*failed["resume"].split()[1:])
+    assert code == 0, checked
+    assert checked["step"] == "authorize"
+    assert list(relay(hub).requests) == [request]
 
 
 def test_a_failure_after_the_login_was_sent_names_the_request(

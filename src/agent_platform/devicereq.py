@@ -39,7 +39,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.credentials import EMAIL_RE, LOGIN_RE, SOURCES, valid_github, valid_scopes
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import segment
+from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.orgs import device_assign, now_text
 from agent_platform.pairing import open_browser
 from agent_platform.pullstate import valid_response
@@ -402,7 +402,8 @@ def submit(
 ) -> dict[str, Any]:
     """Seal and post a request to the device `(id, keys)` (with `org`: the plaintext `org_id` of a company account;
     with `slot`: the plaintext subject of a root, the subscription of a `claude.login`, so logins of different
-    subscriptions run side by side, ADR-100 section 2); the prepared request `{id, kind, device, keys}`."""
+    subscriptions run side by side, ADR-100 section 2); the prepared request `{id, kind, device, keys}`. A failure
+    after which the request may exist all the same (`hub.may_have_taken_effect`) names it as `request_id`."""
     device, keys = target
     header = {
         "v": 1,
@@ -418,9 +419,16 @@ def submit(
     plain: dict[str, Any] = {} if org is None else {"org_id": org}
     if slot is not None:
         plain["slot"] = slot
-    answer = account.call("POST", "/v1/device-requests", {"envelope": envelope, **plain})
+    try:
+        answer = account.call("POST", "/v1/device-requests", {"envelope": envelope, **plain})
+    except PlatformError as error:
+        if may_have_taken_effect(error):
+            error.fields["request_id"] = header["id"]  # the request may exist: the failure names it
+        raise
     if answer.get("request_id") != header["id"] or not isinstance(answer.get("state"), str):
-        raise unverified("response_invalid")
+        failed = unverified("response_invalid")
+        failed.fields["request_id"] = header["id"]  # the hub answered, so the request may exist
+        raise failed
     return {"id": header["id"], "kind": kind, "device": device, "keys": keys}
 
 
