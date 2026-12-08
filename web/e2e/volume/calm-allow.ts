@@ -33,7 +33,11 @@ const WORK: Allowed = {
 const PUBLIC: Allowed = { wp: 'WP-7', reason: 'the public and sign-in pages are not converted yet' };
 const HERE: Allowed = { wp: IN_THIS_PULL_REQUEST, reason: 'converted in this pull request; removed with its screen' };
 
-/** By view id (`route:<pattern>`, the exact pattern of `src/ui/screens/<screen>/routes.tsx`). */
+/**
+ * By view id (`route:<pattern>`, the exact pattern of `src/ui/screens/<screen>/routes.tsx`). Not listed, because they
+ * pass under the volume data set today and must keep passing: `*`, `/app`, `/login`, `/invite`, `/recover`,
+ * `/connect` (WP-7), `/o/:org/workgroups` (WP-3), `/settings/preferences` and `/settings/connections` (WP-5).
+ */
 export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/o/:org': HOME,
   'route:/o/:org/tasks': HOME,
@@ -41,7 +45,6 @@ export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/o/:org/t/:task': TASK,
   'route:/o/:org/s/:session': TASK,
   'route:/o/:org/members': ORG,
-  'route:/o/:org/workgroups': ORG,
   'route:/o/:org/devices': ORG,
   'route:/o/:org/github': ORG,
   'route:/o/:org/billing': ORG,
@@ -50,8 +53,6 @@ export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/o/:org/monitoring/unassigned': WATCH,
   'route:/o/:org/audit': WATCH,
   'route:/settings': ACCOUNT,
-  'route:/settings/preferences': ACCOUNT,
-  'route:/settings/connections': ACCOUNT,
   'route:/subscriptions/access': ACCOUNT,
   'route:/platform/invites': ACCOUNT,
   'route:/notifications': WORK,
@@ -65,13 +66,7 @@ export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/support/:org/:wg': WORK,
   'route:/support/:org/:wg/:task': WORK,
   'route:/': PUBLIC,
-  'route:/app': PUBLIC,
-  'route:/login': PUBLIC,
-  'route:/invite': PUBLIC,
-  'route:/recover': PUBLIC,
-  'route:/connect': PUBLIC,
   'route:/security': PUBLIC,
-  'route:*': PUBLIC,
   'route:/subscriptions': HERE,
   'route:/subscriptions/usage': HERE,
   'route:/subscriptions/manage': HERE,

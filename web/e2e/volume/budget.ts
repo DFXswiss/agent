@@ -39,8 +39,8 @@ export const BUDGET = {
 const WAIT_FACTOR = 3;
 
 /**
- * Long tasks, frame gaps and the `event` frames of the live channel (`GET /v1/stream`, read with `fetch`) the page
- * received from its start (read by `measure`); add with `page.addInitScript`. The frames are counted on a tee of the
+ * Long tasks, frame gaps, the requests under way and the `event` frames of the live channel (`GET /v1/stream`, read
+ * with `fetch`) the page received from its start (read by `measure`); add with `page.addInitScript`. The frames are counted on a tee of the
  * response body, so the app reads the stream unchanged.
  */
 export function instrumentation(): void {
@@ -48,15 +48,23 @@ export function instrumentation(): void {
     __long: { start: number; duration: number }[];
     __gaps: number[];
     __events: number;
+    __pending: number;
   };
   w.__long = [];
   w.__gaps = [];
   w.__events = 0;
+  // requests under way, the live channel apart (it never ends): the calm-page guard reads a view once its data is
+  // there (`calm.ts`)
+  w.__pending = 0;
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const response = await nativeFetch(input, init);
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!url.includes('/v1/stream') || response.body === null) return response;
+    const live = url.includes('/v1/stream');
+    if (!live) w.__pending += 1;
+    const response = await nativeFetch(input, init).finally(() => {
+      if (!live) w.__pending -= 1;
+    });
+    if (!live || response.body === null) return response;
     const [app, counted] = response.body.tee();
     void (async () => {
       const reader = counted.getReader();

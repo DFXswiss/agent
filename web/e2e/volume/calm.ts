@@ -1,5 +1,5 @@
 // The calm-page guard (ADR-796) of the volume gate: every view opened by its route is checked under the large data
-// set, right after it is ready and before anything is expanded, at the desktop size and at the phone size - in both
+// set, once it shows its data (`loaded`) and before anything is expanded, at the desktop size and at the phone size - in both
 // volume projects, because `measure` (`budget.ts`) calls `calmCheck` for every id that starts with `route:`:
 //
 // - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone);
@@ -71,7 +71,10 @@ const RAW_STATES = [
 /** How many places one problem names at most. */
 const SAMPLES = 5;
 /** How long the whole check of one view may take on an answering page (a frozen page is `measure`'s finding). */
-const CHECK_MS = 60_000;
+const CHECK_MS = 90_000;
+/** How long a usable view may take to show its data (`loaded`), and how often the page is asked meanwhile. */
+const LOAD_MS = 30_000;
+const LOAD_STEP_MS = 400;
 
 interface Raw {
   /** The page shows a full-list sub-page (`FULL_LIST`, visible). */
@@ -192,6 +195,29 @@ async function settled(page: Page): Promise<void> {
   );
 }
 
+/**
+ * Waits until the view shows its data: a view is usable as soon as its primary control is (`measure`), often before
+ * its lists are read, and a page measured then is short and empty. Loaded means that no request is under way (the
+ * counter of `instrumentation` in `budget.ts`; a page without it counts none) and that the number of elements and the
+ * document height stayed the same over three looks in a row. Gives up after `LOAD_MS` (a page that never rests is
+ * measured as it is then).
+ */
+async function loaded(page: Page): Promise<void> {
+  const deadline = Date.now() + LOAD_MS;
+  let last = '';
+  let same = 0;
+  while (Date.now() < deadline) {
+    const now = await page.evaluate(() => {
+      const pending = (window as unknown as { __pending?: number }).__pending ?? 0;
+      return `${pending} ${document.getElementsByTagName('*').length} ${document.documentElement.scrollHeight}`;
+    });
+    same = now === last && now.startsWith('0 ') ? same + 1 : 0;
+    if (same >= 2) return;
+    last = now;
+    await page.waitForTimeout(LOAD_STEP_MS);
+  }
+}
+
 /** The figures of the page at one size (the viewport stays at that size) and whether it is a full-list sub-page. */
 async function figuresAt(page: Page, size: CalmSize): Promise<CalmFigures & { readonly fullList: boolean }> {
   await page.setViewportSize({ width: CALM[size].width, height: CALM[size].height });
@@ -235,6 +261,7 @@ export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id:
     sizes[size] = figures;
   };
   const both = async () => {
+    await loaded(page);
     await at('desktop');
     await at('phone');
     if (own) {
