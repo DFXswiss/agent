@@ -269,8 +269,8 @@ acceptance line of R-6.6 in [09-milestones.md](../spec/09-milestones.md): each n
 
 Not changed, on purpose: the decision notes [WEB-05](../decisions/WEB-05.md) point 13,
 [WEB-11](../decisions/WEB-11.md) and [WEB-12](../decisions/WEB-12.md) (chart tooltip and data table) and the
-acceptance record [M2](../acceptance/M2.md). They record what was built and accepted then and stay as records; this
-ADR amends them.
+acceptance records [M2](../acceptance/M2.md) and [SCN-07](../acceptance/SCN-07.md) (the times of the audit rows as
+`HH:MM:SS.mmm`). They record what was built and accepted then and stay as records; this ADR amends them.
 
 The code still shows the old form wherever it calls `formatEventTime` of `web/src/core/i18n/format.ts`, on the
 screens this change does not convert. That is planned, not forgotten: each work package converts the call sites of
