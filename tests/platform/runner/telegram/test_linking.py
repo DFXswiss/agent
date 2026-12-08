@@ -209,6 +209,27 @@ def test_a_barred_sender_is_not_compared_any_more(store_dsn: str, monkeypatch: p
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_request_counts_the_misses_of_a_bounded_number_of_senders(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`MAX_SENDERS` senders with a miss are counted; any further sender is barred at once (also with the right code),
+    while a counted sender keeps its remaining attempts. The bound keeps the request's memory small."""
+    monkeypatch.setattr(linking, "MAX_SENDERS", 2)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        request_id = await open_link(rig)
+        for sender in (7001, 7002):
+            assert await linking.on_start(rig.context, ALICE, "/start WRONG234", sender, sender) == linking.MISSED
+        assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", 7003, 7003) == linking.BARRED
+        assert await linking.on_start(rig.context, ALICE, "/start WRONG234", 7001, 7001) == linking.MISSED
+        assert linking.links(rig.context)[ALICE].misses == {7001: 2, 7002: 1}
+        assert rig.hub.bodies(request_id) == []  # the request stays open
+        assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", 7002, 7002) == linking.LINKED
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_without_an_open_request_nothing_is_linked(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """None open, one that expired (refused at intake), one the hub no longer lists (abandoned): no link; a linked
     sender's `/start` is answered with nothing, a stranger's is counted `refused`."""

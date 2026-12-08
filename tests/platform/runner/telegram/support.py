@@ -186,22 +186,29 @@ def world() -> World:
 
 
 class TelegramHub(CredHub):
-    """The credential hub with `PUT /v1/device/telegram/{owner}` (I5)."""
+    """The credential hub with `PUT /v1/device/telegram/{owner}` (I5): `statuses` the taken reports without their
+    session, `sessions` the session of every report (also a refused one); `serving` (when set) the session the hub
+    names - a report of another one is `403 device_not_assigned`, as the hub's rule answers it."""
 
     statuses: list[tuple[str, Json]]
     status_refusals: list[tuple[int, Json]]
+    sessions: list[str]
+    serving: str | None
 
     def setup(self) -> None:
         super().setup()
-        self.statuses, self.status_refusals = [], []
+        self.statuses, self.status_refusals, self.sessions, self.serving = [], [], [], None
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
         parts = urlsplit(target).path.strip("/").split("/")
         if parts[:3] == ["v1", "device", "telegram"] and len(parts) == 4 and method == "PUT":
             self.check("api/device-telegram-put.request.json", body)
+            self.sessions.append(body["session_id"])
             if self.status_refusals:
                 return self.status_refusals.pop(0)
-            self.statuses.append((parts[3], body))
+            if self.serving is not None and body["session_id"] != self.serving:
+                return 403, {"error": "device_not_assigned"}
+            self.statuses.append((parts[3], {key: value for key, value in body.items() if key != "session_id"}))
             return 200, {}
         return super().route(method, target, body)
 
@@ -325,8 +332,9 @@ class Guest:
     async def __aexit__(self, *_exc: object) -> None:
         return None
 
-    async def orchestrator_telegram(self, session_id: str, text: str) -> dict[str, Any]:
+    async def orchestrator_telegram(self, session_id: str, text: str, prompt_id: str) -> dict[str, Any]:
         self.env.handed.append((session_id, text))
+        self.env.prompt_ids.append(prompt_id)
         if self.env.failures:
             raise self.env.failures.pop(0)
         return {"event_id": self.env.event_id, "scope_seq": len(self.env.handed), "session_id": session_id}
@@ -338,6 +346,7 @@ class GuestEnv:
     def __init__(self, pool: Any) -> None:
         self.pool = pool
         self.handed: list[tuple[str, str]] = []
+        self.prompt_ids: list[str] = []
         self.failures: list[BaseException] = []
         self.event_id: object = EVENT
 

@@ -177,8 +177,9 @@ def test_without_a_usable_record_nothing_is_polled(store_dsn: str, monkeypatch: 
 
 
 def test_the_status_reaches_the_hub_when_it_changes(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`{state, refused, blocked}` when it changed and once after a start; a `403` (another device serves the owner)
-    retires the owner here until a new record version; `404` and an unreachable hub retire nothing."""
+    """`{session_id, state, refused, blocked}` when it changed and once after a start; a `403` (the hub means another
+    session) retires the owner here, and the poller asks the hub again for it without opening the record until the
+    hub takes the status; `404` and an unreachable hub retire nothing."""
 
     async def body(rig: Rig) -> None:
         await rig.record()
@@ -218,24 +219,28 @@ async def _unreachable(*_args: Any, **_kwargs: Any) -> Any:
     raise HubTransportError("hub_unreachable")
 
 
+FORBIDDEN = (403, {"error": "device_not_assigned"})
+
+
 async def _retire(rig: Rig) -> None:
-    rig.hub.status_refusals = [(403, {"error": "forbidden"})]
+    rig.hub.status_refusals = [FORBIDDEN]
     assert await bridge.report(rig.context, ALICE)
-    assert (await row(rig)).retired
+    found = await row(rig)
+    assert (found.retired, found.served, found.session_id) == (True, False, MAIN)  # the only candidate here
     assert "status_refused owner=" in rig.env.log()
-    assert "code=forbidden" in rig.env.log()
-    calls = len(rig.bot.calls)
-    assert await poll(rig) == bridge.IDLE_S  # retired: nothing polled
+    assert "code=device_not_assigned" in rig.env.log()
+    calls, asked = len(rig.bot.calls), len(rig.hub.sessions)
+    assert await bridge.report(rig.context, ALICE, force=True)  # retired: the report sends nothing, the poller asks
+    assert len(rig.hub.sessions) == asked
+    rig.hub.status_refusals = [FORBIDDEN]
+    assert await poll(rig) == bridge.IDLE_S  # retired and refused again: nothing opened, nothing polled
     assert len(rig.bot.calls) == calls
-    sent = len(rig.hub.statuses)
-    assert await bridge.report(rig.context, ALICE, force=True)  # retired: nothing reported
-    assert len(rig.hub.statuses) == sent
-    await rig.record(version=2)  # a new record version: served again
+    assert rig.hub.sessions[asked:] == [MAIN]
+    # the hub takes the status again (its newer orchestrator closed, ADR-706 section 10): served again, polled
     assert await poll(rig) == 0.0
-    assert not (await row(rig)).retired
-
-
-FORBIDDEN = (403, {"error": "forbidden"})
+    found = await row(rig)
+    assert (found.retired, found.served) == (False, True)
+    assert rig.bot.calls[calls:].count("getUpdates") == 1
 
 
 def test_a_device_whose_session_moved_takes_no_update(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -259,12 +264,12 @@ def test_a_device_whose_session_moved_takes_no_update(store_dsn: str, monkeypatc
         assert rig.bot.calls.count("getUpdates") == polls
         found = await row(rig)
         assert (found.retired, found.state, found.update_offset) == (True, "ok", 0)
-        assert await poll(rig) == bridge.IDLE_S  # retired: not asked again, not polled
+        rig.hub.status_refusals = [FORBIDDEN]
+        assert await poll(rig) == bridge.IDLE_S  # retired: asked again, refused, not polled
         assert rig.bot.calls.count("getUpdates") == polls
-        # served again (a new record version), and the session moves during the long poll: the batch is neither
-        # handled nor confirmed
-        await rig.record(version=2)
-        rig.hub.status_refusals = [(200, {}), FORBIDDEN]
+        # served again (the hub takes the retired owner's status and the one before the poll), and the session moves
+        # during the long poll: the batch is neither handled nor confirmed
+        rig.hub.status_refusals = [(200, {}), (200, {}), FORBIDDEN]
         assert await poll(rig) == bridge.IDLE_S
         assert rig.bot.calls.count("getUpdates") == polls + 1
         found = await row(rig)
@@ -301,7 +306,7 @@ def test_without_the_hubs_word_nothing_is_polled(store_dsn: str, monkeypatch: py
         assert "getUpdates" not in rig.bot.calls
         monkeypatch.setattr(client, "request", original)
         assert await poll(rig, wait=wait) == 0.0  # the hub took the status: polled and handled
-        assert rig.bot.calls.count("getUpdates") == 1
+        assert rig.bot.calls.count("getUpdates") == 2  # the long poll and the confirmation of the settled update
         assert (await row(rig)).update_offset == 2
         async with rig.env.pool.connection() as conn:
             await store.set_state(conn, ALICE, "unchecked")
@@ -328,7 +333,7 @@ def test_another_bot_starts_its_updates_afresh(store_dsn: str, monkeypatch: pyte
         other.updates = [message(3, "to the new bot")]
         await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID), version=2)
         assert await poll(rig) == 0.0
-        assert other.offsets == [0]
+        assert other.offsets == [0, 4]  # the long poll, and the confirmation of the settled update
         assert delivery.env.handed == [(MAIN, "to the new bot")]
         found = await row(rig)
         assert (found.bot_id, found.update_offset) == (OTHER_BOT_ID, 4)
@@ -360,8 +365,8 @@ def test_a_second_owners_bot_and_chats_are_never_served_with_the_first_owners_se
         assert delivery.env.handed == [(MAIN, "from alice"), (BOB_MAIN, "from bob")]
         assert (await row(rig, ALICE)).refused == 1
         assert (await row(rig, BOB)).refused == 1
-        assert rig.bot.calls.count("getUpdates") == 1
-        assert other.calls.count("getUpdates") == 1
+        assert rig.bot.calls.count("getUpdates") == 2  # each: the long poll and the confirmation of its own batch
+        assert other.calls.count("getUpdates") == 2
         await rig.output("for alice only", "m1")
         await rig.output("for bob only", "m1", sid=BOB_MAIN)
         assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 2.0
@@ -465,6 +470,8 @@ def test_the_passes_of_an_owner(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
         found = bridge.bridge_for(rig.context)
         await rig.session()
         await bridge.targets(rig.context)
+        async with rig.env.pool.connection() as conn:
+            await store.reported(conn, ALICE, ("ok", 0, 0))  # the hub took a status with the session: served
         assert await found.poll_pass(ALICE, backoff()) == bridge.IDLE_S  # no record yet
         assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
         await rig.record()

@@ -41,9 +41,12 @@ TWO = [
 
 
 async def ready(rig: Rig, accounts: list[dict[str, Any]] | None = None) -> None:
+    """The owner's record and session, served: the hub took a status of this device with the session."""
     await rig.record(bot_body(accounts=accounts))
     await rig.session()
     await bridge.targets(rig.context)
+    async with rig.env.pool.connection() as conn:
+        await store.reported(conn, ALICE, ("ok", 0, 0))
 
 
 async def once(rig: Rig) -> float:
@@ -326,20 +329,24 @@ def test_a_blocked_chat_a_bad_request_and_a_revoked_token(store_dsn: str, monkey
 
 
 def test_nothing_to_mirror_to(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No enrolled device, no served owner, an unknown session, a retired owner, a stopped bridge, no linked chat: the
-    mirror waits (`idle`) and sends nothing."""
+    """No enrolled device, no served owner, a session the hub has not taken, an unknown session, a retired owner, a
+    stopped bridge, no linked chat: the mirror waits (`idle`) and sends nothing."""
 
     async def body(rig: Rig) -> None:
         assert await once(rig) == 30.0  # not served
-        await ready(rig, [])
+        await rig.record(bot_body())
+        await rig.session()
+        await bridge.targets(rig.context)
         await rig.output("first", "m1")
+        assert await once(rig) == 30.0  # the hub has not taken a status with this session yet
+        await ready(rig, [])
         assert await once(rig) == 30.0  # no linked chat
         await rig.record(bot_body(), version=2)
         async with rig.env.pool.connection() as conn:
-            await store.retire(conn, ALICE)
+            await store.retire(conn, ALICE, MAIN)
         assert await once(rig) == 30.0
         async with rig.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.telegram_poll SET retired = false, state = 'mismatch'")
+            await conn.execute("UPDATE runner.telegram_poll SET retired = false, served = true, state = 'mismatch'")
         assert await once(rig) == 30.0
         async with rig.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.telegram_poll SET state = 'ok', session_id = %s", (CHAT_SESSION,))

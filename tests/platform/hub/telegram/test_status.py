@@ -171,7 +171,9 @@ def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
     assert bot.serving_session() == first
     refused(bot.status("conflict", session=newer), 403, "device_not_assigned")
     assert bot.status("conflict", session=first).status_code == 200
-    assert [row[5]["state"] for row in audits(bot)] == ["ok", "unreachable", "ok", "conflict"]
+    assert [row[5] for row in audits(bot)] == [
+        {"state": state, "refused": 0, "blocked": 0} for state in ("ok", "unreachable", "ok", "conflict")
+    ]
 
 
 def test_a_hosted_orchestrator_without_a_main_session_serves_nobody(bot: Bot) -> None:
