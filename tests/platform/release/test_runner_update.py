@@ -1048,6 +1048,7 @@ def test_unreadable_records_never_count_as_absent(device: FakeDevice, monkeypatc
     assert main(device, "switch", "--commit", NEW) == 1
     assert device.lines[-1] == "release.red phase=switch reason=runner_operations_unreadable exit=1"
     assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    assert not any("operations" in call and "drain" in call for call in device.calls)  # no drain was begun either
     assert current(device) == OLD
     locked.add(str(device.base / ru.SWITCH_PENDING))
     assert main(device, "plan", "--commit", NEW) == 3  # an unreadable switch record is an unfinished switch

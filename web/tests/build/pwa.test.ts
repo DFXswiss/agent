@@ -93,7 +93,8 @@ describe('icons', () => {
 describe('hub test server', () => {
   it('allows the manifest and the worker of the own origin only', () => {
     expect(CONTENT_SECURITY_POLICY).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
+        "connect-src 'self'; " +
         "font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; " +
         "form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'",
     );

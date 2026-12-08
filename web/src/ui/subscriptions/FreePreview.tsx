@@ -7,11 +7,11 @@
 // The milestones (`PreviewMilestones`): per line of the chart (category and provider) when it reaches 50 %, 75 % and
 // 100 % free if nothing more is used from now on – the time as the page writes a release (the time of day, with the date
 // when it is not today, and the time to it from the page's clock: `release` of `texts.ts`), "already now" for a mark it
-// holds at the start of the preview, "not within 7 days" for one it does not reach in the preview (`milestones` of
-// `core/subscriptions/preview.ts`). A line without a figure has none. Each line is a small table named by the line, with
-// the colour and the dashes of its line in the chart.
+// holds at the start of the preview, "not within 7 days" for one it does not reach in the preview (the hub's
+// `milestones` of each line, `core/subscriptions/summary.ts`). A line without a figure has none. Each line is a small
+// table named by the line, with the colour and the dashes of its line in the chart.
 import type { ChartData } from '../../core/monitoring/series';
-import { centred, milestones, type Preview } from '../../core/subscriptions/preview';
+import { centred, type Preview } from '../../core/subscriptions/summary';
 import { Chart } from '../charts/Chart';
 import { colorOf } from '../charts/types';
 import { useUnits } from '../screens/monitoring/units';
@@ -85,7 +85,8 @@ export function PreviewMilestones({
 }) {
   const { t, release, freeText } = useTexts();
   const shown = [...preview.lines.keys()].flatMap((line, index) => {
-    const found = milestones(preview, line);
+    // every line of the preview has its milestones (`parseSummary` keeps both together)
+    const found = preview.milestones.get(line)!;
     return found === null ? [] : [{ line, index, found }];
   });
   if (shown.length === 0) return null;

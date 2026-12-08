@@ -42,9 +42,9 @@ Device screen, platform invitations and the platform-access rule in the UI (06-w
    with copy buttons and the confidentiality warning. Open device invitations (checked against the verified log) can be
    revoked; the list is re-read on every log change.
 9. **Platform invitations.** The right `platform:inviter` is read from the verified platform log (`role_grant` /
-   `role_revoke`), never from `GET /v1/me`. Navigation entries cannot depend on a right, so the link is a header item
-   (`ui/shell/header/platform-invites.tsx`) rendered only for inviters; anyone else opening `/platform/invites` gets a
-   neutral "This page is not available" (06-web.md §12.6). The code is drawn in the browser and kept with its expiry
+   `role_revoke`), never from `GET /v1/me`. The page is a navigation entry of the category "Platform"
+   (`ui/screens/platform-invites/nav.ts`, ADR-765), hidden by `invitesHidden` (`isInviter`) for everyone else; anyone
+   else opening `/platform/invites` gets a neutral "This page is not available" (06-web.md §12.6). The code is drawn in the browser and kept with its expiry
    until the hub took it: a retry after a failure sends the identical request (same `invite_id`, same `expires_at`).
    The list shows every state the hub reports (open, used, revoked, expired, "Passkey registered" for a registered but
    not yet used invitation); only open ones can be revoked.

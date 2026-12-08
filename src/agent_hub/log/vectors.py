@@ -593,6 +593,18 @@ def alongside_other_builder() -> LogBuilder:
 ALONGSIDE_OTHER_COUNT = 3
 
 
+def alongside_returning_builder() -> LogBuilder:
+    """The agents log up to bob's second invitation (`agents_builder`, ADR-082), then bob rejoins through `bot5` in
+    the form of ADR-432 (`alongside`, its certificate `v: 1`): `bot5` replaced `bot2` in the older form and keeps
+    that mark when it comes back, so `bot2` stays superseded."""
+    log = LogBuilder(ORG, agents_builder().entries[:16])
+    log.accept("bob", code_label="bob-again", agent=agent_member("bot5", "bob", 2, alongside=True, version=1))  # 16
+    return log
+
+
+ALONGSIDE_RETURNING_COUNT = 17
+
+
 def other_org_builder() -> LogBuilder:
     """A second org of alice in which she adds `bot6` (generation 2): it supersedes `bot` in every log."""
     log = LogBuilder(ORG_B)
@@ -1319,6 +1331,7 @@ def build_log() -> Json:
     alongside, alongside_other = alongside_builder(), alongside_other_builder()
     ctx.logs["alongside"] = alongside.entries
     ctx.logs["alongside_other"] = alongside_other.entries
+    ctx.logs["alongside_returning"] = alongside_returning_builder().entries
     alongside_valid, alongside_invalid = _alongside_log_part(ctx, alongside, alongside_other)
     invalid += alongside_invalid
     return {
@@ -1339,6 +1352,7 @@ def build_log() -> Json:
             "support": support_builder().entries,
             "alongside": alongside.entries,
             "alongside_other": alongside_other.entries,
+            "alongside_returning": ctx.logs["alongside_returning"],
         },
         "excluded": [
             {"platform": _platform_ref(), "log": _ref("main", 27), "excluded": []},
@@ -1481,6 +1495,8 @@ def _alongside_log_part(ctx: Context, alongside: LogBuilder, other: LogBuilder) 
     ]
     states = [verified.state]
     both = [verified.state, verified_other.state]
+    returning = verify.verify_log(ctx.logs["alongside_returning"], sig_pk("alice"))
+    assert pid("bot2") in wraps.revoked_agents([returning.state])  # superseded by bot5, also after its return
     section = {
         "log": _ref("alongside", ALONGSIDE_COUNT),
         "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
@@ -1491,6 +1507,12 @@ def _alongside_log_part(ctx: Context, alongside: LogBuilder, other: LogBuilder) 
             "log": _ref("alongside_other", ALONGSIDE_OTHER_COUNT),
             "heads": [{"seq": s.seq, "hash": s.head} for s in verified_other.states],
             "revoked_agents": sorted(wraps.revoked_agents(both)),
+        },
+        # an agent of the older, replacing form that comes back `alongside` with its user keeps its mark
+        "returning": {
+            "log": _ref("alongside_returning", ALONGSIDE_RETURNING_COUNT),
+            "heads": [{"seq": s.seq, "hash": s.head} for s in returning.states],
+            "revoked_agents": sorted(wraps.revoked_agents([returning.state])),
         },
     }
     return section, invalid
@@ -3390,11 +3412,33 @@ SESSION = pid("session")
 
 def build_events() -> Json:
     """The kind matrix and event checks E1-E9 for readers and the hub against the main log (section 6.4)."""
-    main, plat, agents = main_builder(), platform_builder(), agents_builder()
+    main, plat, agents, recert = main_builder(), platform_builder(), agents_builder(), recertified_builder()
     ctx = Context(
-        {"main": main.entries, "platform": plat.entries, "agents": agents.entries, "support": support_builder().entries}
+        {
+            "main": main.entries,
+            "platform": plat.entries,
+            "platform_recertified": recert.entries,
+            "agents": agents.entries,
+            "support": support_builder().entries,
+        }
     )
     full = len(main.entries)
+    # pdev, certified again with new keys after its first certification ended, removed and assigned again under the
+    # new certification: its keys at an `lh` before the removal are those of the ended certification
+    reassigned = LogBuilder(entries=main.entries)
+    reassigned.add("remove", "alice", subject=pid("pdev"))
+    reassigned.add("device_assign", "alice", device=pid("pdev"), wg=W1, platform_seq=PDEV_RECERT_SEQ)
+    reassigned_args = {
+        "entries": reassigned.entries[full:],
+        "platform": _platform_ref(len(recert.entries), "platform_recertified"),
+    }
+    # the org device `device`, removed and joined again with new keys: its keys at an `lh` before the removal are those
+    # of the ended membership
+    rejoined = LogBuilder(entries=main.entries)
+    rejoined.add("remove", "alice", subject=pid("device"))
+    rejoined.invite_device("alice", "device-again", [W1])
+    rejoined.accept("device", "device", code_label="device-again", key_label="device-new")
+    rejoined_args = {"entries": rejoined.entries[full:]}
 
     def ev(
         author: str, kind: str, scope: str, scope_id: str, epoch: int, /, *, lh: int, label: str, **extra: str
@@ -3651,6 +3695,30 @@ def build_events() -> Json:
             "author_not_writer",
         ),
         neg(
+            "author_key_of_ended_certification",
+            "check_event",
+            _main_args(full, event=reader_cases["platform_read"], **reassigned_args),
+            "author_not_writer",
+        ),
+        neg(
+            "hub_author_key_of_ended_certification",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["platform_read"], now=now, **reassigned_args),
+            "author_not_writer",
+        ),
+        neg(
+            "author_key_of_ended_membership",
+            "check_event",
+            _main_args(full, event=reader_cases["operation_params"], **rejoined_args),
+            "author_not_writer",
+        ),
+        neg(
+            "hub_author_key_of_ended_membership",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["operation_params"], now=now, **rejoined_args),
+            "author_not_writer",
+        ),
+        neg(
             "E7_reader_other_session_device",
             "check_event",
             _main_args(full, event=reader_cases["session_output"], session_device=pid("pdev")),
@@ -3726,6 +3794,7 @@ def build_events() -> Json:
         "logs": {
             "main": main.entries,
             "platform": plat.entries,
+            "platform_recertified": recert.entries,
             "agents": agents.entries,
             "support": support_builder().entries,
         },

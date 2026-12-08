@@ -83,23 +83,26 @@ def setup_values(ephemeral: X25519PrivateKey, pk_r: bytes, info: bytes) -> dict[
     return {"shared_secret": shared_secret, "key": key, "base_nonce": base_nonce}
 
 
-def seal(pk_r: bytes, info: bytes, plaintext: bytes, ephemeral: X25519PrivateKey | None = None) -> bytes:
-    """Single-shot seal to the 32-byte X25519 key `pk_r` with empty AAD; returns `enc || ciphertext`.
+def seal(
+    pk_r: bytes, info: bytes, plaintext: bytes, ephemeral: X25519PrivateKey | None = None, *, aad: bytes = b""
+) -> bytes:
+    """Single-shot seal to the 32-byte X25519 key `pk_r`; returns `enc || ciphertext`.
 
-    `ephemeral` is a parameter only for deterministic test vectors; production callers leave it out.
+    The AAD is empty except for the access-key slot (04-crypto.md section 4.1, `aad`). `ephemeral` is a parameter
+    only for deterministic test vectors; production callers leave it out.
     """
     require_bytes(pk_r, ENC_BYTES)
     eph = X25519PrivateKey.generate() if ephemeral is None else ephemeral
     enc = eph.public_key().public_bytes_raw()
     key, nonce = _key_schedule(_shared_secret(_exchange(eph, pk_r), enc, pk_r), info)
-    return enc + aead.seal(key, nonce, plaintext, b"")
+    return enc + aead.seal(key, nonce, plaintext, aad)
 
 
-def open_(sk_r: X25519PrivateKey, info: bytes, sealed: bytes) -> bytes:
+def open_(sk_r: X25519PrivateKey, info: bytes, sealed: bytes, *, aad: bytes = b"") -> bytes:
     """The inverse of `seal`: `hpke_short` below `enc` + tag, `decrypt_failed` for every other failure."""
     if len(sealed) < ENC_BYTES + aead.TAG_BYTES:
         fail("hpke_short")
     enc = sealed[:ENC_BYTES]
     pk_rm = sk_r.public_key().public_bytes_raw()
     key, nonce = _key_schedule(_shared_secret(_exchange(sk_r, enc), enc, pk_rm), info)
-    return aead.open_(key, nonce, sealed[ENC_BYTES:], b"")
+    return aead.open_(key, nonce, sealed[ENC_BYTES:], aad)

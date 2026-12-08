@@ -453,6 +453,34 @@
       "minLength": 1,
       "maxLength": 100
     },
+    "placement_pause_reason": {
+      "type": "string",
+      "description": "why a platform operator closed a device for new sessions (PUT /v1/platform/devices/{device}/pause): one line of 1-200 code points with at least one character that is not a space; stored on the device row, never in an audit detail",
+      "pattern": "^[^\u0000-\u001f\u007f]*[^\u0000- \u007f][^\u0000-\u001f\u007f]*$",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "placement_pause": {
+      "type": "object",
+      "description": "a device closed for new sessions (ADR-075 addendum 11): since when (hub time), which platform operator closed it (a user with the platform role operator) and the reason the operator wrote",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/time"
+        },
+        "by": {
+          "$ref": "#/$defs/uuid"
+        },
+        "reason": {
+          "$ref": "#/$defs/placement_pause_reason"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
     "log_head": {
       "type": "object",
       "description": "membership-log head",
@@ -727,7 +755,8 @@
         "mailbox",
         "dfx_debug",
         "personal_rules",
-        "kas"
+        "kas",
+        "cloudflare_pages"
       ]
     },
     "request_kind": {

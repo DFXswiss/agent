@@ -57,12 +57,21 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
   `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
   follows); then `timeout` (`retryable:true`). The place in the queue belongs to the task (its task VM) or the session
-  (its own VM, test runs, browser): the `timeout` message names the place, how many wait and an estimate from the
-  work VMs admitted in the last 30 minutes (or says that there is none), and the place is kept for another
-  `WORKVM_QUEUE_SECONDS` - the next request of the task or session continues from it instead of joining at the back
-  (2026-12-02: under lasting load a task that asked again stood at the back every time); a request made while another
-  one of the same task or session still waits gets a place of its own. The `starting` answer of an implicit start
-  that still waits names its place among the waiting requests and the same estimate.
+  (its own VM, test runs, browser): the `timeout` message names the device (the label of its `device.profile` in the
+  request's organization, as `list_members` shows it, else "this device"), the place, how many wait and an estimate
+  from the work VMs admitted in the last 30 minutes (or says that there is none), and for how long the place is kept:
+  the wait the answer asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another
+  `WORKVM_QUEUE_SECONDS` (31 minutes by default) - the next request of the task or session within that time continues
+  from it instead of joining at the back (2026-12-02: under lasting load a task that asked again stood at the back
+  every time; 2026-12-07: a place kept only as long as the wait before asking again was gone when the session asked).
+  A kept place holds nobody back while no request of it waits; a request made while another one of the same task or
+  session still waits gets a place of its own. An implicit start (§3) has the same place as `workvm.request` of its
+  scope; when it timed out while no call waited, the next call gets its answer, and the place is kept for the same
+  time again from that answer on (once, only while it is still kept). An implicit start cancelled for a larger one of
+  its scope (ADR-390) hands its place on to that one. Places live in the runner's memory, like the queue: a runner
+  restart forgets both. The `starting` answer of an implicit start that still waits names its place among the
+  waiting requests, the device and the same estimate. The device's name in these texts is printable ASCII (accents
+  dropped, other letters outside ASCII left out).
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
   session holds it - a job of another live session, a tool call in progress, or, while another live main session of
@@ -333,7 +342,8 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `kill ID SIGNAL`, `list`, `version`.
 - `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
-  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
+  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`). A refusal ends with exit
+  code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
 Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
 login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
 of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
@@ -425,8 +435,14 @@ state file while it waits and asks systemd once, for its answer.
   session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
   instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
   One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged
-  once per absence, and a start waits up to 90 s for it before it answers `workvm_unavailable` with a sentence that
-  names the volume (log `runner.workvm unavailable cause=volume`).
+  once per absence, and a start - also the resume of a stopped VM - waits up to 90 s for it before it answers
+  `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable cause=volume`); a tool
+  call does not wait and gets that sentence at once (the resume of a stopped VM in a tool call: the tool error
+  `unavailable`, "The stopped work VM could not start yet: " and that sentence). A stopped VM stays stopped with its
+  disk meanwhile: its resume
+  gives no pool entry's slot back while the volume is away, and a start of it that finds no instance deletes it only
+  when a fresh look finds the volume in place and its slot listed again lacks the instance (`instance_gone`; else
+  `deletion_held step=resume`, the VM stopped again).
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
   mountpoint=<where it hangs|-> ok=yes|no`.
@@ -631,10 +647,17 @@ machine-id at first boot (cloud-init new instance-id).
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
   `credit_exhausted`; not while the volume of the slot homes is away, §6.1). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
-  queue, in its own slot once that slot is free and its RAM fits; a VM that does not start is deleted (`failed`) and a
-  new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
-  ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
-  call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
+  queue, in its own slot once that slot is free and its RAM fits. Before the queue it waits for the volume of the slot
+  homes as a new start does (a `workvm.request` up to 90 s, a call not), and the VM stays stopped: a `workvm.request`
+  is answered `workvm_unavailable` with the volume's sentence, a call the tool error `unavailable` with "The stopped
+  work VM could not start yet: " and that sentence (§6.1). A VM that does not start is deleted (`failed`) and a new one obtained -
+  unless Lima's start failed for a reason of a busy device (its host agent came up too late or ended during the start,
+  already tried three times by `Lima.start`): then the VM stays stopped with its disk and the call or request is
+  answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42); and unless Lima found
+  no instance while a fresh look does not find the volume in place, a look fails, or its slot listed again still
+  names the instance (`instance_gone`, §6.1): then the VM stays stopped with its disk, the log says
+  `deletion_held step=resume`, and a `workvm.request` is answered `workvm_unavailable` with the volume's sentence, a
+  call the tool error `unavailable` with "The stopped work VM could not start yet: " and that sentence. It
   is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
@@ -652,8 +675,9 @@ machine-id at first boot (cloud-init new instance-id).
   `failed`; `resized` and `released` below): a row it already inserted is torn down with its instance like any VM (shielded `delete`, which writes the
   event), so no `starting` row keeps its slot. Every call waiting for a failed start gets the failure (`unavailable`,
   "No work VM could be obtained: ..."); when none waited - a cold start takes far longer than a call waits - the
-  failure is kept and answered once to the next `workvm_exec` or `workvm_browse` of the scope before any new start.
-  A kept failure is forgotten when the scope itself gets a VM through `workvm.request` (a main session's own session
+  failure is kept and answered once to the next `workvm_exec` or `workvm_browse` of the scope before any new start;
+  when it is a queue time-out, the scope's kept place in the queue is kept for its full time again from that answer on
+  (§2). A start cancelled for a larger one hands its place in the queue on to it (§2). A kept failure is forgotten when the scope itself gets a VM through `workvm.request` (a main session's own session
   VM leaves the task scope's failure), when its session ends (the task scope's with the last active session of the
   task) and when its task closes. A session end or task close first cancels a start of those scopes still in flight
   and waits for it - until none is left: a call that was resizing it answers the cancellation instead of starting the

@@ -1,0 +1,628 @@
+// The figures of "My subscriptions" as the hub computes them (ADR-091 sections 3, 3b-3d as of 2026-12-04; 03-api.md
+// section 4.8, `GET /v1/me/subscriptions/summary`; 2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich
+// erwarte von dir, dass du das nachguckst."). The page and its (i) show these figures as they are; the browser
+// computes none of its own:
+//
+// - the query (`summaryTarget`) brings what only the owner knows of the own records, as the browser found it when it
+//   opened them (`loadSubscriptions`): `skip` the records that do not verify (ADR-082 section 9.14), `unloaded` the ones
+//   it could not load now, `names` per opened record with a sealed name `<id>:<key>` (`nameKey`: the first 16 hex digits
+//   of the SHA-256 of the name in lower case) – so the hub matches a token file to the record of its name without
+//   learning the name – and, for the course, the window of the chart's range (`historyWindow`);
+// - the answer gives the figures twice, with the switch "Fable" off (`general`) and on (`fable`): per subscription its
+//   one figure, its counted windows (`factors`) and the ones that are no factor; the totals per category (`sections`)
+//   and provider, the orders of "Sorted by" that follow a figure (`orders`), the preview of the next 7 days with its
+//   milestones and the course of the range (`history`);
+// - the token files of the holder of the platform role `operator` (KOR-50) come with their entry of `GET
+//   /v1/orgs/{org}/quotas` (`operatorSubscription`); a record the hub matched to a file of its name carries the file's
+//   reading in the summary.
+//
+// The parser is strict (`parseSummary`): an answer without its parts is `unavailable` (`HubError`, as the other parsers
+// of the hub's answers); a malformed subscription, factor, total, group, section or line is left out.
+import { formatTime } from '../encoding/time';
+import { toHex, utf8 } from '../encoding/bytes';
+import { sha256 } from '../crypto/subtle';
+import { operatorSubscription, type OperatorSubscription } from '../credentials/orgQuotas';
+import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
+import type { ChartData, Range } from '../monitoring/series';
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import type { RequestsContext } from '../requests/client';
+import {
+  byName,
+  operatorOrgs,
+  FULLEST,
+  operatorRow,
+  type QuotaWindow,
+  type SubscriptionRow,
+  unloaded,
+  unverifiable,
+} from './subscriptions';
+
+export const SUMMARY = '/v1/me/subscriptions/summary';
+
+/** The two categories of the page (2026-12-02), by the use: `workspace` – the subscriptions sessions may use – and
+ *  `view` – the ones only to look at ("measure only"). The hub names the category of every subscription. */
+export type Category = 'workspace' | 'view';
+export const CATEGORIES: readonly Category[] = ['workspace', 'view'];
+
+/** The key of a line of the chart and the preview: its category and provider. */
+export const lineOf = (category: Category, provider: string): string => `${category}:${provider}`;
+
+/** The category and the provider of a line's key. */
+export function lineParts(key: string): { readonly category: Category; readonly provider: string } {
+  const at = key.indexOf(':');
+  return { category: key.slice(0, at) as Category, provider: key.slice(at + 1) };
+}
+
+/** A range of the chart: its length and its step in seconds. */
+export interface HistoryRange extends Range {
+  readonly seconds: number;
+  /** Bucket size in seconds. */
+  readonly step: number;
+}
+
+/** The ranges of the chart: 1 and 5 hours in the hub's 5-minute samples (its smallest step), then 24 h, 7, 30 and 90
+ *  days in the steps of the monitoring's rollups (at most 360 steps each). */
+export const HISTORY_RANGES: readonly HistoryRange[] = [
+  { id: '1h', seconds: 3600, step: 300 },
+  { id: '5h', seconds: 18_000, step: 300 },
+  { id: '24h', seconds: 86_400, step: 300 },
+  { id: '7d', seconds: 604_800, step: 1800 },
+  { id: '30d', seconds: 2_592_000, step: 7200 },
+  { id: '90d', seconds: 7_776_000, step: 21_600 },
+];
+export const DEFAULT_HISTORY_RANGE = '24h';
+
+/** The range with `id` (the default range for an unknown one). */
+export const historyRange = (id: string): HistoryRange =>
+  HISTORY_RANGES.find((range) => range.id === id) ??
+  HISTORY_RANGES.find((range) => range.id === DEFAULT_HISTORY_RANGE)!;
+
+export interface HistoryWindow {
+  /** Unix ms, inclusive. */
+  readonly from: number;
+  /** Unix ms, exclusive. */
+  readonly to: number;
+  readonly step: number;
+}
+
+/** The window of `range` that ends with the step holding `now`. */
+export function historyWindow(range: HistoryRange, now: number): HistoryWindow {
+  const stepMs = range.step * 1000;
+  const to = (Math.floor(now / stepMs) + 1) * stepMs;
+  return { from: to - range.seconds * 1000, to, step: range.step };
+}
+
+/** The one figure of a subscription: what is left (0 % while it is not usable), usable now, and when it is usable
+ *  again (not usable) or its tightest counted window resets (usable); null when unknown. */
+export interface Figure {
+  readonly freePercent: number;
+  readonly usable: boolean;
+  readonly at: number | null;
+}
+
+/** A counted window as a factor of the figure of its subscription. */
+export interface Factor extends QuotaWindow {
+  /** What is left in percent. */
+  readonly free: number;
+  /** Its reset has passed since the reading: free again. */
+  readonly reset: boolean;
+  /** It is multiplied into the figure (of the week and the week of Fable only the fuller one). */
+  readonly binds: boolean;
+}
+
+export type Verdict = 'verified' | 'unverifiable' | 'unloaded';
+
+/** One subscription as the hub counts it in one variant. */
+export interface Account {
+  /** The record ID, or `operator:<label>` for a token file. */
+  readonly key: string;
+  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703), by its record ID. */
+  readonly source: 'record' | 'operator' | 'shared';
+  readonly category: Category;
+  readonly provider: string;
+  readonly verdict: Verdict;
+  /** Unix ms of the reading the figure is computed from, null without one. */
+  readonly measuredAt: number | null;
+  readonly unreadable: boolean;
+  /** The hub's state: `other` a token file that is neither usable nor used up. */
+  readonly state: 'usable' | 'exhausted' | 'other' | null;
+  readonly release: number | null;
+  readonly figure: Figure | null;
+  readonly factors: readonly Factor[];
+  /** The windows of the reading that are no factor (a week per model limits only its model). */
+  readonly uncounted: readonly QuotaWindow[];
+  /** A token file's entry of `GET /v1/orgs/{org}/quotas`, null for a record. */
+  readonly entry: OperatorSubscription | null;
+  /** Measured by a token file: a token file itself, or a record named like one without a reading of its own – its
+   *  figure is the file's one fullest window, also when the file names none (the hub's `by_file`). */
+  readonly byFile: boolean;
+}
+
+/** Why a subscription is not counted in the headline of its category. */
+export type LeftOut = 'unverifiable' | 'unmeasured' | 'unreadable' | 'no-figure';
+export const LEFT_OUT: readonly LeftOut[] = ['unverifiable', 'unmeasured', 'unreadable', 'no-figure'];
+
+/** One subscription in the mean of a headline: its figure, or why it is left out. */
+export interface Part {
+  readonly key: string;
+  readonly freePercent: number | null;
+  readonly left: LeftOut | null;
+}
+
+export interface Headline {
+  readonly freePercent: number;
+  readonly accounts: number;
+  /** Unix ms of the oldest reading it counts. */
+  readonly measuredAt: number;
+}
+
+/** The totals of a set of subscriptions: of a provider or a category. */
+export interface Totals {
+  readonly headline: Headline | null;
+  readonly unreadable: number;
+  /** "usable now: x of `counted`": neither only to look at nor not verifiable. */
+  readonly counted: number;
+  readonly viewOnly: number;
+  readonly unverifiable: number;
+  readonly usable: number;
+  readonly nextRelease: number | null;
+  /** Every subscription it holds with its part in the headline, in the hub's order. */
+  readonly parts: readonly Part[];
+}
+
+export interface Group extends Totals {
+  readonly provider: string;
+}
+
+export interface Section extends Totals {
+  readonly category: Category;
+  readonly groups: readonly Group[];
+}
+
+/** When a line reaches a mark of the preview: `at` the first point with at least it, null when not within 7 days. */
+export interface Milestone {
+  readonly mark: number;
+  readonly at: number | null;
+}
+
+/** The preview of the next 7 days (ADR-091 section 3d). */
+export interface Preview {
+  /** Unix ms of the hub's now: the first point. */
+  readonly from: number;
+  readonly to: number;
+  /** The points in Unix ms. */
+  readonly x: readonly number[];
+  /** Per line (`lineOf`) its value at each point, null where it has no figure. */
+  readonly lines: ReadonlyMap<string, readonly (number | null)[]>;
+  /** Per line its milestones, null for a line without a figure in the whole preview. */
+  readonly milestones: ReadonlyMap<string, readonly Milestone[] | null>;
+}
+
+/** The orders of "Sorted by" that follow a figure (2026-12-04): the rank of every subscription by its key. The
+ *  subscriptions of one rank are equal for the order (all used-up ones are rank 0 of `leastFree`, all usable ones
+ *  rank 0 of `usableAgain`): the page orders them by name (`sorted`). */
+export interface Orders {
+  readonly leastFree: ReadonlyMap<string, number>;
+  readonly usableAgain: ReadonlyMap<string, number>;
+}
+
+/** Every figure with the switch "Fable" off or on. */
+export interface Variant {
+  readonly accounts: readonly Account[];
+  readonly orders: Orders;
+  readonly sections: readonly Section[];
+  readonly preview: Preview;
+  /** The chart's preview, as long as the range asked for ("now" in the middle of the axis, `centred`), null without. */
+  readonly ahead: Preview | null;
+  /** The course of the range asked for (x the start of each step in Unix seconds, a series per line), null without. */
+  readonly history: ChartData | null;
+}
+
+export interface Summary {
+  /** Unix ms of the hub's clock the figures are computed at. */
+  readonly at: number;
+  readonly general: Variant;
+  readonly fable: Variant;
+}
+
+// --- the query ---
+
+/** The key a name is recognised by (module comment): the first 16 hex digits of the SHA-256 of the name in lower case
+ *  (`name_key` of the hub). */
+export async function nameKey(name: string): Promise<string> {
+  return toHex(await sha256(utf8(name.toLowerCase()))).slice(0, 16);
+}
+
+/** The target of the read (module comment): what the browser found of the own records and the course of `window`
+ *  with a preview of `ahead` seconds for the chart; the keys of the names only with `withNames` (the hub matches token
+ *  files by them, so they are sent only to the holder of the platform role `operator` with a granted organization,
+ *  `operatorOrgs`). */
+export async function summaryTarget(
+  rows: readonly SubscriptionRow[],
+  window: HistoryWindow | null,
+  withNames: boolean,
+  ahead: number | null = null,
+): Promise<string> {
+  const records = rows.filter((row) => row.source === 'record');
+  const named = withNames ? records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null) : [];
+  const names = await Promise.all(named.map(async (row) => `${row.key}:${await nameKey(row.name!)}`));
+  const query = new URLSearchParams();
+  const add = (name: string, items: readonly string[]) => {
+    if (items.length > 0) query.set(name, items.join(','));
+  };
+  add(
+    'skip',
+    records.filter(unverifiable).map((row) => row.key),
+  );
+  add(
+    'unloaded',
+    records.filter(unloaded).map((row) => row.key),
+  );
+  add('names', names);
+  if (window !== null) {
+    query.set('since', formatTime(window.from));
+    query.set('until', formatTime(window.to));
+    query.set('step', String(window.step));
+    if (ahead !== null) query.set('ahead', String(ahead));
+  }
+  const text = query.toString();
+  return text === '' ? SUMMARY : `${SUMMARY}?${text}`;
+}
+
+/** The range the chart reads: one step more than `range` at its start (the lead step). The read window ends with the
+ *  step that holds now (`historyWindow`), so its first step of the range starts up to one step after now minus the range;
+ *  the lead step is the one that holds now minus the range, so the course of a centred axis reaches its left end
+ *  (`withPreview`). */
+export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, seconds: range.seconds + range.step });
+
+/** The figures of the page for `rows` (module comment), with the course of `range` up to `now` when one is given: read
+ *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). */
+export async function loadSummary(
+  context: RequestsContext,
+  rows: readonly SubscriptionRow[],
+  range: HistoryRange | null,
+  now: number,
+): Promise<Summary> {
+  const target = await summaryTarget(
+    rows,
+    range === null ? null : historyWindow(leadRange(range), now),
+    operatorOrgs(context).length > 0,
+    range === null ? null : range.seconds,
+  );
+  return parseSummary(await context.client.request('GET', target));
+}
+
+// --- the answer ---
+
+const unavailable = (): never => {
+  throw new HubError('unavailable', 200);
+};
+
+/** Unix ms of a time, null when it is no time. */
+function time(value: unknown): number | null {
+  const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** An optional time: `[well-formed, Unix ms]`. */
+function maybe(value: unknown): readonly [boolean, number | null] {
+  if (value === null) return [true, null];
+  const at = time(value);
+  return [at !== null, at];
+}
+
+const isPercent = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+
+const isCategory = (value: unknown): value is Category => value === 'workspace' || value === 'view';
+
+const isProvider = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value);
+
+/** The items of a list that parse; a malformed item is left out. */
+const each = <T>(value: unknown, parse: (item: unknown) => T | null): T[] =>
+  (Array.isArray(value) ? value : unavailable()).flatMap((item) => {
+    const found = parse(item);
+    return found === null ? [] : [found];
+  });
+
+function quotaWindow(value: unknown): QuotaWindow | null {
+  if (!isRecord(value) || typeof value.window !== 'string') return null;
+  if (value.window !== FULLEST && !WINDOW_RE.test(value.window)) return null;
+  const used = value.used_percent;
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) return null;
+  const [ok, resetsAt] = maybe(value.resets_at);
+  return ok ? { window: value.window, usedPercent: used, resetsAt } : null;
+}
+
+function factor(value: unknown): Factor | null {
+  const window = quotaWindow(value);
+  if (window === null || !isRecord(value) || !isPercent(value.free)) return null;
+  if (typeof value.reset !== 'boolean' || typeof value.binds !== 'boolean') return null;
+  return { ...window, free: value.free, reset: value.reset, binds: value.binds };
+}
+
+function figure(value: unknown): Figure | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !isPercent(value.free_percent) || typeof value.usable !== 'boolean') return undefined;
+  const [ok, at] = maybe(value.at);
+  return ok ? { freePercent: value.free_percent, usable: value.usable, at } : undefined;
+}
+
+const VERDICTS: readonly string[] = ['verified', 'unverifiable', 'unloaded'];
+const STATES: readonly (string | null)[] = ['usable', 'exhausted', 'other', null];
+
+const SOURCES: readonly Account['source'][] = ['record', 'operator', 'shared'];
+
+/** One subscription, null when it is malformed (a token file needs its entry, a record has none). */
+export function parseAccount(value: unknown): Account | null {
+  if (!isRecord(value) || typeof value.key !== 'string' || value.key === '') return null;
+  const { source, category, provider, verdict } = value;
+  if (!SOURCES.includes(source as Account['source']) || !isCategory(category) || !isProvider(provider)) return null;
+  if (typeof verdict !== 'string' || !VERDICTS.includes(verdict) || typeof value.unreadable !== 'boolean') return null;
+  if (typeof value.by_file !== 'boolean') return null;
+  if (!STATES.includes(value.state as string | null)) return null;
+  const [measuredOk, measuredAt] = maybe(value.measured_at);
+  const [releaseOk, release] = maybe(value.release);
+  const found = figure(value.figure);
+  if (!measuredOk || !releaseOk || found === undefined) return null;
+  if (!Array.isArray(value.factors) || !Array.isArray(value.uncounted)) return null;
+  const entry = source === 'operator' ? operatorSubscription(value.entry) : null;
+  if (source === 'operator' ? entry === null || value.key !== `operator:${entry.label}` : value.entry !== undefined)
+    return null;
+  return {
+    key: value.key,
+    source: source as Account['source'],
+    category,
+    provider,
+    verdict: verdict as Verdict,
+    measuredAt,
+    unreadable: value.unreadable,
+    state: value.state as Account['state'],
+    release,
+    figure: found,
+    factors: orderedWindows(each(value.factors, factor)),
+    uncounted: orderedWindows(each(value.uncounted, quotaWindow)),
+    entry,
+    byFile: value.by_file,
+  };
+}
+
+function part(value: unknown): Part | null {
+  if (!isRecord(value) || typeof value.key !== 'string') return null;
+  const free = value.free_percent;
+  const left = value.left;
+  if (left === null) return isPercent(free) ? { key: value.key, freePercent: free, left: null } : null;
+  return LEFT_OUT.includes(left as LeftOut) && free === null
+    ? { key: value.key, freePercent: null, left: left as LeftOut }
+    : null;
+}
+
+function headline(value: unknown): Headline | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !isPercent(value.free_percent) || !isCount(value.accounts) || value.accounts < 1)
+    return undefined;
+  const measuredAt = time(value.measured_at);
+  return measuredAt === null ? undefined : { freePercent: value.free_percent, accounts: value.accounts, measuredAt };
+}
+
+/** The totals of a group or a section, null when they are malformed. */
+export function parseTotals(value: unknown): Totals | null {
+  if (!isRecord(value) || !Array.isArray(value.subscriptions)) return null;
+  const found = headline(value.headline);
+  const [releaseOk, nextRelease] = maybe(value.next_release);
+  const counts = [value.unreadable, value.counted, value.view_only, value.unverifiable, value.usable];
+  if (found === undefined || !releaseOk || !counts.every(isCount)) return null;
+  const [unreadable, counted, viewOnly, notVerifiable, usable] = counts as number[];
+  return {
+    headline: found,
+    unreadable: unreadable!,
+    counted: counted!,
+    viewOnly: viewOnly!,
+    unverifiable: notVerifiable!,
+    usable: usable!,
+    nextRelease,
+    parts: each(value.subscriptions, part),
+  };
+}
+
+function group(value: unknown): Group | null {
+  const totals = parseTotals(value);
+  return totals === null || !isRecord(value) || !isProvider(value.provider)
+    ? null
+    : { ...totals, provider: value.provider };
+}
+
+function section(value: unknown): Section | null {
+  const totals = parseTotals(value);
+  if (totals === null || !isRecord(value) || !isCategory(value.category) || !Array.isArray(value.groups)) return null;
+  const groups = each(value.groups, group);
+  return groups.length === 0 ? null : { ...totals, category: value.category, groups };
+}
+
+/** The ranks of an order (`{key, rank}` per subscription): a malformed item is left out, a repeated key keeps its
+ *  first rank. */
+function ranks(value: unknown): Map<string, number> {
+  const found = new Map<string, number>();
+  for (const item of Array.isArray(value) ? value : unavailable()) {
+    if (isRecord(item) && typeof item.key === 'string' && isCount(item.rank) && !found.has(item.key))
+      found.set(item.key, item.rank);
+  }
+  return found;
+}
+
+/** A line's values, one per point (`length`), null when they are malformed. */
+function values(value: unknown, length: number): (number | null)[] | null {
+  if (!Array.isArray(value) || value.length !== length) return null;
+  return value.every((found) => found === null || isPercent(found)) ? (value as (number | null)[]) : null;
+}
+
+function times(value: unknown): number[] {
+  const found = (Array.isArray(value) ? value : unavailable()).map(time);
+  return found.every((at) => at !== null) ? found : unavailable();
+}
+
+const MARKS: readonly number[] = [50, 75, 100];
+
+function milestones(value: unknown): Milestone[] | null | undefined {
+  if (value === null) return null;
+  if (!Array.isArray(value) || value.length !== MARKS.length) return undefined;
+  const found = value.map((item, index): Milestone | null => {
+    const mark = MARKS[index]!;
+    if (!isRecord(item) || item.mark !== mark) return null;
+    const [ok, at] = maybe(item.at);
+    return ok ? { mark, at } : null;
+  });
+  return found.every((item) => item !== null) ? found : undefined;
+}
+
+function preview(value: unknown): Preview {
+  if (!isRecord(value)) return unavailable();
+  const from = time(value.from);
+  const to = time(value.to);
+  const x = times(value.x);
+  if (from === null || to === null) return unavailable();
+  const lines = new Map<string, readonly (number | null)[]>();
+  const marks = new Map<string, readonly Milestone[] | null>();
+  for (const line of Array.isArray(value.lines) ? value.lines : unavailable()) {
+    if (!isRecord(line) || !isCategory(line.category) || !isProvider(line.provider)) continue;
+    const found = values(line.values, x.length);
+    const reached = milestones(line.milestones);
+    if (found === null || reached === undefined) continue;
+    lines.set(lineOf(line.category, line.provider), found);
+    marks.set(lineOf(line.category, line.provider), reached);
+  }
+  return { from, to, x, lines, milestones: marks };
+}
+
+/** The course as chart data: x the start of each step in Unix seconds, a series per line (`lineOf`). */
+function course(value: unknown): ChartData | null {
+  if (value === null) return null;
+  if (!isRecord(value)) return unavailable();
+  const x = times(value.x);
+  return {
+    x: x.map((at) => at / 1000),
+    series: each(value.lines, (line) => {
+      if (!isRecord(line) || !isCategory(line.category) || !isProvider(line.provider)) return null;
+      const found = values(line.values, x.length);
+      return found === null ? null : { metric: lineOf(line.category, line.provider), values: found };
+    }),
+  };
+}
+
+function variant(value: unknown): Variant {
+  if (!isRecord(value) || !isRecord(value.orders)) return unavailable();
+  return {
+    accounts: each(value.subscriptions, parseAccount),
+    orders: { leastFree: ranks(value.orders.least_free), usableAgain: ranks(value.orders.usable_again) },
+    sections: each(value.sections, section),
+    preview: preview(value.preview),
+    ahead: value.ahead === null ? null : preview(value.ahead),
+    history: course(value.history),
+  };
+}
+
+/** The answer of `GET /v1/me/subscriptions/summary` (module comment). */
+export function parseSummary(body: unknown): Summary {
+  const at = isRecord(body) ? time(body.at) : null;
+  if (!isRecord(body) || at === null) return unavailable();
+  return { at, general: variant(body.general), fable: variant(body.fable) };
+}
+
+// --- what the page shows ---
+
+/** One subscription of the page: what the browser knows of it (`row`: name, status, use, …) and the hub's figures. */
+export interface Entry {
+  readonly row: SubscriptionRow;
+  readonly account: Account;
+}
+
+/** The subscriptions of `variant` joined with the rows of the page by key, in the hub's order: a token file is shown
+ *  from its entry (`operatorRow`); a record the browser has not listed (yet) is left out until the next read. */
+export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map<string, Entry> {
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  return new Map(
+    variant.accounts.flatMap((account): [string, Entry][] => {
+      const row = account.entry !== null ? operatorRow(account.entry) : byKey.get(account.key);
+      return row === undefined ? [] : [[account.key, { row, account }]];
+    }),
+  );
+}
+
+/** The own records and the token files of the summary (`operatorRow`, with the switch "Fable" off: the entries are
+ *  the same in both variants): every subscription that may need its owner ("Needs your decision" of the home page). */
+export function withFiles(rows: readonly SubscriptionRow[], summary: Summary | null): SubscriptionRow[] {
+  const files = (summary?.general.accounts ?? []).flatMap((account) =>
+    account.entry === null ? [] : [operatorRow(account.entry)],
+  );
+  return [...rows, ...files];
+}
+
+/** The page's choice of the orders of "Sorted by" with the hub's orders of its variant. */
+export interface Ordering {
+  readonly order: SortOrder;
+  readonly orders: Orders;
+}
+
+/** The orders of "Sorted by" (2026-12-04): `name` alphabetical (the own subscription first, then by name, then by key:
+ *  the names are sealed, so this order is the browser's), `least-free` and `usable-again` the hub's (`Orders`). */
+export type SortOrder = 'name' | 'least-free' | 'usable-again';
+export const SORT_ORDERS: readonly SortOrder[] = ['name', 'least-free', 'usable-again'];
+
+/** The entries of `keys` in `order` (sorting only, nothing is left out): alphabetical (`byName`), or by the hub's rank
+ *  and within one rank alphabetical; a key without a rank last (as `_order` of the tool, `agent_platform/subsummary.py`). */
+export function sorted(
+  found: ReadonlyMap<string, Entry>,
+  keys: readonly string[],
+  order: SortOrder,
+  orders: Orders,
+): Entry[] {
+  const shown = keys.flatMap((key) => {
+    const entry = found.get(key);
+    return entry === undefined ? [] : [entry];
+  });
+  if (order === 'name') return shown.sort((a, b) => byName(a.row, b.row));
+  const ranks = order === 'least-free' ? orders.leastFree : orders.usableAgain;
+  const rank = (entry: Entry) => ranks.get(entry.row.key) ?? ranks.size;
+  return shown.sort((a, b) => rank(a) - rank(b) || byName(a.row, b.row));
+}
+
+/** The time axis of a chart with `found` as its preview, in Unix seconds: as much before now as the preview lasts
+ *  after it, so "now" is its middle (2026-12-04: "Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24 Stunden
+ *  rechts."). */
+export const centred = (found: Preview): readonly [number, number] => [
+  (2 * found.from - found.to) / 1000,
+  found.to / 1000,
+];
+
+/** The course without its lead step (`leadRange`): the chart without a preview, exactly the steps of its range. */
+export const withoutLead = (chart: ChartData): ChartData => ({
+  x: chart.x.slice(1),
+  series: chart.series.map((series) => ({ metric: series.metric, values: series.values.slice(1) })),
+});
+
+/** The chart of the course continued by the preview on the same time axis: its steps in the left half of the axis
+ *  (`centred`: from now minus the length of the preview up to now) and the step before them that holds the left end
+ *  (the chart draws it from there, cut at the end), then the points of the preview (x in Unix seconds), each series
+ *  with the values of its line. */
+export function withPreview(chart: ChartData, found: Preview): ChartData {
+  const from = found.from / 1000;
+  const [start] = centred(found);
+  // the step that holds the left end starts at or before it; the steps after it start inside the left half
+  const edge = chart.x.findLastIndex((x) => x <= start);
+  const inside = chart.x.flatMap((x, index) => (x > start && x < from ? [index] : []));
+  const past = edge < 0 ? inside : [edge, ...inside];
+  return {
+    x: [...past.map((index) => chart.x[index]!), ...found.x.map((at) => at / 1000)],
+    series: chart.series.map((series) => ({
+      metric: series.metric,
+      values: [
+        ...past.map((index) => series.values[index]!),
+        ...(found.lines.get(series.metric) ?? found.x.map(() => null)),
+      ],
+    })),
+  };
+}

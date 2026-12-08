@@ -13,5 +13,6 @@ subscription the user's sessions may use, not only the own ones.
   on it in the running week, at most 100 sessions) and the optional `tasks_truncated` (boolean, true when that bound
   cut them). No owner, no name, no address, no device. At most 100, newest change first; new optional `shared_truncated`
   (boolean) when that bound left some out.
-- `GET /v1/me/subscriptions/history` (`api/subscriptions-history.response.json`): new optional `shared`, the samples
-  of the same subscriptions by ID (`shared_sample`, the reading without the measuring device).
+- `GET /v1/me/subscriptions/summary` (`api/subscriptions-summary.response.json`, SUB-SUMMARY): the same
+  subscriptions are listed and counted with the new `source` `shared`. (The raw route `GET
+  /v1/me/subscriptions/history`, which first gave their samples as `shared`, is removed by SUB-SUMMARY.)
