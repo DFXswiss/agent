@@ -165,7 +165,7 @@ async def upload(env: ContextEnv, owner: Owner, payload: Path) -> str | None:
         env.line(f"handover_upload_failed object_id={object_id} error={type(error).__name__}")
         raise HandoverFailed("upload_failed") from None
     finally:
-        env.cache.remove(object_id)
+        await bulkio.run(env.cache.remove, object_id)
     env.line(f"handover_uploaded object_id={object_id} chunks={len(hashes)}")
     return object_id
 
@@ -178,4 +178,4 @@ async def fetch(env: ContextEnv, owner: Owner, object_id: str, payload: Path) ->
         env.line(f"handover_fetch_failed object_id={object_id} reason={failed.reason}")
         raise HandoverFailed(failed.reason) from None
     finally:
-        env.cache.remove(object_id)
+        await bulkio.run(env.cache.remove, object_id)

@@ -22,7 +22,6 @@ ends it `failed` (`timeout`, as every operation the pipeline finds `executing`);
 
 from __future__ import annotations
 
-import tempfile
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -154,8 +153,8 @@ async def _copy(
     runs: Any, contexts: ContextEnv, *, env: Any, session: LocalSession, params: Mapping[str, Any]
 ) -> dict[str, Any] | None:
     size = str(params.get("size", "standard"))
-    with tempfile.TemporaryDirectory(dir=runs.workvms.deps.scratch) as scratch:
-        exported, payload = Path(scratch) / "export.tar", Path(scratch) / "payload.tar"
+    async with bulkio.scratch_dir(runs.workvms.deps.scratch) as scratch:
+        exported, payload = scratch / "export.tar", scratch / "payload.tar"
         await runs.export(env, session, exported)
         choice = await runs.choose(exported, params, size)
         if await runs.workvms.can_start(choice.size):
@@ -177,7 +176,7 @@ async def fetch_export(contexts: ContextEnv, owner: Owner, object_id: str, expor
             "upstream_error", message=f"The copy of the workspace could not be read ({failed})."
         ) from None
     finally:
-        payload.unlink(missing_ok=True)
+        await bulkio.run(payload.unlink, missing_ok=True)
     params = spec.get("params")
     if not isinstance(params, dict):
         raise OperationFailed("upstream_error", message="The copy of the workspace names no run.")

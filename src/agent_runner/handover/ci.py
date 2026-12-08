@@ -224,7 +224,7 @@ class CiHandover:
         except (HandoverFailed, OSError):
             return None
         finally:
-            payload.unlink(missing_ok=True)
+            await bulkio.run(payload.unlink, missing_ok=True)
         if object_id is None:
             return None
         session = owner.session_id
@@ -414,7 +414,7 @@ class CiHandover:
             await objects.fetch(self.env, owner, str(item["object_id"]), payload)
             spec = await bulkio.run(objects.unpack, payload, HEAD, head)
         except HandoverFailed as failed:
-            head.unlink(missing_ok=True)
+            await bulkio.run(head.unlink, missing_ok=True)
             if str(failed) in UNREADABLE:  # not this check's fault: the source takes it back (module docstring)
                 self.line(f"gone handover_id={handover} reason={failed}")
                 await self.report(handover, {"state": "gone"})
@@ -424,18 +424,18 @@ class CiHandover:
             )
             return
         finally:
-            payload.unlink(missing_ok=True)
+            await bulkio.run(payload.unlink, missing_ok=True)
 
         async def report(state: str, answer: Mapping[str, Any]) -> None:
             if state == "ended":
                 with contextlib.suppress(OSError):
-                    head.unlink(missing_ok=True)
+                    await bulkio.run(head.unlink, missing_ok=True)
                 await self.report(handover, {"state": "ended", "result": dict(answer)})
             else:
                 await self.report(handover, {"state": state})
 
         if not await area.take(handover, owner, spec, head, report):
-            head.unlink(missing_ok=True)
+            await bulkio.run(head.unlink, missing_ok=True)
             await self.report(
                 handover, {"state": "ended", "result": {**WAITING, "state": "error", "reason": "request_invalid"}}
             )
