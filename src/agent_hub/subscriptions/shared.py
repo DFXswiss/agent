@@ -1,6 +1,6 @@
 """The subscriptions of other owners that the caller's sessions may use (ADR-703; 03-api.md section 4.8): the scope of
-`shared` in `GET /v1/me/subscriptions` (`agent_hub.subscriptions.usage.shared_rows`) and in `GET
-/v1/me/subscriptions/history` (`agent_hub.subscriptions.history`).
+`shared` in `GET /v1/me/subscriptions` (`agent_hub.subscriptions.usage.shared_rows`) and of the rows with the source
+`shared` the figures of `GET /v1/me/subscriptions/summary` count (`agent_hub.subscriptions.summary`).
 
 - `usable_by(connection, user, platform)`: every further `claude_subscription` record of another owner whose use
   mirror (`hub.subscription_use`, ADR-090 section 3) names an organization the caller is an active member of
@@ -11,11 +11,12 @@
   mirror, which the owner's client writes with the record, so the list follows the mirror. Newest change first, then ID
   descending (as the own records), at most `MAX_SHARED`, with `truncated` when the bound cut more. `via()`: whether
   the pool counts for the caller and the organizations the use names that the caller and the owner share, sorted -
-  never another organization of the owner.
+  never another organization of the owner. `owner_shown()` (ADR-754): the owner's ID while one of those organizations
+  makes it usable - the caller reads the owner's member name in that organization anyway -, none when only the pool
+  does (the operator's pool stays without owner).
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 
-This module imports nothing of the subscriptions area: `history` (imported by the outbox handlers) and `usage` both use
-it.
+This module imports nothing of the subscriptions area: `summary` and `usage` both use it.
 """
 
 from __future__ import annotations
@@ -60,6 +61,12 @@ class Shared:
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
+
+    def owner_shown(self) -> str | None:
+        """The owner as the caller may see it (ADR-754): the owner's ID when the subscription is usable through an
+        organization the caller and the owner are both active members of (`orgs`), so the caller's client names the
+        owner as that organization's member list does; None when only the operator's pool makes it usable."""
+        return str(self.owner) if self.orgs else None
 
 
 @dataclass(frozen=True)

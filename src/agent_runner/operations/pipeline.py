@@ -20,6 +20,13 @@
    known) is rejected at once with `github_not_connected` and `acting.NO_ACTOR`, and one of a session without a known
    task owner with `identity.OWNER_UNKNOWN`: it never uses anybody's connection and is never held.
 
+0. **A move** (ADR-631, `sessions.moving`): an operation the gate of a cut decision or the leaving mark of a released
+   session refused when it was recorded (`operations.journal`), or that the pipeline takes up while the task's gate is
+   closed or its session leaves (`Moves.closed`), or whose session or main session was released or cut here and still
+   stops (`moving.session_moving`, from the store: also after a restart), ends `expired` before any check or
+   registration (`_moved`, `_moving`): the hub never knows it, the session gets `failed` `upstream_error`, retryable,
+   with `MOVING`.
+
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with
    `github_not_connected` is not registered but held (state `received`, `held_*` columns of migration 0012): `until`
    = the request plus `HOLD_S`, and one `session.status` event `{state:"waiting", waiting_for:"github_connection",
@@ -77,9 +84,11 @@
    once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
-   twice. A planned restart avoids that with a drain (`drain.py`): while its marker holds, no executor starts - checked
-   in the transaction that would set `executing` -, an accepted operation stays `accepted` until the release ends the
-   drain (`drain_held` in the log, once per operation).
+   twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) ends
+   `timeout` without a retry and says to check that service first. A planned restart avoids that with a drain
+   (`drain.py`): while its marker holds, no executor starts - checked in the transaction that would set `executing` -,
+   an accepted operation stays `accepted` until the release ends the drain (`drain_held` in the log, once per
+   operation).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
    status, connection_of?, dedupe_tag?, result|error}`; `connection_of`: for a type that needs a personal connection,
    the task owner - the only person whose connection its checks and executor used or could use, HOT-14; `dedupe_tag`:
@@ -155,6 +164,7 @@ from agent_runner.profiles import state as profile_state
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import session_event
+from agent_runner.sessions.moving import MOVING, moves_of, session_moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import reader
 from agent_runner.subagents import guest_features
@@ -164,6 +174,14 @@ from agent_runner.sync.http import HubClient
 from agent_runner.sync.outbox import event_draft
 from agent_runner.sync.seal import Sealer, check_draft
 from agent_runner.vm import records as vm_records
+
+
+def _interrupted(op_type: str) -> OperationFailed:
+    """The failure of an operation found `executing` after the daemon stopped (module docstring, step 4)."""
+    action = INTERRUPTED_ACTIONS.get(op_type)
+    if action is None:
+        return OperationFailed("timeout", retryable=True)
+    return OperationFailed("timeout", message=INTERRUPTED.format(action=action))
 
 
 def _connection_of(op: Operation) -> dict[str, str]:
@@ -180,6 +198,14 @@ ATTRIBUTE = "operation_pipeline"
 TASK_COMMIT_TYPES = {"github.push": "commit_sha", "github.rebase": "expected_sha"}
 """Types whose formal checks need the commits the task created (`results.own_commits`), with the parameter naming the
 commit the check looks up."""
+INTERRUPTED_ACTIONS = {"cloudflare.pages_deploy": "deploy", "cloudflare.pages_rollback": "roll back"}
+"""Types whose executor may have changed an outside service before the daemon stopped (ADR-524 section 6), with the
+action named in `INTERRUPTED`: found `executing`, they end `timeout` without a retry, since a repetition could deploy
+twice."""
+INTERRUPTED = (
+    "The runner stopped while this operation ran; Cloudflare may have carried out the request to {action}. Check the"
+    " project's deployments before you {action} again."
+)
 MCP_WAIT_S = 20.0
 PENDING_AFTER_S = 19.0
 EXPIRY_S = 600.0
@@ -452,6 +478,9 @@ class Pipeline:
         if op is None:
             return
         self.elapsed(op)
+        if op.state == "received" and op.registration is None and await self._moved(op):
+            moves_of(self.env.context).refuse(op.id)  # also one recorded before the gate closed: a cut ignores it
+            op = await self._moving(op)
         if op.state == "received":
             op = await self._register(op)
         if op.state == "accepted" and op.age >= ACCEPTED_EXPIRY_S:
@@ -459,7 +488,7 @@ class Pipeline:
         elif op.state == "accepted":
             op = await self._execute(op)
         elif op.state == "executing":
-            op = await self._finish(op, failure=OperationFailed("timeout", retryable=True))
+            op = await self._finish(op, failure=_interrupted(op.type))
         if op.state == "duplicate" and op.answer is None:
             op = await self._duplicate(op)
         if op.answer is not None and op.answered_at is None:
@@ -1035,6 +1064,25 @@ class Pipeline:
         return await self._final(
             op, "expired", answer, error_code=code, retryable=True, event=known, transition=transition
         )
+
+    async def _moved(self, op: Operation) -> bool:
+        """Whether an unregistered operation is refused for a move (ADR-631): the journal refused it, the task's gate is
+        closed or its session leaves (this daemon's memory), or - read from the store, so it holds after a restart,
+        when that memory started empty - its session or its main session was released or cut here and still stops
+        (`moving.session_moving`)."""
+        moves = moves_of(self.env.context)
+        if moves.refuses(op.id, op.session_id) or moves.closed(op.task_id, op.session_id):
+            return True
+        async with self.env.transaction() as conn:
+            return await session_moving(conn, op.session_id)
+
+    async def _moving(self, op: Operation) -> Operation:
+        """An operation the gate or the leaving mark of a move refused (ADR-631, `sessions.moving`): `expired` before
+        its registration, so the hub never knows it (no event, no transition), and retryable for the session with
+        `MOVING` - nothing of it ran."""
+        error = {"code": "upstream_error", "message": MOVING, "retryable": True}
+        answer = {"operation_id": op.id, "status": "failed", "error": error}
+        return await self._final(op, "expired", answer, error_code="upstream_error", retryable=True, event=False)
 
     # -- execution -----------------------------------------------------------------------------------------------
 

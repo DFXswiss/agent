@@ -16,17 +16,18 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import executors
-from agent_runner.workvm.manager import NOT_ENABLED
+from agent_runner.workvm.manager import NOT_ENABLED, Waiter
 
 SESSION = cast(LocalSession, SimpleNamespace(id="0192f3a4-0000-7000-8000-00000000000a"))
 CONTEXT = SimpleNamespace(name="daemon")
 ACTOR = "0192f3a4-0000-7000-8000-0000000000a1"
+OPERATION = "0192f3a4-0000-7000-8000-0000000000b1"
 
 
 def operation_context(params: Mapping[str, Any]) -> OperationContext:
     return OperationContext(
         context=CONTEXT,
-        operation=cast(Operation, SimpleNamespace(type="workvm.request", actor_id=ACTOR)),
+        operation=cast(Operation, SimpleNamespace(id=OPERATION, type="workvm.request", actor_id=ACTOR)),
         session=SESSION,
         params=params,
         data={},
@@ -40,6 +41,7 @@ class FakeWorkVms:
         self.calls: list[tuple[str, LocalSession, dict[str, Any]]] = []
         self.triggered: list[str | None] = []
         self.envs: list[Any] = []
+        self.queued: list[str | None] = []
 
     async def request(
         self, session: LocalSession, params: Mapping[str, Any], *, triggered_by: str | None = None, env: Any = None
@@ -47,6 +49,7 @@ class FakeWorkVms:
         self.calls.append(("request", session, dict(params)))
         self.triggered.append(triggered_by)
         self.envs.append(env)  # the workspace of the session is read through it (ADR-390)
+        self.queued.append(Waiter("t").operation_id)  # what a request it puts into the queue names
         return {"workvm_id": "wvm-0a1b2c3d"}
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -91,6 +94,8 @@ def test_with_work_vms_the_manager_decides(monkeypatch: pytest.MonkeyPatch) -> N
     # the VM keeps the operation's acting user as the person who triggered it (ADR-083 section 2)
     assert workvms.triggered == [ACTOR]
     assert workvms.envs == [SimpleNamespace()]  # the operation's environment reads the declaration (ADR-390)
+    # its queue request names the operation (a cut sets aside only that one while it waits), and only inside it
+    assert (workvms.queued, Waiter("t").operation_id) == ([OPERATION], None)
 
 
 def test_a_test_run_goes_to_the_test_runs_or_fails_without_work_vms(monkeypatch: pytest.MonkeyPatch) -> None:

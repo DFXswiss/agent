@@ -1,6 +1,6 @@
 """The rows of the user's hosted orchestrators in SQL (ADR-432 section 7; migration
-0088_hosted_orchestrator_tasks), without imports, so the key
-resolution (`agents.keys`) uses them as well as `agents.hosted`.
+0088_hosted_orchestrator_tasks), without imports, for
+`agents.hosted`.
 
 `hub.hosted_orchestrator_task` holds one row per hosted orchestrator with its number. The table of 0053
 (`hub.hosted_orchestrator`, one row per user) names the user's newest one for the hub code of the previous release; a

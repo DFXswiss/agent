@@ -453,6 +453,34 @@
       "minLength": 1,
       "maxLength": 100
     },
+    "placement_pause_reason": {
+      "type": "string",
+      "description": "why a platform operator closed a device for new sessions (PUT /v1/platform/devices/{device}/pause): one line of 1-200 code points with at least one character that is not a space; stored on the device row, never in an audit detail",
+      "pattern": "^[^\u0000-\u001f\u007f]*[^\u0000- \u007f][^\u0000-\u001f\u007f]*$",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "placement_pause": {
+      "type": "object",
+      "description": "a device closed for new sessions (ADR-075 addendum 11): since when (hub time), which platform operator closed it (a user with the platform role operator) and the reason the operator wrote",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/time"
+        },
+        "by": {
+          "$ref": "#/$defs/uuid"
+        },
+        "reason": {
+          "$ref": "#/$defs/placement_pause_reason"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
     "log_head": {
       "type": "object",
       "description": "membership-log head",
@@ -727,7 +755,8 @@
         "mailbox",
         "dfx_debug",
         "personal_rules",
-        "kas"
+        "kas",
+        "cloudflare_pages"
       ]
     },
     "request_kind": {
@@ -973,7 +1002,7 @@
                 "orchestrator",
                 "device_short"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After"
             }
           },
           "additionalProperties": false

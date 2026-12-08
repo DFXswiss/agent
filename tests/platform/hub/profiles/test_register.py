@@ -91,6 +91,14 @@ def test_narrowing_the_task_reaches_a_child_started_before(ops: Ops) -> None:
     assert ops.decide(session, SUBAGENT)[1]["state"] == "accepted"
 
 
+def test_the_builtin_orchestrator_is_never_a_child_profile(ops: Ops) -> None:
+    """ADR-320 section 3: only the creation of a hosted orchestrator gives the built-in `orchestrator`, to its task; a
+    session with every right cannot give it to a child."""
+    _task, session = ops.session()
+    assert _child(ops, session, "orchestrator") == {"state": "denied", "error_code": "rights_denied"}
+    assert _child(ops, session, "read_only")["state"] == "accepted"
+
+
 def test_a_replay_answers_the_child_profile_again(ops: Ops) -> None:
     _task, session = ops.session()
     body = ops.request(session, SUBAGENT)

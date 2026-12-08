@@ -276,18 +276,24 @@ def test_a_head_the_pull_request_moved_past_waits_for_its_own_comment() -> None:
     assert decide(github, head=OLD) == (False, hold.HELD)
 
 
-def test_the_release_pull_request_of_this_repository_is_not_held() -> None:
+def test_the_release_pull_requests_of_this_repository_are_not_held() -> None:
+    """ADR-758: `develop` -> `staging` and `staging` -> `main` are the release pull requests."""
+    assert hold.CONFIG.release_pairs == (("staging", "develop"), ("main", "staging"))
     github = GitHub()
-    assert decide(github, base_ref="main", head_ref="develop") == (True, hold.RELEASE_PULL)
+    assert decide(github, base_ref="staging", head_ref="develop") == (True, hold.RELEASE_PULL)
+    assert decide(github, base_ref="main", head_ref="staging") == (True, hold.RELEASE_PULL)
     assert github.calls == []
-    # The same branch names from a fork, or another pair of branches, wait.
-    assert decide(github, base_ref="main", head_ref="develop", head_repo=FORK) == (False, hold.HELD)
+    # The same branch names from a fork, or another pair of branches, wait: `develop` -> `main` skips an environment.
+    assert decide(github, base_ref="staging", head_ref="develop", head_repo=FORK) == (False, hold.HELD)
+    assert decide(github, base_ref="main", head_ref="staging", head_repo=FORK) == (False, hold.HELD)
+    assert decide(github, base_ref="main", head_ref="develop") == (False, hold.HELD)
     assert decide(github, base_ref="develop", head_ref="develop") == (False, hold.HELD)
+    assert decide(github, base_ref="develop", head_ref="staging") == (False, hold.HELD)
     assert decide(github, base_ref="main", head_ref="feature") == (False, hold.HELD)
 
 
 OFF = hold.HoldConfig(
-    enabled=False, workflows=(), release_workflow=".github/workflows/x.yml", release_base="main", release_head="develop"
+    enabled=False, workflows=(), release_workflow=".github/workflows/x.yml", release_pairs=(("main", "develop"),)
 )
 
 

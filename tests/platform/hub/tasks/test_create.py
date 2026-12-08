@@ -255,11 +255,25 @@ def test_a_known_task_id_of_another_owner_is_a_conflict(desk: Desk) -> None:
 
 
 def test_events_stored_before_without_task_are_a_conflict(desk: Desk) -> None:
+    """Task events without their task are refused today (check 7 of `append_events`); rows stored before that check,
+    whose task never came, still make the creation of that task ID a conflict."""
     writer = desk.scene.writer
     for stored in (1, 2):
         task_id = new_id()
         events = desk.task_events(writer, task_id)
+        refused = desk.scene.post(writer, *events[2 - stored :])
+        assert (refused.status_code, refused.json()) == (400, {"error": "header_invalid"})
+        # the rows as an older hub stored them: the events of a task ID whose task row does not exist
+        desk.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'scheduling', now(), now(), now())",
+            task_id,
+            desk.org,
+            desk.wg,
+            writer.id,
+        )
         assert desk.scene.post(writer, *events[2 - stored :]).status_code == 200
+        desk.execute("DELETE FROM hub.task WHERE id = %s", task_id)
         response = desk.create(writer, task_id, events=events)
         assert response.status_code == 409
         assert response.json() == {"error": "id_conflict"}

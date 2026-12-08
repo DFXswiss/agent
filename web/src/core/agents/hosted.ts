@@ -249,11 +249,13 @@ export interface Started {
  */
 export type Progress = (step: Step, task: string | null, status: HostedStatus | null) => void;
 
-async function create(env: HostedEnv): Promise<string> {
+/** Creates the task of a new hosted orchestrator; `known` gets its ID before it is sent, whatever the sending does. */
+async function create(env: HostedEnv, known: (task: string) => void): Promise<string> {
   const org = privateOrg(env.tasks, env.userId) ?? fail('orchestrator_unavailable');
   const wg = orgEntry(env.tasks.store.getState().orgs, org).log!.state.defaultWg;
   const title = numberedTitle(env.title, nextNumber((await loadHosted(env.tasks.client)).entries));
   const prepared = await prepareTask(env.tasks, { org, wg, prompt: env.prompt, title });
+  known(prepared.taskId);
   await sendTask(env.tasks, { ...prepared, body: { ...prepared.body, orchestrator: true } });
   return prepared.taskId;
 }
@@ -284,7 +286,7 @@ async function follow(env: HostedEnv, first: Hosted, progress: Progress): Promis
   for (;;) {
     const { status } = current;
     if (status.phase === 'running' || status.phase === 'connecting') return current;
-    if (status.phase === 'closed') fail('unavailable'); // closed while the page waited: the next attempt creates one
+    if (status.phase === 'closed') fail('unavailable'); // closed while the page waited: it left the list
     if (prompted === null && status.resumable) {
       // an ended or paused orchestrator that no prompt waits for yet (the hub's `resumable`)
       prompted = env.now();
@@ -326,20 +328,28 @@ async function pair(env: HostedEnv, org: string, sessionId: string): Promise<voi
 
 /**
  * Starts the hosted orchestrator of `target` (its task), or a new one for null, or holds it with its status (module
- * comment); `progress` names each step as it begins, with the task once it is known and the hub's status.
+ * comment); `progress` names each step as it begins, with the task once it is known and the hub's status. `unsure`:
+ * the creation of `target` failed, so the hub may or may not have stored it - the start goes on with it when the hub
+ * lists it and creates a new one only when it does not.
  */
 export async function startHosted(
   env: HostedEnv,
   target: string | null,
   progress: Progress = () => undefined,
+  unsure = false,
 ): Promise<Started | Held> {
   if (env.tasks.store.getState().me.identity === null) fail('unauthorized');
   let task = target;
+  if (task !== null && unsure) {
+    const stored = (await loadHosted(env.tasks.client)).entries.some((entry) => entry.taskId === target);
+    if (!stored) task = null;
+  }
   if (task === null) {
     progress('create', null, null);
-    task = await create(env);
+    // the page holds the task before it is sent, so a retry after a failed creation never creates a second one
+    task = await create(env, (prepared) => progress('create', prepared, null));
   }
-  // the page holds the task before it is read, so a retry after a failed reading goes to this task, never a new one
+  // and before it is read, so a retry after a failed reading goes to this task, never a new one
   progress('find', task, null);
   let hosted = await find(env, task);
   progress('session', task, hosted.status);

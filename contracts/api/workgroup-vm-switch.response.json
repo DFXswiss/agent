@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-vm-switch.response.json",
   "title": "POST /v1/workgroups/{wg}/vms/{vm}/switch response",
-  "description": "Body of a successful response to POST /v1/workgroups/{wg}/vms/{vm}/switch (03-api.md section 4.5, ADR-093 section 5): the preview - the VM's switch status as the device last reported it (null: the VM is current, nothing was requested) - and whether the switch is requested (requested_at: since when).",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/vms/{vm}/switch (03-api.md section 4.5, ADR-093 section 5): the preview - the VM's switch status as the device last reported it with the hub's status and without_state (null: the VM is current, nothing was requested) - and whether the switch is requested (requested_at: since when).",
   "type": "object",
   "properties": {
     "vm_id": {
@@ -30,7 +30,7 @@
     "upgrade": {
       "anyOf": [
         {
-          "$ref": "../common.json#/$defs/vm_upgrade"
+          "$ref": "objects.json#/$defs/vm_upgrade_view"
         },
         {
           "type": "null"

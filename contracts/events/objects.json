@@ -1310,7 +1310,7 @@
         },
         "separate_duties": {
           "type": "boolean",
-          "description": "a session that made or pushed a commit of the pull request may neither give a verdict on its head nor merge it, and its verdicts never count (KOR-51, ADR-094 section 6); default false"
+          "description": "a session that made, pushed or rebased a commit of the pull request may neither give a verdict on its head nor merge it, and its verdicts never count (KOR-51, ADR-094 section 6); default false"
         },
         "unsigned_commits": {
           "type": "boolean",
@@ -2576,6 +2576,54 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_github_rerun"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "cloudflare.pages_deploy"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_cloudflare_pages_deploy"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "cloudflare.pages_rollback"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_cloudflare_pages_rollback"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"

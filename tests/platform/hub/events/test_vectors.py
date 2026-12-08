@@ -1,17 +1,20 @@
 """U-HUB-events against the shared vectors (`contracts/vectors/log-events.json`, CRY-02): every hub-valid event is
 stored, every broken event is refused with the vector's code, and the replay pair is `event_conflict`.
 
-The vector org (the main log of 27 entries, the platform log prefix of the case) is seeded into a fresh database as the
-hub stores it; the case's `now` is the receipt time, its `rotated_at` the receipt time of the scope's current epoch
-(`scope_epoch.created_at`) and its `session_device` the device of the header's session (`hub.session`, a row of the
-tasks area), its `session_starter` the person who started it as a local session (no device, ADR-308 second
-revision; since ADR-484 the hub takes no text log of a local session, so those cases are refused). Differences that
-follow from the hub being the receiver, not a reader:
+The vector org (the main log of 27 entries and the case's further `entries`, the prefix of the case's platform log) is
+seeded into a fresh database as the hub stores it; the case's `now` is the receipt time, its `rotated_at` the receipt
+time of the scope's current epoch (`scope_epoch.created_at`) and its `session_device` the device of the header's
+session (`hub.session`, a row of the tasks area), its `session_starter` the person who started it as a local session
+(no device, ADR-308 second revision; since ADR-484 the hub takes no text log of a local session, so those cases are
+refused). Differences that follow from the hub being the receiver, not a reader:
 
 - `log_fork` (an `lh` beyond the head) is `header_invalid` at the hub (decision HUB-05, 7);
 - reader cases run with the hub's own checks as well (E5 at receipt, E6, E7); a reader-valid event whose epoch is not
   current, or whose session is not placed on its device, is refused by the hub - the table `READER_VALID_AT_HUB` holds
-  the hub's answer for every reader-valid case.
+  the hub's answer for every reader-valid case;
+- a task-bound event (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`) names a task of its
+  workgroup at the hub (check 7 of `agent_hub.events.store`), so the reader-valid cases of these kinds are seeded with
+  that task row.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from agent_hub.config import load_config
 from agent_hub.crypto.encoding import canonical, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.events.store import TASK_KINDS, StoredEvent, append_events
 from agent_hub.log import vectors
 from agent_hub.log.entries import entry_hash, sign_platform_entry
 from agent_hub.log.events import check_event_hub
@@ -81,11 +84,22 @@ def _decertify(platform: list[Json], devices: list[str]) -> list[Json]:
     return entries
 
 
-def _seed(hub: HubHarness, platform_count: int, excluded: list[str] | None = None, log: Json | None = None) -> None:
-    """The platform prefix and the case's membership log (`log` `{name, count}`, default the main log)."""
-    platform = _decertify(PLATFORM[:platform_count], excluded or [])
+def _seed(
+    hub: HubHarness,
+    platform_count: int,
+    excluded: list[str] | None = None,
+    log: Json | None = None,
+    *,
+    platform_log: str = "platform",
+    extra: list[Json] | None = None,
+) -> None:
+    """The platform prefix of the case's platform log (`platform_log`, default the platform log of `log.json`) and the
+    case's membership log (`log` `{name, count}`, default the main log, followed by the case's `extra` entries)."""
+    source = PLATFORM if platform_log == "platform" else EVENTS["logs"][platform_log]
+    platform = _decertify(source[:platform_count], excluded or [])
     insert_platform_entries(hub.pool, platform, hub.clock())
-    entries = EVENTS["logs"]["main"] if log is None else EVENTS["logs"][log["name"]][: log["count"]]
+    base = EVENTS["logs"]["main"] if log is None else EVENTS["logs"][log["name"]][: log["count"]]
+    entries = [*base, *(extra or [])]
     state = verify_platform_log(platform, vectors.sig_pk("root")).state
     verified = verify_log(entries, EVENTS["founder"], platform=state)
     now = hub.clock()
@@ -111,7 +125,14 @@ def _prepare(hub: HubHarness, args: Json) -> datetime:
     """Seed the case's world; the receipt time."""
     # the agent cases of ADR-082 name the agents log and no platform prefix (the whole platform log)
     platform = args.get("platform", {"count": len(PLATFORM)})
-    _seed(hub, platform["count"], args.get("excluded"), args.get("log"))
+    _seed(
+        hub,
+        platform["count"],
+        args.get("excluded"),
+        args.get("log"),
+        platform_log=platform.get("name", "platform"),
+        extra=args.get("entries"),
+    )
     header = args["event"]["header"]
     with hub.pool.connection() as connection, connection.transaction():
         if args.get("rotated_at"):
@@ -151,6 +172,21 @@ def _prepare(hub: HubHarness, args: Json) -> datetime:
                 ),
             )
     return parse_time(args["now"]) if args.get("now") else hub.clock()
+
+
+def _task_of(hub: HubHarness, event: Json) -> None:
+    """The task row of a reader-valid task-bound event in its workgroup (check 7 of `agent_hub.events.store`), unless
+    the case's session row brought it already."""
+    header = event["header"]
+    if header["kind"] not in TASK_KINDS:
+        return
+    now = hub.clock()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            (header["task"], header["org"], header["scope_id"], vectors.pid("alice"), now, now, now),
+        )
 
 
 def _append(hub: HubHarness, event: Json, now: datetime) -> list[StoredEvent]:
@@ -219,6 +255,7 @@ def test_reader_valid_vector_at_the_hub(vector_hub: HubHarness, case: Json) -> N
     current or the author lost the right since `lh`)."""
     args = case["args"]
     now = _prepare(vector_hub, args)
+    _task_of(vector_hub, args["event"])
     expected = _reference(args, now)
     if expected is None:
         assert _append(vector_hub, args["event"], now)[0].scope_seq == 1

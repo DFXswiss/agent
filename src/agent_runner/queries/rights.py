@@ -6,8 +6,13 @@ instructing human is captured when the read arrives (`credentials.acting.stamp` 
 transaction, `QueryCall.actor_id`) and never re-read while the read is answered; None when the turn has instructions
 of several people or none.
 
-- organization level (workgroup names, members of the org, org whiteboard): the owner is an active user of the org;
-- the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations, workgroup members):
+- organization level (workgroup names, member and device names of either `list_members` scope, org whiteboard): the
+  owner is an active user of the org, and so is the instructing human when it is known (`ReadScope.require_org`,
+  `OrgState.can_read` of the organization key); a support person of a released workgroup (ADR-096) has none, and
+  while the session's workgroup is released to support a turn with an unknown instructing human has none either
+  (`forbidden` with the sentence of an unknown human; `get_context` then shows the organization, the workgroup
+  and the owner by their IDs, `ReadScope.reads_org`);
+- the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations):
   additionally the owner has explicit `read` or `write` access to it (`OrgState.explicit_access`; a session is never
   started for an owner who cannot write there, and every instructing human has `write` there by the prompt check);
 - another workgroup W (`decide`): the instructing human is known (else `forbidden` for every other W alike, so nothing
@@ -18,10 +23,11 @@ of several people or none.
   Such a workgroup is read with `read` access.
 
 An owner who was removed from the org is `forbidden` for every read; one who lost the own workgroup access keeps the
-organization level and is `forbidden` on the workgroup level. An instructing human who is no longer an active member
-with access to the session's workgroup makes every read `forbidden`. A device that cannot act for the org right now
-(copy not verified, org stopped, decertified) or is no longer assigned to the session's workgroup answers
-`unavailable`. Credentials are no workgroup and stay out of reach (ADR-058 section 1).
+organization level and is `forbidden` on the workgroup level. An instructing human who no longer reads the session's
+workgroup (as an active member with access to it, or as a support person while it is released to support, ADR-096)
+makes every read `forbidden`. A device that cannot act for the org right now (copy not verified, org stopped,
+decertified) or is no longer assigned to the session's workgroup answers `unavailable`. Credentials are no workgroup
+and stay out of reach (ADR-058 section 1).
 """
 
 from __future__ import annotations
@@ -29,7 +35,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, cast
 
-from agent_runner.crypto.log.state import READ, USER, OrgState
+from agent_runner.crypto.log.state import ORG, READ, USER, OrgState
 from agent_runner.orgs.book import book_for
 from agent_runner.sessions.records import LocalSession
 
@@ -74,6 +80,11 @@ UNKNOWN_HUMAN = ReadRefused(
     " give the instruction.",
 )
 NO_WORKGROUP = ReadRefused("not_found", "There is no such workgroup you can read.")
+NOT_ORG_READER = ReadRefused(
+    "forbidden",
+    "The person whose instruction this session works on is no member of this organization, so only this workgroup"
+    " can be read.",
+)
 ANALYSIS_PROFILE = "analysis"
 
 
@@ -141,6 +152,25 @@ class ReadScope:
         if self.reach == "task" and task_id is not None and task_id != self.task_id:
             raise ReadRefused("forbidden", REACH_SENTENCE.format(reach="task")).at(wg_id)
 
+    def require_org(self) -> None:
+        """The organization level (module docstring): `ReadRefused` forbidden when the instructing human is known and
+        not entitled to the organization key (`OrgState.can_read`), as a support person never is (ADR-096 section 2),
+        and when it is unknown while the session's workgroup is released to support, whose prompts may be among the
+        turn's."""
+        if self.actor_id is None:
+            if self.state.support_release(self.wg_id) is not None:
+                raise UNKNOWN_HUMAN
+        elif not self.state.can_read(self.actor_id, ORG, self.org_id):
+            raise NOT_ORG_READER
+
+    def reads_org(self) -> bool:
+        """Whether the organization level is readable (`require_org` without its refusal)."""
+        try:
+            self.require_org()
+        except ReadRefused:
+            return False
+        return True
+
     def require_workgroup(self) -> str:
         """The owner's access to the session's workgroup (`ReadRefused` forbidden without)."""
         return self.readable(self.wg_id)
@@ -176,7 +206,8 @@ def read_scope(
     if owner is None or owner.kind != USER:
         raise NOT_MEMBER
     # the instructing human still reads the session's workgroup: as a member, or as a support person of the verified
-    # platform log while the workgroup is released to support (ADR-096; it never reads further: `decide`)
+    # platform log while the workgroup is released to support (ADR-096; it never reads further: `decide` for other
+    # workgroups, `ReadScope.require_org` for the organization level)
     reads = actor_id is None or state.wg_access(actor_id, session.wg_id) is not None
     if not reads and not state.support_reads(book.support_roster(), cast(str, actor_id), session.wg_id):
         raise HUMAN_GONE

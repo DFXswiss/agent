@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_guest import policy
-from agent_runner.workvm import sync
+from agent_runner.workvm import jobs, sync
 
 HELPER = Path(__file__).resolve().parents[3] / "images" / "workvm" / "files" / "usr" / "local" / "sbin" / "workvm-job"
 MTIME = 1_700_000_000
@@ -466,6 +466,25 @@ def test_pack_is_bounded(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(job, "MAX_BYTES", 12)
     with pytest.raises(job.SyncError, match="too large"):
         job.pack(".", io.BytesIO())
+
+
+def test_pack_too_large_exits_with_its_own_code(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-524: the runner tells a directory beyond the entries or bytes of a pack (exit code 3, `TOO_LARGE_EXIT` =
+    `jobs.PACK_TOO_LARGE`) from one it cannot pack at all (exit code 2)."""
+    assert job.TOO_LARGE_EXIT == jobs.PACK_TOO_LARGE
+    for index in range(3):
+        (ws(job) / f"f{index}").write_text("12345")
+    monkeypatch.setattr(job.sys, "stdout", Stdio())
+    monkeypatch.setattr(job.sys, "stderr", io.StringIO())
+    for name, value in (("MAX_ENTRIES", 2), ("MAX_BYTES", 12)):
+        with monkeypatch.context() as bound:
+            bound.setattr(job, name, value)
+            with pytest.raises(SystemExit) as caught:
+                job.main(["pack", "."])
+        assert caught.value.code == job.TOO_LARGE_EXIT
+    with pytest.raises(SystemExit) as missing:
+        job.main(["pack", "missing"])
+    assert missing.value.code == 2
 
 
 def test_pack_needs_a_real_directory_as_root(job: Any) -> None:

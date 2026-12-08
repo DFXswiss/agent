@@ -26,18 +26,23 @@ export function ThisBrowser({ keys = deviceKeys }: { readonly keys?: () => Promi
   const [busy, setBusy] = useState(false);
 
   const now = useNow(false);
+  // `live`: whether the section is still shown; an entry read after it is gone sets nothing
   const load = useCallback(
-    () =>
+    (live: () => boolean = () => true) =>
       keys()
         .then((store) => store.info(userId))
         .then(
-          (info) => setState({ step: 'ready', info }),
-          () => setState({ step: 'failed' }),
+          (info) => live() && setState({ step: 'ready', info }),
+          () => live() && setState({ step: 'failed' }),
         ),
     [keys, userId],
   );
   useEffect(() => {
-    void load();
+    let live = true;
+    void load(() => live);
+    return () => {
+      live = false;
+    };
   }, [load]);
 
   const forget = async () => {

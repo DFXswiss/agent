@@ -4,7 +4,9 @@ limit, null = unknown while the hub sends none; for a guest before ADR-088 clamp
 
 Names and the title come from the verified profile and `task.meta` events (an object without one is shown by its
 ID, the title is then empty), the task state from `GET /v1/device/tasks/{task}`, the session from the local row.
-Workgroup level: an owner without access to the session's workgroup is `forbidden`.
+Workgroup level: an owner without access to the session's workgroup is `forbidden`. The names of the organization, the
+workgroup and the owner are sealed under the organization key: without the organization level of the read scope
+(`ReadScope.reads_org`; a support person of a released workgroup, ADR-096) they are shown by their IDs.
 
 `agent` and `children` (KOR-52, ADR-095 section 3): the handles come from the task's `number` and the sessions'
 `agent_path` of the same hub answer, the name from the newest verified `task.agent_name` event this device holds
@@ -83,10 +85,13 @@ async def get_context(call: QueryCall) -> QueryOutcome:
         detail = await device_api.task(call.context, scope, session.task_id)
         if detail is None:
             raise HUB_INVALID
+        org_level = scope.reads_org()
         async with common.store(call.context) as (conn, key):
-            org_name = await profiles.name(conn, key, "org.profile", scope.org_id, scope.org_id)
-            wg_name = await profiles.name(conn, key, "wg.profile", scope.org_id, scope.wg_id)
-            owner_name = await profiles.name(conn, key, "member.profile", scope.org_id, scope.owner_id)
+            org_name = await profiles.name(conn, key, "org.profile", scope.org_id, scope.org_id) if org_level else None
+            wg_name = await profiles.name(conn, key, "wg.profile", scope.org_id, scope.wg_id) if org_level else None
+            owner_name = (
+                await profiles.name(conn, key, "member.profile", scope.org_id, scope.owner_id) if org_level else None
+            )
             current = await current_guest(conn, session.vm_id)
             named = await current_guest(conn, session.vm_id, NAMES)
             given = await profiles.given_name(conn, key, scope.org_id, session.task_id, wg_id=scope.wg_id)

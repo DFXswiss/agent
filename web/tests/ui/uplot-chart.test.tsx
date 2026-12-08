@@ -6,7 +6,15 @@ import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
 import type { ChartPreview, ChartProps } from '../../src/ui/charts/types';
-import UPlotChart, { TICK_SPACE, tickSpace, xRange } from '../../src/ui/charts/UPlotChart';
+import UPlotChart, {
+  TICK_SPACE,
+  tickSpace,
+  xRange,
+  Y_AXIS_FONT,
+  Y_AXIS_ROOM,
+  Y_AXIS_SIZE,
+  yAxisSize,
+} from '../../src/ui/charts/UPlotChart';
 
 const { plots } = vi.hoisted(() => ({
   plots: [] as { options: { series: { label?: string }[] }; data: unknown[]; set: unknown[][]; gone: boolean }[],
@@ -158,11 +166,48 @@ describe('the uPlot chart', () => {
     expect(fonts).toEqual(['save', 'restore', 'save', 'restore']);
     expect(axis.values({ scales: { x: { min: 0, max: 3600 } } }, [0, 1800])).toEqual(['0', '1800']);
   });
+
+  it('makes the value axis as wide as its widest label, so its title never covers a label', () => {
+    // 7 canvas pixels per character at a pixel ratio of 1
+    const measure = (text: string) => text.length * 7;
+    // short labels keep the former width
+    expect(yAxisSize(['0 %', '100 %'], measure, 1)).toBe(Y_AXIS_SIZE);
+    expect(yAxisSize(null, measure, 1)).toBe(Y_AXIS_SIZE);
+    expect(yAxisSize([null], measure, 1)).toBe(Y_AXIS_SIZE);
+    // billions with thousands separators: the widest label and the room beside it
+    expect(yAxisSize(['0', '2.000.000.000', '4.000.000.000'], measure, 1)).toBe(13 * 7 + Y_AXIS_ROOM);
+    // 2 canvas pixels per CSS pixel: the same CSS width
+    expect(yAxisSize(['4.000.000.000'], (text) => text.length * 14, 2)).toBe(13 * 7 + Y_AXIS_ROOM);
+    plots.length = 0;
+    render(<UPlotChart {...props(data([0, 60]))} axes={{ x: 'Stunde', y: 'Tokens pro Stunde' }} />);
+    const axis = (plots[0]!.options as unknown as Options).axes[1]!;
+    expect(axis.label).toBe('Tokens pro Stunde');
+    expect(axis.font).toBe(Y_AXIS_FONT);
+    const fonts: string[] = [];
+    const plot = {
+      ctx: {
+        font: '',
+        save: () => fonts.push('save'),
+        restore: () => fonts.push('restore'),
+        measureText: (text: string) => ({ width: text.length * 7 }),
+      },
+    };
+    const labels = ['0', '2.000.000.000', '4.000.000.000'];
+    const size = typeof axis.size === 'function' ? axis.size(plot, labels, 1, 0) : axis.size;
+    // uPlot draws a label right-aligned at tick (10) and gap (5) from the plot: the whole label lies inside the axis,
+    // left of it is the title
+    expect(size - 10 - 5).toBeGreaterThanOrEqual(13 * 7);
+    expect(fonts).toEqual(['save', 'restore']);
+    expect(axis.values(null, [0, 50])).toEqual(['0%', '50%']);
+  });
 });
 
 interface Options {
   scales: { x: { range: (plot: unknown, min: number, max: number) => [number, number] } };
   axes: {
+    label?: string;
+    font?: string;
+    size: number | ((plot: unknown, labels: string[], axis: number, cycle: number) => number);
     space: (plot: unknown, axis: number, min: number, max: number) => number;
     values: (plot: unknown, ticks: number[]) => string[];
   }[];

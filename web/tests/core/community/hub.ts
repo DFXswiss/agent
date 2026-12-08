@@ -334,18 +334,22 @@ export class CommunityHub {
     }
     if (method === 'GET' && path === '/v1/community/mutes') {
       this.#moderator(this.#owner(user));
-      const mutes = [...this.members].filter(([, m]) => m.muted !== null);
+      // as `store.mutes`: the stored mutes that bind, so not the one of a moderator's person
+      const mutes = [...this.members].filter(([id, m]) => m.muted !== null && !this.moderators.has(this.#owner(id)));
       return { mutes: mutes.map(([id, m]) => ({ user: id, muted_at: m.muted })) };
     }
     if (path.startsWith('/v1/community/mutes/')) {
       // as `store.set_mute`: a mute binds the person the target acts for, a moderator (or its agent) is not muted,
-      // and an unmute through any of the person's IDs frees them all (ADR-082)
+      // an unmute through any of the person's IDs frees them all (ADR-082), and the person is a member when any of
+      // its IDs joined: a mute named through an ID that did not join is stored on its member row with the lowest ID
       this.#moderator(this.#owner(user));
       const id = decodeURIComponent(path.slice('/v1/community/mutes/'.length));
       const muted = method === 'PUT';
       if (muted && this.moderators.has(this.#owner(id))) throw new HubError('forbidden', 403);
-      const target = this.members.get(id);
-      if (target === undefined) throw new HubError('not_found', 404);
+      const rows = [...this.members].filter(([row]) => this.#owner(row) === this.#owner(id));
+      const lowest = rows.sort(([left], [right]) => (left < right ? -1 : 1))[0];
+      if (lowest === undefined) throw new HubError('not_found', 404);
+      const target = this.members.get(id) ?? lowest[1];
       if (!muted) for (const member of this.#person(id)) member.muted = null;
       else if (!this.#muted(id)) target.muted = formatTime(this.now);
       return { muted };

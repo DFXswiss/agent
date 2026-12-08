@@ -50,7 +50,7 @@ The AI session talks **only** to the local database. Scripts perform every actio
 | A38 | The complete central process is [docs/a38.md](docs/a38.md) plus [docs/a38-guard.md](docs/a38-guard.md). An adopter keeps only `.github/a38.json`, its integration, and a contributing pointer; plugins use short central pointers. `agent a38` runs and validates the existing report format, while `agent pr-guard` checks live author evidence without executing PR code. Private trusted-base opt-in may provide local code-gate equivalence; public/default GitHub CI, independent required GitHub-only checks, review gates, technical merge restrictions, and human merge remain unchanged. |
 | Merge | The client never merges. A human merges. |
 | Repos | Public MIT: `DFXswiss/agent` (client), `DFXswiss/agent-core` (hub). |
-| Website host | `agent.dfx.swiss` (development: `dev.agent.dfx.swiss`). Singular product name. |
+| Website host | `agent.dfx.swiss` (production, branch `main`); `stg-agent.dfx.swiss` (STG, branch `staging`); `dev-agent.dfx.swiss` (DEV, branch `develop`). A host name is `<environment>-<service>.<zone>`, never with a dot between environment and service. Singular product name. |
 | License | MIT. |
 | Product scope | General session store and bus. Rules in this document are the client contract. |
 
@@ -170,7 +170,7 @@ The hub reads the file from the deployed tree. After merge, the new roster appli
 
 ## 7. Website and pairing
 
-`https://agent.dfx.swiss` (and `https://dev.agent.dfx.swiss`) is one origin: HTML dashboard + API + sync. No second API hostname.
+Each environment is one origin of its own (`https://agent.dfx.swiss`, `https://stg-agent.dfx.swiss`, `https://dev-agent.dfx.swiss`): HTML dashboard + API + sync. No second API hostname.
 
 **Sign-in** is GitHub OAuth (`read:user` only). After login the browser is the team dashboard. Planned replacement: key-pair sign-in without a third-party identity (§24.2).
 
@@ -495,7 +495,7 @@ One product with the hub. The team reads every visible session; **this device wr
 
 A local file `$AGENT_HOME/runtime-targets.json` may map a session id to an argv list prepended to every `tmux` invocation for that session. A missing key means tmux runs on this device as today. The file is not a hub event and is not stored on the session row. One Runtime instance looks the prefix up per session id so mixed local and prefixed sessions can share knock, keep-working, and control.
 
-The daemon also serves `agent cli-bridge` on loopback (default `127.0.0.1:7846`; bind `AGENT_CLI_BRIDGE_BIND` must be `127.0.0.1` or `::1`). A remote process may send `{"argv":[…]}` (`AGENT_CLI_BRIDGE=host:port` on the stub) and receive stdout/stderr/exit. The allowlist is store and spine only (`session register|heartbeat|list|close|skill`, `task`, `next`, `close-step`, `gate`, `check`, `models`, `status`, `skills`, …). Control (`session start|input|keep-working`), `run`, GitHub, mail, pair, and sync are refused. Git and `gh` stay in the process that owns the worktree. The bridge is not a hub event.
+The daemon also serves `agent cli-bridge` on loopback (default `127.0.0.1:7846`; bind `AGENT_CLI_BRIDGE_BIND` must be `127.0.0.1` or `::1`). A process of the device owner may send `{"proof":"…","argv":[…]}` (`AGENT_CLI_BRIDGE=host:port` on the stub) and receive stdout/stderr/exit. The bridge token is the content of `$AGENT_HOME/cli-bridge.token`: the bridge creates it at start with 64 random hex digits and mode 0600 (written and synced under a temporary name, then linked to its name, so the name never holds a partial token), and refuses to start when an existing file is not a regular file of the current user, has any group or other permission bit, or is malformed. The token never crosses the socket: on every connection the bridge first sends a line with `nonce`, 64 fresh random hex digits, which also carries `exit_code` 2 and a `stderr` that tells a client from before the proof to update (such a client reads that line as its answer; a stub whose bridge sends no nonce within 25 seconds, before an older bridge ends the connection after its 30 seconds, says that the bridge is busy or needs a daemon restart), and the request's `proof` is the hex HMAC-SHA256 under the token of the nonce, a newline and the compact JSON of `argv` (`stub.request_proof`). The bridge compares the proof in constant time before it looks at `argv`; a request without the right proof for this connection's nonce runs nothing, and a proof seen elsewhere is worth nothing on another connection or with another `argv`. The stub reads the token from `AGENT_CLI_BRIDGE_TOKEN`, else from that file, so the owner's process elsewhere (for example behind a `runtime-targets.json` prefix) passes it in that variable. The allowlist is store and spine only (`session register|heartbeat|list|close|skill`, `task`, `next`, `close-step`, `gate`, `check`, `models`, `status`, `skills`, …). Control (`session start|input|keep-working`), `run`, GitHub, mail, pair, and sync are refused. Git and `gh` stay in the process that owns the worktree. The bridge is not a hub event.
 
 Owned-row runtime fields (start/stop set control and tmux; `keep-working` may also update `keep_working`; not a new vendor):
 

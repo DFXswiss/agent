@@ -354,6 +354,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "cloudflare_pages",
                     ],
                 }
             ],
@@ -378,6 +379,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "cloudflare_pages",
                     ],
                 }
             ],
@@ -419,6 +421,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "state": [{"type": "string", "enum": ["active", "pending_certification"]}],
         },
         "required": ["device_kind"],
+    },
+    "device.pause": {"properties": {}, "required": []},
+    "device.resume": {
+        "properties": {
+            "since": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ]
+        },
+        "required": ["since"],
     },
     "device_request.answered": {
         "properties": {
@@ -549,6 +566,47 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["operation_id", "owner_id", "table", "filter", "rows", "result"],
+    },
+    "cloudflare.pages": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["deploy", "rollback"]}],
+            "project": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,57}$"}],
+            "commit_hash": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}],
+            "deployment_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "previous_deployment_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "digest": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}],
+            "smoke": [{"type": "string", "enum": ["ok", "failed"]}, {"type": "null"}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": ["ok", "params_invalid", "not_found", "upstream_error", "timeout", "workvm_unavailable"],
+                }
+            ],
+        },
+        "required": [
+            "operation_id",
+            "owner_id",
+            "kind",
+            "project",
+            "commit_hash",
+            "deployment_id",
+            "previous_deployment_id",
+            "digest",
+            "smoke",
+            "result",
+        ],
     },
     "event.append": {
         "properties": {
@@ -1587,6 +1645,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "outcome"],
     },
+    "pr.conflict": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "event": [{"type": "string", "enum": ["detected", "told", "started"]}],
+        },
+        "required": ["epoch", "event"],
+    },
     "pr.involved": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -1630,6 +1695,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.pr_link": {"properties": {}, "required": []},
+    "read.device.pr_watch": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
@@ -1674,7 +1740,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
     "read.me.subscriptions.usage.hours": {"properties": {}, "required": []},
-    "read.me.subscriptions.history": {"properties": {}, "required": []},
+    "read.me.subscriptions.summary": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},

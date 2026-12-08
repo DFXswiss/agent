@@ -29,6 +29,7 @@ import pytest
 
 import agent_runner.sessions.service as sessions_service
 from agent_runner import admission
+from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import records as vm_records
@@ -612,6 +613,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     )
     assert deps.admission is admission.of(ctx)  # the device's one admission, shared with the workgroup VMs
     assert deps.admission.cpu_load_max == 0.85
+    assert deps.moves is moving.moves_of(ctx)  # the daemon's one registry of moving tasks (ADR-631)
     assert deps.now() == datetime.fromtimestamp(WALL, UTC)
     assert deps.sleep is host_sleep
     assert deps.scratch == tmp_path / "tmp"
@@ -1271,6 +1273,25 @@ def test_the_alarm_of_a_slow_start_writes_an_audit_row_through_the_outbox(monkey
             },
         )
     ]
+
+
+def test_the_device_name_is_the_label_its_organization_gave_it(store_dsn: str) -> None:
+    """The texts of the work VM queue name the device as `list_members` shows it: the label of its `device.profile` in
+    the organization of the request, read with the device's own ID from its store; None while it has none."""
+    from ..queries.kit import ODEV, ORG, RDEV, RKit, run  # noqa: PLC0415
+    from ..reconcile.rig import Rig  # noqa: PLC0415
+
+    async def body(k: RKit) -> None:
+        name = service.DeviceName(k.env.context)
+        assert await name(ORG) is None  # no profile of this device yet
+        k.events.add("alice", "device.profile", {"label": "Other device"}, scope="org", scope_id=ORG, ref=ODEV)
+        await k.pull()
+        assert await name(ORG) is None  # another device's label is not this device's name
+        k.events.add("alice", "device.profile", {"label": "Build box"}, scope="org", scope_id=ORG, ref=RDEV)
+        await k.pull()
+        assert await name(ORG) == "Build box"
+
+    run(Rig(store_dsn), body, profiles=False)
 
 
 def json_text(value: Any) -> str:

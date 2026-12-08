@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ADR-608: the central conflict watch - the hub assigns every linked pull request of an open task to the device of the task's newest main session, which reports its merge state and the notices no live session could take; 03-api.md section 6.1.",
+  "rights": [
+    "device:wg"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/pr-watch",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/pr-watch",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
