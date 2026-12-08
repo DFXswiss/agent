@@ -19,6 +19,7 @@ from .conftest import Tool
 from .fakes.relay import relay
 from .fakes.subscriptions import state_of
 from .hubfake import HubFake, Json, Request, User
+from .test_resource_choice import private_org
 from .test_subscriptions_parallel import AUTHORIZE, ORG, parallel_device
 from .test_tasks import default_wg
 
@@ -202,6 +203,20 @@ def test_a_failed_create_names_its_task_and_create_with_id_creates_no_second(
     assert (foreign["error"], foreign["hub_error"], foreign["task_id"]) == ("hub_refused", "id_conflict", task)
     hub.tasks[task]["task"]["wg_id"] = wg
     assert other != wg
-    # a malformed ID is refused before anything is sent
     assert tool.run("task", "create", "--wg", wg, "--text", "Hello", "--id", "x")[1]["error"] == "invalid_argument"
     assert list(hub.tasks) == [task]
+
+
+def test_a_malformed_task_id_is_refused_before_anything_is_written(tool: Tool, hub: HubFake, account: User) -> None:
+    """`--id` is checked like every argument before the first write: an admin's workgroup without a device gets no
+    device assigned (`tasks.ensure_device`) for a creation that is refused anyway."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    device, seq = hub.certify_device()
+    hub.candidates[wg] = [{"device_id": device, "platform_seq": seq}]
+    refused_id = tool.run("task", "create", "--wg", wg, "--text", "Fix", "--id", "x")[1]
+    assert refused_id["error"] == "invalid_argument"
+    assert not hub.orgs[org].log.state.assigned(device, wg)
+    assert hub.tasks == {}
+    created = tool.run("task", "create", "--wg", wg, "--text", "Fix", "--id", uuid7())[1]
+    assert created.get("assigned_device") == device, created

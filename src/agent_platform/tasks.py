@@ -256,8 +256,8 @@ def task_create(
     if modes:
         chosen["modes"] = mode_names(modes)
     model = model_choice(model_id)
+    task = uuid7() if task is None else _id(task)  # checked like every argument before anything is written
     assigned = ensure_device(account, org, wg) if device is None else None
-    task = uuid7() if task is None else _id(task)
     events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
     if prompt is not None:
         events.append(_seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}))
