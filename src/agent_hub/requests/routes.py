@@ -153,13 +153,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
     def work(connection: Any) -> tuple[store.Created, list[Notification]]:
         sender = actor(principal)  # the user's own-identity agent signs as itself (ADR-082)
         created = store.create_request(
-            connection,
-            user,
-            body.envelope,
-            now,
-            org_id=org,
-            sender=UUID(sender.id),
-            slot=slot,
+            connection, user, body.envelope, now, org_id=org, sender=UUID(sender.id), slot=slot
         )
         if created.replayed:
             return created, []
