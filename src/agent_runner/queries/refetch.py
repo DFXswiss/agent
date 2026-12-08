@@ -3,11 +3,12 @@
 The wipe of a closed task (`taskwipe.wipe`) deletes the task's kept read events (`runner.read_event`: its prompts,
 outputs and task whiteboard) and its `task.meta` and `task.agent_name` (`runner.profile_event`). The hub still holds
 them, and a session of another task - or of the task once it is reopened - may read them (`get_task_messages`,
-`get_whiteboard` level `task`, the titles of `list_tasks`, `get_task` and `get_context`, the agent name of
-`get_context`). So the wipe leaves a mark per workgroup scope (`mark`, table `runner.read_refetch`, migration
-`0077_read_refetch`): the range of scope sequence numbers to ask again (`from_seq` exclusive, `upto_seq` the scope's
-inbox cursor at the wipe), named by a digest of the task ID (`tag`), never the ID - nothing in the store names the
-wiped task.
+`get_whiteboard` level `task`, the titles of `list_tasks`, `get_task` and `get_context` and of the harness context of a
+session start (`sessions.start`), the agent name of `get_context`), each only while the device keeps no such event of
+the task since (`sessions.profiles.kept`). So the wipe leaves a mark per workgroup scope (`mark`, table
+`runner.read_refetch`, migration `0077_read_refetch`): the range of scope sequence numbers to ask again (`from_seq`
+exclusive, `upto_seq` the scope's inbox cursor at the wipe), named by a digest of the task ID (`tag`), never the ID -
+nothing in the store names the wiped task.
 
 A read of a marked task asks the hub for that range again (`fetch`: `GET /v1/device/pull?cursor=<scope>:<seq>
 &kinds=<the read's kinds>&limit=`, the inbox's pull narrowed to the read's kinds, which the hub never records as a

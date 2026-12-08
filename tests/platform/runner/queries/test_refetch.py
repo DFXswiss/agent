@@ -122,6 +122,48 @@ def test_the_reads_of_a_wiped_task_ask_the_hub_again_and_keep_nothing(rig: Rig) 
     run(rig, body)
 
 
+def test_a_name_kept_after_the_wipe_wins_also_when_it_names_none(rig: Rig) -> None:
+    """The hub is asked for a wiped task's agent name or title only while the device keeps none of it since the wipe:
+    a reset to the automatic name kept after the wipe, or a kept `task.meta` that does not open, never brings back the
+    older one (`profiles.kept`, ADR-095 section 2)."""
+
+    async def body(k: RKit) -> None:
+        reader = await k.session(1, task=TASK_B)
+        k.hub.tasks = [{**task_row(TASK), "number": 7}, task_row(TASK_B, n=1)]
+        k.events.title(TASK, "Fix the login")  # 1
+        k.events.add("alice", "task.agent_name", {"name": "Login doctor"}, task=TASK)  # 2
+        await k.pull()
+        await wipe_reads(k, TASK)
+        own = await k.session(2, task=TASK)
+        k.hub.sessions[TASK] = [{**session_row(own, TASK), "agent_path": None}]
+        context = await k.ok(own, "get_context")
+        assert (context["task"]["title"], context["agent"]["name"], context["agent"]["name_source"]) == (
+            "Fix the login",
+            "Login doctor",
+            "given",
+        )
+        # after the wipe the name is reset to automatic: the kept reset is the newest, the older name stays away
+        k.events.add("alice", "task.agent_name", {"name": None}, task=TASK)  # 3
+        await k.pull()
+        before = len(refetches(k))
+        context = await k.ok(own, "get_context")
+        assert context["agent"]["name_source"] == "automatic"
+        assert not any("kinds=task.agent_name" in target for target in refetches(k)[before:])
+        # a kept task.meta that does not open: no title, and the hub is not asked for the older one
+        async with k.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.profile_event (kind, org_id, scope_id, object_id, event_id, ts, author_sig, sealed)"
+                " VALUES ('task.meta', %s, %s, %s, %s, '2026-11-21T12:00:00.000Z', 'x', '{}')",
+                (ORG, WG, TASK, E4),
+            )
+        before = len(refetches(k))
+        listed = await k.ok(reader, "list_tasks")
+        assert [row["title"] for row in listed["tasks"] if row["id"] == TASK] == [""]
+        assert not any("kinds=task.meta" in target for target in refetches(k)[before:])
+
+    run(rig, body)
+
+
 def test_a_withdrawn_prompt_stays_out_of_the_chat_after_the_wipe(rig: Rig) -> None:
     """The wipe deletes the task's `prompt_withdrawal` rows; the digest of each withdrawn event ID it keeps with the
     mark (never the ID) keeps the prompt out of the refetched chat, and so does a withdrawal made after the wipe."""

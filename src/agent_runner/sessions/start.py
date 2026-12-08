@@ -55,7 +55,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -66,6 +66,7 @@ from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, selection
 from agent_runner.prompts import speaker
+from agent_runner.queries import refetch
 from agent_runner.sessions import failure, harness, profiles, records
 from agent_runner.sessions.desired import Desired, vm_choice
 from agent_runner.sessions.env import SessionEnv
@@ -446,6 +447,8 @@ class Starter:
                 await asyncio.wait_for(env.refresh_profiles(), REFRESH_TIMEOUT_S)
             async with env.transaction() as conn:
                 names = await self._names(conn, desired)
+        if names.task is None:
+            names = await self._wiped_title(desired, names)
         log = env.book.log(desired.org_id)
         state = None if log is None else log.state
         return harness.session_context(
@@ -458,6 +461,27 @@ class Starter:
             limits=subagent_limits.values(subagent_limits.of(env.desired)),
             github=await harness.github_login(env.context, desired.owner_id),
         )
+
+    async def _wiped_title(self, desired: Desired, names: profiles.Names) -> profiles.Names:
+        """A task this device wiped (ADR-776) and reopened: while the device keeps no `task.meta` of it since, the
+        title the hub sends again, only into memory (`queries.refetch.latest_name`, which asks nothing for a task
+        without a mark); one bounded try, never a failed start."""
+        async with self.env.transaction() as conn:
+            if await profiles.kept(conn, refetch.TITLE, desired.org_id, desired.task_id, scope_id=desired.wg_id):
+                return names
+        found = None
+        with contextlib.suppress(Exception):
+            found = await asyncio.wait_for(
+                refetch.latest_name(
+                    self.env.context,
+                    org_id=desired.org_id,
+                    wg_id=desired.wg_id,
+                    task_id=desired.task_id,
+                    kind=refetch.TITLE,
+                ),
+                REFRESH_TIMEOUT_S,
+            )
+        return names if found is None else replace(names, task=found)
 
     async def _names(self, conn: Any, desired: Desired) -> profiles.Names:
         return await profiles.names(

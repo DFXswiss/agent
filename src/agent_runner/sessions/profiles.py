@@ -130,6 +130,18 @@ async def _body(
         return None
 
 
+async def kept(conn: AsyncConnection[Any], kind: str, org_id: str, object_id: str, *, scope_id: str) -> bool:
+    """Whether the device keeps an event of `kind` for the object in scope `scope_id`, whatever it says: a kept event
+    is the newest the device saw, so a read of a wiped task asks the hub again only while none is kept
+    (`queries.refetch.latest_name`; a kept reset to the automatic name or a broken one never brings back an older
+    one, ADR-095 section 2)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.profile_event WHERE kind = %s AND org_id = %s AND scope_id = %s AND object_id = %s",
+        (kind, org_id, scope_id, object_id),
+    )
+    return await cur.fetchone() is not None
+
+
 async def name(
     conn: AsyncConnection[Any],
     storage_key: bytes,

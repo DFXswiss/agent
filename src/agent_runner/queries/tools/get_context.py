@@ -96,7 +96,8 @@ async def get_context(call: QueryCall) -> QueryOutcome:
             current = await current_guest(conn, session.vm_id)
             named = await current_guest(conn, session.vm_id, NAMES)
             given = await profiles.given_name(conn, key, scope.org_id, session.task_id, wg_id=scope.wg_id)
-        if given is None:  # a task this device wiped (ADR-776): the hub sends its events again
+            kept = await profiles.kept(conn, refetch.AGENT_NAME, scope.org_id, session.task_id, scope_id=scope.wg_id)
+        if given is None and not kept:  # a task this device wiped (ADR-776) and none kept since: the hub sends it again
             given = await refetch.latest_name(
                 call.context, org_id=scope.org_id, wg_id=scope.wg_id, task_id=session.task_id, kind=refetch.AGENT_NAME
             )
