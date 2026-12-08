@@ -78,12 +78,14 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   or a link: the device checks it once more; the claim stays). The state and counters of the row not removed follow
   each report of the serving device
   (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change of the state,
-  the claim or the reporting device audited as `telegram.status`. A change of the reporting device, and a lower
-  `refused` or `blocked` of the same device (a reset of its local store), is audited with the device of the row's last
-  report and the counters the report replaced (`previous_device_id`, `previous_refused`, `previous_blocked`), so no
-  stored count is lost without history (E-66); higher counters of the same device alone are stored without a row of
-  their own (a stranger who writes to the bot raises `refused` on every pass), the pipeline's windowed `request.write`
-  is their trace - the new value contains the former one, only the time of each increase is not kept
+  the claim or the reporting device audited as `telegram.status`. Higher counters of the same device alone are audited
+  once per window of 300 s (the audit window of repeats, ADR-063, `COUNTER_WINDOW`): the first such report after a
+  window without a `telegram.status` row of that device carries the counters it replaced, and the reports inside the
+  window are stored without a row, so a stranger who writes to the bot (raising `refused` on every pass) adds at most
+  one row per window. Every audited report that replaces the counters or the reporting device - also a lower counter of
+  the same device, a reset of its local store - names the device and the counters the row held before
+  (`previous_device_id`, `previous_refused`, `previous_blocked`), so the counters' values are kept at the granularity
+  of the window (E-66); only the values in between inside one window are not
   ([Offene Abweichungen](../KONZEPT.md#d-offen), row E-66). The credential row itself is still deleted by the existing credential path.
 - Connecting a new token (in the web while no record opens or the status is `token_revoked` or `mismatch`, or with
   `agent-platform telegram connect`) replaces the record: a token of the same bot (`bot_id`) keeps the linked accounts
@@ -236,10 +238,11 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`
   answer whose ID is not `bot_id` – state `mismatch`.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
-  /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}` (with `ok` the `bot_id` its `getMe` confirmed and
-  the record it checked, `record_id` and `record_version`: an `ok` of another record or an older version than the stored
-  one is `409 version_conflict` with reason `record_outdated` and writes nothing, so a device that checked an older token
-  never claims the bot for a newer record) – only for the newest main session of the
+  /v1/device/telegram/{owner}` `{session_id, state, refused, blocked, record_id, record_version}` (with every state the
+  record and version the reported state belongs to: a report of another record or of an older version than the stored
+  one is `409 version_conflict` with reason `record_outdated` and writes nothing, so a device that checked an older
+  token never claims the bot for a newer record and a stale `token_revoked` never overwrites the `unchecked` of a new
+  token; with `ok` also the `bot_id` its `getMe` confirmed) – only for the newest main session of the
   user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), from its device (§10; else `403 device_not_assigned`, the code the link request
   of §3 gets from a device that does not serve); states `ok`, `token_revoked`, `conflict`, `unreachable`,
   `mismatch` (the hub shows `unchecked` until a device reports, and again after each new version of the record with
