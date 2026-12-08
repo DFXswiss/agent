@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-pin-delete.response.json",
+  "title": "DELETE /v1/tasks/{task}/pin response",
+  "description": "The caller's pin of the task is gone (ADR-715); a task without the caller's pin answers the same. A task the caller cannot read is 404 not_found, like an unknown one.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "pinned_at": {
+      "type": "null"
+    }
+  },
+  "required": [
+    "task_id",
+    "pinned_at"
+  ],
+  "additionalProperties": false
+}

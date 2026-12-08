@@ -24,7 +24,7 @@ from agent_hub.events.store import SESSION_KINDS, TASK_KINDS, append_events
 from agent_hub.modes.choice import _created_by
 from agent_hub.notifications.rules import waiting_rule
 from agent_hub.sessions.prompts import task_prompts
-from agent_hub.sessions.rows import TASK_COLUMNS
+from agent_hub.sessions.rows import TASK_COLUMNS, TASK_FIELDS
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from agent_hub.tasks import completion
 from agent_hub.tasks.completion import COMPLETE_TYPE, IDLE
@@ -253,6 +253,8 @@ def test_task_reads_take_only_events_of_the_task_workgroup(scene: Scene) -> None
     events = [scene.wg_event(scene.writer, kind, task=task) for kind in ("prompt", "task.meta", "task.agent_name")]
     assert scene.post(scene.writer, *events).status_code == 200
     writer = uuid.UUID(scene.writer.id)
+    # the places of the `task.meta` and `task.agent_name` reads among the hub's task columns
+    title_at, name_at = TASK_FIELDS.index("title_event_id"), TASK_FIELDS.index("name_event_id")
 
     def reads() -> tuple[object, ...]:
         hub_row = scene.rows(f"SELECT {TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", task)[0]
@@ -262,8 +264,8 @@ def test_task_reads_take_only_events_of_the_task_workgroup(scene: Scene) -> None
             created = _created_by(connection, uuid.UUID(task), writer)
         return (
             prompts,
-            str(hub_row[11]) if hub_row[11] else None,
-            str(hub_row[15]) if hub_row[15] else None,
+            str(hub_row[title_at]) if hub_row[title_at] else None,
+            str(hub_row[name_at]) if hub_row[name_at] else None,
             str(device_row[11]) if device_row[11] else None,
             str(device_row[13]) if device_row[13] else None,
             scene.rows(PROMPT_OF_PERSON, task, scene.writer.id, scene.writer.id),
