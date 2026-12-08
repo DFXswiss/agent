@@ -405,8 +405,9 @@ describe('the course of "net free"', () => {
     );
     const marks = screen.getAllByTestId('subscriptions.preview.mark');
     // from the page's clock, 10 minutes after the start of the preview
-    expect(marks[0]).toHaveTextContent(/^50% freiab .+ \(in 6 T 23 h\)$/);
-    expect(marks[1]).toHaveTextContent('75% freinicht innerhalb von 7 Tagen');
+    // percentages follow the locale: German sets a space before the sign
+    expect(marks[0]).toHaveTextContent(/^50 % freiab .+ \(in 6 T 23 h\)$/);
+    expect(marks[1]).toHaveTextContent('75 % freinicht innerhalb von 7 Tagen');
     expect(screen.getByTestId('subscriptions.preview.milestones')).toHaveTextContent(
       'Wann wieder frei – ohne weiteren Verbrauch',
     );

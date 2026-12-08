@@ -100,7 +100,7 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
   return (
     <article className="flex min-w-0 flex-col gap-1" data-testid={`subcard.${item.id}`} data-status={item.status}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-        <div className="flex min-w-0 flex-1 basis-56 flex-col">
+        <div className="flex min-w-0 flex-1 basis-44 flex-col">
           <h3 className="font-semibold [overflow-wrap:anywhere]">{title}</h3>
           {item.email !== null && <span className="text-sm text-gray-700 [overflow-wrap:anywhere]">{item.email}</span>}
         </div>
@@ -144,24 +144,27 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
           </Disclosure>
         )}
         {open === 'none' && (changeable || removable) && (
-          <ActionGroup
-            // the one action a subscription that needs a login asks for; every other action is in the menu
-            {...(changeable && asksLogin && { primary: login })}
-            more={
-              changeable
-                ? [
-                    ...(asksLogin ? [] : [login]),
-                    action('edit', t('subscription-login.edit')),
-                    action('use', t('subscription-login.use.open')),
-                    action('mailbox', t('subscription-login.mailbox')),
-                  ]
-                : []
-            }
-            // apart, at the end of the menu: what signs out or removes
-            destructive={changeable && item.status !== 'not_logged_in' ? [logout, remove] : [remove]}
-            label={t('subscription-login.actions', { name: title })}
-            testId="subcard.actions"
-          />
+          // at the end of the row, also where the row breaks: the actions of every subscription stand in one column
+          <span className="ml-auto flex min-w-0">
+            <ActionGroup
+              // the one action a subscription that needs a login asks for; every other action is in the menu
+              {...(changeable && asksLogin && { primary: login })}
+              more={
+                changeable
+                  ? [
+                      ...(asksLogin ? [] : [login]),
+                      action('edit', t('subscription-login.edit')),
+                      action('use', t('subscription-login.use.open')),
+                      action('mailbox', t('subscription-login.mailbox')),
+                    ]
+                  : []
+              }
+              // apart, at the end of the menu: what signs out or removes
+              destructive={changeable && item.status !== 'not_logged_in' ? [logout, remove] : [remove]}
+              label={t('subscription-login.actions', { name: title })}
+              testId="subcard.actions"
+            />
+          </span>
         )}
       </div>
       {revoke && (

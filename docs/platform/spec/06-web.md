@@ -610,8 +610,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   running week or a span of days the user chooses (at most 92; an invalid span is refused before any request); it
   stands in the address (`?period=week`, a chosen span as `&from=&to=`, nothing for the 5-hour window) and the links
   between the three pages keep it.
-  - **The landing page** opens with four figures – subscriptions (the rows of the hub's answer), in use (the rows the
-    hub lists people for), unused (the rows it lists none for) and the period. The page counts no "full" or "nearly
+  - **The landing page** opens with the period switch and three figures – subscriptions (the rows of the hub's
+    answer), in use (the rows the hub lists people for) and unused (the rows it lists none for). The page counts no "full" or "nearly
     full": the hub delivers no such state (rule E-58, ADR-796 C14), so the bars of the rows – coloured as the share
     left is on "My subscriptions" – and their order, the fullest first by the hub's measured share, carry it. Then the
     ten fullest subscriptions somebody used, one row each: the name (an

@@ -168,8 +168,8 @@ function useFleetPage() {
 type FleetPage = ReturnType<typeof useFleetPage>;
 
 /** While the right is not known, and for anyone without it: the loading line or the neutral "not available" page
- *  (06-web.md section 12.6); null for a platform admin. */
-function Gate({ admin }: { readonly admin: boolean | null }) {
+ *  (06-web.md section 12.6). A platform admin never gets here. */
+function Gate({ admin }: { readonly admin: false | null }) {
   const { t } = useI18n();
   if (admin === null)
     return (
@@ -177,7 +177,7 @@ function Gate({ admin }: { readonly admin: boolean | null }) {
         {t('platform-fleet.loading')}
       </p>
     );
-  return admin ? null : <NotAvailable testId="platform-fleet.forbidden" />;
+  return <NotAvailable testId="platform-fleet.forbidden" />;
 }
 
 /** What stands above the content of every page: the names being read, the "live" mark, a failed read (the sentence;
@@ -272,7 +272,8 @@ function Network({ item, testId }: { readonly item: FleetDevice | FleetVm; reado
   );
 }
 
-/** A share as a bar, a dash where the hub gives none. */
+/** A share as a bar, a dash where the hub gives none. One colour: the page has no level of its own (rule E-58) – what
+ *  is tight the hub says with `capacity_low`, shown as the notice of the device. */
 function ShareBar({
   share,
   label,
@@ -283,7 +284,7 @@ function ShareBar({
   readonly testId: string;
 }) {
   if (share === null) return <span data-testid={testId}>–</span>;
-  return <UsageBar share={share} label={label} tone={share >= 0.9 ? 'bad' : 'neutral'} testId={testId} />;
+  return <UsageBar share={share} label={label} tone="neutral" testId={testId} />;
 }
 
 const DEVICE_STATES: readonly string[] = ['pending_certification', 'active', 'decertified'];
@@ -313,12 +314,14 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
   );
 }
 
-/** What is wrong with a device, in words: its hub cannot reach it, its capacity is low, VMs were set aside. */
+/** What is wrong with a device, in words: its hub cannot reach it, its capacity is low, VMs were set aside. Nothing
+ *  for a device without any of them, so its card on a phone has no line "Notice" with nothing beside it. */
 function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const units = useUnits();
   const broken = device.group_counts.broken;
   const reachable = device.latest?.reachable ?? null;
+  if (reachable !== false && !device.capacity_low && broken === 0) return null;
   return (
     <span
       className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"

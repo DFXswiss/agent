@@ -153,6 +153,7 @@ export function SubscriptionManager() {
             getKey={managedKey}
             Row={ManagedRow}
             label={t('subscription-login.list')}
+            rowAttributes={compactRow}
             testId="submanage.list"
           />
         </Overview>
@@ -160,6 +161,11 @@ export function SubscriptionManager() {
     </section>
   );
 }
+
+/** A row of the landing page: from `md` its controls (full touch targets) give it its height, so it needs little
+ *  space of its own above and below them and ten rows fit the height of a calm page. */
+const COMPACT = { className: 'md:py-1' } as const;
+const compactRow = () => COMPACT;
 
 const managedText = (entry: Managed): string =>
   [entry.item.name, entry.item.email, entry.item.note, entry.item.mailbox].filter((part) => part !== null).join(' ');

@@ -98,7 +98,7 @@ The provider measures the quota per subscription only; nobody measures it per pe
   what it is and the link there.
   Amended by [ADR-796](796-calm-pages.md) (2026-12-08, presentation only; 06-web.md §4.0 describes it): the page no
   longer shows one table per subscription with every session open. `/subscriptions/usage` opens with the figures the
-  hub's answer gives (its subscriptions, the ones it lists people for, the ones it lists none for, the period – no
+  hub's answer gives (its subscriptions, the ones it lists people for, the ones it lists none for – no
   "full" count, a state the hub does not deliver: rule E-58) and the ten fullest subscriptions in use, one row each
   (the measured use as a bar, the reset, the three people who used most); `/subscriptions/usage/all` is the full
   list with search, order and filters; `/subscriptions/usage/:subscription` is one subscription with its measured

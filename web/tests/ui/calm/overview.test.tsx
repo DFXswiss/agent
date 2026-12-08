@@ -80,6 +80,25 @@ describe('Overview', () => {
     expect(link).toHaveAttribute('href', '/subscriptions/unused');
   });
 
+  it('sets the way to the whole list and the way to a remainder group side by side', () => {
+    const view = mount(
+      <Overview total={50} allTo="/all" remainder={{ label: '12 unused subscriptions', to: '/all?use=unused' }} />,
+    );
+    const more = screen.getByTestId('calm.overview.more');
+    expect(more.className).toContain('flex-wrap');
+    expect([...more.children].map((node) => (node as HTMLElement).dataset.testid)).toEqual([
+      'calm.overview.show-all',
+      'calm.overview.remainder',
+    ]);
+    // neither way: no empty line
+    view.update(<Overview total={5} allTo="/all" />);
+    expect(screen.queryByTestId('calm.overview.more')).toBeNull();
+    // a remainder that opens in place is no link: it stands below, on its own
+    view.update(<Overview total={5} allTo="/all" remainder={{ label: '12 unused', content: <p>the twelve</p> }} />);
+    expect(screen.queryByTestId('calm.overview.more')).toBeNull();
+    expect(screen.getByTestId('calm.overview.remainder')).toBeInTheDocument();
+  });
+
   it('opens a remainder group in place, folded until then', () => {
     mount(<Overview remainder={{ label: '12 unused subscriptions', content: <p>the twelve</p> }} />);
     const toggle = screen.getByTestId('calm.overview.remainder.toggle');
@@ -176,8 +195,11 @@ describe('ResponsiveTable', () => {
     expect(cells[0]).toHaveAttribute('data-label', 'Name');
     expect(cells[0]!.className).toContain('before:content-[attr(data-label)]');
     expect(cells[0]!.className).toContain('md:before:content-none');
-    expect(cells[0]!.className).toContain('min-h-9');
+    expect(cells[0]!.className).toContain('min-h-8');
     expect(cells[0]!.className).toContain('md:table-cell');
+    // a cell without content is no line of the card, and stays the empty cell of its column in the table
+    expect(cells[0]!.className).toContain('empty:hidden');
+    expect(cells[0]!.className).toContain('md:empty:table-cell');
     expect(cells[0]!.className).toContain('[overflow-wrap:anywhere]');
     expect(cells[1]!.className).toContain('hidden md:table-cell');
     expect(cells[1]!.className).toContain('md:text-right');

@@ -245,7 +245,7 @@ describe('platform overview: the landing page', () => {
     const link = within(studio).getByTestId('platform-fleet.device.link');
     expect(link).toHaveTextContent(/^Mac Studio M5 Ultra$/);
     expect(link).toHaveAttribute('href', `/platform/fleet/${DEVICE}`);
-    expect(within(studio).getByRole('button', { name: 'Copy ID of Mac Studio M5 Ultra' })).toBeInTheDocument();
+    expect(within(studio).getByRole('button', { name: 'Copy the ID of Mac Studio M5 Ultra' })).toBeInTheDocument();
     expect(within(studio).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Online$/);
     expect(within(studio).getByTestId('platform-fleet.device.online')).toHaveAttribute('data-tone', 'good');
     expect(within(studio).queryByTestId('platform-fleet.device.state')).toBeNull();
@@ -302,6 +302,10 @@ describe('platform overview: the landing page', () => {
     expect(order()).toEqual([DEVICE, OTHER_DEVICE]);
     expect(screen.queryByTestId('platform-fleet.memory-warning')).toBeNull();
     expect(within(figure('online')).getByText('2')).toHaveAttribute('data-tone', 'neutral');
+    // a device nothing is wrong with has no notice: its cell is empty, so its card on a phone has no such line
+    const quiet = devices().filter((row) => within(row).queryByTestId('platform-fleet.device.warnings') === null);
+    expect(quiet.length).toBeGreaterThan(0);
+    expect(quiet[0]!.querySelector('[data-column="warning"]')).toBeEmptyDOMElement();
     expect(within(figure('attention')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
     sortBy('vms');
     expect(order()).toEqual([OTHER_DEVICE, DEVICE]);
@@ -464,7 +468,7 @@ describe('platform overview: one device', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Mac Studio M5 Ultra$/);
     expect(screen.getByTestId('platform-fleet.back')).toHaveAttribute('href', '/platform/fleet');
     expect(screen.getByTestId('platform-fleet.live')).toHaveTextContent('every 15 s');
-    expect(within(studio).getByRole('button', { name: 'Copy ID of Mac Studio M5 Ultra' })).toBeInTheDocument();
+    expect(within(studio).getByRole('button', { name: 'Copy the ID of Mac Studio M5 Ultra' })).toBeInTheDocument();
     expect(within(studio).getByTestId('platform-fleet.device.kind')).toHaveTextContent('Platform device');
     expect(within(studio).getByTestId('platform-fleet.device.online')).toHaveTextContent('Online');
     expect(within(studio).getByTestId('platform-fleet.device.reachable')).toHaveAttribute('data-reachable', 'true');
@@ -486,7 +490,7 @@ describe('platform overview: one device', () => {
     expect(orgs[1]).toHaveTextContent('Private – Grace Hopper');
     expect(orgs[2]).toHaveTextContent(/^an organization without a readable name$/);
     expect(
-      within(orgs[2]!).getByRole('button', { name: 'Copy ID of an organization without a readable name' }),
+      within(orgs[2]!).getByRole('button', { name: 'Copy the ID of an organization without a readable name' }),
     ).toBeInTheDocument();
     // the hub cut the orgs this device serves: the list says so
     expect(within(studio).getByTestId('platform-fleet.device.orgs-truncated')).toHaveTextContent('and more');
@@ -512,7 +516,7 @@ describe('platform overview: one device', () => {
     const vm = within(group('agent')).getAllByTestId('platform-fleet.vm')[0]!;
     // a VM is named by what it is; its state is a word, never the code; its ID is behind the copy control
     expect(within(vm).getByTestId('platform-fleet.vm.id')).toHaveTextContent(/^Agent VM$/);
-    expect(within(vm).getByRole('button', { name: 'Copy ID of Agent VM' })).toBeInTheDocument();
+    expect(within(vm).getByRole('button', { name: 'Copy the ID of Agent VM' })).toBeInTheDocument();
     expect(within(vm).getByTestId('platform-fleet.vm.state')).toHaveTextContent(/^Running$/);
     expect(within(vm).getByTestId('platform-fleet.vm.state')).toHaveAttribute('data-state', 'running');
     expect(within(vm).getByTestId('platform-fleet.vm.state')).toHaveAttribute('data-tone', 'good');
@@ -570,7 +574,7 @@ describe('platform overview: one device', () => {
     openValues(work);
     // the session of a work VM: its ID only behind the copy control
     expect(within(work).getByTestId('platform-fleet.vm.session')).toHaveTextContent(/^Sessionone session$/);
-    expect(within(work).getByRole('button', { name: 'Copy ID of one session' })).toBeInTheDocument();
+    expect(within(work).getByRole('button', { name: 'Copy the ID of one session' })).toBeInTheDocument();
     expect(within(work).getByTestId('platform-fleet.vm.org')).toHaveTextContent('Private – Grace Hopper');
     openGroup('ci');
     expect(within(group('ci')).getByTestId('platform-fleet.group.empty')).toHaveTextContent('as soon as a runner');
@@ -578,7 +582,8 @@ describe('platform overview: one device', () => {
     expect(within(group('stopped')).getByTestId('platform-fleet.group.empty')).toHaveTextContent('None.');
     // no ID anywhere on the page, and no raw state
     expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(UUID);
-    expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(/vm-0000|running|pool\b/);
+    // (the group "Reserve (pool)" is named so by the catalog; the state of its VM reads "Pool")
+    expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(/vm-0000|\brunning\b/);
   });
 
   it('opens a group by its address, searches the VMs and filters them by state', async () => {

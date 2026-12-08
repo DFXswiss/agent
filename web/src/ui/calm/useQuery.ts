@@ -14,7 +14,10 @@ function useAddress() {
   const navigate = useNavigate();
   const address = useMemo(() => ({ search, hash }), [search, hash]);
   const write = useCallback(
-    (changes: Changes) => void navigate(withAddress(address, changes), { replace: true }),
+    // at once, not as a transition (the router's `v7_startTransition`): the address is the state of controlled inputs
+    // – a search field, a switch, a choice –, and an input whose value follows its event only later shows the old
+    // value for a moment (a checkbox that looks unchanged, a search field that loses what was typed)
+    (changes: Changes) => void navigate(withAddress(address, changes), { replace: true, flushSync: true }),
     [address, navigate],
   );
   return [address, write] as const;

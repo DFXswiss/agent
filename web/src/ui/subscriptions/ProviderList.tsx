@@ -489,10 +489,10 @@ function Account({
  *  of "Sorted by". */
 export interface Shown extends Ordering {
   readonly entries: ReadonlyMap<string, Entry>;
-  /** The search of the page over the names of the subscriptions ('' or absent: none). It narrows the lines of the
+  /** The search of the page over the names of the subscriptions ('': none). It narrows the lines of the
    *  second level only: the totals of the first level and every (i) stay the hub's figures of all their
    *  subscriptions, and the levels that hold the lines stand open while it is set. */
-  readonly query?: string;
+  readonly query: string;
 }
 
 /** The subscriptions of a total (level 2), in the order of "Sorted by": the user's own first, then apart those of
@@ -518,7 +518,7 @@ function Accounts({
   const { t, locale, rowTitle } = useTexts();
   const label = useId();
   const keys = totals.parts.map((part) => part.key);
-  const query = shown.query ?? '';
+  const { query } = shown;
   // the search of the page: by the name the line shows and by its address
   const found = sorted(shown.entries, keys, shown.order, shown.orders).filter(
     (entry) => query === '' || searchMatches(`${rowTitle(entry.row)} ${entry.row.email ?? ''}`, query, locale),
@@ -683,7 +683,7 @@ function TotalLine({
   readonly children: (id: string) => ReactNode;
 }) {
   const { t, age, release, netText } = useTexts();
-  const { open, button, id } = useOpen((shown.query ?? '') !== '');
+  const { open, button, id } = useOpen(shown.query !== '');
   const held = members(totals, shown);
   const measured = held.some((entry) => entry.account.measuredAt !== null);
   // what the browser knows: how many of them ask their owner to act (a login or a check for humans)

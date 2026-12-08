@@ -49,12 +49,14 @@ export interface ResponsiveTableProps<T> {
 }
 
 /** A cell per priority: a "label: value" line of the card below `md` (the label left, from `data-label`, the value
- *  right, at least a touch target high), a table cell from its breakpoint. */
+ *  right; a line of text is 32 px high, a control in it brings its own touch target), a table cell from its breakpoint. A cell without any content (its column
+ *  rendered nothing for this row: no notice, no warning) is no line of the card – a label with nothing beside it
+ *  only makes the card longer –; in the table it stays, as the empty cell of its column. */
 const CELL: Readonly<Record<Priority, string>> = {
   1:
-    'flex min-h-9 items-center justify-end gap-2 text-right before:mr-auto before:shrink-0 before:text-left ' +
-    'before:text-xs before:font-normal before:text-gray-600 before:content-[attr(data-label)] md:table-cell ' +
-    'md:min-h-0 md:text-left md:before:content-none',
+    'flex min-h-8 items-center justify-end gap-2 text-right before:mr-auto before:shrink-0 before:text-left ' +
+    'before:text-xs before:font-normal before:text-gray-600 before:content-[attr(data-label)] empty:hidden ' +
+    'md:table-cell md:min-h-0 md:text-left md:before:content-none md:empty:table-cell',
   2: 'hidden md:table-cell',
   3: 'hidden lg:table-cell',
 };

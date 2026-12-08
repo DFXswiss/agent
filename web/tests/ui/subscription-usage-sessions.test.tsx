@@ -165,7 +165,7 @@ describe('the sessions of every person', () => {
     expect(row(S1)).toHaveAttribute('data-user', t.me.id);
     expect(within(row(S1)).getByTestId('subusage.session.task.text')).toHaveTextContent(/^Quota study$/);
     // the session's ID is behind the copy control, never on the page
-    expect(within(row(S1)).getByRole('button', { name: 'Copy ID of Quota study' })).toBeInTheDocument();
+    expect(within(row(S1)).getByRole('button', { name: 'Copy the ID of Quota study' })).toBeInTheDocument();
     expect(screen.getByRole('main').textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
     expect(row(S1)).not.toHaveTextContent(S1.slice(0, 8));
     expect(within(row(S1)).getByTestId('subusage.session.tokens')).toHaveTextContent(
@@ -189,7 +189,7 @@ describe('the sessions of every person', () => {
   });
 
   it('shows no sessions for an older hub, leaves a malformed row out and says nothing of a cut without one', async () => {
-    await world((t) => [
+    const w = await world((t) => [
       person(t.me.id, undefined),
       person('0190f000-0000-7000-8000-0000000000a2', [
         { session_id: S5 },
@@ -200,7 +200,9 @@ describe('the sessions of every person', () => {
     ]);
     const found = await people();
     expect(found).toHaveLength(2);
-    const [me, other] = found;
+    // equal shares: the order is by the person's ID, so each is found by it
+    const me = found.find((node) => node.dataset.user === w.me.id);
+    const other = found.find((node) => node.dataset.user !== w.me.id);
     expect(within(me!).queryByTestId('subusage.person.sessions')).toBeNull();
     sessionsOf(other!);
     expect(screen.getAllByTestId('subusage.session')).toHaveLength(2);

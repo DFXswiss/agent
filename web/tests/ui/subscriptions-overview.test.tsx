@@ -159,7 +159,7 @@ describe('My subscriptions: the landing page', () => {
     // another owner's subscription: a sentence, its ID behind the copy control
     const shared = within(row(SHARED));
     expect(row(SHARED)).toHaveTextContent('Shared subscription');
-    expect(shared.getByRole('button', { name: 'Copy ID of Shared subscription' })).toBeInTheDocument();
+    expect(shared.getByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeInTheDocument();
     expect(shared.getByTestId('subscriptions.row.free')).toHaveTextContent('net 23.5% free');
     expect(screen.getByTestId('subscriptions.page').textContent).not.toMatch(UUID);
     // the three levels, the categories and the orders are the full list

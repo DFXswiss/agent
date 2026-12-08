@@ -22,7 +22,6 @@ import { mainSession, newDevice, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { seedUsage } from '../helpers/monitoring.ts';
-import { openPage } from '../helpers/nav.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -209,6 +208,8 @@ test('the token use per hour: a bar per hour below "net free", its value under t
     // the uPlot chart: the newest bar under the mouse and on the keyboard, with its hour and its exact value
     const canvas = hours.getByTestId('monitoring.chart.canvas');
     const over = canvas.locator('.u-over');
+    // the charts stand below the list (ADR-796): the mouse reaches only what is in the window
+    await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     const tooltip = hours.getByTestId('monitoring.chart.tooltip');
     await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
@@ -321,6 +322,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await expect(canvas).toBeVisible();
     await expect(canvas).toContainText('DFX Workspace · Claude · preview');
     const over = canvas.locator('.u-over');
+    // the charts stand below the list (ADR-796): the mouse reaches only what is in the window
+    await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     const tooltip = history.getByTestId('monitoring.chart.tooltip');
     await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2);
@@ -350,6 +353,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
   await expect(history.getByTestId('subscriptions.preview.milestones')).toHaveCount(0);
   if (!phone) {
     const over = history.getByTestId('monitoring.chart.canvas').locator('.u-over');
+    // the charts stand below the list (ADR-796): the mouse reaches only what is in the window
+    await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
     await expect(history.getByTestId('monitoring.chart.tooltip')).toContainText('DFX Workspace · Claude: 29.5%');
@@ -722,7 +727,9 @@ test('a member sees the subscription another member released for the organizatio
     )
     .toHaveLength(1);
 
-  await openPage(page, 'members');
+  // by its address: the category "Organization" is no entry of a phone's navigation bar
+  await page.goto(`/o/${owner.org}/members`);
+  await page.getByTestId('login.submit').click();
   await page.getByTestId('members.invite.open').click();
   await page.getByTestId('members.invite.name').fill('Invited person');
   await page.getByTestId('members.invite.submit').click();
@@ -744,7 +751,7 @@ test('a member sees the subscription another member released for the organizatio
   await expect(shared.getByTestId('subscriptions.account.shared')).toContainText('Subscription of Owner Example');
   // its ID is not on the page: the copy control beside the name hands it out (ADR-796, C9)
   await expect(shared.getByTestId('subscriptions.account.shared')).not.toContainText(record);
-  await expect(shared.getByRole('button', { name: 'Copy ID of Subscription of Owner Example' })).toBeVisible();
+  await expect(shared.getByRole('button', { name: 'Copy the ID of Subscription of Owner Example' })).toBeVisible();
   // its own name stays sealed: the member never reads it
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Team seat');
   await shared.getByTestId('subscriptions.account.toggle').click();

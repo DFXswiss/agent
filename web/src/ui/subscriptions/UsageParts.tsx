@@ -167,6 +167,10 @@ export const usageAttributes = (item: UsageItem) => ({
   'data-used': item.usage.people.length > 0 ? 'yes' : 'no',
 });
 
+/** The same for a row of the landing page: from `md` a row is one line as high as its link (a full touch target), so
+ *  the list needs little space of its own above and below it and ten rows fit the height of a calm page. */
+export const usageOverviewAttributes = (item: UsageItem) => ({ ...usageAttributes(item), className: 'md:py-0.5' });
+
 /** The text a search of the full list matches: the name and the people of the row. */
 export const usageText = (item: UsageItem): string =>
   [item.name, ...item.people.map((person) => person.name)].join(' ');

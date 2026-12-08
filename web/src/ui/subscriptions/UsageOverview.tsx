@@ -2,7 +2,7 @@
 // `core/subscriptions/usage.ts`, `SubscriptionUsageScreen`; its heading `UsageHeader` is the page's own), as a calm
 // page (ADR-796): the period switch (the running 5-hour window, the running week or a chosen span), then the figures
 // that answer the page's question – how many subscriptions the hub lists, how many of them are in use and unused
-// (rule E-58: numbers of the hub's rows, no level of the page's own), and the period –, then the ten fullest subscriptions that were used, one row each (`UsageRow`: name, used share, time to
+// (rule E-58: numbers of the hub's rows, no level of the page's own) –, then the ten fullest subscriptions that were used, one row each (`UsageRow`: name, used share, time to
 // the reset, the people who used most of it). "Show all {n}" leads to the full list (`/subscriptions/usage/all`), the
 // unused subscriptions are one line that leads to that list filtered by them, and a row leads to the page of its
 // subscription, where its people, their tokens (input, output, cache read, cache write, total) and their sessions
@@ -24,9 +24,9 @@ import {
   PeriodSwitch,
   UsageExplain,
   type UsageItem,
-  usageAttributes,
   usageItems,
   usageKey,
+  usageOverviewAttributes,
   UsageRow,
   UsageStatus,
 } from './UsageParts';
@@ -97,7 +97,7 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
     // their order (the fullest first, by the hub's measured share) carry it
     { id: 'used', label: t('subusage.figure.used'), value: count(counts.used) },
     { id: 'unused', label: t('subusage.figure.unused'), value: count(counts.unused) },
-    { id: 'period', label: t('subusage.period'), value: t(`subusage.period.${state.period}`) },
+    // the period is no figure: the switch directly above says it
   ];
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="subusage.section" aria-labelledby={USAGE_TITLE_ID}>
@@ -134,7 +134,7 @@ export function UsageOverview({ rows, now }: { readonly rows: readonly Subscript
               getKey={usageKey}
               Row={UsageRow}
               label={t('subusage.list')}
-              rowAttributes={usageAttributes}
+              rowAttributes={usageOverviewAttributes}
               testId="subusage.list"
             />
           )}

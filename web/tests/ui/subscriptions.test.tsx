@@ -914,6 +914,16 @@ describe('the page', () => {
     expect(shownKeys()).toEqual([id(5)]);
   });
 
+  it('names the use of a subscription shared with several organizations by their number', async () => {
+    const t = await fullWorld();
+    await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Gamma', use: { pool: true, orgs: [t.org, id(90)] } });
+    mount(t, ALL, '/subscriptions/all');
+    await screen.findAllByTestId('subscriptions.section');
+    toggle(category('workspace'), true);
+    toggle(account(id(5)), true);
+    expect(fact(id(5), 'use')).toBe('pool, 2 organizations');
+  });
+
   it('"Fable": every figure, the order and the totals of the variant `fable`', async () => {
     const t = await fullWorld();
     const fableOrder = [id(2), id(1), 'operator:team-a', id(5), id(3), id(4), id(6), id(7), 'operator:team-b'];
@@ -1184,8 +1194,8 @@ describe('the page', () => {
     );
     const copy = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true });
-    fireEvent.click(owned.getByRole('button', { name: 'Copy ID of Subscription of Ada' }));
-    expect(copy).toHaveBeenCalledWith(id(71));
+    fireEvent.click(owned.getByRole('button', { name: 'Copy the ID of Subscription of Ada' }));
+    await waitFor(() => expect(copy).toHaveBeenCalledWith(id(71)));
     expect(await owned.findByText('ID copied')).toBeVisible();
     expect(screen.getByTestId('subscriptions.sections')).not.toHaveTextContent(id(71));
     // the accessible name of its bar keeps the ID, so a screen reader tells several shared ones apart
@@ -1202,13 +1212,13 @@ describe('the page', () => {
     expect(total).toHaveTextContent('Subscription of Ada');
     expect(total).not.toHaveTextContent(id(71));
     expect(total).not.toHaveTextContent(id(70));
-    expect(within(total).getByRole('button', { name: 'Copy ID of Subscription of Ada' })).toBeInTheDocument();
-    expect(within(total).getByRole('button', { name: 'Copy ID of Shared subscription' })).toBeInTheDocument();
+    expect(within(total).getByRole('button', { name: 'Copy the ID of Subscription of Ada' })).toBeInTheDocument();
+    expect(within(total).getByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
     // the operator's pool: a sentence, never its owner; its ID behind the copy control (ADR-073, ADR-796)
     expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶Shared subscription$/);
-    expect(pooled.getByRole('button', { name: 'Copy ID of Shared subscription' })).toBeInTheDocument();
+    expect(pooled.getByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeInTheDocument();
     // the accessible name of the bar names it with its whole ID, so several shared ones stay apart
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Shared subscription (ID: ${id(70)})`);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');

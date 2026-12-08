@@ -220,6 +220,18 @@ describe('Manage subscriptions: the full list', () => {
     expect(cards('submanage.all.rows').slice(0, 2)).toEqual([id(0), id(1)]);
   });
 
+  it('orders by name also the subscriptions without one, which come first', async () => {
+    await page('/subscriptions/manage/all?sort=name', async (hub) => {
+      await hub.add(id(0), body({ name: 'Beta' }));
+      await hub.add(id(1), body());
+      await hub.add(id(2), body({ name: 'Alpha' }));
+      await hub.add(id(3), body());
+    });
+    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '4'));
+    expect(new Set(cards('submanage.all.rows').slice(0, 2))).toEqual(new Set([id(1), id(3)]));
+    expect(cards('submanage.all.rows').slice(2)).toEqual([id(2), id(0)]);
+  });
+
   it('works on a row as on the landing page: an action of its menu changes the subscription', async () => {
     const { hub } = await page('/subscriptions/manage/all?state=not_logged_in');
     const card = await screen.findByTestId(`subcard.${id(10)}`);

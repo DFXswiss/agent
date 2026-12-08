@@ -73,15 +73,21 @@ export function Overview(props: OverviewProps) {
         </dl>
       )}
       {props.children}
-      {allTo !== undefined && total > limit && (
-        <Link className={LINK} to={allTo} data-testid={`${testId}.show-all`} data-total={total}>
-          {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
-        </Link>
-      )}
-      {remainder !== undefined && 'to' in remainder && (
-        <Link className={LINK} to={remainder.to} data-testid={`${testId}.remainder`}>
-          {remainder.label}
-        </Link>
+      {/* the ways on to the whole list and to a remainder group stand side by side where there is room: two lines of
+          links below a list of ten are longer than what they say */}
+      {((allTo !== undefined && total > limit) || (remainder !== undefined && 'to' in remainder)) && (
+        <div className="flex min-w-0 flex-wrap gap-x-6" data-testid={`${testId}.more`}>
+          {allTo !== undefined && total > limit && (
+            <Link className={LINK} to={allTo} data-testid={`${testId}.show-all`} data-total={total}>
+              {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
+            </Link>
+          )}
+          {remainder !== undefined && 'to' in remainder && (
+            <Link className={LINK} to={remainder.to} data-testid={`${testId}.remainder`}>
+              {remainder.label}
+            </Link>
+          )}
+        </div>
       )}
       {remainder !== undefined && !('to' in remainder) && (
         <Disclosure

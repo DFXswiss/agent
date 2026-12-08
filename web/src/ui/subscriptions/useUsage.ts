@@ -53,8 +53,9 @@ export function useUsagePeriod(): UsagePeriodState {
   const values = readAddress({ search, hash }, KEYS);
   const period = periodOf(values[PERIOD_KEY]!);
   const range: DayRange = { from: values[FROM_KEY] || proposed.from, to: values[TO_KEY] || proposed.to };
+  // at once, not as a transition of the router: the address is the state of the period's controls (`useQuery.ts`)
   const write = (changes: Readonly<Record<string, string | null>>) =>
-    void navigate(withAddress({ search, hash }, changes), { replace: true });
+    void navigate(withAddress({ search, hash }, changes), { replace: true, flushSync: true });
   const setPeriod = (next: UsagePeriod) =>
     write({
       [PERIOD_KEY]: next === DEFAULT_PERIOD ? null : next,

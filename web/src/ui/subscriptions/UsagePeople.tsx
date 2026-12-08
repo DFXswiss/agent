@@ -112,12 +112,15 @@ export function UsageFacts({
         </p>
       ) : (
         <div className="flex min-w-0 flex-col gap-1" data-testid="subusage.measured">
-          <UsageBar
-            share={usage.measured.usedPercent / 100}
-            label={t('subusage.row.bar', { name })}
-            tone={BAR_TONE[barLevel(usage.measured.usedPercent)]}
-            testId="subusage.measured.used"
-          />
+          {/* a row of its own: the bar's basis is a width (in this column it would be a height of empty space) */}
+          <div className="flex min-w-0">
+            <UsageBar
+              share={usage.measured.usedPercent / 100}
+              label={t('subusage.row.bar', { name })}
+              tone={BAR_TONE[barLevel(usage.measured.usedPercent)]}
+              testId="subusage.measured.used"
+            />
+          </div>
           <p className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700">
             <span>
               {t('subusage.measured.at')} <TimeLabel at={usage.measured.fetchedAt} now={now} testId="subusage.read" />

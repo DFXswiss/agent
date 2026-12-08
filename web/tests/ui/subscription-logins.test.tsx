@@ -212,6 +212,11 @@ describe('SubscriptionCard', () => {
     await hub.add(A, body({ name: 'Out' }));
     await d.respond(1, { step: 'done' }, true);
     expect(await screen.findByText('Logged in')).toBeVisible();
+    // the finished login closes its form and the list is read again: the row says so and has its actions back
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+    const after = await screen.findByTestId(`subcard.${A}`);
+    await waitFor(() => expect(within(after).getByTestId('subcard.state')).toHaveTextContent(/^Logged in$/));
+    expect(within(after).getByTestId('subcard.actions')).toBeInTheDocument();
   });
 
   it('changes name and note, the use and logs out', async () => {
