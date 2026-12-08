@@ -97,7 +97,10 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    first, so the count includes the rows of cascades. The task's kept read events (prompts, outputs, its task
    whiteboard; `read_event`) and its `task.meta` and `task.agent_name` (`profile_event`) go too, yet other sessions -
    and the task's own once it is reopened - still read them (`get_task_messages`, `get_whiteboard` level `task`, the
-   titles of `list_tasks`, `get_task` and `get_context`, the agent name of `get_context`). So before they go, each
+   titles of `list_tasks`, `get_task` and `get_context` and of the harness context of a session start, the agent
+   name of `get_context`; a title or agent name only while the device keeps no such event of the task since,
+   `sessions.profiles.kept`, so a newer one - also a reset to the automatic name - never brings back an older one).
+   So before they go, each
    workgroup scope they lay in is marked (`runner.read_refetch`, migration `0077_read_refetch`): the scope, a SHA-256
    of a fixed prefix and the task ID (never the ID) and the range of scope sequence numbers up to the scope's inbox
    cursor. A read of a marked task asks the hub for that range again (`queries.refetch`: the existing `GET

@@ -419,7 +419,8 @@ ADR-776 (migration `0077_read_refetch`): `read_refetch` –
 one row per workgroup scope a wiped task had kept read or profile events in (`scope_id`, `task_tag` = SHA-256 of a
 fixed prefix and the task ID, never the ID, PK both; `from_seq`, `upto_seq`; `title_seq`, `agent_name_seq` the scope
 positions of the task's kept `task.meta` and `task.agent_name`, NULL none kept, 0 kept without a position): a later
-read of the task asks the hub for that range again - the title and agent name by their position, one request each -,
+read of the task asks the hub for that range again - the title (also of a session start's harness context) and agent
+name by their position, one request each, and only while the device keeps no such event of the task since -,
 only into memory (`agent_runner.queries.refetch`); `read_refetch_withdrawn` – `event_tag` PK, the
 SHA-256 of a fixed prefix and the event ID of a prompt of a wiped task this device withdrew, so the refetched chat
 leaves it out) and added columns are listed in
