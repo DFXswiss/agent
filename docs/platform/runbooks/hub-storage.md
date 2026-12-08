@@ -69,8 +69,13 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   file before it drops the old one: the disk needs free space of the size of the live rows of that table (measure with
   the `after` line of the cleanup). Without that room, reclaim the small tables first (they free the room for the
   next), or use `--plain` (the space is then reused by the table, not given back).
-- It holds an exclusive lock on one table while it copies - about a minute per GB left. Writers of that table wait
-  (device pushes and checkpoint uploads are retried by the runner); for `event` the live view of the browsers pauses.
+- It holds an `ACCESS EXCLUSIVE` lock on one table while it copies - about a minute per GB left. Readers and writers
+  of that table wait, and each waiting request holds a connection of the hub's pool; for `event` the live view of the
+  browsers pauses. A table of a few GB pauses the hub for minutes; device pushes and checkpoint uploads are retried by
+  the runner.
+- **`context_chunk` holds tens of GB** (43 GB of live chunks on 2026-12-08, ADR-111 addendum): its `VACUUM FULL`
+  takes 40 minutes or more, in which the restore downloads wait too and the waiting requests can use up the pool and
+  stall the whole hub. Run `--table context_chunk` only in a maintenance window with the hub stopped, or use `--plain`.
 - Each table's lock is awaited at most `--lock-timeout-ms` (default 5000): a busy table is skipped, reported as
   `{"table", "skipped": "lock_timeout"}` and the command exits 1 - run it again for that table.
 - One JSON line per table: `{"table", "before", "after", "seconds"}` in bytes with indexes and TOAST.
