@@ -33,11 +33,14 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
   (the community, the platform's invitations) in every export;
 - the archives `*_removed` (checkpoints and logs, attachments by the org; their chunks by the archived object;
   receipts, samples and rollups by device; the request nonces, live and archived, by the owner of their key: device keys
-  with the device's org, agent and session keys with their user's orgs, other keys in every export);
+  with the device's org, agent and session keys with their user's orgs, an orchestrator pairing's key with its
+  session's org, the platform root's in every export, a key of no owner in none);
 - the passkey ceremonies of the org's users (`ceremony`) without their secrets: the challenge replaced by 32 zero
   bytes, `hub_value` a zero placeholder where it was set, `expires_at` at most the export time and `used_at`
-  untouched, so a restored ceremony can never complete; a ceremony without a user goes with the org of its
-  invitation, otherwise into every export.
+  untouched, so a restored ceremony can never complete; a ceremony without a user goes with the user of its
+  pairing or the org of its invitation (a platform invitation's into every export), otherwise into no export;
+- rows with no owner at all (an anonymous agent pairing with its network address, its ceremonies and nonces; in
+  `row_history` kind `none`) stay in the hub database only and go into no export (KONZEPT part D, E-66 (f)).
 
 The restore inserts a table with an identity column (`removed_seq` of the archives) with `OVERRIDING SYSTEM VALUE`, so
 the exported numbers stay, and then moves the column's sequence past the highest number (`setval`).
