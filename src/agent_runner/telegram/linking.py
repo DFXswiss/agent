@@ -7,7 +7,8 @@ learns the code itself.
 
 - `handle(flow)` (`telegram/requests.py:HANDLERS`) holds the request open for the owner (one per owner: a newer request
   replaces the running one, `requests.service`) until it is answered, ends or expires (10 minutes,
-  `requests.service.EXPIRY_BY_KIND`: the flow's own timeout answers `timeout`).
+  `requests.service.EXPIRY_BY_KIND`: the flow's own timeout answers `timeout`). An owner without a `telegram_bot`
+  record (none cached and the hub answers `404`, `_record_missing`) gets `failed` `credential_missing` at once.
 - `on_start(context, owner, text, user_id, chat_id, username=...)` (the poller, for a `/start` of a private chat from a
   person): only `/start` or `/start@<the bot's username>` is a link attempt (`start_argument`; a command addressed to
   another bot is none and never a miss); the code is parsed and its hash compared in constant time with the open
@@ -17,9 +18,9 @@ learns the code itself.
   user ID): the sender's fifth miss bars that sender from this request (`barred`, nothing compared any more), never
   the request itself, so a stranger who writes to the bot cannot end the owner's link; the request ends by a match or
   its expiry. A request counts the misses of at most `MAX_SENDERS` senders; any further sender is `barred` at once.
-  Without an open request (none, expired, answered) nothing is linked. Any failure of the write - also an error
-  nobody expected - answers the request `failed` (`upstream_error`), so the request taken for the write never stays
-  open without an answer.
+  Without an open request (none, expired, answered) nothing is linked. Any end of the write without a link - also an
+  error nobody expected or a cancellation, which is raised again after the answer - answers the request `failed`
+  (`upstream_error`), so the request taken for the write never stays open without an answer.
 
 `add_account` writes as the device answering the request (`PUT /v1/device/credentials/{owner}/telegram_bot`): the
 current record is read and verified (`credentials.cache.fetch`), the account is added to its body (a known `user_id`
@@ -109,10 +110,24 @@ async def handle(flow: Flow) -> None:
     link = Link(flow=flow, code_hash=hashed)
     registry[flow.user] = link
     try:
+        if await _record_missing(flow.context, flow.user) and not link.taken:
+            await _answer(link, {"step": "failed", "code": "credential_missing"})
         await link.ended.wait()
     finally:
         if registry.get(flow.user) is link:
             del registry[flow.user]
+
+
+async def _record_missing(context: Any, owner: str) -> bool:
+    """The owner has no `telegram_bot` record: none is cached (`bot.version`) and the hub answers `404` for it
+    (`cache.fetch`, the cache's own lookup). An unreachable hub, another refusal or a record that does not verify
+    proves no absence: the request stays open and a link attempt reads the record again."""
+    if await bot.version(context, owner) is not None:
+        return False
+    try:
+        return await cache.fetch(context, owner, bot.KIND) is None
+    except (HubRefusal, HubTransportError, RecordRefused, CredentialUnavailable):
+        return False
 
 
 def start_argument(text: str, username: str | None) -> str | None:
@@ -167,11 +182,13 @@ async def on_start(
     link.taken = True
     try:
         await add_account(context, link.flow, user_id, chat_id)
-    except Exception as exc:  # any failure of the write (not only `LinkFailed`) gives the request back as failed
+    except BaseException as exc:  # any end of the write (also a cancellation) gives the request back as failed
         code = exc.code if isinstance(exc, LinkFailed) else type(exc).__name__
         context.log.write(f"runner.telegram link_failed owner={owner} code={code}\n")
         context.log.flush()
         await _answer(link, {"step": "failed", "code": "upstream_error"})
+        if not isinstance(exc, Exception):
+            raise  # a cancellation stays one once the request is answered
         return FAILED
     await _answer(link, {"step": "done"})
     return LINKED

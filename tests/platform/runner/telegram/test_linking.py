@@ -433,11 +433,14 @@ def test_an_answer_the_hub_no_longer_takes(store_dsn: str, monkeypatch: pytest.M
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_newer_request_keeps_its_place_when_the_older_one_ends() -> None:
+def test_a_newer_request_keeps_its_place_when_the_older_one_ends(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The handler of a replaced request does not remove the newer request of the same owner."""
 
-    async def main() -> None:
-        context = SimpleNamespace()
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        context = rig.context
         older = SimpleNamespace(body={"code_hash": forms.code_hash(CODE)}, context=context, user=ALICE)
         newer = SimpleNamespace(body={"code_hash": forms.code_hash("WXYZ6789")}, context=context, user=ALICE)
         first = asyncio.create_task(linking.handle(older))  # type: ignore[arg-type]
@@ -455,4 +458,96 @@ def test_a_newer_request_keeps_its_place_when_the_older_one_ends() -> None:
         await second
         assert linking.links(context) == {}
 
-    asyncio.run(main())
+    run(store_dsn, monkeypatch, body)
+
+
+async def answered(rig: Rig, request_id: str) -> list[dict[str, Any]]:
+    """The answers of a request once the device sent one (through the real store and the hub double: up to 5 s)."""
+    for _ in range(500):
+        if rig.hub.bodies(request_id):
+            break
+        await asyncio.sleep(0.01)
+    return rig.hub.bodies(request_id)
+
+
+def test_an_owner_without_a_record_gets_credential_missing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R3 of Review 1: no `telegram_bot` record cached and the hub answers `404` - the request is answered `failed`
+    `credential_missing` at once instead of waiting for its expiry."""
+
+    async def body(rig: Rig) -> None:
+        request_id = await open_link(rig)
+        assert await answered(rig, request_id) == [{"step": "failed", "code": "credential_missing"}]
+        assert linking.links(rig.context) == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_uncached_record_or_an_unsure_hub_keeps_the_request_open(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the hub's `404` proves that the owner has no record: a record the device has not cached yet is read and
+    the request stays open; an unreachable hub or a refusal proves no absence and keeps it open as well."""
+
+    async def body(rig: Rig) -> None:
+        rig.hub.records[(ALICE, bot.KIND)] = make_record(bot_body(), kind=bot.KIND, version=1)
+        rig.hub.bot_ids[ALICE] = bot_body()["bot_id"]
+        request_id = await open_link(rig)
+        assert ALICE in linking.links(rig.context)
+        assert await bot.version(rig.context, ALICE) == 1  # read into the cache by the request's check
+        assert rig.hub.bodies(request_id) == []
+        async with rig.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.credential_cache")
+        rig.hub.get_refusals = [(503, {"error": "unavailable"})]
+        request_id = await open_link(rig)
+        assert linking.links(rig.context)[ALICE].flow.id == request_id
+        assert rig.hub.bodies(request_id) == []
+        assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER) == linking.LINKED
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_request_taken_during_the_check_is_answered_by_its_link(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `/start` that took the request while the record was looked up answers it itself: the check does not answer
+    `credential_missing` a second time."""
+
+    async def body(rig: Rig) -> None:
+        async def taken(context: Any, owner: str) -> bool:
+            link = linking.links(context)[owner]
+            link.taken = True
+            asyncio.get_running_loop().call_soon(link.ended.set)
+            return True
+
+        monkeypatch.setattr(linking, "_record_missing", taken)
+        request_id = await open_link(rig)
+        for _ in range(50):
+            if ALICE not in linking.links(rig.context):
+                break
+            await asyncio.sleep(0)
+        assert ALICE not in linking.links(rig.context)
+        assert {"step": "failed", "code": "credential_missing"} not in await answered(rig, request_id)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_cancelled_write_gives_the_request_back(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S2 of Review 1: a cancellation while the record is written answers the request `failed` (`upstream_error`) and
+    is raised again; the request is never left taken without an answer."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+
+        async def cancelled(*_args: object) -> int:
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(linking, "add_account", cancelled)
+        request_id = await open_link(rig)
+        with pytest.raises(asyncio.CancelledError):
+            await linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER)
+        assert rig.hub.bodies(request_id) == FAILED
+        assert "code=CancelledError" in rig.env.log()
+        assert ALICE not in linking.links(rig.context) or linking.links(rig.context)[ALICE].ended.is_set()
+
+    run(store_dsn, monkeypatch, body)

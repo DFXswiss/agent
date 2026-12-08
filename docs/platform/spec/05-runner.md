@@ -3614,6 +3614,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      between (a removed account) is never lost (`credentials.cache.put`, which seals one body for every attempt, is
      not used). Then the request is answered `final` and the end-to-end notice goes into that chat once per linked
      account (`telegram_notice`). An answered request never links again; without an open request nothing is linked.
+     A request for an owner without a `telegram_bot` record (none cached and the hub answers `404`) is answered
+     `failed` `credential_missing` at once; an unreachable hub or another refusal proves no absence and keeps it open.
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
      or running without a claimed orchestrator → the fixed "not running" text (the bridge never restarts the
      orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing path (`prompts.resume`

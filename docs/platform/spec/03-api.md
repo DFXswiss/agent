@@ -860,7 +860,8 @@ b64u(SHA-256("telegram-link\0" ‖ code))` of a code of 8 Crockford base-32 char
 with the deep link `https://t.me/<bot>?start=<code>`; the code itself is never sent. The device compares the hash of the
 code of a `/start <code>` in a private chat of the bot in constant time, writes the record's next version with the
 account added (`PUT /v1/device/credentials/{owner}/telegram_bot` with the `request_id`) and answers with `final`; the
-expiry ends it, and an answered request never links again. Wrong codes are counted per Telegram account: an account's
+expiry ends it (`timeout`), a user without a `telegram_bot` record gets `failed` `credential_missing` at once, and an
+answered request never links again. Wrong codes are counted per Telegram account: an account's
 fifth wrong code bars that account from the request and never ends it, so a stranger cannot end the user's link. The
 user's own agent sends the same request (`agent-platform telegram link`); the hosted orchestrator's agent cannot
 (`POST /v1/device-requests` is not one of its writes). Such a request expires after 10 minutes.
