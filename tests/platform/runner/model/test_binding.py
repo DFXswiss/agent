@@ -324,6 +324,37 @@ def test_a_session_that_ended_before_it_is_ended_is_left_as_it_is(store_dsn: str
     run(store_dsn, None, body)
 
 
+def test_a_store_error_while_ending_a_mis_bound_session_leaves_it_to_the_next_check(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failure of a session served across families is not stored (a store error): it is not counted as withdrawn,
+    so the next renewal checks it again and ends it, instead of leaving a live session that swallows prompts."""
+
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running(found)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET bound_family = 'openrouter' WHERE id = %s", (sid,))
+        real, calls = gateways.fail, []
+
+        async def flaky(*args: Any, **kwargs: Any) -> Any:
+            calls.append(args)
+            if len(calls) == 1:
+                raise RuntimeError("store unavailable")
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(gateways, "fail", flaky)
+        await gateways.refresh_all(senv, set())
+        assert f"runner.model refresh_failed session_id={sid} error=RuntimeError" in found.log()
+        assert sid not in access.provisions(found.context).withdrawn
+        assert (await found.stored(sid)).state == "working"
+        await gateways.refresh_all(senv, set())
+        assert await failed_with(found, sid) == ["model_not_allowed"]
+        assert sid in access.provisions(found.context).withdrawn
+
+    run(store_dsn, None, body)
+
+
 def test_a_refusal_of_a_model_of_another_family_ends_the_session(store_dsn: str) -> None:
     """The gateway refused the conversation's model of DFX access on a subscription (`400 model_not_allowed`): every
     further turn would end the same way. The record marks the session and the renewal ends it; a refused model of the

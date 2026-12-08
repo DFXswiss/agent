@@ -339,13 +339,14 @@ async def misbound(env: SessionEnv, session: LocalSession) -> bool:
 
 async def _ended_misbound(env: SessionEnv, session: LocalSession) -> bool:
     """End a session served across families visibly: `failed` with `model_not_allowed` and its guest session stopped,
-    never an idle session that swallows prompts; True when it was such a session. The caller holds its lock."""
+    never an idle session that swallows prompts; True when it was such a session. The caller holds its lock. It counts
+    as withdrawn only once the failure is stored: a store error leaves it to the next check instead of skipping it."""
     if not await misbound(env, session):
         return False
-    provisions(env.context).withdrawn.add(session.id)
     async with env.transaction() as conn:
         # `fail` marks it, so that no cached checkpoint of it is restored again (`contexts.restore`)
         moved = await fail(conn, env.outbox, session.id, access.NOT_ALLOWED, at=env.at())
+    provisions(env.context).withdrawn.add(session.id)
     _line(env, f"model_not_allowed session_id={session.id} access={session.model_access}")
     if moved is not None:
         await stop_guest(env, session.id)
