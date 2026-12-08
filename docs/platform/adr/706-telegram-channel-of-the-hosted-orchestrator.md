@@ -83,7 +83,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change of the state,
   the claim, the reporting device or the counters audited as `telegram.status`: every report that replaces the
   counters or the reporting device names the device and the counters the row held before (`previous_device_id`,
-  `previous_refused`, `previous_blocked`), so every value the counters had at the hub stays in the audit (E-66). The
+  `previous_refused`, `previous_blocked`), and the audit row of a stored `mismatch` also carries the counters that
+  report named (`reported_refused`, `reported_blocked`), so every value the counters had at the hub and every value it
+  received stays in the audit (E-66). The
   bound is the device's: it sends higher counters alone at most once per `COUNTER_WINDOW_S` (300 s,
   `agent_runner.telegram.forms`, the audit window of repeats of ADR-063) and holds them in between (§6), so a stranger
   who writes to the bot (raising `refused` on every pass) adds at most one row per window. The credential row itself is still deleted by the existing credential path.
@@ -134,7 +136,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   and not a bot, and that are not forwarded (§1).
 - The hub decides which device polls and for which session: right before every `getUpdates`, and again before it
   handles the updates a long poll returned, the runner sends its status with the session it serves (`PUT
-  /v1/device/telegram/{owner}` `{session_id, ...}`, §6; an unchanged status writes nothing) and goes on only when the
+  /v1/device/telegram/{owner}` `{session_id, ...}`, §6; an unchanged status writes nothing, and its only audit row is the request pipeline's
+  windowed `request.write`) and goes on only when the
   hub took it; the mirror (§5) sends only for a session the hub took. The hub answers `403 device_not_assigned` unless
   device and session are the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (`agents.hosted.newest_main`)
   and its device - also when the user has no such session on a device, so the route tells no device whether a user
