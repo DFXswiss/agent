@@ -711,7 +711,9 @@ task as `orchestrator`, this session its newest main session and the phase `runn
 runner mirrors every assistant text of the session to the linked chats. None of the lists above changes: the command is
 a command line of the guest, not of the model, and the orchestrator has no tool that sends to Telegram. That the runner
 device opens the bot token and handles these texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
-("Deviation from E-62 / ADR-538 (open owner decision)").
+("Deviation from E-62 / ADR-538 (open owner decision)"): the bridge and its token are to move to the central executor
+of ADR-538 once it exists, which needs an amendment of ADR-538; the chat texts it handles are session content under
+ADR-538 §4a / P7 (D-538-3).
 
 **Model access** (ADR-320, change of 2026-12-04). The orchestrator's main session runs on the platform's pool of the
 first organization of its owner that the pool serves, never on the owner's own subscription

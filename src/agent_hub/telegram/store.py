@@ -46,7 +46,7 @@ so a `bot_id` named without its token never keeps the bot from its owner:
 The hub never deletes a row and never overwrites a row's bot (E-66): every read and write here sees only the rows
 without `removed_at`, a row replaced by another bot or record keeps what it held, a later record of the user gets a
 row of its own (also under the record ID of a removed row), and the row stays through a `CK` rotation (same record ID,
-same bot).
+same bot, same token: `records.rotate` does not call `mirror`, so the state stays as it was).
 """
 
 from __future__ import annotations

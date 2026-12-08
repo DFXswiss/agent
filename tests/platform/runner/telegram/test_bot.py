@@ -131,6 +131,7 @@ DEVIATION_PLACES = (
     "src/agent_runner/telegram/linking.py",
     "src/agent_runner/telegram/inbound.py",
     "src/agent_runner/telegram/mirror.py",
+    "src/agent_runner/guestlink/client.py",
     "src/agent_hub/requests/store.py",
     "src/agent_hub/credentials/routes.py",
     "src/agent_hub/telegram/routes.py",
