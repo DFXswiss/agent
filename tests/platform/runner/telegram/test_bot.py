@@ -97,8 +97,8 @@ def test_the_states_and_the_account_limit_are_defined_once() -> None:
 
 
 DEVIATION = (
-    "Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted"
-    " orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the"
+    "The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the"
+    " hosted orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the"
     " Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an"
     " amendment of ADR-538."
 )
@@ -117,8 +117,9 @@ DEVIATION_PLACES = (
 
 def test_every_place_of_the_deviation_names_it_with_one_sentence() -> None:
     """Defect 7 of Review 1 at d6264b36: the spec, the runner's Telegram modules and the hub code that lets a runner
-    device write the record name the open deviation D1 with one identical sentence (whitespace and `--` comment marks
-    aside): the token, the record writes and the plaintext chat texts."""
+    device write the record name the deviation from E-62 / ADR-538 named in ADR-706 with one identical sentence
+    (whitespace and `--` comment marks aside): the token, the record writes and the plaintext chat texts. No place
+    labels it "D1", which resolves nowhere and is a decision label of ADR-098 section 7."""
     root = Path(__file__).resolve().parents[4]
     for place in DEVIATION_PLACES:
         text = re.sub(r"\n-- ?", "\n", (root / place).read_text())

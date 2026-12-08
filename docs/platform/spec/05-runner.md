@@ -3551,7 +3551,7 @@ conversation to and from its owner's own Telegram bot. It holds the owner's `tel
 list the bridge yet, so its move needs an amendment of ADR-538 by the owner's decision (ADR-706, "Deviation from E-62 /
 ADR-538").
 
-Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
 Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
 amendment of ADR-538.

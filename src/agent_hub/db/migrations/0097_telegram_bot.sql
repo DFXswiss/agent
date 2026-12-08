@@ -5,7 +5,7 @@
 -- change notices of devices learn the new kind, the device requests the kind `telegram.link` (a code that links a
 -- Telegram account to the bot, answered by the device of the owner's hosted orchestrator).
 --
--- Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted
+-- The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 -- orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
 -- Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
 -- amendment of ADR-538.

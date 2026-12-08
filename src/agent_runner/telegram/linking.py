@@ -5,7 +5,7 @@ body is `{code_hash}` with `code_hash = b64u(SHA-256("telegram-link\\0" || code)
 Crockford alphabet (the agent-pairing helpers of the runner's crypto copy, `crypto.agent.parse_code`). The device never
 learns the code itself.
 
-Open deviation D1 from E-62 / ADR-538 (ADR-706, owner decision open): the runner device that serves the hosted
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
 Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
 amendment of ADR-538.
