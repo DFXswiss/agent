@@ -12,10 +12,7 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (sealed chunks of a file attached to a prompt, up to
   32 per file; the commit writes `attachment.stored`, ADR-109), and
   `POST /v1/device/sessions/{session}/browser/live` (the latest live frame of a watched platform browser, up to five
-  per second and replaced by the next; who watches is audited as `read.stream.browser`, KOR-44), and
-  `PUT /v1/device/telegram/{owner}` (a report of the user's Telegram bot whose counters alone changed, which a
-  stranger who writes to the bot does on every pass; a change of the state, the claim or the device writes
-  `telegram.status`, ADR-706);
+  per second and replaced by the next; who watches is audited as `read.stream.browser`, KOR-44);
 * it only marks the caller: joining the community and its read position (`POST /v1/community/join`,
   `PUT /v1/community/read`, KOR-26); the posts, deletions, keys and moderation write their own `community.*` rows;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
@@ -40,7 +37,6 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),
-        ("PUT", "/v1/device/telegram/{owner}"),
         ("POST", "/v1/telemetry/ui"),
     }
 )

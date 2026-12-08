@@ -25,16 +25,17 @@ so a `bot_id` named without its token never keeps the bot from its owner:
   unchanged report writes nothing), whether it is audited and whether the report named another bot (stored as
   `mismatch`). Every report that changes the row is audited: a change of the state, the claim, the device or the
   counters. Every audited report that replaces the counters or the device after the row's first report carries the
-  device and counters the row held before (`previous_*`), so every value the counters had at the hub stays in the audit
-  (E-66: the hub discards no value it received). A stranger who writes to the bot raises `refused` on every pass; the
-  device sends higher counters alone at most once per `agent_runner.telegram.forms.COUNTER_WINDOW_S` (300 s, the audit
-  window of repeats, ADR-063; it holds them until then, `agent_runner.telegram.bridge.outgoing`), so such a stranger
-  adds at most one row per window. Every report names the record (`record_id`, `record_version`) its device checked:
-  another record or another version than the stored one (`hub.credential.version` of the row's `credential_id`) is
-  `409 version_conflict` (`record_outdated`), so a stale report never overwrites the state of a newer record (a device
-  learns a version only from the hub, so it never holds a newer one: a higher version is a former record whose ID was
-  written again); a report `ok` while another owner's row claims the bot is `409 id_conflict` (`bot_in_use`); both
-  write nothing.
+  device and counters the row held before (`previous_*`), and every audited mismatch (the row keeps its counters) the
+  counters it reported (`reported_*`), so every value the counters had at the hub and every counter a stored report
+  sent stays in the audit (E-66: the hub discards no value it received). A stranger who writes to the bot raises
+  `refused` on every pass; the device sends higher counters alone at most once per
+  `agent_runner.telegram.forms.COUNTER_WINDOW_S` (300 s, the audit window of repeats, ADR-063; it holds them until
+  then, `agent_runner.telegram.bridge.outgoing`), so such a stranger adds at most one row per window. Every report
+  names the record (`record_id`, `record_version`) its device checked: another record or another version than the
+  stored one (`hub.credential.version` of the row's `credential_id`) is `409 version_conflict` (`record_outdated`), so
+  a stale report never overwrites the state of a newer record (a device learns a version only from the hub, so it
+  never holds a newer one: a higher version is a former record whose ID was written again); a report `ok` while
+  another owner's row claims the bot is `409 id_conflict` (`bot_in_use`); both write nothing.
 - `status(connection, owner)`: `GET /v1/me/telegram` - `{bot_id, state, state_at, refused, blocked}` or None.
 - `claimed(connection, owner)`: whether the owner's row holds the claim (the `telegram.status` audit detail,
   `audit_detail`).
@@ -120,18 +121,21 @@ def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int, no
     return False
 
 
-def audit_detail(connection: Connection, owner: UUID, previous: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """The detail of a `telegram.status` audit row: the state and counters of the owner's row and its claim, and when
-    a report replaced the device or the counters what the row held before (`Outcome.previous`)."""
+def audit_detail(connection: Connection, owner: UUID, outcome: Outcome | None = None) -> dict[str, Any]:
+    """The detail of a `telegram.status` audit row: the state and counters of the owner's row and its claim, when a
+    report replaced the device or the counters what the row held before (`Outcome.previous`), and with a stored
+    mismatch the counters it reported (`Outcome.reported`)."""
     stored = status(connection, owner)
     assert stored is not None  # only after a write of the owner's row
-    return {
+    detail: dict[str, Any] = {
         "state": stored["state"],
         "refused": stored["refused"],
         "blocked": stored["blocked"],
         "claimed": claimed(connection, owner),
-        **(previous or {}),
     }
+    if outcome is not None:
+        detail.update({**(outcome.previous or {}), **(outcome.reported or {})})
+    return detail
 
 
 def stored_bot(connection: Connection, record_id: UUID) -> int | None:
@@ -167,17 +171,21 @@ class Report:
 @dataclass(frozen=True)
 class Outcome:
     """What `report` did: `changed` whether the row changed - the state, the claim, the reporting device or the counters
-    (every such report gets a `telegram.status` row; an unchanged report writes nothing and is not audited),
+    (every such report gets a `telegram.status` row; an unchanged report writes nothing and gets none: its route
+    declares it `unchanged()`, ADR-063),
     `mismatch` whether the report named another `bot_id` than the row's (the report is refused afterwards); `previous`
     the device of the row's last report and the counters the row
     held (`previous_device_id`, `previous_refused`, `previous_blocked`) when the report replaces them - another device
     reports (it counts afresh), or the same device reports other counters - so the audit row keeps what the report
     replaced (E-66: every value the counters had at the hub); None for the row's first report (no device, no count
-    before it) and for a report of the same device with the same counters."""
+    before it) and for a report of the same device with the same counters; `reported` the counters a stored mismatch
+    received (`reported_refused`, `reported_blocked`), which the row does not take (it keeps its own), so its audit row
+    keeps them (E-66); None for every other report."""
 
     changed: bool
     mismatch: bool = False
     previous: Mapping[str, Any] | None = None
+    reported: Mapping[str, Any] | None = None
 
 
 def report(connection: Connection, owner: UUID, device: UUID, found: Report, now: datetime) -> Outcome | None:
@@ -187,9 +195,10 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
     record under an ID written again, the device learns versions only from the hub) is `409 version_conflict` with
     reason `record_outdated` and the stored version as `expected`, and writes nothing. A report whose confirmed
     `bot_id` is not the row's - the device confirmed another bot than the one the owner's write named, so the plaintext
-    `bot_id` is not the sealed token's - is stored as the state `mismatch` (the claim released, the counters kept) and
-    answered `mismatch`. `state_at` moves only with a new (or the first) state; the claim follows the state
-    (`CLAIMING`, `RELEASING`, else unchanged); a report that changes nothing writes nothing, every other is audited."""
+    `bot_id` is not the sealed token's - is stored as the state `mismatch` (the claim released, the counters kept, the
+    reported ones in `Outcome.reported`) and answered `mismatch`. `state_at` moves only with a new (or the first)
+    state; the claim follows the state (`CLAIMING`, `RELEASING`, else unchanged); a report that changes nothing writes
+    nothing, every other is audited."""
     row = connection.execute(
         "SELECT u.state, u.refused, u.blocked, u.state_at, u.device_id, u.claimed, u.bot_id, u.credential_id, c.version"
         " FROM hub.telegram_bot_use u JOIN hub.credential c ON c.id = u.credential_id"
@@ -222,11 +231,13 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
         if error.diag.constraint_name != BOT_CONSTRAINT:
             raise
         raise _in_use() from None
+    # a mismatch keeps the row's counters: its audit row keeps the ones the device reported (E-66)
+    reported = {"reported_refused": found.refused, "reported_blocked": found.blocked} if mismatch else None
     # before the row's first report there is no device and no count; the same device's same counters replace nothing
     if reporter is None or (reporter == device and not counted):
-        return Outcome(changed=True, mismatch=mismatch)
+        return Outcome(changed=True, mismatch=mismatch, reported=reported)
     previous = {"previous_device_id": str(reporter), "previous_refused": refused, "previous_blocked": blocked}
-    return Outcome(changed=True, mismatch=mismatch, previous=previous)
+    return Outcome(changed=True, mismatch=mismatch, previous=previous, reported=reported)
 
 
 def claimed(connection: Connection, owner: UUID) -> bool:

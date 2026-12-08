@@ -11,11 +11,14 @@ with the read audit `read.me.telegram`."""
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from datetime import timedelta
 from typing import get_args
 
+from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http.writelog import UNAUDITED
 from agent_hub.telegram import routes, store
 from agent_runner.telegram import forms
 from agent_runner.telegram import store as runner_store
@@ -168,6 +171,21 @@ def test_every_reported_state_is_accepted(bot: Bot) -> None:
     extra = {"session_id": session, "state": "conflict", "refused": 0, "blocked": 0, "token": "x", **checked}
     response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=extra, extensions=NO_CONTRACT)
     assert response.status_code == 400, response.text
+    # `session_id` and `record_id` are UUIDv7 text as the contract's `common.json#/$defs/uuid` (`auth.fields.Uuid7`):
+    # another UUID version or upper case is refused with its pointer before anything is looked up
+    other_version = f"{session[:14]}4{session[15:]}"  # the version digit of the same ID
+    assert session[14] == "7"
+    assert uuid.UUID(other_version).version == 4
+    for field, value in (
+        ("session_id", other_version),
+        ("session_id", session.upper()),
+        ("record_id", str(uuid.uuid4())),
+        ("record_id", record["header"]["id"].upper()),
+    ):
+        sent = {**highest, field: value}
+        response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=sent, extensions=NO_CONTRACT)
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{field}"]}), value
+    assert bot.stored()[0][2:5] == ("conflict", store.COUNTER_MAX, 0)
 
 
 def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet: Fleet, bot: Bot) -> None:
@@ -239,8 +257,9 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     assert (mismatch.status_code, mismatch.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
     assert not bot.claimed()
     assert bot.stored() == [(record["header"]["id"], BOT_ID, "mismatch", 0, 0, bot.hub.clock(), bot.device.id)]
-    # the stored mismatch is audited (result `rejected`), with the counters as they stay
+    # the stored mismatch is audited (result `rejected`), with the counters as they stay and the ones it reported
     released = {"state": "mismatch", "refused": 0, "blocked": 0, "claimed": False}
+    released |= {"reported_refused": 3, "reported_blocked": 0}
     assert [row[5] for row in audits(bot)][1:] == [released]
     assert results(bot) == ["ok", "rejected"]
     # a correct `ok` after the mismatch claims again
@@ -260,15 +279,17 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
 
 def test_a_first_report_naming_another_bot(bot: Bot) -> None:
     """ADR-706 section 6: the very first report of a new record is an `ok` that names another bot. It is
-    stored as `mismatch` (from `unchecked`: `state_at` set, nothing claimed) and audited once with result `rejected`;
-    the same mismatch again changes nothing and is neither written nor audited, and is refused again."""
+    stored as `mismatch` (from `unchecked`: `state_at` set, nothing claimed, the row's counters kept) and audited once
+    with result `rejected` and the counters it reported (E-66: the hub discards no value it received); the same
+    mismatch again changes nothing and is neither written nor audited, and is refused again."""
     record = bot.created()
     first = bot.hub.clock()
     response = bot.status("ok", 2, 1, bot_id=BOT_ID + 1)
     assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
     assert bot.stored() == [(record["header"]["id"], BOT_ID, "mismatch", 0, 0, first, bot.device.id)]
     assert not bot.claimed()
-    assert [row[5] for row in audits(bot)] == [{"state": "mismatch", "refused": 0, "blocked": 0, "claimed": False}]
+    mismatch = {"state": "mismatch", "refused": 0, "blocked": 0, "claimed": False}
+    assert [row[5] for row in audits(bot)] == [{**mismatch, "reported_refused": 2, "reported_blocked": 1}]
     assert results(bot) == ["rejected"]
     assert bot.me()["telegram"]["state"] == "mismatch"
     bot.hub.clock.advance(5)
@@ -276,6 +297,53 @@ def test_a_first_report_naming_another_bot(bot: Bot) -> None:
     assert (again.status_code, again.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
     assert bot.stored()[0][5] == first
     assert results(bot) == ["rejected"]
+
+
+def test_a_mismatch_of_another_device_keeps_every_counter_in_the_audit(bot: Bot) -> None:
+    """E-66: a mismatch of another device than the row's last one keeps the row's counters and replaces its device. Its
+    `telegram.status` row carries the former device with the counters the row holds (`previous_*`) and the counters
+    the mismatched report sent (`reported_*`): no value the hub received is lost."""
+    bot.created()
+    assert bot.status("ok", 4, 0).status_code == 200
+    moved = bot.other_device()
+    bot.hub.clock.advance(1)
+    insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
+    response = bot.status("ok", 1, 2, device=moved, bot_id=BOT_ID + 1)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
+    assert bot.stored()[0][2:5] == ("mismatch", 4, 0)
+    assert bot.stored()[0][6] == moved.id
+    previous = {"previous_device_id": bot.device.id, "previous_refused": 4, "previous_blocked": 0}
+    reported = {"reported_refused": 1, "reported_blocked": 2}
+    mismatch = {"state": "mismatch", "refused": 4, "blocked": 0, "claimed": False, **previous, **reported}
+    assert audits(bot)[1:] == [("device", moved.id, moved.id, "user", bot.user.id, mismatch)]
+    assert results(bot) == ["ok", "rejected"]
+
+
+def test_an_unchanged_report_is_declared_not_generic(bot: Bot) -> None:
+    """ADR-063 section 1: `PUT /v1/device/telegram/{owner}` is no generic write - every change writes `telegram.status`
+    - so an unchanged report declares itself (`recorder.unchanged`): it gets the pipeline's windowed `request.write`
+    and is no defect (`writelog.UNAUDITED` unchanged; the hub conftest fails a test that leaves one). The same
+    mismatch again is refused and gets the pipeline's `request.refused`."""
+    route = "/v1/device/telegram/{owner}"
+    assert ("PUT", route) not in GENERIC
+    before = Counter(UNAUDITED)
+    pipeline = (
+        "SELECT action, result, detail->>'status' FROM hub.audit"
+        " WHERE action IN ('request.write', 'request.refused') AND detail->>'route' = %s ORDER BY seq"
+    )
+    bot.created()
+    assert bot.status("ok", 1, 0).status_code == 200
+    assert bot.rows(pipeline, route) == []  # its own `telegram.status` row is its audit
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 1, 0).status_code == 200
+    assert bot.rows(pipeline, route) == [("request.write", "ok", "200")]
+    assert len(audits(bot)) == 1
+    assert bot.status("ok", 1, 0, bot_id=BOT_ID + 1).status_code == 400  # a stored mismatch: its own row
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 1, 0, bot_id=BOT_ID + 1).status_code == 400  # the same again: unchanged, refused
+    assert bot.rows(pipeline, route) == [("request.write", "ok", "200"), ("request.refused", "rejected", "400")]
+    assert results(bot) == ["ok", "rejected"]
+    assert before == UNAUDITED
 
 
 def test_an_owner_without_a_record_has_no_status(bot: Bot) -> None:

@@ -2769,10 +2769,36 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "previous_refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
             "previous_blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "reported_refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "reported_blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
         },
         "required": ["state", "refused", "blocked", "claimed"],
         "anyOf": [
-            {"required": ["previous_device_id", "previous_refused", "previous_blocked"]},
+            {
+                "required": [
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                    "reported_refused",
+                    "reported_blocked",
+                ]
+            },
+            {
+                "required": ["previous_device_id", "previous_refused", "previous_blocked"],
+                "closed": [
+                    "state",
+                    "refused",
+                    "blocked",
+                    "claimed",
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                ],
+            },
+            {
+                "required": ["reported_refused", "reported_blocked"],
+                "closed": ["state", "refused", "blocked", "claimed", "reported_refused", "reported_blocked"],
+            },
             {"required": [], "closed": ["state", "refused", "blocked", "claimed"]},
         ],
     },

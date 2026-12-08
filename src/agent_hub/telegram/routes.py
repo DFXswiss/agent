@@ -24,11 +24,13 @@ row's is stored as the state `mismatch` (the record's claim on its bot released,
 and answered `400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report
 also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the
 bot). Every change of the state, the claim, the reporting device or the counters is audited as `telegram.status`
-(state, counters and the claim afterwards; a stored mismatch with result `rejected`); one that replaces counters or the
-device carries the former device and the counters the row held (`previous_*`), so every value the counters had at the
-hub stays in the audit (E-66). The device sends higher counters alone at most once per
-`agent_runner.telegram.forms.COUNTER_WINDOW_S` (300 s), so a stranger who writes to the bot adds at most one row per
-window; an unchanged report - also a repeated mismatch - writes nothing.
+(state, counters and the claim afterwards; a stored mismatch with result `rejected` and the counters it reported,
+`reported_*`, which the row does not take); one that replaces counters or the device carries the former device and the
+counters the row held (`previous_*`), so every value the counters had at the hub stays in the audit (E-66). The device
+sends higher counters alone at most once per `agent_runner.telegram.forms.COUNTER_WINDOW_S` (300 s), so a stranger who
+writes to the bot adds at most one row per window; an unchanged report - also a repeated mismatch - writes nothing and
+declares itself (`recorder.unchanged`: the route is no generic write of `agent_hub.audit.generic_routes`, the
+pipeline's windowed `request.write` or `request.refused` is its audit, ADR-063).
 `GET /v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at,
 refused, blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
@@ -49,6 +51,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents import hosted
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.fields import Uuid7
 from agent_hub.credentials.routes import MAX_SAFE_INTEGER, BotId
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -72,11 +75,11 @@ class StatusBody(BaseModel):
     """Body of `PUT /v1/device/telegram/{owner}`."""
 
     model_config = ConfigDict(extra="forbid")
-    session_id: UUID
+    session_id: Uuid7
     state: store.Reported
     refused: Counter
     blocked: Counter
-    record_id: UUID
+    record_id: Uuid7
     record_version: RecordVersion
     bot_id: BotId | None = None
 
@@ -86,22 +89,22 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
     device, owner_id, now = device_id(principal), parse_id(owner), context.clock()
     if (body.state == "ok") != (body.bot_id is not None):  # `bot_id` with `ok` and only there
         raise HubError("request_invalid", detail=BOT_POINTER)
-    record = (body.record_id, body.record_version)
+    session, record = UUID(body.session_id), (UUID(body.record_id), body.record_version)
     found = store.Report(body.state, body.refused, body.blocked, record, body.bot_id)
 
     def work(connection: Any) -> bool:
         serving = None if owner_id is None else hosted.newest_main(connection, owner_id)
-        if owner_id is None or serving != (body.session_id, device):
+        if owner_id is None or serving != (session, device):
             raise HubError(NOT_SERVING)
         outcome = store.report(connection, owner_id, device, found, now)
         if outcome is None:
             raise HubError("not_found")
-        if not outcome.changed:  # also a repeated mismatch: nothing written, nothing audited
+        if not outcome.changed:  # also a repeated mismatch: nothing written, only the pipeline's `request.write`
             unchanged()
             return not outcome.mismatch
         # every change is audited, with what it replaced (E-66);
         # a mismatch is stored (state `mismatch`, the claim released) and audited; the report is refused afterwards
-        detail = store.audit_detail(connection, owner_id, outcome.previous)
+        detail = store.audit_detail(connection, owner_id, outcome)
         append_audit(
             connection,
             AuditRow(
