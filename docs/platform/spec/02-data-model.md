@@ -104,7 +104,9 @@ Model access with fallback (KOR-50, migration `0025_model_fallback`,
 default false (a person allowed DFX access for the task while its own access is used up), `session.wait_until`
 timestamptz NULL and `session.dfx_choice` bool default false (the wait of a session suspended with
 `model_quota_exhausted`) and `task_attention.wait_until` timestamptz NULL (the time a `quota_wait` / `quota_choice`
-record continues by itself). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
+record continues by itself). The model of a task (KONZEPT E-65, hub migration `0094_task_model`,
+[ADR-641](../adr/641-choose-the-model-of-every-task.md) §1) adds `task.model_id` text NULL (the form of a model ID):
+the model chosen for the task, NULL for the owner's default (`user_settings.model_id`). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
 `session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
 the device time of that report (item `session_wait` with `cause: github_quota`); a live session's wait gives the task
 `working/github_wait` with that time.
@@ -298,7 +300,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `dfx_key_cost` | (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd` | provider cost the sessions of an org device reported on its key since the last booking (weights of the split) |
 | `ui_health_daily` | (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint | anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept 90 days (job `telemetry.ui_health_purge`); not exported with an org (hub-wide, `08-monitoring.md` §6.1) |
 
-CPU health (CPU-HEALTH, hub migration `0094_cpu_health`): `metric_sample` also holds, for a workgroup VM and a work
+CPU health (CPU-HEALTH, hub migration `0095_cpu_health`): `metric_sample` also holds, for a workgroup VM and a work
 VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM `cpu_job_busy_ratio` (real,
 0..1: the busy share of its job limit, vCPUs - 1), `cpu_psi_some_avg10` (real, percent 0..100), `cpu_psi_some_total_usec`
 (counter), `load1` (real) and `cpu_probe` (`ok`, `unavailable`: no value at all; NULL for the other kinds and older

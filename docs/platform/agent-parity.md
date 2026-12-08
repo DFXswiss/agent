@@ -179,6 +179,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | tasks-dashboard | screens/tasks (the task dashboard over every organization and workgroup: counters of the start page's three groups of the open tasks, per status and urgency, filters by organization, workgroup, state, the three groups, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title, order; ADR-108) | `task overview [--org\|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org\|--wg` with the same filters | done |
 | task-create | screens/home, screens/tasks | `task create --device --vm --auto --github-identity` | done |
 | task-github-identity | screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3) | `task create --github-identity`, `task github-identity --task --identity --none` | done |
+| task-model | screens/home, screens/tasks, screens/task (the model picker of the form "New task" and of the tab "Details": the task's model at creation and changed later by the task's owner only, "Default (settings)" clears it; choosing one waits for devices that announced `task.model`; ADR-641) | `task create --model`, `task start --model`, `window new --model`, `task model --task --model` | done |
+| models-list | screens/home, screens/tasks, screens/task (the list of the model picker: per model and access whether it is offered now and why not, the models the provider does not offer, the default; ADR-641 section 4) | `models --org` | done |
 | task-view | screens/task (chat) | `task show` | done |
 | task-prompt | screens/task (composer) | `task prompt` | done |
 | prompt-attachments | screens/task (files and images of a prompt: attach in the composer, open or save in the chat; ADR-109) | `task prompt --task --text --file`, `task attachment --task --object --output` | done |
@@ -351,6 +353,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |
 | `GET /v1/orgs/{org}/market-prices` | market-prices |
 | `GET /v1/orgs/{org}/quotas` | model-quotas, subscriptions-list |
+| `GET /v1/orgs/{org}/models` | models-list |
 | `GET /v1/orgs/{org}` | key-rotation |
 | `GET /v1/orgs/{org}/catch-up` | key-catch-up |
 | `GET /v1/orgs/{org}/devices` | devices-list, task-runtime |
@@ -380,7 +383,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
-| `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose |
+| `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model |
 | `PUT /v1/tasks/{task}/fields` | task-fields, tasks-table |
 | `POST /v1/tasks/{task}/links` | task-links |
 | `GET /v1/tasks/{task}/links` | task-links |
@@ -396,6 +399,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `PUT /v1/tasks/{task}/placement` | task-view |
 | `POST /v1/tasks/{task}/prompts` | task-prompt, pr-fix-conflicts, task-start |
 | `PUT /v1/tasks/{task}/github-identity` | task-github-identity |
+| `PUT /v1/tasks/{task}/model` | task-model |
 | `POST /v1/tasks/{task}/prompts/{event}/withdraw` | task-prompt-withdraw |
 | `GET /v1/tasks/{task}/queue` | task-queue, task-prompt-withdraw |
 | `POST /v1/telemetry/ui` | ui-health-report |

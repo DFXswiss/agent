@@ -41,6 +41,7 @@ subscription for Fable. A reading without a week of Fable counts its 5 hours and
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -56,6 +57,8 @@ WHOLE = ("five_hour", "seven_day")
 FULL = 100.0
 MODEL_WEEK = "weekly:"
 FABLE = "fable"
+FAMILIES = (FABLE, "opus", "sonnet", "haiku")
+"""The model families a week per model can count for (ADR-641 section 6)."""
 
 
 def _when(value: datetime | None) -> str | None:
@@ -64,11 +67,27 @@ def _when(value: datetime | None) -> str | None:
 
 def is_fable(window: str) -> bool:
     """A week per model whose model names Fable (`weekly:Fable`, `weekly:claude-fable-5-2`, ...)."""
-    return window.startswith(MODEL_WEEK) and FABLE in window[len(MODEL_WEEK) :].lower()
+    return week_family(window) == FABLE
 
 
-def _counted(window: str, fable: bool) -> bool:
-    return window in WHOLE or (fable and is_fable(window))
+def week_family(window: str) -> str | None:
+    """The model family a week per model counts for: the first of `FAMILIES` its model name contains (`weekly:Fable`,
+    `weekly:claude-opus-4-8`, ...); None for a window of the whole subscription or a model of no known family."""
+    if not window.startswith(MODEL_WEEK):
+        return None
+    name = window[len(MODEL_WEEK) :].lower()
+    return next((family for family in FAMILIES if family in name), None)
+
+
+def model_family(model_id: str) -> str | None:
+    """The family of a model ID (`claude-fable-5-2` -> `fable`), whose week per model counts for it (ADR-641 section
+    6); None for a model of no known family (the platform's models)."""
+    words = re.split(r"[^a-z0-9]+", model_id.lower())
+    return next((family for family in FAMILIES if family in words), None)
+
+
+def _counted(window: str, family: str | None) -> bool:
+    return window in WHOLE or (family is not None and week_family(window) == family)
 
 
 def _rank(window: str) -> int:
@@ -85,7 +104,7 @@ def _used_now(window: dict[str, Any], now: datetime) -> float:
 def binding_window(windows: list[dict[str, Any]], now: datetime, *, fable: bool = False) -> dict[str, Any] | None:
     """The window of the whole subscription (with `fable` also the week of Fable) that binds it now (module docstring),
     with its use at `now`; None without one. A window per model binds only its model (ADR-081 section 2)."""
-    counted = [window for window in windows if _counted(window["window"], fable)]
+    counted = [window for window in windows if _counted(window["window"], FABLE if fable else None)]
     found = max(counted, key=lambda window: (_used_now(window, now), _rank(window["window"])), default=None)
     return None if found is None else {**found, "used_percent": _used_now(found, now)}
 
@@ -97,14 +116,16 @@ def subscription_state(
     limited: bool = False,
     until: datetime | None = None,
     fable: bool = False,
+    family: str | None = None,
 ) -> datetime | None:
     """None while a subscription is usable, else its release (module docstring): a counted window (with `fable` also
-    the week of Fable) at 100 % or more with a reset in the future (released when the last of them resets), or a latest
-    limit (`limited`) without a release (`until`, then `now`) or with one in the future. With `fable` a used-up window
-    without a known reset blocks too, and then the release is unknown (`now`, shown as none) whatever the others
-    reset."""
-    used_up = [window for window in windows if _counted(window["window"], fable) and window["used_percent"] >= FULL]
-    if fable and any(window["resets_at"] is None for window in used_up):
+    the week of Fable, with `family` the week of that model family, ADR-641 section 6) at 100 % or more with a reset in
+    the future (released when the last of them resets), or a latest limit (`limited`) without a release (`until`, then
+    `now`) or with one in the future. For a model (`fable` or `family`) a used-up window without a known reset blocks
+    too, and then the release is unknown (`now`, shown as none) whatever the others reset."""
+    counted = FABLE if fable else family
+    used_up = [window for window in windows if _counted(window["window"], counted) and window["used_percent"] >= FULL]
+    if counted is not None and any(window["resets_at"] is None for window in used_up):
         # it blocks for an unknown time: a later reset of another used-up window is no release
         return now
     releases = [
@@ -139,11 +160,24 @@ def own_usage(
     (with its latest limit), over `windows`: those its reading in `GET /v1/me/subscriptions`
     shows (the newest measuring device's, `agent_hub.subscriptions.store`), so that its binding window and release
     never come from a stale row of another device."""
-    limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
-    release = subscription_state(
-        windows, now, limited=limit is not None, until=None if limit is None else limit[0], fable=fable
-    )
+    release = own_release(connection, user, windows, now, fable=fable)
     return _usage(windows, release, now, fable)
+
+
+def own_release(
+    connection: Connection,
+    user: UUID,
+    windows: list[dict[str, Any]],
+    now: datetime,
+    *,
+    fable: bool = False,
+    family: str | None = None,
+) -> datetime | None:
+    """The release of the caller's own subscription by the rule of `subscription_state` with its latest limit (None
+    while it is usable); `family` counts the week of that model family (ADR-641 section 6)."""
+    limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
+    until = None if limit is None else limit[0]
+    return subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)
 
 
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:
@@ -193,21 +227,24 @@ OPERATOR_DEVICES = (
 """The active platform devices that are active members of an organization: whose token files it is granted."""
 
 
-def operator_subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`operator.subscriptions` of a granted organization at `now`; also the token files of the figures of "My
-    subscriptions" (`agent_hub.subscriptions.summary`)."""
+def operator_files(connection: Connection, org: UUID) -> list[dict[str, Any]]:
+    """The token files of the newest snapshots of the platform devices whose files the organization is granted, as
+    the devices reported them (`name`, `state`, `windows`, `until`, ...), ordered by device and name."""
     rows = connection.execute(
         f"SELECT q.snapshot FROM hub.operator_quota q WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
         (org,),
     ).fetchall()
-    return [
-        operator_entry(entry, now)
-        for (snapshot,) in rows
-        for entry in sorted(snapshot, key=lambda entry: entry["name"])
-    ]
+    return [entry for (snapshot,) in rows for entry in sorted(snapshot, key=lambda entry: entry["name"])]
 
 
-def _platform(connection: Connection, org: UUID, now: datetime, window: int) -> bool:
+def operator_subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
+    """`operator.subscriptions` of a granted organization at `now`; also the token files of the figures of "My
+    subscriptions" (`agent_hub.subscriptions.summary`)."""
+    return [operator_entry(entry, now) for entry in operator_files(connection, org)]
+
+
+def platform_available(connection: Connection, org: UUID, now: datetime, window: int) -> bool:
+    """`platform.available` of the answer (module docstring)."""
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
         " AND d.kind = 'platform' AND d.state = 'active' JOIN hub.device_presence p ON p.device_id = d.id"
@@ -229,5 +266,5 @@ def org_quotas(
             "granted": granted,
             "subscriptions": operator_subscriptions(connection, org, now) if granted else [],
         },
-        "platform": {"available": _platform(connection, org, now, window)},
+        "platform": {"available": platform_available(connection, org, now, window)},
     }
