@@ -1,11 +1,12 @@
-"""U-HUB-telegram: the paths of the hub's Telegram code the other files of the suite leave out, on real PostgreSQL.
+"""ADR-706 sections 2 and 6: the paths of the hub's Telegram code the other files of the suite leave out, on real
+PostgreSQL.
 
 - A stored `telegram_bot` record without its mirror row (a record of the new kind may exist before the mirror, see
   `0097_telegram_bot`): a repeat of its bytes is `400 request_invalid` (`stored_bot` finds no `bot_id`), and the next
   version writes the mirror row again.
-- Acceptance 6 for exception texts: every refusal the Telegram code raises on the real path - `bot_in_use` of a write
-  naming a claimed bot, `bot_in_use` of a second claim with the database's unique violation as its context, a repeat
-  under another bot, a missing `bot_id`, a device write naming
+- No token in exception texts (ADR-706 section 2: never in an error text or a log line): every refusal the Telegram
+  code raises on the real path - `bot_in_use` of a write naming a claimed bot, `bot_in_use` of a second claim with the
+  database's unique violation as its context, a repeat under another bot, a missing `bot_id`, a device write naming
   another bot, the other unique violation of the mirror - holds none of the canaries (the fake token, its secret part,
   the bot's name, the link code) in its message, its detail, its traceback or the captured log.
 """
@@ -99,7 +100,8 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
     owner_id, other_id = uuid.UUID(bot.user.id), uuid.UUID(other.user.id)
 
     def claim(connection: Connection) -> None:
-        store.report(connection, other_id, uuid.UUID(other.device.id), store.Report("ok", 0, 0), other.hub.clock())
+        found = store.Report("ok", 0, 0, (uuid.UUID(unclaimed["header"]["id"]), 1))
+        store.report(connection, other_id, uuid.UUID(other.device.id), found, other.hub.clock())
 
     def stray_row(connection: Connection) -> None:
         # the owner's mirror row under the record ID of another owner's row breaks `credential_id` unique (among the
@@ -150,15 +152,15 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
 def test_only_the_bot_constraint_is_bot_in_use(world: World, fleet: Fleet, bot: Bot, owner: Connection) -> None:
     """A unique violation of a report that is not `BOT_CONSTRAINT` is no `bot_in_use`: it stays the database's error
     (a test index, dropped again, stands in for any other unique index of the table)."""
-    bot.created()
+    mine = uuid.UUID(bot.created()["header"]["id"])
     other = Bot.build(world, fleet)
-    other.created()
+    theirs = uuid.UUID(other.created()["header"]["id"])
     owner_id, other_id = uuid.UUID(bot.user.id), uuid.UUID(other.user.id)
 
     def two_reports(connection: Connection) -> None:
-        conflict, now = store.Report("conflict", 5, 0), bot.hub.clock()
-        store.report(connection, owner_id, uuid.UUID(bot.device.id), conflict, now)
-        store.report(connection, other_id, uuid.UUID(other.device.id), conflict, now)
+        now = bot.hub.clock()
+        store.report(connection, owner_id, uuid.UUID(bot.device.id), store.Report("conflict", 5, 0, (mine, 1)), now)
+        store.report(connection, other_id, uuid.UUID(other.device.id), store.Report("conflict", 5, 0, (theirs, 1)), now)
 
     owner.execute("CREATE UNIQUE INDEX telegram_test_refused ON hub.telegram_bot_use (refused) WHERE refused > 0")
     try:

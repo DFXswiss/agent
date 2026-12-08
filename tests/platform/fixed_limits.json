@@ -587,6 +587,9 @@
    "EXCLUDED_MAX": "answer",
    "WG_MAX": "answer"
   },
+  "src/agent_hub/telegram/store.py": {
+   "COUNTER_MAX": "integer"
+  },
   "src/agent_hub/telemetry/cli.py": {
    "MAX_DAYS": "time"
   },

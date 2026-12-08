@@ -1,4 +1,4 @@
-"""Test support of the Telegram suite (U-HUB-telegram).
+"""Test support of the hub's Telegram suite (ADR-706).
 
 `Bot` is the owner of a hosted orchestrator (ADR-320; one per user, ADR-763: the Telegram channel runs on the device of
 the user's hosted orchestrator, `GET /v1/me/orchestrator` `orchestrator`, also when closed; `hosted(...)` adds rows of
@@ -328,21 +328,26 @@ class Bot:
         **options: Any,
     ) -> httpx.Response:
         """The report of `device` for `session` (default: the session the hub names, `serving_session`, or the scene's
-        session without one); with `ok` the `bot_id` the device's `getMe` confirmed and the record and version it
-        checked (default: the ones the owner's row and its stored record name, as an honest device of an honest owner
-        confirms them; without a row `BOT_ID` and a new record at version 1)."""
+        session without one) with the record and version the device checked, and with `ok` the `bot_id` its `getMe`
+        confirmed (default: the ones the owner's row and its stored record name, as an honest device of an honest owner
+        reports them; without a row `BOT_ID` and a new record at version 1)."""
         named = session or self.serving_session() or self.scene.session
-        sent: Json = {"session_id": named, "state": state, "refused": refused, "blocked": blocked}
+        stored = self.rows(
+            "SELECT u.bot_id, u.credential_id::text, c.version FROM hub.telegram_bot_use u"
+            " JOIN hub.credential c ON c.id = u.credential_id WHERE u.owner_id = %s AND u.removed_at IS NULL",
+            self.user.id,
+        )
+        row = stored[0] if stored else (BOT_ID, uuid7(), 1)
+        sent: Json = {
+            "session_id": named,
+            "state": state,
+            "refused": refused,
+            "blocked": blocked,
+            "record_id": str(row[1]) if record_id is None else record_id,
+            "record_version": int(row[2]) if record_version is None else record_version,
+        }
         if state == "ok":
-            stored = self.rows(
-                "SELECT u.bot_id, u.credential_id::text, c.version FROM hub.telegram_bot_use u"
-                " JOIN hub.credential c ON c.id = u.credential_id WHERE u.owner_id = %s AND u.removed_at IS NULL",
-                self.user.id,
-            )
-            row = stored[0] if stored else (BOT_ID, uuid7(), 1)
             sent["bot_id"] = int(row[0]) if bot_id is None else bot_id
-            sent["record_id"] = str(row[1]) if record_id is None else record_id
-            sent["record_version"] = int(row[2]) if record_version is None else record_version
         return self.client(device).put(f"/v1/device/telegram/{owner or self.user.id}", json=sent, **options)
 
     def stored_version(self) -> int:

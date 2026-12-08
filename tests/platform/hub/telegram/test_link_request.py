@@ -1,4 +1,4 @@
-"""U-HUB-telegram (I4): the device request `telegram.link` - sent by the owner's browser or the owner's own agent to the
+"""ADR-706 section 3: the device request `telegram.link` - sent by the owner's browser or the owner's own agent to the
 device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
 `orchestrator`, also when closed), stored with the owner as its slot (a new link replaces the open one), expiring after
 10 minutes, and the only request that lets a device write the owner's `telegram_bot` record. Refused: another device

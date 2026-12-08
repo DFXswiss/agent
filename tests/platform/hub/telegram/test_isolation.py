@@ -1,8 +1,8 @@
-"""U-HUB-telegram (acceptance 5 and 6 at the hub): a second user and a foreign device can neither read nor write another
-user's `telegram_bot` record, its `telegram_bot_use` row, its `telegram.link` request or its status; two users never
-use one bot; the hub stores and returns no token - canaries: a record whose sealed body holds the fake token and the
-bot's name, written, linked, reported and refused, and no audit row, answer, error body, log line or table row holds
-either of them in plaintext."""
+"""ADR-706 sections 2 and 6 and its section Security, at the hub: a second user and a foreign device can neither read
+nor write another user's `telegram_bot` record, its `telegram_bot_use` row, its `telegram.link` request or its
+status; two users never use one bot; the hub stores and returns no token - canaries: a record whose sealed body holds
+the fake token and the bot's name, written, linked, reported and refused, and no audit row, answer, error body, log
+line or table row holds either of them in plaintext."""
 
 from __future__ import annotations
 

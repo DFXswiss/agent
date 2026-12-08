@@ -1,4 +1,4 @@
-"""Fixtures of the Telegram suite (U-HUB-telegram): fresh module state and recorded frames as in the agent suites, the
+"""Fixtures of the hub's Telegram suite (ADR-706): fresh module state and recorded frames as in the agent suites, the
 world, the fleet and the owner of a hosted orchestrator (`tests/platform/hub/telegram/support.py`)."""
 
 from __future__ import annotations

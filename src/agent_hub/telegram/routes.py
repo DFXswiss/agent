@@ -13,21 +13,23 @@ also when closed) talks to Telegram and reports here what the page "Telegram" sh
 every device for a user without such a session on a device (also an unknown or malformed ID), is `403
 device_not_assigned` alike (the code of the device request `telegram.link` for a device that does not serve the
 channel), so the route tells no device whether a user has a hosted orchestrator. The serving device of an owner without
-a `telegram_bot` record gets `404 not_found`. With `ok` the device names the `bot_id` its `getMe` confirmed and the
-record (`record_id`, `record_version`) whose token it used (`400 request_invalid` with a pointer for each of them that
-is missing, and for each sent with any other state); an `ok` of another record or of an older version than the stored
-one is `409 version_conflict` with reason `record_outdated` (the stored version as `expected`; nothing written: the
-device checks the newer version first). A `bot_id` that is not the row's is stored as the state
-`mismatch` (the record's claim on its bot released, `state_at` moved, the counters kept) and answered `400
-request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report also decides the
-claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the bot). A change of
-the state, the claim or the reporting device is audited as `telegram.status` (state, counters and the claim afterwards;
-with another reporting device also the former device and the counters it had reported, which the new device's own
-counters replace; a stored mismatch with result `rejected`); so is a lower counter of the same device (a reset of its
-local store), with that device and the counters it replaced; higher counters of the same device alone are stored
-without a row of their own (a stranger
-who writes to the bot raises `refused` on every pass), so the pipeline's windowed `request.write` is its trace
-(`agent_hub.audit.generic_routes`); an unchanged report - also a repeated mismatch - writes nothing.
+a `telegram_bot` record gets `404 not_found`. Every report names the record (`record_id`, `record_version`) whose token
+the device checked (missing: `400 request_invalid` with its pointer); a report of another record or of an older
+version than the stored one - of any state - is `409 version_conflict` with reason `record_outdated` (the stored
+version as `expected`; nothing written: the device checks the newer version first, so a stale `token_revoked` never
+overwrites the `unchecked` of a new token). With `ok` the device also names the `bot_id` its `getMe` confirmed (`400
+request_invalid` `/bot_id` when it is missing, and when it is sent with any other state). A `bot_id` that is not the
+row's is stored as the state `mismatch` (the record's claim on its bot released, `state_at` moved, the counters kept)
+and answered `400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report
+also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the
+bot). A change of the state, the claim or the reporting device is audited as `telegram.status` (state, counters and the
+claim afterwards; a stored mismatch with result `rejected`); so is a lower counter of the same device (a reset of its
+local store); higher counters of the same device alone are audited once per window (`store.COUNTER_WINDOW`, 300 s:
+the first such report after a window without a row of that device), the reports inside the window are stored without
+a row of their own (a stranger who writes to the bot raises `refused` on every pass; the pipeline's windowed
+`request.write` is their trace, `agent_hub.audit.generic_routes`). Every audited report that replaces counters or the
+device carries the former device and the counters the row held (`previous_*`), so the counters' values are kept at
+the window's granularity (E-66); an unchanged report - also a repeated mismatch - writes nothing.
 `GET /v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at,
 refused, blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
@@ -53,14 +55,13 @@ from agent_hub.platform.routes import in_transaction
 from agent_hub.telegram import store
 
 router = HubRouter()
-Counter = Annotated[int, Field(strict=True, ge=0, le=2**31 - 1)]
+Counter = Annotated[int, Field(strict=True, ge=0, le=store.COUNTER_MAX)]
 NOT_SERVING = "device_not_assigned"
 """The refusal of a device or session that does not serve the owner's Telegram channel (also of `telegram.link`)."""
 BOT_POINTER = {"pointers": ["/bot_id"]}
+"""The refusal's pointer of a report whose `bot_id` is missing with `ok`, sent with another state, or not the row's."""
 RecordVersion = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
-"""The version of the `telegram_bot` record whose token the device's `getMe` used (a record header's `version`)."""
-CONFIRMED = ("bot_id", "record_id", "record_version")
-"""The fields of a report `ok`: what the device's `getMe` confirmed, with which record version; absent otherwise."""
+"""The version of the `telegram_bot` record whose token the device checked (a record header's `version`)."""
 
 
 class StatusBody(BaseModel):
@@ -71,21 +72,18 @@ class StatusBody(BaseModel):
     state: store.Reported
     refused: Counter
     blocked: Counter
+    record_id: UUID
+    record_version: RecordVersion
     bot_id: BotId | None = None
-    record_id: UUID | None = None
-    record_version: RecordVersion | None = None
 
 
 @router.put("/v1/device/telegram/{owner}", auth="device", right="device:session")
 async def put_status(context: Context, principal: ActiveDevice, owner: str, body: StatusBody) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), parse_id(owner), context.clock()
-    confirming = body.state == "ok"
-    # `bot_id`, `record_id` and `record_version` with `ok` and only there
-    wrong = [f"/{name}" for name in CONFIRMED if confirming != (getattr(body, name) is not None)]
-    if wrong:
-        raise HubError("request_invalid", detail={"pointers": wrong})
-    record = None if body.record_id is None or body.record_version is None else (body.record_id, body.record_version)
-    found = store.Report(body.state, body.refused, body.blocked, body.bot_id, record)
+    if (body.state == "ok") != (body.bot_id is not None):  # `bot_id` with `ok` and only there
+        raise HubError("request_invalid", detail=BOT_POINTER)
+    record = (body.record_id, body.record_version)
+    found = store.Report(body.state, body.refused, body.blocked, record, body.bot_id)
 
     def work(connection: Any) -> bool:
         serving = None if owner_id is None else hosted.newest_main(connection, owner_id)
@@ -97,7 +95,7 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         if not outcome.changed:  # also a repeated mismatch: nothing written, nothing audited
             unchanged()
             return not outcome.mismatch
-        if not outcome.audited:  # higher counters alone: stored, the pipeline's windowed `request.write` is their trace
+        if not outcome.audited:  # higher counters alone inside the window: stored, `request.write` is their trace
             return True
         # a mismatch is stored (state `mismatch`, the claim released) and audited; the report is refused afterwards
         detail = store.audit_detail(connection, owner_id, outcome.previous)

@@ -1,4 +1,4 @@
-"""U-HUB-telegram (I2): the user's `telegram_bot` record carries the plaintext `bot_id`, mirrored in
+"""ADR-706 section 2: the user's `telegram_bot` record carries the plaintext `bot_id`, mirrored in
 `hub.telegram_bot_use` in the record's transaction - required for this kind and refused for every other kind (`400
 request_invalid`, pointer `/bot_id`), inserted on create, set `unchecked` again (with `state_at`, audited) by a new
 version with the same `bot_id`; another one
@@ -145,7 +145,7 @@ def test_two_users_never_share_a_bot(world: World, fleet: Fleet, bot: Bot) -> No
 
 
 def test_a_bot_id_without_its_token_never_blocks_the_owner(world: World, fleet: Fleet, bot: Bot) -> None:
-    """Defect 10 of Review 1: whoever stores another person's bot ID first (the ID is no secret) claims nothing. The
+    """ADR-706 section 2: whoever stores another person's bot ID first (the ID is no secret) claims nothing. The
     owner stores the bot, the owner's device confirms the token and claims it; the squatter's device reports what its
     `getMe` found (`mismatch`, another bot, or `token_revoked`, `401`) and never claims; its `ok` would be refused."""
     squatter = Bot.build(world, fleet)
