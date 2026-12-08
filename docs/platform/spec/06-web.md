@@ -2045,7 +2045,11 @@ there).
   a runner device of the platform.
 - **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
-  the code → success shows the subscription e-mail; the token never appears in the UI.
+  the code → success shows the subscription e-mail; the token never appears in the UI. The device choice offers only
+  devices that can run the login (`loginDevices`: `GET /v1/me/devices?purpose=subscription_login`, the choice of a
+  further subscription and of the agent tool's login), never one whose login program is missing (it announced
+  `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
+  when a device of the user announced it.
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.

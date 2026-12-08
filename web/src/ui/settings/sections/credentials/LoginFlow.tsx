@@ -5,8 +5,11 @@
 // e-mail. Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`) the relay
 // continues with the link it sends. The token never reaches this page. KOR-73 (ADR-100 section 4): a check for humans
 // in the device's login sandbox is shown as its picture (`HumanCheck`); the owner's click goes to the device, "sign in
-// myself" gives the automation up; the reason why the automation gave up is named with the link.
+// myself" gives the automation up; the reason why the automation gave up is named with the link. Only devices that can
+// run the login are offered (`loginDevices`, never one whose login program is missing; 2026-12-07), with the cause
+// when none can.
 import { type FormEvent, useEffect, useState } from 'react';
+import { loginDevices } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
@@ -235,6 +238,7 @@ export function LoginFlow({
           testId="claude"
           startLabel={t('credentials.claude.start')}
           onPick={(device) => void start(device)}
+          load={loginDevices}
         >
           <fieldset className="flex flex-col gap-1" data-testid="claude.mode">
             <legend>{t('credentials.claude.mode.label')}</legend>

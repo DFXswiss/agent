@@ -12,7 +12,8 @@
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
-//   preselected (E-58).
+//   preselected (E-58). `loginDevices`: the same for the primary login of the settings, with the cause when none can
+//   (`login_cli_missing`: a device announced that its login program is missing).
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
 //   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
 // - `changeSubscription`: an own further subscription opened, changed and sealed again under the newest own `CK`
@@ -44,6 +45,7 @@ import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
 import {
   type Capability,
   devicesFor,
+  eligibleDevices,
   type PreparedRequest,
   prepareRequest,
   RequestError,
@@ -342,6 +344,26 @@ export async function subscriptionDevices(context: TasksContext): Promise<{
   const devices = found.devices.filter((item) => item.can.includes(LOGIN));
   const chosen = devices.find((item) => item.device === found.preselected);
   return { devices, preselected: found.preselected, parallel: chosen?.can.includes(PARALLEL) === true };
+}
+
+/** The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`): it serves no
+ *  login (`can` without `subscription_login`). */
+export const LOGIN_CLI_MISSING = 'login.cli_missing';
+
+/** The devices that may run the primary login of "Connect Claude subscription" - the same choice as a further
+ *  subscription's (`subscriptionDevices`, so never a device whose login program is missing; the agent tool's `claude
+ *  login` chooses alike) - and why none can: `login_cli_missing` when a device of the user announced
+ *  `LOGIN_CLI_MISSING` (read only then, `GET /v1/me/devices`), else null. */
+export async function loginDevices(context: TasksContext): Promise<{
+  readonly devices: readonly DeviceChoice[];
+  readonly preselected: string | null;
+  readonly cause: 'login_cli_missing' | null;
+}> {
+  const found = await subscriptionDevices(context);
+  if (found.devices.length > 0) return { devices: found.devices, preselected: found.preselected, cause: null };
+  const listed = await eligibleDevices(context);
+  const missing = listed.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true);
+  return { devices: [], preselected: null, cause: missing ? 'login_cli_missing' : null };
 }
 
 /** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read
