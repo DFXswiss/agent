@@ -13,7 +13,7 @@ export const nav: NavEntry[] = [
     id: 'platform-fleet',
     order: 85,
     to: '/platform/fleet',
-    labelKey: 'platform-fleet.link',
+    labelKey: 'platform-fleetnav.link',
     category: 'platform',
     hidden: fleetHidden,
   },

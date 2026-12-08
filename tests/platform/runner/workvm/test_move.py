@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -351,6 +352,22 @@ def test_what_a_look_took_while_the_gate_closed_waits_and_goes_back_unless_grant
         else ["OperationFailed", "device_short", [("deleted", "session_ended")], []]
     )
     assert any("withdrawn_after_look" in line for line in world.logs)
+
+
+def test_a_withdrawal_forgets_the_places_its_task_kept(world: World) -> None:
+    """Merge of develop (#740) into #671: a place a time-out of the task or of one of the cut's sessions kept
+    (`Place.kept_until`) ends with the withdrawal - the turn moves to another device, so a later request here starts at
+    the back - while the kept place of another task and of a session the cut does not name stay."""
+    working(world, (SESSION, TASK))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        kept = vms.deps.now() + timedelta(seconds=600)
+        for key in [("task", TASK), ("session", CHILD), ("session", SESSION), ("task", TASK_B)]:
+            vms.places[key] = manager.Place(0.0, vms.deps.now(), kept_until=kept)
+        returned = await vms.withdraw(TASK, {CHILD})
+        return [returned, sorted(vms.places)]
+
+    assert world.run(body) == [[], [("session", SESSION), ("task", TASK_B)]]
 
 
 async def all_rows(vms: WorkVms) -> list[Any]:
