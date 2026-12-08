@@ -2783,13 +2783,15 @@ repair branch (ADR-504 §7) it renames nothing in the repaired series and its no
 **The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper. `GET
 /v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
 linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
-the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. A conflict counts only when
-GitHub computed it against the current head of the base (`mergeable` false and the `base.sha` of its answer the base
-tip of now, `keeper.conflict_tip`); an answer of an older base tip, or `mergeable` null with the `mergeable_state`
-`dirty` of an earlier computation, is `checking` and told nothing (c92f3ca0). The keeper's watch of a pull request from
-a fork decides the same way, and the notice of a fork's conflict names the steps the rules allow - the pull request
-moved into the repository, then a signed merge commit -, never a rebase. A new conflict - a base tip without a keeper
-row, a new head whose conflicting files differ or are not named (a fork's, or not computed here), or a conflict that
+the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. GitHub's `mergeable` false only
+starts the check: GitHub keeps `mergeable` and `base.sha` of an older base tip until it recomputed, so the conflict
+counts once the keeper's merge of the current base tip into the head confirms it - also for a pull request from a
+fork, whose head commit the repository holds (`refs/pull/<n>/head`); until then, and for `mergeable` null with the
+`mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0). The keeper's
+watch of a pull request from a fork decides the same way, and the notice of a fork's conflict names the files and the
+steps the rules allow - the pull request moved into the repository under a new branch name, then a signed merge
+commit -, never a rebase. A new conflict - a base tip without a keeper
+row, a new head whose conflicting files differ or are not named (not computed here), or a conflict that
 comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
 or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
 turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it

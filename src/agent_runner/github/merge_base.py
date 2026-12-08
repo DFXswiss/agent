@@ -105,9 +105,9 @@ FORK = (
     "The head branch of pull request #{number} is in the fork {fork}, where the platform writes no merge commit. Move"
     " the pull request into {repo}: github.create_branch in {repo} with a new branch name from its head commit {sha},"
     " github.create_pull_request from that new branch as a draft that names #{number}, then github.merge_base on the"
-    " new pull request. If the GitHub"
-    " account may not write to {repo} (repo_read_only), ask the person with human.question to give it write access"
-    " first."
+    " new pull request. If the result of github.create_branch names a fork, the GitHub account may not write to"
+    " {repo}: ask the person with human.question to give it write access, then create the branch again with another"
+    " new name."
 )
 """The refusal of a pull request from a fork (c92f3ca0): it names the way that works - the pull request moved into the
 repository, whose branch takes the signed merge commit -, never a rebase."""

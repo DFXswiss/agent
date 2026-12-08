@@ -387,7 +387,7 @@ async def opened_from(r: R10, sid: str, fork: str) -> None:
 
 
 @pytest.mark.parametrize("fork_case", [("someone/hello", None), (None, None), (None, "Someone/Hello")])
-def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_head(
+def test_a_pull_request_from_a_fork_is_told_with_its_files_once_per_conflict(
     store_dsn: str,
     start_github: Any,
     tmp_path: Path,
@@ -395,10 +395,11 @@ def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_hea
     fork_case: tuple[str | None, str | None],
 ) -> None:
     """Step 3 for a pull request from a fork - or from a deleted one, whose head repository GitHub names `null`: the
-    device computes no merge into a fork, so the row holds no files and the notice names the fork; an empty list proves
-    no sameness, so a new head is told again, but not while the first notice still waits for the agent. The keeper gets
-    the link as its candidate with that fork (`extra`). A pull request the task opened from its own fork is named as the
-    keeper names it (`own`), so the keeper's notice of the row has the same text (review 1 round 19)."""
+    device merges the current base tip into the head, read in the repository, which holds it (c92f3ca0; before, it
+    computed no merge, the row held no files and every new head was told again), so the notice names the fork and the
+    conflicting files, and a new head with the same files is the same conflict. The keeper gets the link as its
+    candidate with that fork (`extra`). A pull request the task opened from its own fork is named as the keeper names
+    it (`own`), so the keeper's notice of the row has the same text (review 1 round 19)."""
     head, own = fork_case
     github = start_github(world=world())
     hub = Hub()
@@ -425,18 +426,24 @@ def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_hea
         [(to, _id, text, line)] = files.prompts
         assert (to, line) == (sid, keeper.LINE)
         assert f"from the fork {fork}" in text
-        assert "Conflicting files" not in text
-        assert [row[:3] for row in await rows(r)] == [("conflict", [], True)]
+        assert f"Conflicting files (1): {APP}." in text
+        assert "github.rebase" not in text
+        assert [row[:3] for row in await rows(r)] == [("conflict", [APP], True)]
         assert watch.extra(r.ok.kit.session_env.context, []) == [keeper.Candidate(sid, REPO, 1, fork)]
         advance(github, "feature", {"docs/b.md": "b\n"})  # a new head while the notice waits: no second copy
         await watch.run_once(deliverer)
         assert len(files.prompts) == 1
         await taken(r)
-        advance(github, "feature", {"docs/c.md": "c\n"})  # a new head once it was taken: told again
+        advance(github, "feature", {"docs/c.md": "c\n"})  # a new head with the same files: the same conflict
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        advance(github, "feature", {"docs/a.md": "branch\n"})  # another file conflicts now: a new conflict
+        advance(github, "main", {"docs/a.md": "base\n"})
         await watch.run_once(deliverer)
         assert len(files.prompts) == 2
         assert f"from the fork {fork}" in files.prompts[1][2]
-        assert [row[:3] for row in await rows(r)] == [("conflict", [], True)]
+        assert "Conflicting files (2): docs/a.md, src/app.py." in files.prompts[1][2]
+        assert [row[:2] for row in await rows(r)][-1] == ("conflict", ["docs/a.md", APP])
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

@@ -77,8 +77,10 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   this nothing told such a task of a conflict. Every round reads GitHub's `mergeable` of the pull request; when GitHub
   reports that it no longer merges, the row `conflict` is written for the base tip and the notice is handed over, once
   per base tip, retried while it could not be handed over, waking a suspended session. Amended by c92f3ca0
-  (2026-12-08): only a conflict GitHub computed against the current base tip counts (`mergeable` false with the
-  `base.sha` of now; an answer of an older tip told conflicts that did not exist), and the notice no longer names
+  (2026-12-08): GitHub's `mergeable` false only starts the check - the conflict counts once the merge of the current
+  base tip into the head confirms it, read in the repository, which holds the fork's head commit (GitHub keeps the
+  answer of an older tip until it recomputed, and such answers told conflicts that did not exist); the row names the
+  conflicting files; and the notice no longer names
   `github.rebase` - the owner's rule allows only a signed merge commit, no rebase and no forced push - but moving the
   pull request into the repository with a new branch name and merging its base there, since `github.merge_base` does
   not take a fork. A task is told of a conflict this way whether

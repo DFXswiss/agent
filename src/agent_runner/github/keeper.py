@@ -85,11 +85,14 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    Workflows read and write, or the task merges the base itself with an identity that may.
 7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork and computes no merge; every
    round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
-   longer merges into the current head of its base (`conflict_tip`: `mergeable` false, computed against the base tip
-   of now - an answer of an older tip, or `mergeable` null with an older `mergeable_state` `dirty`, is no conflict
-   yet, c92f3ca0), writes the row `conflict` for the base tip and hands over the notice (`FORKED`), which names the
-   way the rules allow: the pull request moved into the repository, then a signed merge commit - never a rebase or a
-   forced push. The keeper's own round tells it once per base tip, again
+   longer merges (`mergeable` false; null with an older `mergeable_state` `dirty` is no conflict yet), confirms it as
+   the central watch does (`watch._paths`, c92f3ca0): the merge of the current base tip into the head, read in the
+   repository, which holds the head commit of every pull request (`read` with `forks`) - GitHub keeps `mergeable` and
+   `base.sha` of an older base tip until it recomputed, which told conflicts git and GitHub did not find on the
+   current base. A confirmed conflict gets the row `conflict` for the base tip with its files and the notice
+   (`FORKED`), which names the way the rules allow: the pull request moved into the repository with a new branch
+   name, then a signed merge commit - never a rebase or a forced push. The keeper's own round tells it once per base
+   tip, again
    for a new tip that conflicts again, and retries in the next round while it could not be handed over; a suspended
    session is resumed for it, and a session a credit or model pause holds is told in the first round after the pause.
    Since ADR-608 the central watch (`github.watch`) also tells a fork's conflict to a session in a turn and for a
@@ -266,15 +269,16 @@ TEXTS = {
         " the new head, and go on with your work; never wait for {base} to stop moving."
     ),
     FORKED: (
-        "GitHub reports that pull request #{number} ({repo}) from the fork {fork} no longer merges into the current"
-        " head of {base} without conflicts. If this task still works on the pull request, fix it now, as part of your"
-        " work, with a signed merge commit of {base} into the branch, never with a rebase or a forced push. The"
-        " platform writes no merge commit into a fork, so first move the pull request into {repo}: github.create_branch"
-        " in {repo} with a new branch name (not {branch}, which the fork's pull request holds) from the head commit of"
-        " pull request #{number} (github.get_pull_request with brief: true names it), github.create_pull_request from"
-        " that new branch as a draft whose text names #{number}, and a"
-        " github.comment on #{number} that it moved (a person closes it). If the GitHub account of this task may not"
-        " write to {repo} (repo_read_only), ask the person with human.question to give it write access first. Then"
+        "Pull request #{number} ({repo}) from the fork {fork} no longer merges into the current head of {base} without"
+        " conflicts. Conflicting files ({count}): {paths}. If this task still works on the pull request, fix it now, as"
+        " part of your work, with a signed merge commit of {base} into the branch, never with a rebase or a forced"
+        " push. The platform writes no merge commit into a fork, so first move the pull request into {repo}:"
+        " github.create_branch in {repo} with a new branch name (not {branch}, which the fork's pull request holds)"
+        " from the head commit of pull request #{number} (github.get_pull_request with brief: true names it),"
+        " github.create_pull_request from that new branch as a draft whose text names #{number}, and a github.comment"
+        " on #{number} that it moved (a person closes it). If the result of github.create_branch names a fork, the"
+        " GitHub account of this task may not write to {repo}: ask the person with human.question to give it write"
+        " access, then create the branch again with another new name. Then"
         " github.merge_base on the new pull request, resolve, github.commit with merge: true, github.push. Then run the"
         " checks your repository's rules require for the new head, and go on with your work; never wait for {base} to"
         " stop moving."
@@ -420,8 +424,14 @@ def notice_text(row: Row, item: Candidate, pull: Pull, *notes: str) -> str:
     return "\n\n".join(speaker.inline(part) for part in (_outcome_text(row, item, pull), *notes) if part)
 
 
+UNNAMED = "(not computed here; github.merge_base names them)"
+"""The file list of a conflict whose files the merge cannot name here (`watch._paths`), and of a fork's conflict row
+written before c92f3ca0, which held none."""
+
+
 def _outcome_text(row: Row, item: Candidate, pull: Pull) -> str:
-    paths = row.conflicts
+    key = _text_key(row, item)
+    paths = row.conflicts or ([UNNAMED] if key == FORKED else [])
     more = f" and {len(paths) - NAMED_MAX} more" if len(paths) > NAMED_MAX else ""
     fields: Mapping[str, object] = {
         "base": pull.base_ref,
@@ -434,7 +444,7 @@ def _outcome_text(row: Row, item: Candidate, pull: Pull) -> str:
         "paths": ", ".join(paths[:NAMED_MAX]) + more,
         "fork": item.fork,
     }
-    return TEXTS[_text_key(row, item)].format(**fields)
+    return TEXTS[key].format(**fields)
 
 
 def _text_key(row: Row, item: Candidate) -> str:
@@ -450,16 +460,19 @@ def _text_key(row: Row, item: Candidate) -> str:
 # -- state of the pull request ---------------------------------------------------------------------------------------
 
 
-async def read(client: GitHubClient, repo: str, number: int) -> Pull | None:
+async def read(client: GitHubClient, repo: str, number: int, *, forks: bool = False) -> Pull | None:
     """The open pull request of the repository with its base tip and merge base; None when it is closed, merged, from
-    another repository or without base or common history."""
+    another repository (unless `forks`) or without base or common history. With `forks` a head in a fork - also a
+    deleted one - is read in the repository itself, which holds every pull request's head commit (`refs/pull/<n>/head`):
+    the conflict watch merges it against the current base tip (`watch._paths`, c92f3ca0); the keeper never merges into
+    it."""
     pull = await pulls.read_pull(client, repo, number)
     if pull.get("state") != "open" or pull.get("merged") is True:
         return None
     head, base = ops.obj(pull.get("head")), ops.obj(pull.get("base"))
     head_repo = head.get("repo")
     name = ops.obj(head_repo).get("full_name") if head_repo is not None else None
-    if not isinstance(name, str) or name.lower() != repo.lower():
+    if not forks and (not isinstance(name, str) or name.lower() != repo.lower()):
         return None
     ref, base_ref = pulls.ref_of(head), base.get("ref")
     if not branch_valid(base_ref):
@@ -1184,38 +1197,28 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
     found = await pulls.read_pull(client, item.repo, item.number)
     if found.get("state") != "open" or found.get("merged") is True:
         return None
-    tip = await conflict_tip(client, item.repo, found)
-    if tip is None:
-        return None  # no conflict on the current base tip, or GitHub does not know yet: the next round reads it again
-    head = pulls.ref_of(found.get("head"))
-    pull = Pull(head["ref"], head["sha"], str(ops.obj(found.get("base")).get("ref")), tip, tip)
-    return await _tell_conflict(deliverer, session, item, client, pull)
-
-
-async def conflict_tip(client: GitHubClient, repo: str, found: Mapping[str, Any]) -> str | None:
-    """The base tip of a conflict GitHub reports for the pull request `found` (its answer): `mergeable` false, and
-    GitHub computed it against the current head of the base - the `base.sha` of its answer is the tip of the base
-    branch now. None otherwise: no conflict, GitHub still computing (`mergeable` null, also with the
-    `mergeable_state` `dirty` of an earlier computation), a `mergeable` false GitHub computed against an older base tip
-    (the notices of c92f3ca0 for pull requests GitHub and git merged cleanly into the current base), or a base branch
-    that is gone; the next round reads it again. A base ref GitHub should never answer is invalid (`ops.invalid`)."""
     if found.get("mergeable") is not False:
+        # no conflict, or GitHub does not know yet (`mergeable` null, also with the `mergeable_state` `dirty` of an
+        # earlier computation): the next round reads it again
         return None
-    base = ops.obj(found.get("base"))
-    base_ref = base.get("ref")
-    if not branch_valid(base_ref):
-        raise ops.invalid()
-    try:
-        tip = await merge_base._tip(client, repo, str(base_ref))
-    except CheckFailed:
+    from agent_runner.github import watch as central  # noqa: PLC0415 - the central watch builds on this module
+
+    # GitHub's answer may be of an older base tip (it keeps `mergeable` and `base.sha` until it recomputed): the
+    # conflict is the merge of the current base tip into the head, as the central watch confirms it (c92f3ca0)
+    pull = await read(client, item.repo, item.number, forks=True)
+    if pull is None:
+        return None  # ended meanwhile, or no base or common history now
+    paths = await central._paths(deliverer.env, client, item, pull)
+    if paths is None:
         return None
-    return tip if base.get("sha") == tip else None
+    on_tip = Pull(pull.branch, pull.head_sha, pull.base_ref, pull.base_sha, pull.base_sha)
+    return await _tell_conflict(deliverer, session, item, client, on_tip, paths=paths)
 
 
 async def _tell_conflict(
-    deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, pull: Pull
+    deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, pull: Pull, *, paths: list[str]
 ) -> str | None:
-    """The conflict GitHub reports for a pull request from a fork (step 7), once per base tip: `CONFLICT` when its
+    """The conflict of a pull request from a fork (step 7) in the files `paths`, once per base tip: `CONFLICT` when its
     notice was handed over now, None when it was told before or must wait for a later round."""
     env: SessionEnv = deliverer.env
     tip = pull.base_sha
@@ -1227,7 +1230,7 @@ async def _tell_conflict(
         return None  # a session a credit or model pause holds takes no notice: the first round after it tells it
     if row is None:
         async with env.transaction() as conn:
-            await record(conn, item, pull, outcome=CONFLICT, merge_sha=None, paths=[])
+            await record(conn, item, pull, outcome=CONFLICT, merge_sha=None, paths=paths)
             row = await stored(conn, item, tip)
     assert row is not None
     if not await _hand_over(deliverer, client, item, pull, row, migrations=""):

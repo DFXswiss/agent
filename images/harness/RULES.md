@@ -180,6 +180,8 @@ Operation types and parameter examples:
   platform writes no merge commit into a fork (`github.merge_base` answers `merge_unsupported` with the way): move a
   pull request from a fork into the repository - `github.create_branch` there with a new branch name from its head
   commit, `github.create_pull_request` from that branch as a draft whose text names the old one - and merge there.
+  When the result of that `github.create_branch` names a fork, the account may not write the repository: ask the
+  person with `human.question` for write access first.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
   change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a

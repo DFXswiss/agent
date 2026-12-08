@@ -298,6 +298,11 @@ def test_a_pull_request_from_the_fork_moves_into_the_repository_once_the_account
         assert refusal.answer is not None
         assert f"is in the fork {FORK}" in refusal.answer["error"]["message"]
         assert f"with a new branch name from its head commit {sha}" in refusal.answer["error"]["message"]
+        assert "If the result of github.create_branch names a fork" in refusal.answer["error"]["message"]
+        # without write access the branch goes to the fork: its result names the fork, the sign the texts name
+        first = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work-move", "from": sha})
+        assert ok(first, "github.create_branch")["fork"] == FORK
+        assert "refs/heads/work-move" not in refs(github, REPO)
         github.double.world.users["octo-user"].readonly.clear()  # the account gets write access to the repository
         moved = ok(
             await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work-moved", "from": sha}),
