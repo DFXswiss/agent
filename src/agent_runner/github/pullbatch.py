@@ -8,7 +8,7 @@ request costs its reads on the `core` quota again - ten pull requests on one bas
 
 **One query per round, repository and key.** A round names the pull requests it holds first (`Batch.want`, set as
 `ROUND` around the round's work). The first read of a pull request or branch of a repository in the round
-(`pulls.read_pull`, `merge_base._tip`) sends one GraphQL query (`QUERY`, at most `MAX_PULLS` pull requests per
+(`pulls.read_pull`, `merge_base._tip`) sends one GraphQL query (`query`, at most `MAX_PULLS` pull requests per
 query) for every wanted pull request of that repository: state, merged, mergeable, the head's branch, commit and
 repository, the base's branch and commit and the tips of both branches. GitHub counts it against its own `graphql`
 budget of 5 000 points an hour (one point for such a query), not against `core`; the budget scheduler admits it in

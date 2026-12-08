@@ -113,7 +113,8 @@ the App's own JWT requests):
 | **`core`, all** | **741** | **510** |
 | `POST /graphql` (`graphql` budget, one per round) | 0 | 10 |
 
-Per hour: about 2 220 `core` requests before, 1 530 after, and 30 GraphQL points of 5 000. The 400 check reads that
+Per hour: about 2 220 `core` requests before, 1 530 after, and 30 GraphQL points of 5 000 for the keeper's rounds; the
+conflict watch's rounds (not part of this load) add one point per tick, repository and key as well, about 60 together. The 400 check reads that
 remain are the sessions' own polls while CI runs: ADR-798 section 6 (follow-up 1, webhooks) removes them. The
 merge-base reads remain because a merge base is not part of GitHub's GraphQL schema; they are the keeper's actual work
 after a move of the base.
