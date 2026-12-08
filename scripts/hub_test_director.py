@@ -58,6 +58,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import queue
 import re
 import secrets
 import sys
@@ -156,16 +157,56 @@ FEATURES = (
 )
 
 
+SEND_BATCH = 100
+"""Messages one connection of the sender sends at most, as the hub's own bus sender (`agent_hub.stream.bus.Bus`)."""
+
+
 class BusPublisher:
-    """Publishes every frame and hint of this process on the hub's bus channel (like another hub process)."""
+    """Publishes every frame and hint of this process on the hub's bus channel (like another hub process).
+
+    As in a hub process (`agent_hub.stream.bus.Bus.send`), `publish` only queues the message and one sender thread
+    sends the queue in batches of up to `SEND_BATCH` on one pooled connection: a caller never waits for the database.
+    One connection and transaction per message held the live load of the volume gate (`POST /volume/live`, 200 events
+    per second with a hint to each of the org's 150 devices) to about 5 events per second. The hub's `Bus` itself is not
+    used because it also starts a listener that would read every message of the run in this process.
+    """
 
     def __init__(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
         self.pool = pool
         self.instance = "web-test-director-" + secrets.token_hex(4)
+        self._queue: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+        self._sender = threading.Thread(target=self._send_forever, name="director-bus-send", daemon=True)
+        self._sender.start()
 
     def publish(self, item: Published) -> None:
-        with self.pool.connection() as connection, connection.transaction():
-            connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, encode(self.instance, item)))
+        self._queue.put(encode(self.instance, item))
+
+    def close(self, timeout: float = 5.0) -> None:
+        """Ends the sender after the messages queued so far are sent."""
+        self._queue.put(None)
+        self._sender.join(timeout)
+
+    def _send_forever(self) -> None:
+        while (first := self._queue.get()) is not None:
+            self.send(first)
+
+    def send(self, first: str) -> None:
+        """Sends `first` and whatever else is queued, up to `SEND_BATCH` messages, on one connection (in order); the
+        end of the queue (`close`) stays queued for the sender."""
+        batch = [first]
+        with contextlib.suppress(queue.Empty):
+            while len(batch) < SEND_BATCH:
+                following = self._queue.get_nowait()
+                if following is None:
+                    self._queue.put(None)
+                    break
+                batch.append(following)
+        try:
+            with self.pool.connection() as connection:
+                for text in batch:
+                    connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, text))
+        except Exception as error:  # printed, like every other failure of the double; the next batch goes on
+            print(f"director: {len(batch)} bus message(s) could not be sent: {error}", flush=True)
 
 
 class Director:
@@ -682,7 +723,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit(f"AGENT_HUB_DATABASE must name a throwaway database of the suite ({THROWAWAY_PREFIX}*)")
     signals.configure({})
     pool: ConnectionPool[psycopg.Connection[Any]] = ConnectionPool(database, min_size=1, max_size=4, open=True)
-    set_publisher(BusPublisher(pool))
+    publisher = BusPublisher(pool)
+    set_publisher(publisher)
     director = Director(args.hub, pool)
     volume_lane(director, os.environ)
     threading.Thread(target=director.beat_forever, daemon=True).start()
@@ -690,6 +732,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         server.serve_forever()
     finally:
+        publisher.close()
         pool.close()
     return 0
 
