@@ -128,6 +128,8 @@ class Inbox:
         self.lock = asyncio.Lock()
         self.pulls = 0
         self.seen: set[str] = set()
+        self.drained: set[str] = set()
+        """The scopes this daemon pulled to the end at least once (a start reads settings only once they came)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.inbox {text}\n")
@@ -138,6 +140,18 @@ class Inbox:
 
     def consumers_of(self, kind: str) -> list[Consumer]:
         return [consumer for consumer in self.consumers if kind in consumer.kinds]
+
+    async def pending(self, scope_id: str, kinds: Sequence[str]) -> bool:
+        """The hub holds an event of `kinds` of the scope after this device's cursor (one probe of one event; events of
+        other kinds the scope holds back, such as one waiting for its key, do not count)."""
+        sync = runtime(self.context)
+        if sync is None:
+            return True
+        async with session(self.context.pool) as conn:
+            after = (await load_cursors(conn, [scope_id]))[scope_id]
+        target = f"{TARGET}?cursor={scope_id}:{after}&kinds={','.join(sorted(kinds))}&limit=1"
+        items, _more = parse_page(await sync.client.request("GET", target))
+        return bool(items)
 
     # --- one pull ----------------------------------------------------------------------------------------------
 
@@ -167,7 +181,11 @@ class Inbox:
                     run, conn, items, cursors=cursors, refreshed=keys_refreshed, blocked=blocked
                 )
                 handled += advanced
-                if not more or advanced == 0:
+                if not more:
+                    # the hub has nothing more of these scopes: the device knows every event of them up to now
+                    self.drained.update(scope_id for scope_id in scopes if scope_id not in blocked)
+                    break
+                if advanced == 0:
                     break
             self.pulls += 1
             return handled
@@ -222,7 +240,9 @@ class Inbox:
                 )
             elif result is not None:
                 for consumer in self.consumers_of(result.kind):
-                    await consumer.handle(self.context, conn, result)
+                    handle = consumer.handle if result.opened else consumer.unopened
+                    if handle is not None:
+                        await handle(self.context, conn, result)
             await save_cursor(conn, item.scope_id, item.scope_seq)
         if not isinstance(result, _Rejected):
             self.remember(cast(dict[str, Any], item.event)["header"]["id"])
@@ -336,14 +356,15 @@ class Inbox:
             raise _Held
         if key is None:
             self.line(f"key_missing scope={item.scope_id} seq={item.scope_seq} epoch={epoch}")
-            return None
+            return self._unopened(item, header, org=org, scope=scope)
         author_sig = run.book.author_sig(org, cast(int, header["lh"]), str(header["author"]))
         try:
             body = parse_json(open_event(key, item.event, b64u_decode(author_sig)))
         except CryptoError as refused:
             return _Rejected(refused.code)
         if not isinstance(body, dict):
-            return _Rejected("header_invalid")
+            # a consumer that names `unopened` keeps it as it came (it may stand for a setting, ADR-433 section 1)
+            return self._unopened(item, header, org=org, scope=scope) or _Rejected("header_invalid")
         return VerifiedEvent(
             org_id=org,
             scope=scope,
@@ -353,6 +374,23 @@ class Inbox:
             header=header,
             body=body,
             sealed=cast(dict[str, object], item.event),
+        )
+
+    def _unopened(self, item: _Item, header: dict[str, object], *, org: str, scope: str) -> VerifiedEvent | None:
+        """An event of an epoch this device holds no key of, or whose body is no object: None, unless a consumer of its
+        kind names `unopened` (`dispatch`) - then the event with its verified header and sealed form and no body."""
+        if not any(consumer.unopened is not None for consumer in self.consumers_of(str(header["kind"]))):
+            return None
+        return VerifiedEvent(
+            org_id=org,
+            scope=scope,
+            scope_id=item.scope_id,
+            scope_seq=item.scope_seq,
+            received_at=item.received_at,
+            header=header,
+            body={},
+            sealed=cast(dict[str, object], item.event),
+            opened=False,
         )
 
     # --- loop --------------------------------------------------------------------------------------------------
