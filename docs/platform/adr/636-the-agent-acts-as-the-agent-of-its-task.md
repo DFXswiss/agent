@@ -165,6 +165,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
 - **Decision records** CFP-01 (decision 3), DBG-01 (decision 2), HOT-14, KOR-45 (decisions 3-6), KOR-46 (decisions 9 and 10), KOR-47 (decision 11), KOR-53
   (decisions 6 and 9), FIX-02 (sections 4, 5 and 7) and FIX-03 (the next step of a refusal) carry a later-change note:
   reads, identities and the signing key follow the task; the person of the turn is kept for the audit only.
+- **ADR-608 section 2**: the conflict watch reads for the task owner while the owner writes in the workgroup
+  (`acting.writing_owner`, as the keeper), not for the person of the last turn (`watch._reader` and `actor_gone` are
+  gone); the person of the last turn, or the one sealed into a relayed notice, is a notice's attribution only
+  (`tests/platform/runner/github/test_watch_edges.py`).
 - **ADR-371 section 3**: a continuation keeps the person of the interrupted turn for the audit only; it acts with the
   task's access, also without a person.
 - **ADR-110 section 2**: `credentials release-dfx-debug` and `credentials release-github` are one implementation
@@ -178,6 +182,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
   release (1B) is added.
 - #680 ("typed text acts as the attached person") attributes a typed turn's **rights** to the attached person; E-65
   decided against that: the person is named only in the audit (point 5 here).
+- #608 (merged first) gave the conflict watch reads that act for the person of the session's last turn and skipped
+  the read without one (`actor_gone`), like the keeper of before. This change makes the watch read as its keeper
+  acts, for the writing task owner (ADR-608 section 2 above).
 - #566 (merged first) kept the organization level from a support person who instructs a session of a released
   workgroup, by the person of the turn (a known non-member, or an unknown one while released). With E-65 the person
   decides nothing, so this change keeps its protection by the workgroup alone: while the release is active, no turn

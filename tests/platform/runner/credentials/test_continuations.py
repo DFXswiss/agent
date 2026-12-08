@@ -42,7 +42,7 @@ def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup
     choice of a mode; each caller passes it through `acting.still_acting` first (`credentials/acting.py`), or stores
     the current turn's person with `acting.continue_turn`, which does so itself (ADR-636: with the typed flag)."""
     callers = {name: text for name, text in _modules().items() if "acting.continuation(" in text}
-    assert sorted(callers) == ["billing/pause.py", "model/fallback.py", "modes/drivers.py"]
+    assert sorted(callers) == ["billing/pause.py", "github/watch.py", "model/fallback.py", "modes/drivers.py"]
     for name, text in callers.items():
         assert text.count("acting.still_acting(") >= text.count("acting.continuation("), name
     helpers = sorted(name for name, text in _modules().items() if "acting.continue_turn(" in text)
@@ -55,11 +55,16 @@ def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup
 
 def test_every_background_use_of_the_last_turns_person_checks_it() -> None:
     """The person of a session's last turn stays after `idle`; a module outside `credentials` that reads it to name it
-    for a continuation checks it with `acting.still_acting`. Background GitHub work no longer reads it at all: it acts
-    with the task owner's records (`acting.writing_owner`, ADR-636)."""
+    for a continuation checks it with `acting.still_acting`. Background GitHub work reads it only to attribute a
+    notice (the conflict watch, ADR-608 as amended by ADR-636): it acts with the task owner's records
+    (`acting.writing_owner`)."""
     readers = {
         name: text
         for name, text in _modules().items()
         if "acting.turn_actor(" in text and not name.startswith("credentials/")
     }
-    assert sorted(readers) == []  # every reader goes through `acting.continue_turn`, which checks it (above)
+    # every other reader goes through `acting.continue_turn`, which checks it (above)
+    assert sorted(readers) == ["github/watch.py"]
+    watch = readers["github/watch.py"]
+    assert "acting.still_acting(env.context, conn, session_id, await acting.turn_actor(" in watch
+    assert "acting.writing_owner(" in watch

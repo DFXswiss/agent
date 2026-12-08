@@ -25,6 +25,8 @@ REPO_ROOT = HERE.parents[3]
 PACKAGE = REPO_ROOT / "src" / "agent_runner" / "crypto"
 RUNNER_ONLY = {
     "src/agent_runner/crypto/storage.py",
+    # ADR-608: only devices derive the conflict and notice keys; the hub keeps both opaque, the web never reads them
+    "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/crypto/agents/__init__.py",
     "src/agent_runner/crypto/contexts/__init__.py",
     "src/agent_runner/crypto/methods/__init__.py",
@@ -35,9 +37,11 @@ RUNNER_ONLY_TESTS = {
         "copy_tool.py",
         "test_copy.py",
         "test_storage.py",
+        "test_prnotice.py",
         "test_runner_vectors.py",
         "test_agent_vectors.py",
         "data/storage.json",
+        "data/prnotice.json",
     )
 }
 

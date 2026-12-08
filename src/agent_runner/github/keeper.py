@@ -10,6 +10,10 @@ pull requests landed on `develop` between its push at 11:59 and the next look).
 **Which pull requests** (`candidates`): every pull request a task opened on this device (`github.create_pull_request`
 succeeded) whose task still has a live main session - the newest one, which gets the notice and whose workspace is
 kept. A pull request from the identity's fork (`fork` in its result, HOT-33) is only watched for a conflict (step 7).
+Since ADR-608 also every pull request the hub assigns to this device (`github.watch`, which runs before the keeper in
+each tick): any link of an open task whose newest main session is here - opened by another task, linked by a person, or
+of a task whose session moved here (`watch.extra`). The watch also tells a conflict to a session in a turn and sends
+the notice of a session that failed or stopped to the hub; the keeper's own rounds stay with `idle` and `suspended`.
 
 **One round** (`run_once`, once per tick of the daemon's loop, `TICK_S` after the previous tick ended) acts only while
 that session is `idle` or `suspended` - never during a turn, and never while a credit or model pause holds it (the
@@ -80,9 +84,11 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
 7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork and computes no merge; every
    round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
    longer merges (`mergeable` false or `mergeable_state` `dirty`), writes the row `conflict` for the base tip and hands
-   over the notice, which names `github.rebase` with the fork. It is told once per base tip, again for a new tip that
-   conflicts again, and retried in the next round while it could not be handed over; a suspended session is resumed
-   for it, and a session a credit or model pause holds is told in the first round after the pause.
+   over the notice, which names `github.rebase` with the fork. The keeper's own round tells it once per base tip, again
+   for a new tip that conflicts again, and retries in the next round while it could not be handed over; a suspended
+   session is resumed for it, and a session a credit or model pause holds is told in the first round after the pause.
+   Since ADR-608 the central watch (`github.watch`) also tells a fork's conflict to a session in a turn and for a
+   session that failed or stopped, and writes the same `conflict` row, so it is told once by whichever comes first.
 
 **Migration numbers** (HOT-54, ADR-386 sections 1 and 3, `keeper_migrations`): every round that acts also checks the
 branch's own migrations against the new base tip of a base that declares `.agent/migrations.json`. When the keeper
@@ -179,7 +185,7 @@ from agent_runner.github import (
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations import settings as workgroup_settings
-from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
+from agent_runner.operations.extensions import CheckFailed, OperationFailed, PrecheckRequest
 from agent_runner.operations.rules import branch_valid, protected
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.prompts import queue, speaker
@@ -877,13 +883,20 @@ async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) ->
     `keeper_migrations.rivals` (its docstring lists them) when they fail, so a conflict or behind notice that waits is
     still handed over (it renames nothing). A `findings`
     notice is never named from such a partial read - an empty note would count as fixed - so the error stays and the
-    notice waits for a later round."""
+    notice waits for a later round. A tree GitHub lists only truncated (`size_exceeded` of `merge_base.tree_files`)
+    never lists whole in a later round: a conflict or behind notice goes without the note then (the conflict watch
+    writes such a conflict's row without its files, ADR-608, and an idle session gets its notice here)."""
     if row.merge_sha is not None:
         return await merge_note(client, item.repo, row.merge_sha)
     fmt = gitobj.object_format(pull.head_sha)
-    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha, fmt)
-    head = await merge_base.tree_files(client, item.repo, pull.head_sha, fmt)
-    base = await merge_base.tree_files(client, item.repo, pull.base_sha, fmt)
+    try:
+        o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha, fmt)
+        head = await merge_base.tree_files(client, item.repo, pull.head_sha, fmt)
+        base = await merge_base.tree_files(client, item.repo, pull.base_sha, fmt)
+    except OperationFailed as failed:
+        if failed.code != "size_exceeded" or row.outcome == FINDINGS:
+            raise
+        return ""
     series = await keeper_migrations.declared(client, item.repo, base)
     try:
         rivals = await keeper_migrations.rivals(
@@ -1034,14 +1047,15 @@ UNTOLD = (
 a stopped daemon until `_open` finishes it) is no finished merge."""
 
 
-async def _hand_over(
-    deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
-) -> bool:
-    """The notice of `row`, True when it reached the session (False: a later round tries again); the notes of earlier
-    merges of the keeper on older base tips whose notices were never handed over come first (of a merge that could not
-    update the workspace with its notice, which asks to check out the branch again), so a renumbering is told also
-    when the base moved again in between."""
-    env: SessionEnv = deliverer.env
+async def notice_of(
+    env: SessionEnv, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
+) -> tuple[str, list[str]]:
+    """The text of the notice of `row` as it is handed over, and the merge SHAs of the earlier merges it names: the
+    notes of earlier merges of the keeper on older base tips whose notices were never handed over come first (of a
+    merge that could not update the workspace with its notice, which asks to check out the branch again), so a
+    renumbering is told also when the base moved again in between. One prompt ID carries one text - the guest refuses
+    the same ID with another text (`id_conflict`) -, so the keeper (`_hand_over`) and the conflict watch
+    (`agent_runner.github.watch`, ADR-608) both build a row's notice here."""
     async with env.transaction() as conn:
         cur = await conn.execute(UNTOLD, (*item.key(), pull.base_sha))
         earlier = [Row(str(outcome), str(sha), [], created, False) for outcome, sha, created in await cur.fetchall()]
@@ -1049,15 +1063,11 @@ async def _hand_over(
     for old in earlier:
         notes += [_outcome_text(old, item, pull)] if old.outcome == STALE else []
         notes.append(await merge_note(client, item.repo, str(old.merge_sha)))
-    untold = [str(old.merge_sha) for old in earlier]
-    notice = prompt_id(item, pull.base_sha, row.created_at)
-    if not await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, *notes, migrations)):
-        return False
-    await _told(env, item, pull)
-    if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
-        async with env.transaction() as conn:
-            query = f"UPDATE runner.branch_keeper SET findings = %s WHERE {ROW_WHERE}"
-            await conn.execute(query, (migrations, *item.key(), pull.base_sha))
+    return notice_text(row, item, pull, *notes, migrations), [str(old.merge_sha) for old in earlier]
+
+
+async def told_earlier(env: SessionEnv, item: Candidate, untold: list[str]) -> None:
+    """The earlier merges a handed notice named (`notice_of`) count as told."""
     if untold:
         async with env.transaction() as conn:
             await conn.execute(
@@ -1065,6 +1075,23 @@ async def _hand_over(
                 " AND number = %s AND merge_sha = ANY(%s) AND notified_at IS NULL",
                 (*item.key(), untold),
             )
+
+
+async def _hand_over(
+    deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
+) -> bool:
+    """The notice of `row` (`notice_of`), True when it reached the session (False: a later round tries again)."""
+    env: SessionEnv = deliverer.env
+    text, untold = await notice_of(env, client, item, pull, row, migrations=migrations)
+    notice = prompt_id(item, pull.base_sha, row.created_at)
+    if not await notify(deliverer, item.session_id, notice, text):
+        return False
+    await _told(env, item, pull)
+    if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
+        async with env.transaction() as conn:
+            query = f"UPDATE runner.branch_keeper SET findings = %s WHERE {ROW_WHERE}"
+            await conn.execute(query, (migrations, *item.key(), pull.base_sha))
+    await told_earlier(env, item, untold)
     return True
 
 
@@ -1440,7 +1467,10 @@ async def run_once(deliverer: Any) -> None:
     """One round over every candidate (module docstring), all candidates side by side: it ends only when every
     candidate's round ended, so a slow one delays the next tick, and none holds the session's lock for longer than its
     switch."""
+    from agent_runner.github import watch  # noqa: PLC0415 - the central watch builds on this module (ADR-608)
+
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         found = await candidates(conn)
+    found += watch.extra(env.context, found)
     await asyncio.gather(*(_one(deliverer, item) for item in found), return_exceptions=True)
