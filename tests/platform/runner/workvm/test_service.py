@@ -1273,6 +1273,25 @@ def test_the_alarm_of_a_slow_start_writes_an_audit_row_through_the_outbox(monkey
     ]
 
 
+def test_the_device_name_is_the_label_its_organization_gave_it(store_dsn: str) -> None:
+    """The texts of the work VM queue name the device as `list_members` shows it: the label of its `device.profile` in
+    the organization of the request, read with the device's own ID from its store; None while it has none."""
+    from ..queries.kit import ODEV, ORG, RDEV, RKit, run  # noqa: PLC0415
+    from ..reconcile.rig import Rig  # noqa: PLC0415
+
+    async def body(k: RKit) -> None:
+        name = service.DeviceName(k.env.context)
+        assert await name(ORG) is None  # no profile of this device yet
+        k.events.add("alice", "device.profile", {"label": "Other device"}, scope="org", scope_id=ORG, ref=ODEV)
+        await k.pull()
+        assert await name(ORG) is None  # another device's label is not this device's name
+        k.events.add("alice", "device.profile", {"label": "Build box"}, scope="org", scope_id=ORG, ref=RDEV)
+        await k.pull()
+        assert await name(ORG) == "Build box"
+
+    run(Rig(store_dsn), body, profiles=False)
+
+
 def json_text(value: Any) -> str:
     import json  # noqa: PLC0415
 

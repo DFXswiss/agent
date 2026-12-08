@@ -574,8 +574,11 @@ point 9).
   than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
   new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
   still fill its running VMs. The refusal does not wait for a passing peak (`PASSING`): the hub places the next
-  attempt elsewhere (ADR-049). The attempt right after such a refusal is the hub's last resort - it found no better
-  device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
+  attempt elsewhere (ADR-049). The check and the booking of the start's core (§3.8: every start holds a core while it
+  boots) are one step under the device's lock, as for a slot (§3.4), so new main sessions of several workgroups that
+  arrive together count each other and do not all pass on the same idle cores; a start that then takes a slot hands
+  the booking to the slot (counted once), and a start that is refused or fails afterwards gives it back. The attempt
+  right after such a refusal is the hub's last resort - it found no better device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
   other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
   long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
   refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
@@ -1048,12 +1051,20 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place. The place belongs to the task
-  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for another
-  `WORKVM_QUEUE_SECONDS`, and the next request of the task or session stands where the first one stood - in the queue
-  and in the device's admission (its age). Only the request after a time-out continues a place: a request that comes
-  while another one of the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task
-  keeps its first age for ever. The place ends with the VM, another failure, or the end of the session or task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
-  admitted in the last 30 minutes, `Admission.estimate_s`; none when none was admitted). A request goes when every
+  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for the wait its answer
+  asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another `WORKVM_QUEUE_SECONDS`
+  (31 minutes by default, `_kept_seconds`), and the next request of the task or session within that time stands where
+  the first one stood - in the queue and in the device's admission (its age). A kept place holds nobody back while no
+  request of it waits. Only the request after a time-out continues a place: a request that comes while another one of
+  the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task keeps its first age
+  for ever. An implicit start that timed out while no call waited is answered to the next call; its place is kept for
+  the same time again from that answer on (once, only while it is still kept, `_renew_place`). An implicit start
+  cancelled for a larger one of its scope (ADR-390) hands its place on to that one (`_resized`). The place ends with
+  the VM, another failure, the end of the session or task, or when nobody took it up within the kept time; places live
+  in memory, so a runner restart forgets them with the queue. The `timeout` answer names the device (the label of its
+  `device.profile` in the request's organization, in printable ASCII, else "this device"), the place, how many wait,
+  an estimate (the place times the mean interval of the work VMs admitted in the last 30 minutes,
+  `Admission.estimate_s`; none when none was admitted) and how long the place is kept. A request goes when every
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).
@@ -1163,7 +1174,11 @@ use it up to 100 %.
   A session start refused for a passing peak (`cpu`, `disk`, `turn`) chooses again every 2 s for up to 60 s first
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile: a peak passes within twice the 30 s of a VM's boot (Release 44,
-  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
+  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). This wait is for the slot
+  of a VM only: the host check of a new main session (§3.3; `host_cpu`, `host_memory`) runs before it and refuses at
+  once, also for a CPU peak that would pass within those 60 s - a burst of boots included, whose cores it counts like
+  the slot's check -, because the hub places the next attempt on another device and the attempt that comes back
+  passes as the last resort. Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
   `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
   budget_mib= in_flight=` and `ahead_mib=` (turn) or `released_mib=` (memory) -, and the refused placement names the
   reason (`runner.vm.placement … code=capacity_exhausted detail=`). A stopped VM of an older golden whose replacement

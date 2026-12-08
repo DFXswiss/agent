@@ -143,6 +143,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
+        # migration 0091_device_placement_pause: a platform operator closed the device for new sessions
+        ("placement_paused_at", TS),
+        ("placement_paused_by", U),
+        ("placement_pause_reason", T),
     ],
     "device_presence": [
         ("device_id", U),
@@ -408,7 +412,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     # failed starts from a checkpoint (migration 0073_context_start_failures)
     "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
-    # instructions of a child on another device than its parent (ADR-631 section 7, migration 0091_child_prompts)
+    # instructions of a child on another device than its parent (ADR-631 section 7, migration 0092_child_prompts)
     "child_prompt": [
         ("operation_id", U),
         ("session_id", U),

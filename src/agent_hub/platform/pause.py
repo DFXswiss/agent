@@ -1,0 +1,87 @@
+"""Closing a device for new sessions (`PUT /v1/platform/devices/{device}/pause`, 03-api.md sections 4.6.2 and 4.11,
+ADR-075 addendum 11; CLI `agent-platform device pause|resume`).
+
+**Right** `platform:operator`: a user who holds the platform role `operator` (granted by the root in the platform log
+and not revoked, `agent_hub.platform.fleet.is_admin` with `OPERATOR_ROLES`); `inviter` is not enough. Anyone else is
+`403 forbidden`. An unknown or removed device is `404 not_found`.
+
+- `{paused: true, reason}` closes the device: `placement_paused_at` (hub clock), `placement_paused_by` (the operator)
+  and `placement_pause_reason` are stored and the audit row `device.pause` is written. A device that is closed already
+  keeps its time, operator and reason; nothing is written (`changed: false`).
+- `{paused: false}` opens it again: the three columns are cleared and the audit row `device.resume {since}` is written
+  (`since`: when it was closed). A device that is open: nothing is written (`changed: false`).
+
+The answer is `{device_id, changed, pause}` (`pause` as in the platform overview, `fleet.pause_json`). The device row is
+locked while it changes, so two operators at the same time get one change and one `changed: false`.
+
+What the switch does lies with the readers of the column, which read it on every placement (two hubs, restarts): the
+scheduler counts a closed device as offline (`agent_hub.scheduler.load`), and a new choice of it as a task's or a
+workgroup's device is refused (`agent_hub.placement.service.check`). Running sessions, their prompts, subagents (they
+start on their parent's device, `agent_hub.operations.children`), work VMs and resumes on a session's own VM are not
+touched: it is no drain.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.platform.fleet import is_admin, pause_json
+
+Connection = psycopg.Connection[Any]
+OPERATOR_ROLES = ("operator",)
+REASON_MAX = 200
+"""Characters of a reason: one line an operator reads in the platform overview beside the device, short enough for
+every row of that list (the database refuses more, migration `0091_device_placement_pause`)."""
+PAUSE = "device.pause"
+RESUME = "device.resume"
+
+
+def set_pause(
+    connection: Connection, user: UUID, device: UUID, *, paused: bool, reason: str | None, now: datetime
+) -> dict[str, Any]:
+    """Close (`paused`) or open the device for new sessions (module docstring)."""
+    if not is_admin(connection, user, OPERATOR_ROLES):
+        raise HubError("forbidden")
+    if paused == (reason is None):
+        # a reason belongs to a close and only to a close
+        raise HubError("request_invalid", detail={"pointers": ["/reason"]})
+    row = connection.execute(
+        "SELECT placement_paused_at, placement_paused_by, placement_pause_reason FROM hub.device"
+        " WHERE id = %s AND state <> 'removed' FOR UPDATE",
+        (device,),
+    ).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    since = row[0]
+    if (since is not None) == paused:
+        unchanged()  # an idempotent repeat writes no audit row (ADR-063 section 1)
+        return {"device_id": str(device), "changed": False, "pause": pause_json(*row)}
+    stored = (now, user, reason) if paused else (None, None, None)
+    connection.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = %s"
+        " WHERE id = %s",
+        (*stored, device),
+    )
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=PAUSE if paused else RESUME,
+            result="ok",
+            device_id=device,
+            target_kind="device",
+            target_id=str(device),
+            detail={} if paused else {"since": format_time(since)},
+        ),
+    )
+    return {"device_id": str(device), "changed": True, "pause": pause_json(*stored)}
