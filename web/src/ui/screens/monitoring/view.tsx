@@ -93,10 +93,24 @@ function useLive(org: string): void {
   }, [app, org, unknown, loadedAt]);
 }
 
-export interface MonitoringData {
+/** The overview of the route's org as it is loaded and kept live. */
+export interface OverviewData {
   readonly org: string;
   readonly entry: OrgMonitoring;
   readonly overview: Overview | null;
+}
+
+/** The overview of the route's org, live, and nothing more: what the monitoring page's warnings need (no titles, names
+ *  or rows, which only the pages with rows read). */
+export function useOverview(): OverviewData {
+  const { org } = useParams() as { org: string };
+  const { app } = useAppEnv();
+  useLive(org);
+  const entry = useStore((s) => orgMonitoring(s.monitoring, org), app.store);
+  return { org, entry, overview: entry.overview };
+}
+
+export interface MonitoringData extends OverviewData {
   /** Null until the overview is loaded. */
   readonly tree: Tree | null;
   readonly actions: TreeActions;
@@ -111,15 +125,12 @@ export interface MonitoringView extends MonitoringData {
 
 /** The overview of the route's org, live, with the open drill-downs and what the rows are built from (module comment). */
 export function useMonitoringData(): MonitoringData {
-  const { org } = useParams() as { org: string };
+  const { org, entry, overview } = useOverview();
   const { app } = useAppEnv();
   const { state } = useOrgView(org);
   const ready = state !== null;
   const directory = useDirectory(org, ready);
-  useLive(org);
-  const entry = useStore((s) => orgMonitoring(s.monitoring, org), app.store);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
-  const overview = entry.overview;
   const sessions = overview?.sessions ?? NO_SESSIONS;
   const selectSessionTitles = useMemo(() => selectTitles(sessions), [sessions]);
   const titles = useStore(selectSessionTitles, app.store);
@@ -165,7 +176,7 @@ export function useMonitoringView(): MonitoringView {
 }
 
 /** The note of a failed read of the overview. */
-export function OverviewError({ view }: { readonly view: MonitoringData }) {
+export function OverviewError({ view }: { readonly view: OverviewData }) {
   const { t } = useI18n();
   const { entry } = view;
   return entry.status === 'error' ? (

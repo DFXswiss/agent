@@ -223,6 +223,22 @@ describe('monitoring screen', () => {
     await cards();
   });
 
+  it('reads no task titles on the monitoring page, which shows no session, but on the page of the devices', async () => {
+    const t = await setup();
+    const wg = t.w.world.defaultWg;
+    const titleReads = () =>
+      t.w.client.of(`GET /v1/scopes/${wg}/events`).filter((call) => String(call.target).includes('task.meta')).length;
+    await screen.findByTestId('monitoring.capacity-warning');
+    // the overview is read and kept live, but nothing of its sessions is looked up
+    expect(t.w.client.of('GET /v1/monitoring/overview').length).toBeGreaterThan(0);
+    expect(titleReads()).toBe(0);
+    await act(async () => {
+      t.router.navigate(devicesPath(t.w));
+    });
+    await cards();
+    await waitFor(() => expect(titleReads()).toBeGreaterThan(0));
+  });
+
   it('says that nothing needs attention while the hub counts no warning', async () => {
     await setup({
       body: (w) => ({ ...overview(w, Date.now()), summary: { capacity_low: 0, memory_alarms: 0, unassigned: 0 } }),

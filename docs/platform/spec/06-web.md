@@ -1814,8 +1814,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
-  host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
-  default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  host name). Wherever a hub list names the device – this list (the one card of a device, ADR-760; the monitoring pages name
+  no device), the "Device" choice of the composer and the default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person

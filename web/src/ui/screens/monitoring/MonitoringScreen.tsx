@@ -10,12 +10,13 @@ import { Link } from 'react-router-dom';
 import { hostShort } from '../../../core/org/capacity';
 import { useI18n } from '../../i18n';
 import { useUnits } from './units';
-import { OverviewError, useMonitoringData } from './view';
+import { OverviewError, useOverview } from './view';
 
 export function MonitoringScreen() {
   const { t } = useI18n();
   const units = useUnits();
-  const view = useMonitoringData();
+  // the overview alone: this page shows no session, so it reads no task titles (`useOverview`)
+  const view = useOverview();
   const { org, overview, entry } = view;
   const summary = overview?.summary ?? null;
   const low = summary?.capacity_low ?? 0;
