@@ -28,12 +28,13 @@ end tracks them.
 - **Compatibility fallbacks for older hubs** (task `status`/`urgency`, `agent_path` numbering, old-hub paging): they
   are removed once no supported hub lacks the field, not moved.
 
-## In progress elsewhere
+## Moved already
 
 - **"Abos" figures** (net free per subscription, headline, Fable variant, history curve, 7-day preview, "usable now x
-  of y", next release, least-free order, token-file state): task `01a24219-07a5`, pull request #637.
-  `web/core/subscriptions/subscriptions.ts:590-869`, `history.ts`, `preview.ts`, `core/credentials/quotas.ts:70`;
-  CLI twins `cli/subhistory.py`, `cli/subpreview.py`. Not duplicated here.
+  of y", next release, least-free order, token-file state): moved by pull request #637 (task `01a24219-07a5`). The hub
+  computes them (`GET /v1/me/subscriptions/summary`, `agent_hub.subscriptions.summary`, ADR-091 §3e); the page and the
+  tool (`subscriptions summary`) show them as they are. Only "Model access and quotas" keeps `freePercent` of
+  `core/credentials/quotas.ts`, by the same rule (part of M4). Not duplicated here.
 
 ## Areas
 
@@ -173,7 +174,7 @@ after M1.
 
 | Area | Pull request | State |
 |---|---|---|
-| Abos figures | #637 (task `01a24219-07a5`) | in progress elsewhere |
+| Abos figures | #637 (task `01a24219-07a5`) | done (with the merge of #637) |
 | M1 Agent state, situation and next step | #644 | done (merged) |
 | M2 Task and session facts | #661 | open; the session check of `hosted.ts` was removed by #649 |
 | M3 Usage, consumption, billing and prices | #645 | open |

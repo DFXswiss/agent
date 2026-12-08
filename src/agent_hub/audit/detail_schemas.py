@@ -422,6 +422,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["device_kind"],
     },
+    "device.pause": {"properties": {}, "required": []},
+    "device.resume": {
+        "properties": {
+            "since": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ]
+        },
+        "required": ["since"],
+    },
     "device_request.answered": {
         "properties": {
             "kind": [
@@ -1725,7 +1740,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
     "read.me.subscriptions.usage.hours": {"properties": {}, "required": []},
-    "read.me.subscriptions.history": {"properties": {}, "required": []},
+    "read.me.subscriptions.summary": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},

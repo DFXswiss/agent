@@ -34,8 +34,6 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
-  '/platform/invites': 'the header link of inviters',
-  '/platform/fleet': 'the header link of platform admins',
 };
 
 /** Each view and the one module that renders it. */

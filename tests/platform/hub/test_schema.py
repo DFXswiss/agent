@@ -143,6 +143,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
+        # migration 0091_device_placement_pause: a platform operator closed the device for new sessions
+        ("placement_paused_at", TS),
+        ("placement_paused_by", U),
+        ("placement_pause_reason", T),
     ],
     "device_presence": [
         ("device_id", U),
@@ -436,7 +440,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
     ],
-    # ADR-608, migration 0091_pr_watch: the merge state of a link and the conflict notice that waits for a session
+    # ADR-608, migration 0092_pr_watch: the merge state of a link and the conflict notice that waits for a session
     "pr_link_watch": [
         ("wg_id", U),
         ("epoch", INT),
@@ -1302,7 +1306,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
-        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0091_pr_watch
+        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0092_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52

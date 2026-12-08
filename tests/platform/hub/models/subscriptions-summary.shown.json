@@ -1,0 +1,104 @@
+{
+  "variants": {
+    "fable": {
+      "accounts": [
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a6",
+          "net": null
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a5",
+          "net": null
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a4",
+          "net": "33.5%"
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a3",
+          "net": "40%"
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a2",
+          "net": "0%"
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a1",
+          "net": "12%"
+        },
+        {
+          "key": "operator:seat-b",
+          "net": "0%"
+        }
+      ],
+      "sections": [
+        {
+          "category": "workspace",
+          "counted": 5,
+          "net": "13%",
+          "next_release": "2026-11-21T13:00:00.123Z",
+          "subscriptions": 6,
+          "usable": 2
+        },
+        {
+          "category": "view",
+          "counted": 0,
+          "net": "33.5%",
+          "next_release": null,
+          "subscriptions": 1,
+          "usable": 0
+        }
+      ]
+    },
+    "general": {
+      "accounts": [
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a6",
+          "net": null
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a5",
+          "net": null
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a4",
+          "net": "33.5%"
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a3",
+          "net": "40%"
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a2",
+          "net": "0%"
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a1",
+          "net": "42%"
+        },
+        {
+          "key": "operator:seat-b",
+          "net": "0%"
+        }
+      ],
+      "sections": [
+        {
+          "category": "workspace",
+          "counted": 5,
+          "net": "20.5%",
+          "next_release": "2026-11-21T13:00:00.123Z",
+          "subscriptions": 6,
+          "usable": 2
+        },
+        {
+          "category": "view",
+          "counted": 0,
+          "net": "33.5%",
+          "next_release": null,
+          "subscriptions": 1,
+          "usable": 0
+        }
+      ]
+    }
+  }
+}

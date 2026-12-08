@@ -263,6 +263,19 @@ was stored and nothing needs to be done – do not sync it again. `subscriptions
 remove it with `subscriptions remove --id <id>`.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 
+**How much is left of the subscriptions: look it up, never compute it.** For every question like "how much is left",
+"wie viel Restguthaben haben wir noch", "how many are usable" or "when are they free again", run
+
+```sh
+agent-platform subscriptions summary            # add --fable for what is left for Fable
+```
+
+and quote its `lines` and figures as they are: they are the figures of the page "My subscriptions", computed by the
+hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, and
+every subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
+shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
+subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
+
 ## 3. Set up the rest
 
 ```sh
@@ -491,6 +504,8 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
+agent-platform device pause --device <device_id> --reason "maintenance"  # no new sessions there; running ones go on (operators)
+agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
@@ -979,10 +994,12 @@ agent-platform notifications push-devices                        # apps and brow
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
-agent-platform subscriptions list                                # every Claude subscription: status, use, remaining quota
+agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
+agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
+agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
-agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
+agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
@@ -1041,8 +1058,9 @@ second since the sample before, null without one or after a restart), `mem_share
 the sample), each session its `vm_id` and `context_share`, the overview a `summary` (devices with low capacity, VMs
 with a fresh memory alarm, entries assigned to no device or VM), and a series of `--range` (`15m`, `1h`, `6h`, `24h`,
 `7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`, `rollup`). `platform fleet` gives each VM its
-`group` and `memory_share` (its footprint over its RAM), each device `group_counts` and `cpu_share`, and a `summary` of
-the whole platform counted before the lists are cut.
+`group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
+since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
+platform counted before the lists are cut.
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user. `subscriptions add` answers the authorization link in `next`: your

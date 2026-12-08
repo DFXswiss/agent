@@ -228,7 +228,7 @@ whose device takes the watch over at its next read. It is visible: the link's `w
 
 ## Consequences
 
-- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0091_pr_watch`), two device routes, the read audit
+- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0092_pr_watch`), two device routes, the read audit
   `read.device.pr_watch`, the audit `pr.conflict {epoch, event}` on the task (`detected` for a new conflict, `told`
   when a session was told, `started` when a session was started for a notice; a report that only confirms a known
   state audits nothing), the runner module `github.watch` and the runner-only crypto module `crypto.prnotice`.
