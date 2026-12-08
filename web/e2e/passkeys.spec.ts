@@ -19,12 +19,21 @@ test('a second passkey on another device unlocks the same identity, the first is
 }) => {
   const platform = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
-  const usb = await addAuthenticator(page, { transport: 'usb' });
   await page.getByTestId('shell.settings').click();
   await expect(page.getByTestId('passkeys.item')).toHaveCount(1);
   await expect(page.getByTestId('passkeys.last')).toBeVisible();
+  // The platform passkey (the account's only one) confirms the addition; the roaming authenticator is plugged in once
+  // that is done, so the new passkey lands there. A virtual roaming authenticator without a passkey of the account ends
+  // the confirmation's get() in Chromium instead of leaving the choice to the person, as a browser's own dialog does.
+  const roaming: { authenticator?: VirtualAuthenticator } = {};
+  await page.route('**/v1/passkeys/register/begin', async (route) => {
+    roaming.authenticator = await addAuthenticator(page, { transport: 'usb' });
+    await route.continue();
+  });
   await page.getByTestId('passkeys.add.other-device').click();
   await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm');
+  await page.unroute('**/v1/passkeys/register/begin');
+  const usb = roaming.authenticator!;
   expect(await usb.credentials()).toHaveLength(1);
   expect(await platform.credentials()).toHaveLength(1);
   await page.getByTestId('passkeys.add.confirm').click();
@@ -64,10 +73,17 @@ test('the hub refuses the last passkey when the list is stale, and removing this
 }) => {
   const platform = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
-  const usb = await addAuthenticator(page, { transport: 'usb' });
   await page.getByTestId('shell.settings').click();
+  // the roaming authenticator is plugged in once the platform passkey has confirmed the addition (first test)
+  const roaming: { authenticator?: VirtualAuthenticator } = {};
+  await page.route('**/v1/passkeys/register/begin', async (route) => {
+    roaming.authenticator = await addAuthenticator(page, { transport: 'usb' });
+    await route.continue();
+  });
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  await page.unroute('**/v1/passkeys/register/begin');
+  const usb = roaming.authenticator!;
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   // the roaming authenticator already holds a passkey of the account
   await page.getByTestId('passkeys.add.other-device').click();
