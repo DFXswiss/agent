@@ -100,7 +100,7 @@ start from today's screens: it applies the criteria to what #704 leaves, and mea
 
 ## 4. WP-2 – A task and a session
 
-Routes: `/o/:org/t/:task` with every tab, `/o/:org/s/:session` with every tab.
+Routes: `/o/:org/t/:task` with every tab, `/o/:org/s/:session` with every tab, `/o/:org/starts`.
 
 ### `/o/:org/t/:task` – the task page
 
@@ -148,9 +148,30 @@ Routes: `/o/:org/t/:task` with every tab, `/o/:org/s/:session` with every tab.
   in words whether something is to do. Tabs: Chat (default) is a log as on the task; Subagents (`?tab=children`)
   lists ten with "Show all {n}"; Browser (`?tab=browser`) keeps its live view, its record is a log.
 
+### `/o/:org/starts` – who started whom
+
+The route came with `develop` after the review ([ADR-715](adr/715-who-started-whom.md),
+[spec/06-web.md §5.3a](spec/06-web.md#53a-who-started-whom-oorgstarts-adr-715)): the start tree of the sessions of an
+organization, from the creator of each task over its main session down to every subagent. It belongs to this package
+because it is the same view as the tab "Sessions" of a task at the scope of the organization.
+
+- **Defects (measured by the guard with the large data set, before any conversion):** 5 739 px high at the desktop
+  size (limit 1 385) and 7 017 px at the phone size (limit 2 532); the tree `starts.tree` opens with 100 rows (limit
+  10); the start time of every row and the time of the data in the header carry milliseconds. **From its
+  specification, not measured:** every session row shows a shortened session ID as its label (C9); the page has no
+  search and no filter, the order is fixed (pinned tasks first, then the latest activity).
+- **Target:** the summary first: the time of the data as a relative time and the number of sessions, in total and per
+  model, in at most six figures (the models beyond five behind "more"). Then the first ten top nodes in the hub's
+  order, the pinned ones first, each collapsed to one row: creator or title, model badge, relative start time, how
+  many it started. Opening a node shows its branch. "Show all {n}" leads to the sub-page with the whole tree in the
+  shared list, a search and the filters model and pinned (C4, C5). A session is named by its handle and model, its ID
+  behind the copy control. The pin, the link of a title to its task and the live joining of new sessions stay.
+
 ### Files, acceptance, dependencies
 
-- **Files:** `web/src/ui/screens/task/`, `web/src/ui/screens/session/`, `web/src/ui/task-tabs/` (except the audit
+- **Files:** `web/src/ui/screens/starts/` (with `StartsScreen.tsx`, which calls `formatEventTime` twice), the catalog
+  `lazy/starts`, the specs `web/e2e/volume/starts.spec.ts` and `web/tests/ui/starts.test.tsx`;
+  `web/src/ui/screens/task/`, `web/src/ui/screens/session/`, `web/src/ui/task-tabs/` (except the audit
   view it only reuses), `web/src/ui/chat-items/`, `web/src/ui/claude-items/`, `web/src/ui/composer/`,
   `web/src/ui/countdown/`, `web/src/ui/attachments/`, `web/src/ui/browser/`, `web/src/ui/logs/`, `web/src/ui/modes/`,
   `web/src/ui/vm-queue/`; catalogs `catalog/task`, `catalog/session`, `catalog/workvm`, `lazy/chat-list`,
@@ -158,8 +179,9 @@ Routes: `/o/:org/t/:task` with every tab, `/o/:org/s/:session` with every tab.
   `lazy/resume`, `lazy/countdown`, `lazy/logs`, `lazy/modes`, `lazy/queue`, `lazy/attach`, `lazy/guest-error`,
   `lazy/vmqueue`; specs `web/e2e/volume/task-tabs.spec.ts`, `task-chat.spec.ts`, `session.spec.ts`, `live.spec.ts`,
   `e2e/platform/specs/e2e-29-smartphone.spec.ts` (its time format, ADR-796 §7) and the unit tests of these screens.
-- **Acceptance:** section 2 point 5 for the route and for every `?tab=` of both pages; the tab bar does not scroll
-  sideways at 390 px; no element reaches beyond the window at either size.
+- **Acceptance:** section 2 point 5 for each route and for every `?tab=` of the task and the session page; the tab
+  bar does not scroll sideways at 390 px; no element reaches beyond the window at either size; `/o/:org/starts` and
+  the tab "Sessions" of a task name a session the same way.
 - **Depends on:** #796 merged. Uses, without changing them: the audit view (WP-4), the whiteboard components (WP-6),
   `lazy/tasks` and `lazy/ticketing` (WP-1), `lazy/model` and `lazy/identities` (WP-5, WP-3).
 
@@ -526,7 +548,7 @@ packages change one file:
 | Package | Files that show or state the old form |
 |---|---|
 | WP-1 | `web/src/ui/screens/home/AttentionItem.tsx`, `web/src/ui/screens/tasks/TaskItem.tsx`, `web/src/ui/screens/tasks/TableView.tsx`, `web/e2e/devices/ticketing.spec.ts` |
-| WP-2 | `web/src/ui/task-tabs/chat/EventTime.tsx`, `web/src/ui/task-tabs/terminal/look.tsx`, `web/src/ui/task-tabs/history/HistoryTab.tsx`, `web/src/ui/task-tabs/operations/OperationsTab.tsx`, `web/src/ui/task-tabs/consumption/ConsumptionTab.tsx`, `web/src/ui/task-tabs/details/DetailsTab.tsx`, `web/src/ui/screens/task/DeviceFailureNotice.tsx`, `web/src/ui/countdown/parts.tsx`, `web/src/ui/claude-items/mac.state.tsx`, `web/src/ui/claude-items/parts/Hook.tsx`, `web/src/ui/browser/BrowserTab.tsx`, `web/src/ui/browser/ClaudeState.tsx`, `web/tests/ui/claude-look.test.tsx`, `e2e/platform/specs/e2e-29-smartphone.spec.ts` |
+| WP-2 | `web/src/ui/screens/starts/StartsScreen.tsx`, `web/src/ui/task-tabs/chat/EventTime.tsx`, `web/src/ui/task-tabs/terminal/look.tsx`, `web/src/ui/task-tabs/history/HistoryTab.tsx`, `web/src/ui/task-tabs/operations/OperationsTab.tsx`, `web/src/ui/task-tabs/consumption/ConsumptionTab.tsx`, `web/src/ui/task-tabs/details/DetailsTab.tsx`, `web/src/ui/screens/task/DeviceFailureNotice.tsx`, `web/src/ui/countdown/parts.tsx`, `web/src/ui/claude-items/mac.state.tsx`, `web/src/ui/claude-items/parts/Hook.tsx`, `web/src/ui/browser/BrowserTab.tsx`, `web/src/ui/browser/ClaudeState.tsx`, `web/tests/ui/claude-look.test.tsx`, `e2e/platform/specs/e2e-29-smartphone.spec.ts` |
 | WP-3 | `web/src/ui/screens/members/OpenInvites.tsx`, `web/src/ui/screens/members/InviteSection.tsx`, `web/src/ui/screens/workgroups/WorkgroupsScreen.tsx`, `web/src/ui/screens/devices/DevicesScreen.tsx`, `web/src/ui/screens/devices/AddDevice.tsx`, `web/src/ui/screens/wg-settings/SupportSection.tsx`, `web/src/ui/settings/sections/billing/index.tsx` |
 | WP-4 | `web/src/ui/screens/audit/AuditView.tsx`, `web/e2e/audit.spec.ts`, `web/src/ui/charts/DataTable.tsx`, `web/src/ui/screens/monitoring/units.ts` |
 | WP-5 | `web/src/ui/settings/sections/passkeys/PasskeyList.tsx`, `web/src/ui/settings/sections/passkeys/ThisBrowser.tsx`, `web/src/ui/settings/sections/agents/index.tsx`, `web/src/ui/settings/sections/agents/SecurityActivity.tsx`, `web/src/ui/settings/sections/credentials/CredentialList.tsx`, `web/src/ui/screens/platform-invites/PlatformInvitesScreen.tsx` |
@@ -549,7 +571,7 @@ packages change one file:
 | Package | Routes | Waits for | Parallel with |
 |---|---|---|---|
 | WP-1 | `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` | #796, #704 | WP-2 … WP-7 |
-| WP-2 | `/o/:org/t/:task` (12 tabs), `/o/:org/s/:session` (3 tabs) | #796 | WP-1, WP-3 … WP-7 |
+| WP-2 | `/o/:org/t/:task` (12 tabs), `/o/:org/s/:session` (3 tabs), `/o/:org/starts` | #796 | WP-1, WP-3 … WP-7 |
 | WP-3 | `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/github`, `/o/:org/billing`, `/o/:org/w/:wg/settings` | #796 | the other page packages |
 | WP-4 | `/o/:org/monitoring`, `/o/:org/monitoring/unassigned`, `/o/:org/audit` | #796 | the other page packages |
 | WP-5 | `/settings`, `/settings/preferences`, `/settings/connections`, `/subscriptions/access`, `/platform/invites` | #796 | the other page packages |

@@ -249,7 +249,7 @@ work package:
 | Package | Routes |
 |---|---|
 | WP-1 | the task pages `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg`, on top of the task dashboard in the "DFX Work" design (pull request #704) |
-| WP-2 | a task with all its tabs `/o/:org/t/:task`, a session `/o/:org/s/:session` |
+| WP-2 | a task with all its tabs `/o/:org/t/:task`, a session `/o/:org/s/:session`, the start tree of the sessions `/o/:org/starts` (ADR-715, which came with `develop` after the review) |
 | WP-3 | the organization: members, workgroups, devices, GitHub accounts, credit and usage, workgroup settings |
 | WP-4 | monitoring, its entries without a device, audit |
 | WP-5 | account, preferences, connections, model access, platform invitations |
