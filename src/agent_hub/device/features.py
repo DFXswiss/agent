@@ -58,6 +58,11 @@ like `log.support`.
 only while every active device assigned to a workgroup of the org has announced it and `agent.profiles`
 (`agent_hub.analysis.request`, `409 peer_outdated`).
 
+`task.model` (KONZEPT E-65, ADR-641 section 2): the runner reads `model_required` of a session in the device state and
+runs the task's model as a required model (never the access default instead). The hub refuses to store a task's model
+(`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`) while an active device assigned to a workgroup of the org
+has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outdated`); clearing it is always allowed.
+
 `prompt.withdraw` (KOR-46, ADR-083 section 3): the runner withdraws a pending prompt listed in `prompt_queue.withdrawn`
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
@@ -102,8 +107,13 @@ AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
 CI_CHECKS = "ci.checks"
 """The runner has a CI area that runs checks: the hub hands CI checks only to such a device (ADR-631 section 8)."""
+TASK_MODEL = "task.model"
+"""The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (23 with every GitHub way and a CI area since ADR-631) and some more."""
+"""Room for every token a runner announces (at most 25 since `log.agents_alongside`, `task.model` and a CI area,
+ADR-432, ADR-641 and ADR-631: the 21 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and
+some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
+runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

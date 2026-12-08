@@ -56,6 +56,11 @@ runner log and the metrics.
   (`choose`/`pick`/`peek`/`used_up` with `model`); a session bound to it moves to another entry that is not known to
   refuse the model, by its renewal (`model.gateways.operator_target`); without one it keeps what it holds and waits
   (`model.fallback.renew`). It still serves other models.
+- **The week of a required model** (ADR-641 section 6): for a session with a required model (`week` of
+  `choose`/`pick`/`peek`/`used_up`) an entry whose latest reading shows the week of that model's family used up
+  (`model.limits.Limits.week_until`, `Pool.week_full`) is no choice and is used up for that session until the week's
+  reset (the release time of its wait; `held` starts a waiting session on it). Sessions without a required model count
+  the whole windows only, as before.
 - **Shared subscriptions** (KOR-69, ADR-090 section 3): further Claude subscriptions of users that the desired state
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`): the record is
   fetched and verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
@@ -237,6 +242,9 @@ class Pool:
     """The file's access is marked used up (`model.limits`; wired by `pool_for`)."""
     refuses: Callable[[str, str | None], bool] = lambda _name, _model: False
     """The file's current content refused the model ("not in the plan", `model.limits.Limits.refuses`; HOT-26)."""
+    week_full: Callable[[str, str | None], float | None] = lambda _name, _model: None
+    """The reset of the week of the model's family that the entry's latest reading shows used up, else None
+    (`model.limits.Limits.week_until`; ADR-641 section 6, wired by `attach`)."""
     quota: dict[str, float] = field(default_factory=dict)
     """File name -> `used_percent` of its fullest window of the last reading (`model.limits.fullest`)."""
     measured: dict[str, float] = field(default_factory=dict)
@@ -388,10 +396,13 @@ class Pool:
         assert entry.identity is not None
         return entry.token, entry.identity
 
-    def choose(self, exclude: Iterable[str] = (), org_id: str | None = None, model: str | None = None) -> str | None:
+    def choose(
+        self, exclude: Iterable[str] = (), org_id: str | None = None, model: str | None = None, week: str | None = None
+    ) -> str | None:
         """The usable entry for a new binding of a session of `org_id` (module docstring), or None; without an
         organization the token files only (their organizations were checked by the caller). With `model` an entry
-        that refused that model is left out (HOT-26)."""
+        that refused that model is left out (HOT-26); with `week` (a required model, ADR-641 section 6) an entry whose
+        week of that model's family is used up (`week_full`)."""
         skipped = set(exclude)
         usable = [
             name
@@ -400,6 +411,7 @@ class Pool:
             and self.state(name) == USABLE
             and (name in self.files if org_id is None else self.allowed(name, org_id))
             and not self.refuses(name, model)
+            and self.week_full(name, week) is None
         ]
         if not usable:
             return None
@@ -411,9 +423,10 @@ class Pool:
 
         return min(usable, key=order)
 
-    def skipped(self, org_id: str | None = None, model: str | None = None) -> dict[str, str]:
+    def skipped(self, org_id: str | None = None, model: str | None = None, week: str | None = None) -> dict[str, str]:
         """Why each entry is no choice of `choose` for a session of `org_id` on `model`: `not_allowed`, its state
-        (`exhausted`, `blocked`, `deferred`, `ignored`) or `refuses_model` (HOT-26); the usable ones are left out."""
+        (`exhausted`, `blocked`, `deferred`, `ignored`), `refuses_model` (HOT-26) or `model_week` (the week of the
+        required model `week` used up, ADR-641 section 6); the usable ones are left out."""
         found: dict[str, str] = {}
         for name in self.entries():
             state = self.state(name)
@@ -423,6 +436,8 @@ class Pool:
                 found[name] = state
             elif self.refuses(name, model):
                 found[name] = "refuses_model"
+            elif self.week_full(name, week) is not None:
+                found[name] = "model_week"
         return found
 
     def base(self, names: Iterable[str]) -> float:
@@ -557,6 +572,7 @@ def attach(context: Any, pool: Pool) -> None:
         return found.refuses(limits.operator_key(name), model, identity)
 
     pool.refuses = refuses
+    pool.week_full = lambda name, model: found.week_until(limits.operator_key(name), model)
 
 
 # -- bindings (`runner.operator_binding`) ------------------------------------------------------------------------------
@@ -690,17 +706,19 @@ async def observed(
     return name, counts
 
 
-async def pick(context: Any, org_id: str, model: str | None = None) -> tuple[str, str, Identity] | None:
+async def pick(
+    context: Any, org_id: str, model: str | None = None, week: str | None = None
+) -> tuple[str, str, Identity] | None:
     """A usable entry for a new session of `org_id` on `model`: `(name, token, identity)`; None when the organization
     may use neither the files nor a shared subscription, or none is usable (an entry that refused the model is
-    none)."""
+    none; with `week`, a required model, neither is one whose week of that model is used up, ADR-641 section 6)."""
     pool = await refreshed(context)
     if pool is None or not pool.serves(org_id):
         return None
-    name = pool.choose(org_id=org_id, model=model)
+    name = pool.choose(org_id=org_id, model=model, week=week)
     if name is None:
         # every entry with the reason it is no choice, so a wait on a used-up entry explains itself in the log
-        why = ",".join(f"{entry}:{reason}" for entry, reason in sorted(pool.skipped(org_id, model).items()))
+        why = ",".join(f"{entry}:{reason}" for entry, reason in sorted(pool.skipped(org_id, model, week).items()))
         pool.log(f"runner.model operator_pool_empty problem={pool.problem or 'none'}{f' skipped={why}' if why else ''}")
         return None
     current = pool.current(name)
@@ -708,37 +726,55 @@ async def pick(context: Any, org_id: str, model: str | None = None) -> tuple[str
     return name, *current
 
 
-async def peek(context: Any, org_id: str, model: str | None = None) -> str | None:
-    """The entry `pick` would take for a session of `org_id` on `model` now, without binding or logging (ADR-081: what
-    a resume would get)."""
+async def peek(context: Any, org_id: str, model: str | None = None, week: str | None = None) -> str | None:
+    """The entry `pick` would take for a session of `org_id` on `model` (with `week`: a required model) now, without
+    binding or logging (ADR-081: what a resume would get)."""
     pool = await refreshed(context)
     if pool is None or not pool.serves(org_id):
         return None
-    return pool.choose(org_id=org_id, model=model)
+    return pool.choose(org_id=org_id, model=model, week=week)
 
 
-def used_up(context: Any, org_id: str, model: str | None = None) -> list[tuple[float, str]]:
+STARTABLE = frozenset({EXHAUSTED, USABLE, DEFERRED})
+"""The states of an entry whose week of a required model counts (`used_up`, `held`): its token is current and not
+blocked."""
+
+
+def used_up(context: Any, org_id: str, model: str | None = None, week: str | None = None) -> list[tuple[float, str]]:
     """`(release time, name)` of the used-up entries of the pool for a session of `org_id` on `model`, earliest first;
     empty when the organization may use none of them (ADR-081 section 3: the pool's step waits for the earliest
-    release; an entry that refused the model is no release, HOT-26)."""
+    release; an entry that refused the model is no release, HOT-26). With `week` (a required model, ADR-641 section 6)
+    an entry whose week of that model's family is used up is used up as well, until that week's reset (an exhausted
+    one until the later of both)."""
     pool = pool_for(context)
     if pool is None:
         return []
     found = limits.limits_for(context)
     released: list[tuple[float, str]] = []
     for name in pool.entries():
+        if not pool.allowed(name, org_id) or pool.refuses(name, model):
+            continue
+        state = pool.state(name)
         limit = found.active(limits.operator_key(name))
-        allowed = pool.allowed(name, org_id) and not pool.refuses(name, model)
-        if allowed and pool.state(name) == EXHAUSTED and limit is not None and limit.until is not None:
-            released.append((limit.until, name))
+        whole = limit.until if state == EXHAUSTED and limit is not None else None
+        weekly = pool.week_full(name, week) if state in STARTABLE else None
+        if state == EXHAUSTED and whole is not None:
+            released.append((max(whole, weekly or whole), name))
+        elif state != EXHAUSTED and weekly is not None:
+            released.append((weekly, name))
     return sorted(released)
 
 
-def held(context: Any, name: str) -> tuple[str, Identity] | None:
-    """The token and identity of a used-up entry a waiting session starts on (ADR-081 section 3), else None."""
+def held(context: Any, name: str, week: str | None = None) -> tuple[str, Identity] | None:
+    """The token and identity of a used-up entry a waiting session starts on (ADR-081 section 3; with `week`, a
+    required model, also a usable or deferred one whose week of that model is used up, ADR-641 section 6), else
+    None."""
     pool = pool_for(context)
     entry = None if pool is None else pool.entries().get(name)
-    if pool is None or entry is None or pool.state(name) != EXHAUSTED:
+    if pool is None or entry is None:
+        return None
+    state = pool.state(name)
+    if state != EXHAUSTED and (state not in STARTABLE or pool.week_full(name, week) is None):
         return None
     assert entry.token is not None
     assert entry.identity is not None

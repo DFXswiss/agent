@@ -1,0 +1,52 @@
+{
+  "default": {
+    "model_access": "auto",
+    "model_id": null
+  },
+  "models": [
+    {
+      "model_id": "claude-fable-5-2",
+      "label": "Claude Fable 5.2",
+      "retires": null,
+      "context_window": 1000000,
+      "max_output": 128000,
+      "price_per_mtok": {
+        "input": 8.0,
+        "output": 40.0,
+        "cache_read": 0.2,
+        "cache_write": 10.0
+      },
+      "available": true,
+      "state": "available",
+      "until": null,
+      "selectable": true,
+      "access": [
+        {
+          "kind": "subscription",
+          "available": true,
+          "reason": null,
+          "until": null
+        },
+        {
+          "kind": "operator",
+          "available": false,
+          "reason": "quota_used_up",
+          "until": "2026-12-08T09:00:00.000Z"
+        },
+        {
+          "kind": "api_key",
+          "available": false,
+          "reason": "no_access",
+          "until": null
+        }
+      ]
+    }
+  ],
+  "withheld": [
+    {
+      "model_id": "claude-mythos-5-2",
+      "label": "Claude Mythos 5.2",
+      "reason": "verified_organizations_only"
+    }
+  ]
+}

@@ -116,6 +116,10 @@ def test_a_writer_assigns_and_clears_the_task_profile(ops: Ops, published: Memor
     snapshot = BUILTIN["read_only"].as_json()
     assert response.json() == {"profile": snapshot}
     assert [frame["agent_profile"] for frame in frames(published, "task")] == [snapshot]
+    # every session of the task gets its new effective profile at once (contracts/changes/TASK-SESSION-FACTS.md)
+    sessions = frames(published, "session")
+    assert [frame["session"]["session_id"] for frame in sessions] == [session]
+    assert sessions[0]["session"]["effective_profile"] == snapshot
     assert _reconciles(published) == [ops.scene.device.id]
     [row] = audit_rows(ops.desk, "task.agent_profile")
     assert row[-1] == {"profile": "read_only", "reads": "all"}
@@ -124,8 +128,10 @@ def test_a_writer_assigns_and_clears_the_task_profile(ops: Ops, published: Memor
     assert writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": "read_only"}).status_code == 200
     assert list(published.items()) == []
     assert len(audit_rows(ops.desk, "task.agent_profile")) == 1
+    published.clear()
     cleared = writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": None})
     assert cleared.json() == {"profile": None}
+    assert [frame["session"]["effective_profile"] for frame in frames(published, "session")] == [None]
     assert audit_rows(ops.desk, "task.agent_profile")[-1][-1] == {"profile": None, "reads": None}
     assert session in ops.scene.sessions
 
