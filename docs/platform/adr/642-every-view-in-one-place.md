@@ -84,6 +84,10 @@ Header: Platform (platform roles)       /platform/invites, /platform/fleet
 Public                                  /, /login, /recover, /invite, /connect, /security
 ```
 
+(Amended by [ADR-765](765-header-without-navigation.md), 2026-12-07: "Platform" is a category of the main navigation
+with the pages "Devices and VMs" `/platform/fleet` and "Invitations" `/platform/invites`, shown to the platform roles
+only; the category "Account" is reached from one account entry of the header on every width, no longer from "More".)
+
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 

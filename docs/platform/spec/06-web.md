@@ -1843,7 +1843,9 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
 Shown to users with the role `inviter` and, while the root-signed switch `open_platform_invites` is on, to every user
-(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
+(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. The page
+"Invitations" is in the category "Platform" of the main navigation, shown only to these users
+([ADR-765](../adr/765-header-without-navigation.md)). Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired (windowed, newest first, paged with "Load more", §7.1), revoke.
 
 ### 7.5 Org switcher
@@ -1856,7 +1858,8 @@ screen says so. Private organizations are only created from a platform invitatio
 ### 7.6 Platform devices and VMs (`/platform/fleet`, `platform:admin`)
 
 Shown to platform admins: users whose verified platform log grants the role `operator` or `inviter` (the switch
-`open_platform_invites` grants nothing here); the header link "Devices and VMs" sits next to the platform invitations.
+`open_platform_invites` grants nothing here); "Devices and VMs" is the first page of the category "Platform" of the
+main navigation, next to the platform invitations ([ADR-765](../adr/765-header-without-navigation.md)).
 Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
 (`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
 
@@ -2283,13 +2286,15 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 - The navigation is a tree ([ADR-642](../adr/642-every-view-in-one-place.md), rule
   [E-61](../KONZEPT.md#e-61)): the main navigation shows the top level once – Home, Tasks, Orchestrator, AI
-  subscriptions ("KI-Abos"), Community, Organization, Monitoring and audit, Support (support persons) –, a category
-  leads to its first page and is the current item on each of its pages, and the pages of a category are a bar above
-  each of its pages (in the look of the light tab bar). The settings are the category "Account", reached from the
-  header; the tree with every page is ADR-642 §2.
+  subscriptions ("KI-Abos"), Community, Organization, Monitoring and audit, Support (support persons), Platform (the
+  platform roles) –, a category leads to its first page and is the current item on each of its pages, and the pages of
+  a category are a bar above each of its pages (in the look of the light tab bar). The settings are the category
+  "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
+  the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
+  is ADR-642 §2.
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
   orchestrator, ADR-320), Tasks (the overview of §5.1a, the category "Tasks"), Notifications, More; the other items of
-  the top level – AI subscriptions, Community, Organization, Monitoring and audit – the settings and the security page
+  the top level – AI subscriptions, Community, Organization, Monitoring and audit, Platform – and the security page
   under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar (the top level, then the
   workgroups of the active org) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard

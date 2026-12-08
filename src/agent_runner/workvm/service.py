@@ -253,6 +253,24 @@ class SlowStartAlarm:
         await audit_alert(self.context, target, START_WAIT_ALERT, seconds)
 
 
+class DeviceName:
+    """The name of this device in an organization for the texts of the work VM queue (`manager.Deps.device_name`): the
+    label of its latest `device.profile`, read as `list_members` reads it (`projection.device_label`); None while it
+    has none. Raises while the device is not enrolled or cannot read its store (the manager then says "this
+    device")."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, org_id: str) -> str | None:
+        from agent_runner.orgs.book import book_for  # noqa: PLC0415 - the book imports the session service
+        from agent_runner.queries import common, projection  # noqa: PLC0415 - the reads import the extension points
+
+        device_id = book_for(self.context).device_id
+        async with common.store(self.context) as (conn, key):
+            return await projection.device_label(conn, key, org_id, device_id)
+
+
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     """`argv` through `agent_runner.spawner` (`posix_spawn`); a failure to run is a failed command."""
     try:
@@ -752,6 +770,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         alert=Alarm(context),
         image_tag=image.own_tag(config.workvm_template or default_template()),
         slow_start=SlowStartAlarm(context),
+        device_name=DeviceName(context),
     )
     return install(context, WorkVms(deps))
 
