@@ -279,6 +279,10 @@ class Pool:
     unknown: frozenset[str] = frozenset()
     """`sub-<record ID>` listed in a row without valid `orgs` (a hub before ADR-788): read, but released for no new
     session; a session already running on it stays by the former rules (`former`) and has no known end (`ended`)."""
+    partial: bool = False
+    """The list held a row the runner cannot read (not an object, a malformed record or owner ID): it is no complete
+    projection, so an entry it does not name has no known end (`ended`, REVIEW.md "An automatic write on uncertain
+    data")."""
 
     def __repr__(self) -> str:
         return f"Pool(files={sorted(self.files)!r}, shared={sorted(self.shared)!r}, problem={self.problem!r})"
@@ -320,14 +324,20 @@ class Pool:
         """The shared entry `name` is no longer released for a session of `org_id` (ADR-788 section 4): the hub's list,
         once read, does not release it for the organization, or its sealed use no longer allows it. A token file, an
         entry that is still released but cannot be opened right now (a failed fetch, an expired token), an entry the
-        list names without valid `orgs` (`unknown`) and a pool that has read no list yet are never ended: their
-        sessions keep the existing rules."""
-        if not name.startswith(SHARED_PREFIX) or self.released is None or name in self.unknown:
+        list names without valid `orgs` (`unknown`), an entry a list with an unreadable row does not name (`partial`)
+        and a pool that has read no list yet are never ended: their sessions keep the existing rules."""
+        if not name.startswith(SHARED_PREFIX) or self.released is None or name in self.unknown or self.unsettled(name):
             return False
         if not self._listed(name, org_id):
             return True
         use = self.uses.get(name)
         return use is not None and not self._sealed(use, org_id)
+
+    def unsettled(self, name: str) -> bool:
+        """The shared entry `name` is not named by a list that held a row the runner cannot read (`partial`): it may be
+        that row, so neither its end nor its revocation is known - its sessions keep what they hold."""
+        listed = self.released is not None and name in self.released
+        return name.startswith(SHARED_PREFIX) and self.partial and not listed
 
     def serves(self, org_id: str | None) -> bool:
         """The organization may use the files or a shared subscription of the pool."""
@@ -831,13 +841,18 @@ def _org_ids(value: object) -> frozenset[str] | None:
     return frozenset(value)
 
 
-def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str, frozenset[str] | None]] | None:
-    """`(record ID, owner, organizations)` of `subscriptions.shared` of the desired state, None when the desired state
-    has no such list. Malformed rows are left out; a row without valid `orgs` (a hub before ADR-788) has None for
-    them: the runner never widens a release to organizations the hub did not name (`refresh_shared`)."""
+def _shared_rows(desired: Mapping[str, Any] | None) -> list[Any] | None:
     section = None if desired is None else desired.get("subscriptions")
     rows = section.get("shared") if isinstance(section, Mapping) else None
-    if not isinstance(rows, list):
+    return rows if isinstance(rows, list) else None
+
+
+def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str, frozenset[str] | None]] | None:
+    """`(record ID, owner, organizations)` of `subscriptions.shared` of the desired state, None when the desired state
+    has no such list. Malformed rows are left out (`Pool.partial`); a row without valid `orgs` (a hub before ADR-788)
+    has None for them: the runner never widens a release to organizations the hub did not name (`refresh_shared`)."""
+    rows = _shared_rows(desired)
+    if rows is None:
         return None
     found: list[tuple[str, str, frozenset[str] | None]] = []
     for row in rows:
@@ -981,10 +996,13 @@ def _expired(pool: Pool, name: str) -> bool:
 async def refresh_shared(context: Any, pool: Pool) -> None:
     """The shared subscriptions of the desired state as entries of the pool, with the organizations the hub releases
     each for (`Pool.released`; module docstring)."""
-    found = listed_shared(_desired(context))
+    desired = _desired(context)
+    found = listed_shared(desired)
     listed = found or []
     released = {SHARED_PREFIX + record: orgs for record, _owner, orgs in listed if orgs is not None}
     pool.released = None if found is None else released
+    # a row left out as unreadable may be the one of a running session: no known end for what the list does not name
+    pool.partial = len(listed) < len(_shared_rows(desired) or [])
     # a row without `orgs` releases nothing for a new session (`allowed`), but its entry is read, so a session already
     # running on it keeps the former rules (`former`) and has no known end (`ended`)
     pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)

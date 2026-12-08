@@ -557,7 +557,7 @@ interface SharedItem {
   readonly onLogin: OnLogin;
 }
 
-/** Rows shown at first and added by a move, and the most ever rendered, of a list of shared subscriptions. */
+/** Rows added by a move (twice that at first), and the most ever rendered, of a list of shared subscriptions. */
 const SHARED_PAGE = 50;
 const SHARED_MAX_ROWS = 200;
 

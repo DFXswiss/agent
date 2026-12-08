@@ -55,7 +55,8 @@ A session's gateway holds the credential it was provisioned with at the start (`
   the accesses it may use are used up (as on an exhausted pool, ADR-081); `model.fallback` suspends it and continues
   it on the access it gets. A subagent, a session that is still starting and one without any access fail with
   `model_access_unavailable`. A pool that has read no list yet, an entry that is still released but cannot be opened
-  right now and an entry listed without `orgs` (a hub before ADR-788) keep the rules above.
+  right now and an entry listed without `orgs` (a hub before ADR-788) keep the rules above; an entry a list with an
+  unreadable row does not name (`Pool.unsettled`) is neither ended nor revoked: the gateway keeps what it holds.
 - **Refused access** (HOT-26): every provisioning of a running session (renewal, reprovisioning) is noted for
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
 - **Hand-over of a renewal** (`hand_over`, HOT-26, ADR-092 section 5): a renewal on this device puts the new token of
@@ -181,10 +182,7 @@ async def operator_target(
     # an entry of a hub before ADR-788 (a row without `orgs`) keeps a session already on it by the former rules
     former = pool.former(name, org)
     if not pool.serves(org) and not former:
-        if pool.ended(name, org):
-            return _ended(env, session, name)
-        _line(env, f"operator_access_revoked session_id={session.id}")
-        return None
+        return _not_served(env, session, pool, name, org)
     model = revocation.model_of(env.context, session)
     week = await required_week(env, session)
     stays = pool.allowed(name, org) or former
@@ -209,6 +207,18 @@ async def operator_target(
         return known, None
     upstream = access.upstream_anthropic(env.context)
     return stamp, provision.owner_credential(kind="subscription", secret=token, upstream=upstream, catalog=env.catalog)
+
+
+def _not_served(env: SessionEnv, session: LocalSession, pool: operator.Pool, name: str, org: str | None) -> str | None:
+    """`target` of a bound session whose organization the pool serves no more: `ENDED` for an ended release, `KEEP`
+    while a list with an unreadable row leaves it unknown (ADR-788 section 4), else None (no longer approved)."""
+    if pool.ended(name, org):
+        return _ended(env, session, name)
+    if pool.unsettled(name):
+        pool.note(f"unsettled:{session.id}", name, f"shared_list_unreadable session_id={session.id} file={name}")
+        return KEEP
+    _line(env, f"operator_access_revoked session_id={session.id}")
+    return None
 
 
 def _ended(env: SessionEnv, session: LocalSession, name: str) -> str:

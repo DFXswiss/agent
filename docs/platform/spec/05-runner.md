@@ -2122,7 +2122,8 @@ allows its organization moves to another one at its renewal). A session whose en
 organization on this device (also when the device lost the owner's key eligibility, so its row is gone) and that no
 other entry can take never keeps its token: the access is withdrawn at once, and a running
 main session gets a `switch` pause (another access kind is allowed) or a `wait` pause (the accesses it may use are
-used up), anything else fails with `model_access_unavailable` (ADR-788 §4). Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
+used up), anything else fails with `model_access_unavailable` (ADR-788 §4); a list holding a row the runner cannot
+read is no complete projection and neither ends nor revokes an entry it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
 alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the

@@ -326,6 +326,55 @@ def test_a_session_on_a_subscription_listed_by_an_older_hub_keeps_the_former_rul
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("unreadable", ["owner", "record", "not_an_object"])
+def test_a_list_with_an_unreadable_row_is_no_known_end(store_dsn: str, unreadable: str) -> None:
+    """REVIEW.md "An automatic write on uncertain data": the session's row turns unreadable (a malformed owner or record
+    ID, or no object at all). The list is then no complete projection: nothing is withdrawn, and a list without such a
+    row that leaves the subscription out ends it again."""
+
+    async def body(env: Env) -> None:
+        hub = SubscriptionHub(env.hub).install()
+        record = hub.add(subscription_body(token=SHARED_TOKEN, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        name = operator.SHARED_PREFIX + record
+        row = {"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]}
+        broken: object = {
+            "owner": {**row, "owner_id": "not-a-uuid"},
+            "record": {**row, "subscription_id": 7},
+            "not_an_object": [record, ALICE],
+        }[unreadable]
+        released = state(entry(1, to_platform=False), subscriptions={"api": 5, "shared": [row]})
+        async with fallback_kit(env, None, files=(), own=False, desired_state=released) as found:
+            sid = await running(found)
+            pool = await operator.refreshed(found.context)
+            assert pool is not None
+            assert pool.bindings == {sid: name}
+            assert not pool.partial
+            before = len(found.credentials())
+            found.set_desired(state(entry(1, to_platform=False), subscriptions={"api": 5, "shared": [broken]}))
+            await renew(found, sid)
+            assert (pool.released, pool.partial) == ({}, True)
+            assert pool.unsettled(name)
+            assert not pool.ended(name, ORG)
+            assert len(found.credentials()) == before  # nothing withdrawn, nothing revoked
+            assert sid not in access.provisions(found.context).withdrawn
+            assert f"shared_list_unreadable session_id={sid} file={name}" in found.log()
+            assert "shared_release_ended" not in found.log()
+            assert "operator_access_revoked" not in found.log()
+            # a readable list that leaves it out is a known end
+            found.set_desired(state(entry(1, to_platform=False), subscriptions={"api": 5, "shared": []}))
+            await renew(found, sid)
+            assert not pool.partial
+            assert not pool.unsettled(name)
+            assert pool.ended(name, ORG)
+            assert f"shared_release_ended session_id={sid} file={name}" in found.log()
+
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            await body(env)
+
+    asyncio.run(main())
+
+
 def _target_env(pool: Pool, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     async def refreshed(_context: Any) -> Pool:
         return pool
