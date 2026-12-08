@@ -1121,6 +1121,8 @@
    "MAX_KEY_BYTES": "size"
   },
   "src/agent_runner/model/retry.py": {
+   "LIMIT_ATTEMPTS": "retry",
+   "LIMIT_WAIT_S": "time",
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_runner/model/revocation.py": {
