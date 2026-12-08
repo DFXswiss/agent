@@ -108,7 +108,8 @@ NEXT: dict[str, str] = {
     ),
     "not_orchestrator": (
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
-        "task, none, or an orchestrator that is not running, connecting or paused): nothing was sent to the hub."
+        "task, none, or an orchestrator that is not running, connecting or paused): nothing was sent to the hub. A "
+        "text sent while the orchestrator is starting or waiting is kept (`orchestrator_starting`), not refused."
     ),
     "orchestrator_starting": (
         "The hub names this session as the hosted orchestrator of this task, but its main session is still starting "

@@ -1200,8 +1200,9 @@ hosted orchestrator running, connecting or paused: `telegram link` gives a one-t
 Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
 60` tells whether it was linked (`linked`, `waiting`, `expired`); a Telegram account that sent five wrong codes is
 barred from that request, which stays open for the others. A Telegram text reaches the
-orchestrator only while it is running, connecting or paused; otherwise the chat gets a fixed text that it is not
-running, and nothing restarts it. Your own commands for it:
+orchestrator only while it is running, connecting or paused; a text sent while it is `starting` or `waiting` is kept
+and handed over once it runs; otherwise the chat gets a fixed text that it is not running, and nothing restarts it.
+Your own commands for it:
 
 ```sh
 agent-platform telegram status
