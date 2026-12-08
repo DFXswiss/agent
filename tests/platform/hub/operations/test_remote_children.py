@@ -600,6 +600,50 @@ def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops, moving: None) ->
     assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s", local) == [(0,)]
 
 
+def test_an_ended_run_of_jobs_stays_stored_and_a_new_run_opens_a_new_row(ops: Ops, moving: None) -> None:
+    """Review 1 of #675, E-66 (the hub does not delete): the end of a run of jobs marks its row, a repeated running
+    report keeps the first `reported_at`, and a running report after the end opens a new row."""
+    task, _parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    _route(ops, request, child, "accepted", other)
+
+    def report(state: str, **extra: Any) -> None:
+        seq = ops.outbox.position(other) + 1
+        assert ops.outbox.statuses(ops.outbox.transition(seq, child, state, **extra), device=other) == [
+            (seq, "ok", None)
+        ]
+
+    def runs() -> list[tuple[Any, ...]]:
+        found: list[tuple[Any, ...]] = ops.desk.rows(
+            "SELECT reported_at, ended_at FROM hub.child_jobs WHERE session_id = %s ORDER BY reported_at, id", child
+        )
+        return found
+
+    report("vm_assigning")
+    report("working")
+    report("idle", jobs=True)
+    [(first, ended)] = runs()
+    assert ended is None
+    report("idle", jobs=True)  # a repeated report keeps the first time
+    assert runs() == [(first, None)]
+    report("suspended", jobs=False)
+    [(kept, ended)] = runs()
+    assert kept == first  # the ended run stays stored with its first report and its end
+    assert ended is not None
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+    report("suspended", jobs=False)  # a second end changes nothing
+    assert runs() == [(first, ended)]
+    report("idle", jobs=True)
+    [old, new] = runs()  # a new run opens a new row
+    assert old == (first, ended)
+    assert new[1] is None
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) == "remote_child"
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert listed[child]["jobs"] is True
+
+
 def test_only_an_accepted_or_executing_operation_is_routed_or_listed(ops: Ops, moving: None) -> None:
     """Review of #675: an instruction whose operation the hub refused, or that ended, is neither taken nor listed."""
     _task, parent, request, child = _remote_child(ops)

@@ -60,7 +60,7 @@ from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
-from agent_runner.subagents import instructions, remote, results, store
+from agent_runner.subagents import instructions, remote, results, store, texts
 from agent_runner.subagents.guest_features import current_guest
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.terminal import attached
@@ -72,12 +72,14 @@ ready); `suspended` and `resuming` are resumed first."""
 SUSPENDED = frozenset({"suspended", "resuming"})
 ENDING = FINAL | {"stopping"}
 """A session that ended or is ending: its children end with it."""
-NOT_CHILD = "The session is no running subagent of this session."
-ENDED = "The subagent ended before it received the instruction."
+NOT_CHILD = texts.NOT_CHILD
+ENDED = texts.ENDED
 UNREACHABLE = "The computer of the subagent cannot be reached now."
 NO_ROOM = "The computer of the subagent has no free memory right now; try again later."
 """A suspended child whose VM has no room for its resume (`vm_full`, ADR-364 addendum 1): it waits there."""
-REFUSED = "The computer of the subagent refused the instruction."
+REFUSED = texts.REFUSED
+"""`NOT_CHILD`, `ENDED` and `REFUSED` live in `texts`, shared with a child placed on another device (`remote`, which
+cannot import this module: this module imports it)."""
 WAIT_S = 1.0
 TASK_LOCK = "task:"
 """Prefix of the lock key that serialises resuming children of one task (one resume at a time per task)."""

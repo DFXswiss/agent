@@ -22,15 +22,16 @@ parent's and the child's device locally before:
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, an instruction routed to one that its device has neither accepted nor refused,
   or a job running in one of its work VMs, which its device reports with `jobs` of the child's `session_transition`
-  (`jobs`, `hub.child_jobs`; section 5: such a job runs on after the child's turn and a move would end it). Nothing
-  calls it in this branch yet: it answers the hook `remote_child_reported_busy` of `agent_hub.capacity.marks`
-  (ADR-631 step 3, #672) once both are in one branch - that hook returns `remote.busy(connection, task_id) is not
-  None` and is tested through `marks.busy` and `marks.cut_prompt`, which the release decision and the cut pre-filter
-  use. Until then the switch `AGENT_HUB_CAPACITY_MOVE` is off and nothing acts on it. One case stays open then:
-  `busy` counts a child on another device than its parent (`ELSEWHERE`), while #672 compares with the device of the
-  task's main session. A grandchild on device B whose parent is itself a child placed on B counts there by its state
-  (#672's `remote_child_busy`), but its jobs do not: its device reports `jobs` only for a child placed for a parent
-  on another device (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child.
+  (`jobs`, `hub.child_jobs`: one row per run, kept with its `ended_at` after the run ended, E-66; section 5: such a
+  job runs on after the child's turn and a move would end it). Nothing calls it in this branch yet: it answers the
+  hook `remote_child_reported_busy` of `agent_hub.capacity.marks` (ADR-631 step 3, #672) once both are in one branch -
+  that hook returns `remote.busy(connection, task_id) is not None` and is tested through `marks.busy` and
+  `marks.cut_prompt`, which the release decision and the cut pre-filter use. Until then the switch
+  `AGENT_HUB_CAPACITY_MOVE` is off and nothing acts on it. One case stays open then: `busy` counts a child on another
+  device than its parent (`ELSEWHERE`), while #672 compares with the device of the task's main session. A grandchild
+  on device B whose parent is itself a child placed on B counts there by its state (#672's `remote_child_busy`), but
+  its jobs do not: its device reports `jobs` only for a child placed for a parent on another device
+  (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child.
 - **The end** (`agent_hub.sessions.transitions.record`): a session that ends lists every child of it on another device
   `stopping` (`stopping_children`); the parent's device ends only its local children.
 """
@@ -43,6 +44,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
@@ -154,19 +156,20 @@ def busy(connection: Connection, task_id: UUID | str) -> str | None:
         f" WHERE c.task_id = %s AND {ELSEWHERE} AND (c.state <> ALL(%s) OR (c.state NOT IN ('stopped', 'failed')"
         " AND (EXISTS (SELECT 1 FROM hub.child_prompt r JOIN hub.operation o ON o.id = r.operation_id"
         f" WHERE r.session_id = c.id AND {OPEN_SQL} AND o.state IN {LIVE_SQL})"
-        " OR EXISTS (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = c.id)))))",
+        " OR EXISTS (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = c.id AND j.ended_at IS NULL)))))",
         (task_id, list(RESTING)),
     ).fetchone()
     return "remote_child" if cast(tuple[bool], row)[0] else None
 
 
 def with_jobs(connection: Connection, session_ids: list[str]) -> set[str]:
-    """Those of `session_ids` with a job reported running (`jobs`), listed back to the child's device as `jobs: true`,
-    so it reports again what the hub did not take."""
+    """Those of `session_ids` with a job reported running (`jobs`, a run not ended), listed back to the child's device
+    as `jobs: true`, so it reports again what the hub did not take."""
     return {
         str(row[0])
         for row in connection.execute(
-            "SELECT session_id FROM hub.child_jobs WHERE session_id = ANY(%s::uuid[])", (session_ids,)
+            "SELECT session_id FROM hub.child_jobs WHERE session_id = ANY(%s::uuid[]) AND ended_at IS NULL",
+            (session_ids,),
         ).fetchall()
     }
 
@@ -174,15 +177,19 @@ def with_jobs(connection: Connection, session_ids: list[str]) -> set[str]:
 def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:
     """The device of a child on another device than its parent reports whether a job runs in one of the child's work
     VMs (`jobs` of its `session_transition`; the handler checked that the child runs on the pushing device). The
-    report of any other session is left out: only a child elsewhere keeps its parent's task by it (`busy`)."""
+    report of any other session is left out: only a child elsewhere keeps its parent's task by it (`busy`).
+    The hub deletes and overwrites nothing (E-66): a run is one row from its first running report (`reported_at`, kept
+    by every repeated one) to the report that none runs (`ended_at`); a running report after an end opens a new row."""
     if not running:
-        connection.execute("DELETE FROM hub.child_jobs WHERE session_id = %s", (session_id,))
+        connection.execute(
+            "UPDATE hub.child_jobs SET ended_at = %s WHERE session_id = %s AND ended_at IS NULL", (now, session_id)
+        )
         return
     connection.execute(
-        "INSERT INTO hub.child_jobs (session_id, reported_at) SELECT c.id, %s FROM hub.session c"
+        "INSERT INTO hub.child_jobs (id, session_id, reported_at) SELECT %s, c.id, %s FROM hub.session c"
         f" JOIN hub.session p ON p.id = c.parent_session_id WHERE c.id = %s AND {ELSEWHERE}"
-        " ON CONFLICT (session_id) DO UPDATE SET reported_at = EXCLUDED.reported_at",
-        (now, session_id),
+        " ON CONFLICT (session_id) WHERE ended_at IS NULL DO NOTHING",
+        (uuid7(), now, session_id),
     )
 
 

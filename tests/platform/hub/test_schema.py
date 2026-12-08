@@ -422,7 +422,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("accepted_at", TS),
         ("refusal", T),
     ],
-    "child_jobs": [("session_id", U), ("reported_at", TS)],
+    "child_jobs": [("id", U), ("session_id", U), ("reported_at", TS), ("ended_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
         ("id", U),
@@ -1545,10 +1545,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         granted = _privileges(owner, migrated_db.writer_role, table)
         if table == "schema_version":
             assert granted == {"SELECT"}
-        elif table in ("event_audit_cover", "task_counter", "event_pruned"):
-            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
-            # pruned terminal output (HOT-37): never removed
-            assert granted == {"SELECT", "INSERT", "UPDATE"}
+        elif table in ("event_audit_cover", "task_counter", "event_pruned", "child_prompt", "child_jobs"):
+            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
+            # pruned terminal output (HOT-37), and the instructions and runs of jobs of a child on another device
+            # (ADR-631 section 7, E-66: the hub does not delete): never removed
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)

@@ -1045,7 +1045,7 @@ def test_an_instruction_the_childs_device_refused_fails_with_its_code(rig: Rig) 
         op = await found.ops.op(op_id)
         assert (op.state, op.error_code) == ("failed", "not_found")
         assert op.answer is not None
-        assert op.answer["error"]["message"] == remote.REFUSED
+        assert op.answer["error"]["message"] == turns.REFUSED  # the text of a local child's refusal (texts)
 
     run(rig, body)
 

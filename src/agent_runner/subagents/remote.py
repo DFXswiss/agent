@@ -14,7 +14,8 @@ never stop, suspend, read or report it.
   `routed`) and waits until the hub lists it as accepted by the child's device (`remote_children[].accepted` of the
   device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. When the
   child's device refuses it (step `refused` with its code, listed in `remote_children[].refused`), the operation fails
-  with that code (`REFUSED`); a child that ended meanwhile fails it `not_found`.
+  with that code and the text of a refusal of a local child (`REFUSED` of `texts`, shared with `turns`); a child that
+  ended meanwhile fails it `not_found`.
 - `subagent.stop` (`stop`): routed the same way; the hub stops the child; the result is `{session_id, state}` once the
   hub lists it `stopping` or ended.
 - The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended (`stopped`: the
@@ -93,6 +94,7 @@ from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time
 from agent_runner.store.pool import reader
 from agent_runner.subagents import instructions, results, store
 from agent_runner.subagents.extensions import FinishedPing
+from agent_runner.subagents.texts import ENDED, NOT_CHILD, REFUSED
 from agent_runner.sync.outbox import order_lock
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -138,16 +140,10 @@ PARAMS_CEILING_S = 6 * PARAMS_WAIT_S
 drains - its store refuses every page (blocked), or the hub keeps answering `more` - would otherwise keep the child
 `requested`, the hub's booking held and the parent's request open for good. 3600 s is six times `PARAMS_WAIT_S`: room
 for a long catching-up before the 600 s wait, and short enough that the parent learns of the failure within the hour."""
-NOT_CHILD = "The session is no running subagent of this session."
-REFUSED = (
-    "The device of the subagent cannot hand the instruction over (the subagent ended, its guest refused it, or the"
-    " instruction's text did not reach that device in time)."
-)
 START_FAILED = (
     "The subagent could not start on the device it was placed on (agent_start_failed: its instruction did not reach"
     " that device in time, or its start failed there)."
 )
-ENDED = "The subagent ended before it received the instruction."
 NO_MOVE = "The hub takes no instruction for a subagent on another device now (it sends no capacity_move)."
 COLUMNS = (
     "session_id::text AS session_id, parent_id::text AS parent_id, task_id::text AS task_id, org_id::text AS org_id,"

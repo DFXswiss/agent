@@ -63,9 +63,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (operations.remote, ADR-631)",
         ),
         "child_jobs": (
-            "entity",
-            "at most one per child on another device while a job runs in its work VMs; goes with its session"
-            " (operations.remote, ADR-631)",
+            "record",
+            "one per run of jobs in the work VMs of a child on another device, kept with its end (E-66), at most one"
+            " open per child; grows with the runs, goes with its session (operations.remote, ADR-631)",
         ),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),

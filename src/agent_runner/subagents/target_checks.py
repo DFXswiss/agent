@@ -19,9 +19,9 @@ from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, Pre
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions import records
 from agent_runner.sessions.records import FINAL, LocalSession
-from agent_runner.subagents import remote
+from agent_runner.subagents import remote, texts
 
-NOT_CHILD = "The session is no running subagent of this session."
+NOT_CHILD = texts.NOT_CHILD
 
 
 async def _target(conn: AsyncConnection[Any], request: PrecheckRequest) -> LocalSession | remote.RemoteChild:
