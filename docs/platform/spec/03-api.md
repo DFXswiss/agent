@@ -1021,8 +1021,10 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 >
 > The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 > orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
-> Telegram chat texts in plaintext; the bridge and its token are to move to the central executor of ADR-538 once it
-> exists, which needs an amendment of ADR-538; the chat texts it handles are session content under ADR-538 §4a / P7
+> Telegram chat texts in plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central
+> executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
+> the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record
+> through; the chat texts it handles are session content under ADR-538 §4a / P7
 > (D-538-3).
 >
 > This section describes the state built today.

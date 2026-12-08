@@ -381,7 +381,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   of the session's own text needs none.
 - **The token in the session VM**: the session and its VM hold no access of the user's own (E-08, ADR-098 §7: never
   in a session or VM); where the token is opened instead is the deviation named in "Deviation from E-62 / ADR-538"
-  (the runner device today; the central executor of ADR-538 once it exists, after an amendment of ADR-538).
+  (the runner device today; the central executor, where ADR-538 already places it, once it exists and the owner's
+  decision adds its package step).
 - **Reusing `src/agent_cli/telegram_act.py`**: a local, environment-configured status post of the legacy tool, a
   different job; nothing of it fits a sealed per-user record or a conversation.
 
@@ -398,16 +399,22 @@ Telegram text of a linked account (`inbound.py` `_hand_over`, `POST /v1/sessions
 mirror reads the assistant texts from the session's drafts in `sync.outbox` and sends them (`mirror.py`). The central
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
-- Target: the bridge and the device request `telegram.link` are to move to the central executor of ADR-538 once it
-  exists; the runner then holds no token. The session texts the runner reads here (the prompt it hands the guest, the
-  assistant texts the mirror reads from `sync.outbox`) are already covered by ADR-538 §4a and its package P7: after P7
-  the runner process reads or seals no session content, and the list of §4a is an inventory, not a definition (who
-  seals them then is open decision D-538-3); until P7 the runner holds these texts like any session content it
-  carries. Only the move of the bridge and of the token is not in ADR-538 (its packages name `github.*`, `mail.find`,
-  `dfx.debug` and the device requests of its own list, not Telegram): that move needs an amendment of ADR-538 by the
-  owner's decision; this ADR does not amend ADR-538.
+- Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central
+  executor: every function that holds or opens a credential moves there (its Summary; its lists are examples), a
+  runner device "holds no … credential record" and "opens no credential, calls no provider with a credential" (§1),
+  and the hub routes every operation "and every device request of that kind" to a central executor (§4). What ADR-538
+  does not name yet is only their package step - a row of its §2 and an entry in P4 -, which the owner's decision
+  adds; the runner then holds no token. P0 applies as well ("nothing new is moved onto a runner device"), and the
+  deviation ends at the latest with P6: the strip removes the credential cache, through which the bridge reads the
+  record (`credentials.cache`), and the scope keys of the scopes `cred` and `platform` from every runner device of the
+  platform (§6). The session texts the runner reads here (the prompt it hands the guest, the assistant texts the mirror
+  reads from `sync.outbox`) are already covered by ADR-538 §4a and its package P7: after P7 the runner process reads or
+  seals no session content, and the list of §4a is an inventory, not a definition (who seals them then is open
+  decision D-538-3); until P7 the runner holds these texts like any session content it carries. This ADR does not
+  amend ADR-538.
 - Until the owner decides, this is an open deviation, not a granted exception. The options before the owner: A - grant
-  a named, open deviation for the Telegram bridge until the central executor exists; B - hold back polling, sending
+  a named, open deviation for the Telegram bridge until the central executor runs it, at the latest until P6 of
+  ADR-538, and add its package step (a §2 row and an entry in P4) to ADR-538; B - hold back polling, sending
   and linking until the central executor exists and ship only the parts without the token.
 
 ## Deviation from DESIGN.md

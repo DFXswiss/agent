@@ -147,8 +147,10 @@ guest, not of the model) – an instruction of its user like any other, marked a
 section changes: no operation, no tool, no route and no command of the model is added; the orchestrator cannot send
 to Telegram itself, and connecting a bot or linking an account is its user's step in the web. That the runner of its
 device opens the bot token and handles the texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
-("Deviation from E-62 / ADR-538 (open owner decision)"): the bridge and its token are to move to the central executor
-of ADR-538 once it exists, which needs an amendment of ADR-538; the chat texts it handles are session content under
+("Deviation from E-62 / ADR-538 (open owner decision)"): ADR-538 already places the bridge, its token and
+`telegram.link` at the central executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits
+for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the
+bridge reads the record through; the chat texts it handles are session content under
 ADR-538 §4a / P7 (D-538-3). Whether this channel agrees with E-57 (content-free messages
 to persons outside the platform) is pending the owner's [E-57](../KONZEPT.md#e-57) decision (ADR-706, [KONZEPT part D](../KONZEPT.md#d-offen)).
 

@@ -2481,9 +2481,10 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): every device
 > request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
 > `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
-> platform; such a device holds no credential record. `telegram.link` (ADR-706) also needs a credential; it is to move
-> there once the central executor exists, which needs an amendment of ADR-538 by the owner's decision (an open
-> deviation until then, ADR-706). Devices of an organization are the recorded exception of
+> platform; such a device holds no credential record. `telegram.link` (ADR-706) also needs a credential, so ADR-538
+> already places it there ("every device request of that kind", §4); only its package step (a §2 row and an entry in
+> P4) waits for the owner's decision, and the open deviation of ADR-706 ends at the latest with P6, whose strip
+> removes the credential cache. Devices of an organization are the recorded exception of
 > ADR-538 §6 until open decision D-538-1. This section describes the state built today until the packages P2–P6 of
 > ADR-538 change it.
 
@@ -3551,8 +3552,10 @@ conversation to and from its owner's own Telegram bot. It holds the owner's `tel
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
-Telegram chat texts in plaintext; the bridge and its token are to move to the central executor of ADR-538 once it
-exists, which needs an amendment of ADR-538; the chat texts it handles are session content under ADR-538 §4a / P7
+Telegram chat texts in plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central
+executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
+the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
+the chat texts it handles are session content under ADR-538 §4a / P7
 (D-538-3).
 
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
