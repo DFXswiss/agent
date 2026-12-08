@@ -536,10 +536,11 @@ def test_the_passes_of_an_owner(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
     async def body(rig: Rig) -> None:
         found = bridge.bridge_for(rig.context)
         await rig.session()
-        await bridge.targets(rig.context)
         async with rig.env.pool.connection() as conn:
+            # a row whose record is not there (yet): `targets` makes none, a row left from an earlier record is one
+            await store.serve(conn, ALICE, MAIN, datetime(2026, 11, 25, tzinfo=UTC))
             await store.reported(conn, ALICE, ("ok", 0, 0))  # the hub took a status with the session: served
-        assert await found.poll_pass(ALICE, backoff()) == bridge.IDLE_S  # no record yet
+        assert await found.poll_pass(ALICE, backoff()) == bridge.IDLE_S  # no record
         assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
         await rig.record()
         await bridge.targets(rig.context)
