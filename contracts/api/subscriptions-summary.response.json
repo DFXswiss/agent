@@ -328,7 +328,7 @@
             ],
             "additionalProperties": false
           },
-          "maxItems": 1300
+          "maxItems": 6200
         }
       },
       "required": [
@@ -437,7 +437,7 @@
             ],
             "additionalProperties": false
           },
-          "maxItems": 1300
+          "maxItems": 6200
         },
         "groups": {
           "type": "array",
@@ -471,7 +471,7 @@
           "items": {
             "$ref": "#/$defs/subscription"
           },
-          "maxItems": 1300
+          "maxItems": 6200
         },
         "orders": {
           "type": "object",
@@ -488,7 +488,7 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 1300
+                    "maximum": 6200
                   }
                 },
                 "required": [
@@ -497,7 +497,7 @@
                 ],
                 "additionalProperties": false
               },
-              "maxItems": 1300
+              "maxItems": 6200
             },
             "usable_again": {
               "type": "array",
@@ -510,7 +510,7 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 1300
+                    "maximum": 6200
                   }
                 },
                 "required": [
@@ -519,7 +519,7 @@
                 ],
                 "additionalProperties": false
               },
-              "maxItems": 1300
+              "maxItems": 6200
             }
           },
           "required": [
