@@ -10,21 +10,35 @@
 -- every row keeps NULL; the expiry job marks a row of a connection that has ended since. Devices offline at this
 -- migration have no row: their last contact time was deleted before and is not invented here.
 --
--- `device_presence_reconnect` clears `disconnected_at` whenever a write gives the row a new connection
--- (`connected_at` changes): the connect of the previous hub code, which runs on this schema during a rollout, does not
--- name the column, and its connection must count as online for the new code. While that code still serves, its
--- disconnect and expiry delete rows as before.
+-- The previous hub code runs on this schema during a rollout and does not know the column. The trigger
+-- `device_presence_kept` keeps the rule for its writes as well:
+-- - a write that gives the row a new connection (`connected_at` changes) clears `disconnected_at`, so the connect of
+--   the previous code counts as online for the new code;
+-- - a heartbeat of an ended connection (only `last_heartbeat_at` changes on a row with `disconnected_at` set) is
+--   skipped: the previous code finds no row and closes that socket, as it did when the row was gone;
+-- - the row of an ended connection is never deleted: the disconnect and expiry of the previous code skip it, so they
+--   neither delete its last contact time nor audit `device.disconnect` a second time. A row of a connection that has
+--   not ended is still deleted by that code while it serves.
 
 ALTER TABLE hub.device_presence ADD COLUMN disconnected_at timestamptz NULL;
 
-CREATE FUNCTION hub.device_presence_reconnect() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION hub.device_presence_kept() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.disconnected_at IS NOT NULL THEN
+      RETURN NULL;
+    END IF;
+    RETURN OLD;
+  END IF;
   IF NEW.connected_at IS DISTINCT FROM OLD.connected_at THEN
     NEW.disconnected_at := NULL;
+  ELSIF OLD.disconnected_at IS NOT NULL AND NEW.disconnected_at IS NOT DISTINCT FROM OLD.disconnected_at
+      AND NEW.last_heartbeat_at IS DISTINCT FROM OLD.last_heartbeat_at THEN
+    RETURN NULL;
   END IF;
   RETURN NEW;
 END
 $$;
-REVOKE ALL ON FUNCTION hub.device_presence_reconnect() FROM PUBLIC;
-CREATE TRIGGER device_presence_reconnect BEFORE UPDATE ON hub.device_presence
-  FOR EACH ROW EXECUTE FUNCTION hub.device_presence_reconnect();
+REVOKE ALL ON FUNCTION hub.device_presence_kept() FROM PUBLIC;
+CREATE TRIGGER device_presence_kept BEFORE UPDATE OR DELETE ON hub.device_presence
+  FOR EACH ROW EXECUTE FUNCTION hub.device_presence_kept();

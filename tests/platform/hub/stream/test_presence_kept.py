@@ -198,9 +198,16 @@ def test_a_connect_after_an_ended_connection_announces_the_device_online(hub: Hu
     assert _listed(scene, device)["org"] == (True, format_time(again))
 
 
-def test_a_connect_of_the_previous_hub_code_makes_an_ended_row_online(hub: HubHarness, scene: Scene) -> None:
-    """During a rollout the previous hub code connects with its own upsert, which does not name `disconnected_at`
-    (migration 0091_device_presence_kept, trigger `device_presence_reconnect`): its connection counts as online."""
+def _old_code(hub: HubHarness, statement: str, *params: object) -> int:
+    """A write of the previous hub code (before 0091_device_presence_kept); the number of rows it changed."""
+    with hub.pool.connection() as connection, connection.transaction():
+        return connection.execute(statement, params).rowcount
+
+
+def test_the_previous_hub_code_keeps_the_rule(hub: HubHarness, scene: Scene) -> None:
+    """During a rollout the previous hub code writes the rows without naming `disconnected_at` (migration
+    0091_device_presence_kept, trigger `device_presence_kept`): its connect counts as online, its heartbeat of an ended
+    connection finds no row, and its disconnect and expiry never delete the row of an ended connection."""
     device = UUID(scene.device.id)
     first, _ = _connect(hub, device, ONE)
     assert _do(hub, presence.disconnect, device, ONE, first, hub.clock.advance(1)) is True
@@ -216,14 +223,23 @@ def test_a_connect_of_the_previous_hub_code_makes_an_ended_row_online(hub: HubHa
     assert _row(hub, device) == (TWO, again, None)
     with hub.pool.connection() as connection:
         assert presence.is_online(connection, device, hub.clock(), _window(hub))
-    # a write that keeps the connection (a heartbeat) leaves an ended row ended
     ended = hub.clock.advance(1)
     assert _do(hub, presence.disconnect, device, TWO, again, ended) is True
-    with hub.pool.connection() as connection, connection.transaction():
-        connection.execute(
-            "UPDATE hub.device_presence SET last_heartbeat_at = %s WHERE device_id = %s", (hub.clock(), device)
-        )
-    assert _row(hub, device)[2] == ended
+    # its heartbeat of the ended connection finds no row (the socket closes) and changes nothing
+    heartbeat = (
+        "UPDATE hub.device_presence SET last_heartbeat_at = %s"
+        " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s RETURNING 1"
+    )
+    assert _old_code(hub, heartbeat, hub.clock.advance(1), device, TWO, again) == 0
+    # its disconnect and its expiry leave the row of the ended connection with its last contact time
+    disconnect = "DELETE FROM hub.device_presence WHERE device_id = %s AND hub_instance = %s AND connected_at = %s"
+    assert _old_code(hub, disconnect, device, TWO, again) == 0
+    expiry = "DELETE FROM hub.device_presence WHERE last_heartbeat_at <= %s"
+    assert _old_code(hub, expiry, hub.clock.advance(_window(hub) + 1)) == 0
+    assert _row(hub, device) == (TWO, again, ended)
+    # the row of a connection that has not ended is still the previous code's to delete while it serves
+    _connect(hub, device, ONE)
+    assert _old_code(hub, "DELETE FROM hub.device_presence WHERE device_id = %s", device) == 1
 
 
 def test_a_device_that_never_connected_has_no_last_contact(scene: Scene) -> None:
