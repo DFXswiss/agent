@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_hub.scheduler.load import Pin
 from agent_platform.batch import build_batch
 from agent_platform.diagnose import FAILED, REASONS, WAITING
 from agent_runner.crypto import invite as invite_format
@@ -23,6 +26,7 @@ from .fakes.membership import extra
 from .hubfake import HubFake, User, now_ms_text
 
 TS = "2026-01-01T00:00:00.000Z"
+DERIVED = Path(__file__).parents[3] / "contracts/fixtures/api/workgroup-get.response/valid/derived.json"
 
 
 def private_org(hub: HubFake, user: User) -> str:
@@ -244,9 +248,10 @@ def test_org_device_for_the_whole_organization(tool: Tool, hub: HubFake, account
 def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     wg = hub.orgs[private_org(hub, account)].log.state.default_wg
     device = uuid7()
-    assert tool.run("wg", "placement", "--wg", wg)[1]["placement"] is None
+    empty = tool.run("wg", "placement", "--wg", wg)[1]
+    assert (empty["placement"], empty["effective_placement"], empty["default_stale"]) == (None, None, False)
     chosen = tool.run("wg", "placement", "--wg", wg, "--device", device, "--vm", "vm-0000000a")[1]
-    assert chosen["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
+    assert chosen["placement"] == chosen["effective_placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg)[1]["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg, "--auto")[1]["placement"] is None
     # ADR-112: a test workgroup - alone the switch keeps the default device, with --device both go along
@@ -270,6 +275,28 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (200, {"placement": "x"})
     assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
     assert tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]["reason"] == "response_invalid"
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (
+        200,
+        {"placement": None, "effective_placement": 1},
+    )
+    assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
+
+
+def test_wg_placement_prints_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
+    """KONZEPT E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the hub tests produce and
+    the web client renders): a stored default whose VM is gone prints the hub's `effective_placement` - the device
+    alone - and `default_stale`; the tool decides neither."""
+    fixture = json.loads(DERIVED.read_text())
+    wg = hub.orgs[private_org(hub, account)].log.state.default_wg
+    stored = fixture["placement"]
+    tool.run("wg", "placement", "--wg", wg, "--device", stored["device_id"], "--vm", stored["vm_id"])
+    hub.effective_placements[wg] = Pin(fixture["effective_placement"]["device_id"])
+    shown = tool.run("wg", "placement", "--wg", wg)[1]
+    keys = ("placement", "effective_placement", "default_stale")
+    assert {key: shown[key] for key in keys} == {key: fixture[key] for key in keys}
+    hub.effective_placements[wg] = None  # its device is no longer a candidate: automatic
+    gone = tool.run("wg", "placement", "--wg", wg)[1]
+    assert (gone["effective_placement"], gone["default_stale"]) == (None, True)
 
 
 def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: User) -> None:
@@ -284,7 +311,20 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
     assert hub.tasks[only_device["task_id"]]["task"]["placement"] == {"device_id": device, "vm_id": None}
     plain = tool.run("task", "create", "--wg", wg, "--text", "Hi")[1]
     assert plain["placement"] is None
+
+    def sent() -> Any:
+        """The body of the newest `POST /v1/tasks`."""
+        return json.loads([r for r in hub.requests if (r.method, r.path) == ("POST", "/v1/tasks")][-1].raw)
+
+    assert "placement" not in sent()
+    # --auto names "automatic" (the composer's "Automatic", KONZEPT E-58): the workgroup default does not apply
+    automatic = tool.run("task", "create", "--wg", wg, "--text", "Hi", "--auto")[1]
+    assert automatic["placement"] == "automatic"
+    assert sent()["placement"] == "automatic"
+    assert hub.tasks[automatic["task_id"]]["task"]["placement"] is None
     for argv in (
+        ("task", "create", "--wg", wg, "--text", "Hi", "--auto", "--device", device),
+        ("task", "create", "--wg", wg, "--text", "Hi", "--auto", "--vm", "vm-0000000b"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--vm", "vm-0000000b"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--device", "x"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--device", device, "--vm", "bad"),

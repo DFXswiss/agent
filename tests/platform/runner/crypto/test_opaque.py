@@ -229,6 +229,50 @@ def test_malformed_inputs_are_header_invalid() -> None:
         opaque.ksf(bytes(63))
 
 
+def test_every_message_of_another_length_or_type_is_refused_before_the_binding() -> None:
+    """The library ignores bytes after a message, so each step checks the exact length (`WIRE_BYTES`) first, as the
+    web client does; a state, setup or identity that is no bytes or empty is refused the same way, not as the
+    binding's `TypeError`."""
+    identity = opaque.password_identity(HANDLE)
+    registration = opaque.client_registration_start("pw")
+    response = opaque.server_registration(SETUP, registration.message, b"id")
+    record = opaque.client_registration_finish(registration.state, "pw", response, identity).record
+    client = opaque.client_login_start("pw")
+    server = opaque.server_login_start(
+        SETUP, record, client.message, credential_identifier=b"id", client_identity=identity
+    )
+    ke3 = opaque.client_login_finish(client.state, "pw", server.message, identity).ke3
+    assert opaque.server_login_finish(server.state, ke3, identity)
+
+    def login_start(setup: object = SETUP, rec: object = record, ke1: object = client.message, **ids: object) -> object:
+        names = {"credential_identifier": b"id", "client_identity": identity, **ids}
+        return opaque.server_login_start(setup, rec, ke1, **names)  # type: ignore[arg-type]
+
+    calls: list[Callable[[], object]] = [
+        lambda: opaque.server_registration(SETUP, registration.message + b"\x00", b"id"),
+        lambda: opaque.server_registration(SETUP, "request", b"id"),  # type: ignore[arg-type]
+        lambda: opaque.server_registration(SETUP, registration.message, b""),
+        lambda: opaque.server_registration(b"", registration.message, b"id"),
+        lambda: opaque.client_registration_finish(registration.state, "pw", response + b"\x00", identity),
+        lambda: opaque.client_registration_finish(registration.state, "pw", response, None),  # type: ignore[arg-type]
+        lambda: opaque.client_registration_finish(None, "pw", response, identity),  # type: ignore[arg-type]
+        lambda: login_start(rec=record + b"\x00"),
+        lambda: login_start(ke1=client.message + b"\x00"),
+        lambda: login_start(setup=None),
+        lambda: login_start(credential_identifier=b""),
+        lambda: login_start(client_identity="alice"),
+        lambda: opaque.client_login_finish(client.state, "pw", server.message + b"\x00", identity),
+        lambda: opaque.client_login_finish(b"", "pw", server.message, identity),
+        lambda: opaque.server_login_finish(server.state, ke3 + b"\x00", identity),
+        lambda: opaque.server_login_finish(server.state, ke3, b""),
+        lambda: opaque.server_login_finish(bytearray(server.state), ke3, identity),  # type: ignore[arg-type]
+        lambda: opaque.server_public_key(""),  # type: ignore[arg-type]
+    ]
+    for call in calls:
+        with refused("header_invalid"):
+            call()
+
+
 def test_a_binding_error_other_than_a_failed_login_is_header_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*_args: object) -> tuple[bytes, bytes]:
         raise ValueError("anything else")

@@ -7,13 +7,15 @@ The guest journals `stopping`/`stopped` as well; `records.advance` makes each on
 - A session whose VM is not running (stopped, deleted) or whose guest does not know it (`not_found`) cannot run any
   more: it becomes `stopped` at once.
 - A guest that cannot be reached leaves the session `stopping`; the next reconcile run tries again.
+- A main session released or cut here for a move ends `stopped` with `device_short` and its cut, whoever stops it
+  (`sessions.moving.move_end`, ADR-631); every other `stopped` carries no reason.
 """
 
 from __future__ import annotations
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.sessions import records
+from agent_runner.sessions import moving, records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.vm import records as vm_records
 
@@ -49,12 +51,21 @@ async def stop_guest(env: SessionEnv, session_id: str, vm_id: str | None = None)
 
 
 async def _stopped(env: SessionEnv, session_id: str) -> None:
+    """`stopped`, without a reason - except a main session released or cut here for a move (`moving.move_end`, the
+    only source of the end's fields): it ends with `device_short` and, after a cut, `cut` and `prompt_event_id`,
+    whoever stops it (the releaser, the sessions reconcile, a daemon after a restart). Its turn goes from the moves'
+    memory (`Moves.turns`): the guest may never report the end."""
     async with env.transaction() as conn:
-        await records.advance(conn, env.outbox, session_id, "stopped", at=env.at())
+        moved = await moving.move_end(conn, env.context, session_id)
+        reason = None if moved is None else moving.MOVED_END
+        await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason, extra=moved)
+    moving.moves_of(env.context).turns.pop(session_id, None)
 
 
 async def stop_session(env: SessionEnv, session_id: str, reason: str | None = None) -> bool:
-    """Stop the session; True when it ended `stopped`, False when it is unknown, already ended or still `stopping`."""
+    """Stop the session; True when it ended `stopped`, False when it is unknown, already ended or still `stopping`.
+    `reason` is the reason of `stopping`; `stopped` carries none, except for a session released or cut for a move,
+    which ends with `device_short` and its cut (ADR-631 sections 3 step 3 and 6 step 4; `_stopped`)."""
     async with env.transaction() as conn:
         await records.advance(conn, env.outbox, session_id, "stopping", at=env.at(), reason=reason)
         session = await records.get(conn, session_id)

@@ -82,9 +82,61 @@ def test_a_failover_entry_of_another_source_is_not_a_failover(rig: Rig) -> None:
     run(rig, body)
 
 
+CUT = "Nothing ran in that turn outside this platform: the instruction of that turn is repeated next."
+
+
+def test_the_next_session_of_a_cut_turn_waits_for_the_final_checkpoint(rig: Rig) -> None:
+    """A `failovers` entry with `cut` (ADR-631 section 6 step 4): the cut session's device ends it and uploads its final
+    checkpoint as at every end, so the restore waits for it (here it runs out: `stale`), unlike after a failed device;
+    the note says that the turn's instruction is repeated."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit_with_forge(env)
+        pinned = forge(ck)
+        cut = session_id(33)
+        ck.contexts.wait_s = 10.0
+        follow_up(ck, 2, cut, pinned, ref_session=session_id(1))
+        desired = dict(ck.pk.kit.session_env.desired or {})
+        desired["failovers"] = [{"session_id": session_id(2), "from_session": cut, "cancelled_runs": 0, "cut": True}]
+        ck.pk.kit.session_env.desired = desired
+        ck.hub.answers["/v1/device/state"] = [desired] * 5
+        note = (await start(ck))["restore"]["note"]
+        assert HUB_STEP_S in env.clock.sleeps  # it waited for the final checkpoint
+        assert CUT in note
+        assert note.endswith(STALE_TEXT + WORK_VM_TEXT)
+        assert FAILED not in note
+        assert RESTARTED not in note
+        assert any("context_restored" in line and "stale=true failover=true" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_the_note_of_a_cut_turn_names_where_it_goes_on() -> None:
+    context = archive_format.parse_context(json.dumps(context_json()).encode())
+    there = restored_line(
+        Restored("o", context, {"ts": "t"}), where="other_device", stale=False, failover=Failover("f", 0, cut=True)
+    )
+    here = restored_line(
+        Restored("o", context, {"ts": "t"}), where="same_vm", stale=False, failover=Failover("f", 0, cut=True)
+    )
+    assert "because the device it ran on had no room for its work VM" in there
+    assert "after its waiting turn was ended to move it to a device with room" in here
+    assert CUT in there
+    assert STALE_TEXT not in there
+
+
 @pytest.mark.parametrize(
     ("desired", "expected"),
     [
+        (
+            {"failovers": [{"session_id": "s", "from_session": "f", "cancelled_runs": 0, "cut": True}]},
+            Failover("f", 0, True),
+        ),
+        (
+            {"failovers": [{"session_id": "s", "from_session": "f", "cancelled_runs": 0, "cut": False}]},
+            Failover("f", 0),
+        ),
+        ({"failovers": [{"session_id": "s", "from_session": "f", "cancelled_runs": 0, "cut": 1}]}, None),
         (None, None),
         ({}, None),
         ({"failovers": "x"}, None),
