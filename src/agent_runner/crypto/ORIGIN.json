@@ -343,8 +343,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/log/test_vectors_log.py",
-      "copy_sha256": "17741e81e61fe870a558af100b7a64c4da241a8367ce05be0c23897f6050e6fc",
-      "sha256": "a3f2d5c042158186d98a5cb21951c94210fa57965af7d6f63830ed2bad35d526",
+      "copy_sha256": "c163eb33aee8e0eb3f4395f5af8299be0ee243e654b77f97392270ab93be8ee5",
+      "sha256": "9fb6f02dde210ef35084be861ed501479299f81af140bec0156fb2a6d3bd3f45",
       "source": "tests/platform/hub/log/test_vectors_log.py"
     },
     {
