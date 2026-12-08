@@ -6,8 +6,8 @@ They run as root on a Linux kernel with Landlock ABI >= 4 and systemd: in the `g
 The fixtures provide what the golden image provides in production: a stand-in for the Claude binary, the exec
 paths of `build.json` (computed with `ldd` like the golden build), `/srv/sessions` as a `noexec` mount, the guest
 directories hidden from sessions, a listener on the platform port 7700, the egress rules of 05-runner.md
-section 4.3 (a test copy of the nftables table under its own name) and the image's `vm.memfd_noexec` and masked
-socket services.
+section 4.3 (a test copy of the nftables table under its own name) and the image's `vm.memfd_noexec`, masked
+socket services and systemd manager environment.
 """
 
 from __future__ import annotations
@@ -54,6 +54,11 @@ IMAGE_MASKED_UNITS = (
     "snapd.seeded.service",
 )
 SNAP_UNITS = "snap.*"
+# systemd's manager environment on the golden image (`systemctl show-environment`): every service, a session unit
+# too, gets it. A host may set more for all services (GitHub's runners: `SGX_AESM_ADDR`, by `DefaultEnvironment=` or
+# `systemctl set-environment`), which the session units would then carry.
+MANAGER_ENV = ("LANG", "PATH")
+MANAGER_RESET = Path("/etc/systemd/system.conf.d/zzzz-agent-guest-tests.conf")
 NFT_TABLE = "agent_sessions_test"
 NFT_RULES = f"""
 table inet {NFT_TABLE} {{
@@ -113,16 +118,40 @@ def _services_last(name: str) -> tuple[bool, str]:
     return (not name.endswith(".socket"), name)
 
 
+def _foreign_manager_env() -> list[str]:
+    """The names in systemd's manager environment that the golden image does not have (`MANAGER_ENV`)."""
+    shown = subprocess.run(["systemctl", "show-environment"], capture_output=True, text=True, check=True)
+    names = (line.split("=", 1)[0] for line in shown.stdout.splitlines() if "=" in line)
+    return sorted(name for name in names if name not in MANAGER_ENV)
+
+
+def _clear_manager_env() -> None:
+    """Gives systemd the golden image's manager environment: a name set with `systemctl set-environment` goes with
+    `unset-environment`; one of `DefaultEnvironment=`, which `unset-environment` keeps, goes with a drop-in that
+    empties that list (`MANAGER_RESET`, read after the other drop-ins) and a re-execution of the manager."""
+    foreign = _foreign_manager_env()
+    if foreign:
+        subprocess.run(["systemctl", "unset-environment", *foreign], check=True)
+    if _foreign_manager_env():
+        MANAGER_RESET.parent.mkdir(parents=True, exist_ok=True)
+        MANAGER_RESET.write_text("[Manager]\nDefaultEnvironment=\n")
+        subprocess.run(["systemctl", "daemon-reexec"], check=True)
+    left = _foreign_manager_env()
+    if left:
+        pytest.fail(f"systemd's manager environment still holds {', '.join(left)}")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def image_settings() -> None:
     """The golden image's settings the session units rely on (ADR-045, ATS-03), on every host the tests run on (the
     GitHub job and a guest-ci VM from template:ubuntu-24.04 have neither; on a guest-ci VM cloned from a golden image
     they are already set): no executable memfd (`vm.memfd_noexec = 2`,
     images/files/etc/sysctl.d/60-agent-guest.conf) and no root service a session unit could reach or start through a
-    unix socket (`IMAGE_MASKED_UNITS`; images/provision/10-slim.sh masks or purges them). Kept after the run, as in
-    the image: the tests run only on hosts used for nothing else (the guest-ci VM, kept for the next run, and the
-    throw-away GitHub runner)."""
+    unix socket (`IMAGE_MASKED_UNITS`; images/provision/10-slim.sh masks or purges them), and systemd's manager
+    environment of the image (`MANAGER_ENV`, `_clear_manager_env`). Kept after the run, as in the image: the tests run
+    only on hosts used for nothing else (the guest-ci VM, kept for the next run, and the throw-away GitHub runner)."""
     Path(MEMFD_NOEXEC).write_text("2\n")
+    _clear_manager_env()
     listed = subprocess.run(
         ["systemctl", "list-units", "--all", "--plain", "--no-legend", "--type=socket,service", SNAP_UNITS],
         capture_output=True,
