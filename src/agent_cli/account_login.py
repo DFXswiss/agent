@@ -36,7 +36,7 @@ from typing import Any
 
 from .ai_accounts import AIAccount
 from .drivers import DRIVERS_DOC, DRIVERS_FILE, DriverSpec, LoginSpec, expand_template
-from .keys import check_private_file
+from .private_file import check_private_file
 from .store import StoreError
 from .token_keepalive import driver_env, hold_profile_lock
 
