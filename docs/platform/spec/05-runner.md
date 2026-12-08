@@ -3578,8 +3578,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    retired owner is asked of the hub again every 30 s with that session, before the record is opened (unless the
    cached record is newer: then it is opened and checked first), and is served again once the hub takes the status -
    so the channel comes back when the hub names this device's session again (ADR-706 §10); a newer session clears the
-   retirement too. A `404` (no record at the hub) or an unreachable hub skips the poll. An owner without a
-   `telegram_bot` record is not polled.
+   retirement too. A `404` (no record at the hub) or an unreachable hub skips the poll. An owner without a cached
+   `telegram_bot` record gets no row, no task and no hub request; the credential refresh brings a new record in.
 2. Each pass reads the record (`telegram.bot.opened`: the body and the token only inside it). A new record version
    starts at `unchecked`; a record of another bot also starts `update_offset` at 0 and deletes the former bot's
    `telegram_update` rows (Telegram numbers updates per bot). `getMe` (after every start of the daemon and every new
@@ -3618,8 +3618,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing path (`prompts.resume`
      under the delivery's lock) and the update `held`; starting or resuming, no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
      `guest_features.Change("ADR-706")`) → `held`; running → the
-     update is stored `delivering` and handed to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`, §17.3)
-     with `prompt_id`, a UUIDv7 derived from the bot and the update (millisecond part the message's `date`, random part
+     update is stored `delivering` with its event ID and handed to the guest (`POST
+     /v1/sessions/{id}/orchestrator/telegram`, §17.3) with that ID as `prompt_id` - at the first hand-over a UUIDv7
+     derived from the bot and the update, at every later one the stored ID (also after a new token of the same bot) (millisecond part the message's `date`, random part
      an HMAC-SHA-256 of the bot and update IDs under a key derived from the bot's token, `bot.prompt_key`: every
      device that holds the token derives the same, and nobody without it can guess it), whose agent tool signs it as a `prompt` of
      its own task with `channel: "telegram"` and that event ID once the hub names this task
@@ -3644,7 +3645,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      once any hand-over had an unknown outcome, `uncertain` with the fixed text that the message may not have
      arrived and should be checked in the web.
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
-   (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes once to every
+   (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well. A chat
    gets the messages written from its `linked_at` on. The text is read at send time from the session's local event
    drafts (`sync.outbox`). `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than

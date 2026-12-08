@@ -71,7 +71,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   it is `409 id_conflict` with `detail.reason` `bot_in_use` (a reason of that error code, not an error code of its own;
   the agent tool names it `bot_in_use`) – for the write and for the device's report `ok`; `bot_id` is unique among the
   claimed rows. Whoever names another person's bot without its token never blocks the owner. A device's write of the
-  record (the link, §3) keeps the stored `bot_id`; deleting the record removes the row.
+  record (the link, §3) keeps the stored `bot_id`. The hub never deletes or overwrites a row (E-66): each row has its
+  own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot (or a removed
+  record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old row keeps the
+  state it had. The credential row itself is still deleted by the existing credential path.
 - The token is opened only on the executing device, in memory; it never enters a session, a VM, a log line, an error
   text or the hub. Telegram's API puts the token into the URL path, so the runner's client never lets an exception or a
   log line carry a URL.
@@ -121,8 +124,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 - Right after it settled updates, the runner confirms the new offset at Telegram (`getUpdates` with that offset and no
   wait) before it asks the hub again, so a device that loses the bot hands nothing it settled to the next one. Should
   an update still reach a second device (a crash between the two steps), its prompt carries the same event ID: the
-  runner derives it from the bot and the update (a UUIDv7 with the message's date), the hub refuses the second event
-  with that ID (`409 event_conflict`, the tool's `prompt_taken`), and the second device records the update as
+  runner derives it at the first hand-over from the bot and the update (a UUIDv7 with the message's date whose random
+  part is an HMAC-SHA-256 of the bot and update IDs under a key derived from the bot's token, so only a holder of the
+  token can derive it), stores it with the update and uses the stored ID at every later hand-over - also after a new
+  token of the same bot; the hub refuses the second event with that ID (`409 event_conflict`, the tool's `prompt_taken`), and the second device records the update as
   delivered without a second prompt or a fixed text.
 - Telegram numbers updates per bot: a record with another bot starts the offset at 0 and drops the update rows of the
   former bot.
@@ -140,7 +145,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `detail.cause`: `not_orchestrator` is `409 state_conflict`, `invalid_argument` `400 request_invalid` (no prompt
   was sent) and `prompt_taken` `409 id_conflict` (the hub holds a prompt with that ID); anything else is `503
   unavailable`, an outcome the runner treats as unknown. On `not_orchestrator` the runner answers the chat with the
-  fixed "not running" text; on `prompt_taken` it records the update as accepted and sends nothing.
+  fixed "not running" text - unless an earlier hand-over of the update had an unknown outcome (below); on
+  `prompt_taken` it records the update as accepted and sends nothing.
 - A device never authors a prompt (vector `E3_prompt_by_device`): the runner only carries the text to the tool that
   holds the user's keys. No new hub write route: `POST /v1/tasks/{task}/prompts` is already in `ORCHESTRATION_WRITES`.
 - The runner records each update by its ID and state only (`held`, `delivering`, `accepted`, `uncertain`, `refused`,
@@ -150,7 +156,11 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   An unknown outcome (a timeout, a lost answer, the guest's `503 unavailable`, or an update found `delivering` after
   a restart) is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so the text
   arrives at most once; after 60 such passes the runner settles it `uncertain` and sends the fixed text that the
-  message may not have arrived and should be checked in the web.
+  message may not have arrived and should be checked in the web. Once any hand-over of an update had an unknown
+  outcome (kept as `unknown` on its row), the update is never answered "not running" or "not delivered": an ended or
+  not relaying session, `not_orchestrator`, `request_invalid` and the 60-pass limit settle it `uncertain` with the
+  "may not have arrived" text and nothing else; an account unlinked meanwhile settles it `uncertain` without a text
+  and without counting it `refused`.
 - The session sees the prompt with the platform's sender line of its user; when the verified body carries
   `channel: "telegram"` the qualifier `speaker.VIA_TELEGRAM` ("; it came over Telegram from their linked account, as
   the signed instruction says") replaces "through their agent" (`VIA_AGENT`) - only when the hub reports the prompt
@@ -185,7 +195,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   messages the user writes reach the orchestrator (for any other message of a linked account, a forwarded one too, §1);
   the orchestrator is not running – open the Orchestrator page (for an ended
   orchestrator; the bridge never restarts it and never pairs it); the end-to-end notice; the message may not have
-  arrived; the message was not delivered – send it again later; some answers could not be delivered and are in the
+  arrived (the only text once a hand-over of the update had an unknown outcome, §4); the message was not delivered –
+  send it again later; some answers could not be delivered and are in the
   web (§5). A sender who is not linked, a group, a channel or a bot gets no answer at all (counted `refused`).
 - Telegram's answers: `429` pauses the bot for `retry_after`; `401` – state `token_revoked` (no polling, no sending
   until the record changes); `403` on a chat – that message `blocked` for that chat (counted); `400` on a send – that
@@ -198,7 +209,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), from its device (§10; else `403 device_not_assigned`, the code the link request
   of §3 gets from a device that does not serve); states `ok`, `token_revoked`, `conflict`, `unreachable`,
   `mismatch` (the hub shows `unchecked` until a device reports); `ok` claims the bot when its `bot_id` is the stored one (another
-  one is refused and releases the claim: the owner's write named another bot than its token's), `token_revoked` and
+  one is stored as the state `mismatch`, releases the claim and is refused: the owner's write named another bot than
+  its token's; the same mismatch again changes and audits nothing), `token_revoked` and
   `mismatch` release the claim (§2). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
   refused, blocked}}` (read audit `read.me.telegram`).
 
