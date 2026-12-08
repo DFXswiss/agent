@@ -248,7 +248,7 @@ def test_an_orchestrator_that_does_not_run_gets_no_prompt(
 
 @pytest.mark.parametrize("phase", ["running", "connecting", "paused"])
 def test_a_running_connecting_or_paused_orchestrator_takes_the_prompt(phase: str) -> None:
-    assert telegramprompt.is_orchestrator(view(OTHER, SESSION, phase), SESSION, OTHER) is True
+    assert telegramprompt.named_phase(view(OTHER, SESSION, phase), SESSION, OTHER) in telegrambot.LINK_PHASES
 
 
 def dropped(_body: object, _request: object) -> None:
@@ -350,9 +350,9 @@ def test_another_refusal_of_the_prompt_stays_as_it_was(
     assert document.get("hub_error") == error, document
 
 
-def test_is_orchestrator_needs_an_object_answer() -> None:
-    assert telegramprompt.is_orchestrator([], SESSION, OTHER) is False
-    assert telegramprompt.is_orchestrator(view(OTHER, SESSION), SESSION, OTHER) is True
+def test_named_phase_needs_an_object_answer() -> None:
+    assert telegramprompt.named_phase([], SESSION, OTHER) is None
+    assert telegramprompt.named_phase(view(OTHER, SESSION), SESSION, OTHER) in telegrambot.LINK_PHASES
 
 
 @pytest.mark.parametrize(
@@ -403,8 +403,9 @@ def test_only_the_guests_exact_command_line_in_session_mode(orch: Tool, tool: To
     given = stdin(placed["task"])
     for argv in (["telegram-prompt"], ["telegram-prompt", "--session", "--x"], ["telegram-prompt", "-h", "--session"]):
         assert orch.run(*argv, stdin=given)[1]["error"] == "not_in_session", argv
-    # outside session mode (a computer of the user) it does nothing
-    assert tool.run("telegram-prompt", "--session", stdin=given)[1]["error"] == "invalid_argument"
+    # outside session mode (a computer of the user) it does nothing: without the session's relay there is no way to the
+    # hub (`hub_unreachable`, an unknown outcome for the runner, never `request_invalid`)
+    assert tool.run("telegram-prompt", "--session", stdin=given)[1]["error"] == "hub_unreachable"
     assert tool.run("telegram-prompt", stdin=given)[1]["error"] == "invalid_argument"
 
 

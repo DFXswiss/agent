@@ -12,7 +12,9 @@ the guest control process runs it as that account), and not through the MCP serv
 1. stdin `{session_id, task_id, text, prompt_id}`: the session the guest runs the orchestrator in, that session's task
    as the guest recorded it, the text (`tasks.PROMPT_MAX` characters, not blank) and the ID the prompt event takes (a
    UUIDv7 the runner derives from the bot and the Telegram update, `telegram.inbound.prompt_id`); anything else is
-   `invalid_argument` before the hub is asked.
+   `invalid_argument` before the hub is asked; a tool without the session's relay (no way to the hub) is
+   `hub_unreachable`, which the guest answers `unavailable` (an unknown outcome for the runner, as for any failure
+   whose outcome it cannot know).
 2. `GET /v1/me/orchestrator` through the relay: unless the hub names exactly this task as the user's hosted
    orchestrator, this session as its newest main session and the orchestrator's phase as one whose main session runs
    (`telegrambot.LINK_PHASES`: running, connecting, paused), nothing is written: `orchestrator_starting` while its
@@ -64,12 +66,6 @@ def named_phase(answer: object, session_id: str, task_id: str) -> str | None:
     return phase if isinstance(phase, str) else None
 
 
-def is_orchestrator(answer: object, session_id: str, task_id: str) -> bool:
-    """Whether `GET /v1/me/orchestrator` names `task_id` as the user's hosted orchestrator with `session_id` as its
-    newest main session, in a phase whose main session runs (`LINK_PHASES`)."""
-    return named_phase(answer, session_id, task_id) in LINK_PHASES
-
-
 def telegram_prompt(account: Account, given: dict[str, Any]) -> dict[str, Any]:
     """Steps 2 and 3 of the module docstring for the checked input `given`."""
     session_id, task_id = given["session_id"], given["task_id"]
@@ -91,8 +87,10 @@ def telegram_prompt(account: Account, given: dict[str, Any]) -> dict[str, Any]:
 
 def cmd_telegram_prompt(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """Step 1, then the rest on the paired account (module docstring)."""
-    if not args.session or relay.relay_path() is None:
+    if not args.session:
         raise PlatformError("invalid_argument")
+    if relay.relay_path() is None:  # no way to the hub here: the guest answers `unavailable` (an unknown outcome)
+        raise PlatformError("hub_unreachable")
     given = read_input(context.read_stdin(), {"session_id", "task_id", "text", "prompt_id"})
     checked_uuid(given["session_id"])
     checked_uuid(given["task_id"])
