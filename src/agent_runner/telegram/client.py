@@ -9,9 +9,10 @@ it asks only for the update kinds of `ALLOWED_UPDATES`, so the bridge can refuse
 The token is checked against `TOKEN_RE` once, kept in the client until `aclose` and used only to build the request URL.
 It never reaches an exception (`str`, `repr`, `args`, `__cause__`, `__context__`: a transport error is classified
 after its `except` block, so no httpx exception with the URL is chained), a log line or a `repr`. This module
-filters the records of the `httpx` and `httpcore` loggers that name the Bot API host or a token (httpx logs every
-request URL at INFO) without changing those loggers' level for anyone else, and logs only the method, the HTTP status
-and the error kind.
+adds a filter to the `httpx` logger, which logs every request URL at INFO: its records that name the Bot API host or a
+token are dropped, every other record passes, and no logger's level changes. The `httpcore` loggers name a request's
+host and method only, never its URL path with the token, so they need no filter. This module logs only the method, the
+HTTP status and the error kind.
 
 Answers are classified into `TelegramError` with a closed `kind`; the client never calls `raise_for_status`:
 
@@ -91,16 +92,16 @@ _TOKEN_ANYWHERE = re.compile(TOKEN_PATTERN)
 
 
 class _NoBotApiRecords(logging.Filter):
-    """Drops the records of `httpx` and `httpcore` about a Bot API request (they name the URL, with the token, at
-    INFO); every other record of those loggers passes, and no logger's level changes."""
+    """Drops the records of the `httpx` logger that name the Bot API host or a token (httpx logs the request URL,
+    with the token, at INFO); every other record passes, and no logger's level changes. A logger's filter runs only
+    for the records logged to that logger itself, and httpx logs to `httpx`, so the filter sits there."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         text = record.getMessage()
         return API_HOST not in text and _TOKEN_ANYWHERE.search(text) is None
 
 
-for _name in ("httpx", "httpcore"):
-    logging.getLogger(_name).addFilter(_NoBotApiRecords())
+logging.getLogger("httpx").addFilter(_NoBotApiRecords())
 
 
 class TelegramError(Exception):

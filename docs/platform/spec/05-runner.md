@@ -3556,7 +3556,8 @@ units, preferably after a blank line, a line break or a space, never inside a ch
 closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409,
 `rate_limited` 429 with `retry_after` - the body's, else the header's, else 30 s, at most 3600 s -, `server` 5xx,
 `invalid`); the token is part of Telegram's URL, so no exception and no log line the client raises or writes carries a
-URL or the token (the `httpx` loggers are held at WARNING). Hermetic tests use a double of the Bot API with every
+URL or the token (the records of the `httpx` loggers that name the Bot API host or a token are filtered out; no
+logger's level changes). Hermetic tests use a double of the Bot API with every
 answer form.
 
 **Bridge** (`agent_runner.telegram`, runner migration `0076_telegram`, tables `runner.telegram_poll`,

@@ -452,11 +452,11 @@ def test_only_the_bot_api_records_of_httpx_are_dropped(caplog: pytest.LogCapture
     """The filter is scoped to the Telegram client's requests: no logger's level is forced, a record of another host
     still passes, a record that names the Bot API host or a token is dropped."""
     caplog.set_level(logging.INFO)
-    for name in ("httpx", "httpcore"):
-        assert logging.getLogger(name).level == logging.NOTSET
+    assert logging.getLogger("httpx").level == logging.NOTSET
+    assert [type(found).__name__ for found in logging.getLogger("httpcore").filters] == []
     call(Telegram(ok(BOT)), get_me)
     logging.getLogger("httpx").info("HTTP Request: GET https://example.org/other")
-    logging.getLogger("httpcore").info("a record that names %s", TOKEN)
+    logging.getLogger("httpx").info("a record that names %s", TOKEN)
     assert "https://example.org/other" in caplog.text
     assert SECRET not in caplog.text
     assert "api.telegram.org" not in caplog.text
