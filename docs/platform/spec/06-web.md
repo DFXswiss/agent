@@ -733,7 +733,8 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   `POST /v1/tasks` as `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one
   request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
   itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
-  the `409 placement_invalid` of a new choice.
+  the `409 placement_invalid` of a new choice. The stored default device picked explicitly goes into `placement` and
+  is kept as well: on a closed device the task waits as offline instead of the `409`.
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of

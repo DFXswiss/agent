@@ -262,7 +262,8 @@ def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_waits(watch: Watch
             **options,
         )
 
-    # the stored default sent as the new task's `placement` (the web composer does so) is no new choice: it waits
+    # the stored default sent again as the new task's `placement` (picked again in the composer, or another client
+    # such as the agent tool) is no new choice: it waits
     sent = named(other)
     assert sent.status_code in (200, 201), sent.text
     assert sent.json()["task"]["placement"] == {"device_id": other, "vm_id": None}

@@ -9,8 +9,9 @@
   (the default and the task's choice): the scheduler counts the closed device as offline, so the task waits as for a
   chosen device that is offline (`placement_offline`). The `PUT` of the workgroup default may send its stored device
   again (the web dialog and the CLI do so when only `vm_per_task` changes), and so may `POST /v1/tasks` as its
-  `placement` (the web composer sends the stored default): the task is created and waits `placement_offline`. The
-  `PUT` of a task's choice may not.
+  `placement` (picked again in the web composer, or sent by another client such as the agent tool; the composer's
+  untouched preselection sends none and the default applies): the task is created and waits `placement_offline`.
+  The `PUT` of a task's choice may not.
 - `effective_default(connection, wg)`: the workgroup default while it still holds - a default whose device is no
   longer a candidate is ignored (None, automatic), one whose VM is gone counts as the device alone. This rule is the
   hub's alone (KONZEPT E-58): `view` serves it as `effective_placement` with `default_stale` (the stored default no

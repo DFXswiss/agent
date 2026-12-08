@@ -337,8 +337,10 @@ counts as "no limit" (the behaviour before this ADR).
 >   `PUT /v1/workgroups/{wg}/placement`) is refused `409 placement_invalid` with the pointer of `device_id`, so nobody
 >   pins work to a device that is closed. The workgroup default's stored device sent again with the same `PUT` (the
 >   web dialog and `agent-platform wg placement --vm-per-task` do so when only `vm_per_task` changes) is no new choice
->   and is kept; so is that device as the `placement` of `POST /v1/tasks` (the web composer preselects and sends the
->   stored default): the task is created and waits `placement_offline`. A task's own choice sent again is refused.
+>   and is kept; so is that device as the `placement` of `POST /v1/tasks` (the person picks it again in the web
+>   composer, or another client such as the agent tool sends it): the task is created and waits `placement_offline`.
+>   The composer's untouched preselection sends no `placement`, and the hub applies its default itself (06-web.md
+>   §4.1). A task's own choice sent again is refused.
 >   Opening the device re-runs the scheduler for its
 >   workgroups (signal `device.pause`).
 > - **Untouched:** sessions that run there, prompts to them, resumes on their own VM, work VMs, test runs and browsers
