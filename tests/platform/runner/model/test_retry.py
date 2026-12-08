@@ -18,7 +18,7 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import retry
+from agent_runner.model import limits, retry
 from agent_runner.model import session_state as model_state
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY
@@ -176,7 +176,7 @@ async def waits(found: FKit) -> list[tuple[str, str | None]]:
 def test_a_rate_limited_turn_keeps_waiting_for_capacity_beyond_the_backoff(store_dsn: str) -> None:
     """A subscription's five-hour or weekly limit outlasts the three continuations of the backoff (about 14 minutes):
     before the fix the third refusal left the task idle for good. A rate limit is tried again every
-    `LIMIT_BACKOFF_S` until `LIMIT_ATTEMPTS`; another retryable error still ends after three."""
+    `limits.PROBE_S` until `LIMIT_ATTEMPTS`; another retryable error still ends after three."""
 
     async def body(found: FKit) -> None:
         sid = await started(found)
@@ -185,9 +185,9 @@ def test_a_rate_limited_turn_keeps_waiting_for_capacity_beyond_the_backoff(store
             found.wall.now += delay
             await retry.run_once(found.deliverer)
         await failed(found, sid)  # the fourth refusal: the limit still holds
-        assert (await row(found, sid) or ())[1:3] == (3, at(found.wall.now + retry.LIMIT_BACKOFF_S))
+        assert (await row(found, sid) or ())[1:3] == (3, at(found.wall.now + limits.PROBE_S))
         assert "retry_exhausted" not in found.log()
-        found.wall.now += retry.LIMIT_BACKOFF_S
+        found.wall.now += limits.PROBE_S
         await retry.run_once(found.deliverer)
         assert found.guest.texts() == [retry.CONTINUATION] * 4
         assert f"runner.model retry_continued session_id={sid} attempt=4 actor=yes" in found.log()
@@ -204,12 +204,12 @@ def test_a_rate_limited_turn_keeps_waiting_for_capacity_beyond_the_backoff(store
 
 
 def test_the_backoff_of_each_error() -> None:
-    assert [retry.backoff("rate_limit", n) for n in range(4)] == [*retry.BACKOFF_S, retry.LIMIT_BACKOFF_S]
-    assert retry.backoff("rate_limit", retry.LIMIT_ATTEMPTS - 1) == retry.LIMIT_BACKOFF_S
+    assert [retry.backoff("rate_limit", n) for n in range(4)] == [*retry.BACKOFF_S, limits.PROBE_S]
+    assert retry.backoff("rate_limit", retry.LIMIT_ATTEMPTS - 1) == limits.PROBE_S
     assert retry.backoff("rate_limit", retry.LIMIT_ATTEMPTS) is None
     assert retry.backoff("overloaded", retry.MAX_ATTEMPTS) is None
-    total = sum(retry.BACKOFF_S) + (retry.LIMIT_ATTEMPTS - retry.MAX_ATTEMPTS) * retry.LIMIT_BACKOFF_S
-    assert retry.LIMIT_WAIT_S <= total < retry.LIMIT_WAIT_S + retry.LIMIT_BACKOFF_S
+    total = sum(retry.BACKOFF_S) + (retry.LIMIT_ATTEMPTS - retry.MAX_ATTEMPTS) * limits.PROBE_S
+    assert retry.LIMIT_WAIT_S <= total < retry.LIMIT_WAIT_S + limits.PROBE_S
 
 
 def test_a_credit_or_model_pause_keeps_the_retry_due_and_it_continues_the_session_afterwards(

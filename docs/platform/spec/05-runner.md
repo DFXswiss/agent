@@ -2360,7 +2360,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 - **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
   turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
   `stop_error`) is continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn
-  ends normally; a `rate_limit` then every 30 minutes for up to 8 days, the longest limit of a subscription -
+  ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for an unknown release) for up to 8 days, the
+  longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
   turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`). A person's waiting prompt or an ended session drops it; while a credit or model pause holds

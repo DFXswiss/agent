@@ -111,7 +111,7 @@ did not hold. The model pause recorded a session that was already `idle` after t
 less than a subscription's limit. A credit pause did the same to such a session. Changed: an `idle` session whose
 continuation is due counts as interrupted, so the model pause continues it (and marks the retry handed over, so the
 turn is not continued twice); `model.retry` keeps its row due while a credit or model pause holds the session and
-continues it after a credit pause itself; a `rate_limit` is tried again every 30 minutes after the three
+continues it after a credit pause itself; a `rate_limit` is tried again every 15 minutes (`limits.PROBE_S`) after the three
 continuations, for up to 8 days; the task list shows the wait through the model pause's `session_wait` with its release
 time (the retry reports no wait of its own: at the hub a `wait_until` means the session holds its prompts, which a
 retry does not); subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed

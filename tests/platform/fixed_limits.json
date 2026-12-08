@@ -1119,7 +1119,6 @@
   },
   "src/agent_runner/model/retry.py": {
    "LIMIT_ATTEMPTS": "retry",
-   "LIMIT_BACKOFF_S": "time",
    "LIMIT_WAIT_S": "time",
    "MAX_ATTEMPTS": "retry"
   },

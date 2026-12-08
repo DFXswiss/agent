@@ -9,10 +9,11 @@ idle until a person wrote again, although the instruction was not done.
     `runner.turn_retry`: due `BACKOFF_S[attempts]` seconds later. A session that already got `MAX_ATTEMPTS`
     continuations since its last normal turn end is left to the person (row removed, logged `retry_exhausted`) - except
     for `rate_limit`: a subscription's five-hour or weekly limit lasts hours or days, far longer than the backoff, so
-    such a turn keeps waiting and is tried again every `LIMIT_BACKOFF_S` until `LIMIT_ATTEMPTS` (about `LIMIT_WAIT_S`,
-    the longest limit of a subscription) - the task waits for capacity instead of stopping for good. No clock of the
-    model area fits that wait: a confirmed used-up access is waited for by the model pause until its release
-    (`model.fallback`), this one is for the refusals that are not (or not yet) confirmed;
+    such a turn keeps waiting and is tried again every `limits.PROBE_S` - the existing time the runner uses for a
+    release it does not know, the same probe as after an unconfirmed streak of `429`s (`model.exhaustion`) - until
+    `LIMIT_ATTEMPTS` (about `LIMIT_WAIT_S`, the longest limit of a subscription): the task waits for capacity instead
+    of stopping for good. A confirmed used-up access is waited for by the model pause until its release
+    (`model.fallback`);
   * `idle` without `stop_error` or with another one (a normal end, an error a retry cannot help) removes the row;
   * `prompt_accepted` of any other prompt than this row's continuation removes the row: a person wrote (or a
     platform continuation of its own took the turn on), so this one does not continue it.
@@ -57,6 +58,7 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.model import limits
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
@@ -68,11 +70,10 @@ RETRYABLE = frozenset({"rate_limit", "overloaded", "server_error"})
 RATE_LIMIT = "rate_limit"
 BACKOFF_S = (60.0, 180.0, 600.0)
 MAX_ATTEMPTS = len(BACKOFF_S)
-LIMIT_BACKOFF_S = 1800.0
-"""The time between two continuations of a rate-limited turn after `BACKOFF_S`."""
 LIMIT_WAIT_S = 8 * 86400.0
 """How long a rate-limited turn waits for capacity at most: a subscription's weekly limit and a day of margin."""
-LIMIT_ATTEMPTS = MAX_ATTEMPTS + math.ceil((LIMIT_WAIT_S - sum(BACKOFF_S)) / LIMIT_BACKOFF_S)
+LIMIT_ATTEMPTS = MAX_ATTEMPTS + math.ceil((LIMIT_WAIT_S - sum(BACKOFF_S)) / limits.PROBE_S)
+"""Continuations of a rate-limited turn: `BACKOFF_S`, then one every `limits.PROBE_S` for `LIMIT_WAIT_S`."""
 CONTINUATION = (
     "The model provider refused the last request for a while (rate limit or overload), so your last turn ended"
     " early. Continue the interrupted work where you stopped."
@@ -100,7 +101,7 @@ def backoff(error: str, attempts: int) -> float | None:
     if attempts < MAX_ATTEMPTS:
         return BACKOFF_S[attempts]
     if error == RATE_LIMIT and attempts < LIMIT_ATTEMPTS:
-        return LIMIT_BACKOFF_S
+        return limits.PROBE_S
     return None
 
 
