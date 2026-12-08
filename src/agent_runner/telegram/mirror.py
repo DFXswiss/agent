@@ -24,13 +24,17 @@ idempotency key). The drafts are read newest first until a message that is settl
 
 **Gaps.** A draft lives one hour after the hub took it (`sync.outbox.prune`). A pending row of a linked chat whose
 message is no longer among the drafts (the read went on to the oldest draft without finding it) is marked `failed`,
-and that chat gets the fixed gap text (`texts.GAP`) once per gap: the rows are stored first, then the text goes once,
-best effort, like every fixed text (`inbound.send_fixed`). Where no row exists, nothing is sent (05-runner.md
-section 17.8 item 4).
+and that chat gets the fixed gap text (`texts.GAP`) once per gap, chat by chat (`_gaps`): a chat's rows are marked
+right before its text goes, so a crash in between sends nothing twice, and a text that fails otherwise is not tried
+again, like every fixed text (`inbound.send_fixed`). The bot's pause loses no gap text: while it holds, the pass stops
+before the next chat and leaves its rows `pending`; a gap text Telegram refused with `429` (or before any request, for
+a pause set meanwhile) was not delivered, so that chat's rows go back to `pending` as they were and the next pass after
+the pause sends it. Where no row exists, nothing is sent (05-runner.md section 17.8 item 4).
 
 Answers of Telegram: `429` keeps the message pending and pauses the whole bot for `retry_after` seconds (`mirror_once`
 returns the wait; `bot.pause_of`: the poller and the fixed texts wait as well, and a pause the poller or a fixed text
-got makes the next pass return its remaining wait before it reads or sends anything); `403` marks the message
+got makes the next pass return its remaining wait before it reads or sends anything, as does a pause that ends the gap
+texts); `403` marks the message
 `blocked` for that chat and counts it; `401` sets the state `token_revoked` (the bridge stops polling and sending until
 the record changes); `400` fails the message for that chat (it would fail every time); a server error, a timeout or an
 unreachable Telegram keeps the message pending and waits `sync.backoff.Backoff` for that chat until its draft is gone
@@ -136,19 +140,40 @@ async def pending(context: Any, storage_key: bytes, current: LocalSession, chats
 
 async def _gaps(
     context: Any, owner: str, client: TelegramClient, session_id: str, gone: frozenset[tuple[str, int]]
-) -> None:
-    """Mark the open rows whose draft is gone `failed`, then send the fixed gap text once to every chat that had one:
-    stored first, so a crash in between sends nothing twice; the text goes once, best effort (`inbound.send_fixed`)."""
-    chats: set[int] = set()
-    async with session(context.pool) as conn:
-        for message_id, chat_id in sorted(gone):
-            if await store.fail_out(conn, session_id, message_id, chat_id):
-                chats.add(chat_id)
-    if chats:
-        context.log.write(f"runner.telegram mirror_gap owner={owner} rows={len(gone)} chats={len(chats)}\n")
+) -> float | None:
+    """Fail the open rows whose draft is gone and send the fixed gap text once to every chat that had one (module
+    docstring), chat by chat; the seconds of the bot's pause when it stopped there, else None."""
+    chats: dict[int, list[str]] = {}
+    for message_id, chat_id in sorted(gone):
+        chats.setdefault(chat_id, []).append(message_id)
+    for chat_id, messages in sorted(chats.items()):
+        if client.paused() > 0:  # this chat's rows and the rest stay `pending` for a pass after the pause
+            return client.paused()
+        failed: list[tuple[str, store.Out]] = []
+        async with session(context.pool) as conn:
+            for message_id in messages:
+                row = await store.out(conn, session_id, message_id, chat_id)
+                if row is not None and await store.fail_out(conn, session_id, message_id, chat_id):
+                    failed.append((message_id, row))
+        if not failed:
+            continue
+        context.log.write(f"runner.telegram mirror_gap owner={owner} rows={len(failed)}\n")
         context.log.flush()
-    for chat_id in sorted(chats):
-        await inbound.send_fixed(context, owner, client, chat_id, texts.GAP)
+        if await inbound.send_fixed(context, owner, client, chat_id, texts.GAP) == inbound.LATER:
+            async with session(context.pool) as conn:  # not delivered: pending again, as they were
+                for message_id, row in failed:
+                    await store.put_out(
+                        conn,
+                        session_id,
+                        message_id,
+                        chat_id,
+                        state=store.PENDING,
+                        parts_sent=row.parts_sent,
+                        attempts=row.attempts,
+                        next_at=row.next_at,
+                    )
+            return client.paused() or 1.0
+    return None
 
 
 def _retry_at(now: datetime, attempts: int) -> datetime:
@@ -243,7 +268,9 @@ async def _mirror(
     """Send what is due to the linked chats (module docstring): `every`, or the wait of a `429`."""
     due = await pending(context, storage_key, current, chats)
     if due.gone:
-        await _gaps(context, owner, client, current.id, due.gone)
+        paused = await _gaps(context, owner, client, current.id, due.gone)
+        if paused is not None:
+            return paused
     waiting: set[int] = set()
     now = datetime.now(UTC)
     for message in due.messages:

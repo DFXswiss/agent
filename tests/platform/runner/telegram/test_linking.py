@@ -20,10 +20,10 @@ from agent_runner.crypto.encoding import parse_json
 from agent_runner.requests.service import service_for
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.backoff import Backoff
-from agent_runner.telegram import bot, bridge, forms, linking, store, texts
+from agent_runner.telegram import bot, bridge, forms, inbound, linking, store, texts
 
 from ..credentials.kit import ALICE, WALL, ck, make_record, seal_request
-from .support import CHAT, LINKED_AT, MAIN, USER, Rig, bot_body, guest, message, run
+from .support import CHAT, LINKED_AT, MAIN, USER, Rig, bot_body, guest, message, refusal, run
 
 CODE = "ABCD2345"
 NEW_USER = 6001
@@ -242,6 +242,139 @@ def test_a_failed_link_tells_the_sender_once(store_dsn: str, monkeypatch: pytest
         assert "neuen Code" in texts.LINK_FAILED
         assert await states(rig) == {1: store.ANSWERED}
         assert rig.hub.bodies(request_id) == FAILED
+
+    run(store_dsn, monkeypatch, body)
+
+
+async def notices(rig: Rig) -> list[tuple[Any, ...]]:
+    return await rig.rows("SELECT user_id FROM runner.telegram_notice")
+
+
+def test_a_start_waits_while_the_bot_is_paused(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-706 section 6: while the bot's pause holds, a `/start` is not compared (its texts could not go): nothing is
+    stored, no miss is counted, the request stays open, and after the pause the code links."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        current = await row(rig)
+        start = message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)
+        async with bot.opened(rig.context, ALICE) as (found, client):
+            bot.pause_of(rig.context, ALICE, found.bot_id).hold(5)
+            assert await inbound.handle(rig.context, current, found, client, start) == inbound.WAIT
+        assert await states(rig) == {}
+        assert rig.hub.bodies(request_id) == []
+        assert linking.links(rig.context)[ALICE].misses == {}
+        rig.env.clock.now += 5
+        rig.bot.updates = [start]
+        assert await poll(rig) == 0.0
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_failed_link_text_refused_for_a_pause_goes_after_it(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The link failed and Telegram refused its text with `429` (nothing delivered): the update is kept, and at the
+    next pass after the pause it is not compared again (the request was answered `failed`) but gets the text once -
+    never counted `refused`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+
+        async def broken(*_args: object, **_kwargs: object) -> int:
+            raise linking.LinkFailed("hub_unreachable")
+
+        monkeypatch.setattr(linking, "add_account", broken)
+        request_id = await open_link(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.hub.bodies(request_id) == FAILED
+        assert await states(rig) == {1: store.HELD}
+        assert rig.bot.sent == []
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(NEW_USER, texts.LINK_FAILED)]
+        assert await states(rig) == {1: store.ANSWERED}
+        assert (await row(rig)).refused == 0
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_notice_refused_for_a_pause_goes_after_it(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The account is linked and Telegram refuses its notice with `429` (nothing delivered): the notice is not
+    recorded, the update is kept (the batch waits), and the next pass after the pause - with the record that names the
+    account - sends the notice once, records it and delivers the account's next text."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [
+            message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER),
+            message(2, "hello", user=NEW_USER, chat=NEW_USER),
+        ]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert await states(rig) == {1: store.HELD}
+        assert await notices(rig) == []
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
+        assert await notices(rig) == [(NEW_USER,)]
+        found = await states(rig)
+        assert (found[1], found[2]) == (store.ANSWERED, store.ACCEPTED)
+        assert delivery.env.handed == [(MAIN, "hello")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_notice_that_failed_is_not_recorded_and_goes_at_the_next_link(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The notice is recorded only after Telegram took it: a `403` leaves it unrecorded (the chat counted blocked), and
+    the account's next link sends it and records it."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        await open_link(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(403, "Forbidden: bot was blocked")]
+        rig.bot.updates = [message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)]
+        assert await poll(rig) == 0.0
+        assert await states(rig) == {1: store.ANSWERED}
+        assert await notices(rig) == []
+        assert (await row(rig)).blocked == 1
+        assert rig.bot.sent == []
+        request_id = await open_link(rig)
+        rig.bot.updates = [message(2, f"/start {CODE}", user=NEW_USER, chat=NEW_USER + 1)]
+        assert await poll(rig) == 0.0
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert rig.bot.sent == [(NEW_USER + 1, texts.NOTICE)]
+        assert await notices(rig) == [(NEW_USER,)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_wrong_code_of_a_linked_account_is_no_refusal(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A linked account's `/start` with a wrong code while a link request is open: still a miss of that sender (the
+    request counts it), settled without an answer and not counted `refused`; the request stays open."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        rig.bot.updates = [message(1, "/start WRONG234")]
+        assert await poll(rig) == 0.0
+        assert await states(rig) == {1: store.ANSWERED}
+        assert (await row(rig)).refused == 0
+        assert linking.links(rig.context)[ALICE].misses == {USER: 1}
+        assert rig.hub.bodies(request_id) == []
+        assert rig.bot.sent == []
 
     run(store_dsn, monkeypatch, body)
 

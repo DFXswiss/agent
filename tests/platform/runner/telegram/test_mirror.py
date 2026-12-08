@@ -307,6 +307,36 @@ def test_a_gone_draft_fails_its_rows_and_sends_one_gap_text_per_chat(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_429_on_a_gap_text_loses_no_gap_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-706 section 6: a `429` on the first of two gap texts was not delivered: that chat's rows go back to
+    `pending` as they were, the second chat's rows are not touched while the pause holds (the pass returns the pause),
+    and after the pause each chat gets its gap text once."""
+
+    async def body(rig: Rig) -> None:
+        both = [dict(TWO[0]), {**TWO[1], "linked_at": LINKED_AT}]
+        await ready(rig, both)
+        async with rig.env.pool.connection() as conn:
+            await store.put_out(conn, MAIN, "m1", CHAT, state=store.PENDING, parts_sent=0, attempts=4)
+            await store.put_out(conn, MAIN, "m1", SECOND_CHAT, state=store.PENDING, parts_sent=0, attempts=2)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        assert await once(rig) == 3.0
+        assert rig.bot.sent == []
+        assert rig.bot.calls.count("sendMessage") == 1  # the second chat's text was not tried during the pause
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, 4), ("m1", SECOND_CHAT): (store.PENDING, 0, 2)}
+        assert "kind=rate_limited" in rig.env.log()
+        rig.env.clock.now += 1
+        assert await once(rig) == 2.0  # the rest of the pause: nothing read, nothing failed
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, 4), ("m1", SECOND_CHAT): (store.PENDING, 0, 2)}
+        rig.env.clock.now += 2
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, texts.GAP), (SECOND_CHAT, texts.GAP)]
+        assert {state for state, _parts, _attempts in (await out(rig)).values()} == {store.FAILED}
+        assert await once(rig) == 2.0  # once each
+        assert len(rig.bot.sent) == 2
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_blocked_chat_a_bad_request_and_a_revoked_token(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """`403`: the message is `blocked` for that chat and counted, the other chats get it; `400`: failed for that chat
     (it would fail every time); `401`: `Revoked` (the bridge sets `token_revoked`)."""

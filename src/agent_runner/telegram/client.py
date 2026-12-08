@@ -43,7 +43,8 @@ replaced, printable characters only, at most `MAX_DESCRIPTION_CHARS`.
 **Pause** (ADR-706 section 6: a `429` pauses the whole bot): the clients of one bot share one `Pause`
 (`TelegramOptions.pause`). A `rate_limited` answer to any of them holds it for its `retry_after`; while it holds, every
 call of every client that shares it raises `rate_limited` with the remaining seconds as `retry_after` before any
-request, so the poller, the mirror and the fixed texts all wait, whichever of them Telegram answered with `429`.
+request, so the poller, the mirror and the fixed texts all wait, whichever of them Telegram answered with `429`;
+`paused()` names the seconds it still holds, so a caller can keep its work for later before it starts it.
 
 `split_text` cuts a long text into parts Telegram accepts (`TEXT_MAX_UNITS` UTF-16 code units each).
 """
@@ -244,6 +245,12 @@ class TelegramClient:
     def __repr__(self) -> str:
         return f"TelegramClient(bot_id={self.bot_id})"
 
+    def paused(self) -> float:
+        """Seconds the bot's shared `Pause` still holds (0: none, or no pause shared): every call raises `rate_limited`
+        until then (module docstring), so a caller can keep its work for later before it starts it."""
+        pause = self._options.pause
+        return 0.0 if pause is None else pause.remaining()
+
     async def aclose(self) -> None:
         self._token = None
         await self._client.aclose()
@@ -302,7 +309,7 @@ class TelegramClient:
             raise RuntimeError("the Telegram client is closed")
         token = self._token
         pause = self._options.pause
-        left = 0.0 if pause is None else pause.remaining()
+        left = self.paused()
         if left > 0:  # the bot is paused after a `429` (module docstring): no request
             logger.info("telegram %s: paused", method)
             raise TelegramError("rate_limited", retry_after=left)

@@ -16,7 +16,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.sync.backoff import Backoff
-from agent_runner.telegram import bridge, inbound, store, texts
+from agent_runner.telegram import bot, bridge, inbound, store, texts
 from agent_runner.telegram.bot import Account, Bot
 
 from ..credentials.kit import ALICE
@@ -520,19 +520,29 @@ def test_an_account_unlinked_while_its_text_may_have_arrived(store_dsn: str, mon
 
 
 def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A fixed text is best effort: a `403` counts a blocked chat, a `429` is logged (and pauses the bot); a `401`
-    stops the bridge (`token_revoked`) until the record changes."""
+    """A fixed text goes at most once: a `403` counts a blocked chat and is not tried again; a `429` was not delivered,
+    so the update is kept (`held`, its offset not confirmed) and gets its text once after the pause; a `401` stops the
+    bridge (`token_revoked`) until the record changes."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
         guest(rig, monkeypatch)
         rig.bot.scripted["sendMessage"] = [refusal(403, "Forbidden: bot was blocked"), refusal(429, retry_after=3)]
         rig.bot.updates = [media(1, "voice"), media(2, "photo")]
-        assert await poll(rig) == 0.0
+        assert await poll(rig) == bridge.HOLD_S
         assert (await row(rig)).blocked == 1
         assert "fixed_text_failed owner=" in rig.env.log()
         assert "kind=rate_limited" in rig.env.log()
+        assert rig.bot.sent == []
+        assert {u: state for u, (state, _a, _e) in (await updates(rig)).items()} == {
+            1: store.ANSWERED,
+            2: store.HELD,
+        }
+        assert (await row(rig)).update_offset == 2
         rig.env.clock.now += 3  # the bot's pause after the `429` is over
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]  # the text of update 2, once; update 1's is not tried again
+        assert (await row(rig)).update_offset == 3
         rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
         rig.bot.updates = [media(3, "voice")]
         assert await poll(rig) == bridge.IDLE_S
@@ -544,6 +554,113 @@ def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monke
         assert await poll(rig) == 0.0
         assert (await row(rig)).state == "ok"
         assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_pause_set_between_the_check_and_the_send_keeps_the_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-706 section 6: the mirror's `429` lands after the fixed text checked the pause and stored the update
+    `answered`: the client refuses the text before any request (nothing was delivered), the update goes back to `held`,
+    and after the pause its text goes once."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        original = inbound._mark
+
+        async def mark(context: Any, owner: str, update_id: int, state: str, event_id: str | None = None) -> None:
+            await original(context, owner, update_id, state, event_id)
+            if state == store.ANSWERED:
+                bot.pause_of(context, owner, BOT_ID).hold(4)  # the mirror's `429` meanwhile
+
+        monkeypatch.setattr(inbound, "_mark", mark)
+        rig.bot.updates = [media(1, "voice")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert "sendMessage" not in rig.bot.calls
+        assert (await updates(rig))[1] == (store.HELD, 1, None)
+        assert (await row(rig)).update_offset == 0
+        monkeypatch.setattr(inbound, "_mark", original)
+        rig.env.clock.now += 4
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]  # once
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_fixed_text_is_not_tried_while_the_bot_is_paused(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the bot's pause holds when a fixed text is due, it is not tried: the update is kept (`held`, nothing
+    settled) and gets its text once after the pause."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        current = await row(rig)
+        async with bot.opened(rig.context, ALICE) as (found, client):
+            bot.pause_of(rig.context, ALICE, BOT_ID).hold(5)
+            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.WAIT
+            assert (await updates(rig))[1] == (store.HELD, 1, None)
+            assert "sendMessage" not in rig.bot.calls
+            rig.env.clock.now += 5
+            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.SETTLED
+            assert await inbound.handle(rig.context, current, found, client, media(1, "voice")) == inbound.SETTLED
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
+        assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_may_not_have_arrived_waits_for_the_pause_and_keeps_unknown(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `429` on "may not have arrived": the update is kept with `unknown` on its row (never logged `uncertain`
+    before it is), and after the pause it gets that text once - never another one."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        await kept_unknown(rig, 1)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [message(1, "maybe arrived")]
+        assert await poll(rig) == bridge.HOLD_S
+        found = await rig.rows("SELECT state, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, True)]
+        assert "uncertain owner=" not in rig.env.log()
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert "uncertain owner=" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_orchestrator_starting_until_the_bound_ends_by_the_hand_over_outcome(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, unknown: bool
+) -> None:
+    """ADR-706 section 4: an update kept for `orchestrator_starting` until `MAX_HOLDS` ends with "not delivered", or
+    with "may not have arrived" (`uncertain`) when an earlier hand-over of it had an unknown outcome (`unknown` on its
+    row)."""
+    monkeypatch.setattr(inbound, "MAX_HOLDS", 2)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        starting = GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting")
+        rig.bot.updates = [message(1, "are you there?")]
+        if unknown:
+            await kept_unknown(rig, 1)  # one pass kept already
+            delivery.env.failures = [starting]
+        else:
+            delivery.env.failures = [starting, starting]
+            assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED if unknown else texts.NOT_DELIVERED)]
+        assert (await updates(rig))[1][0] == (store.UNCERTAIN if unknown else store.ANSWERED)
 
     run(store_dsn, monkeypatch, body)
 

@@ -349,8 +349,17 @@ async def prune_out(conn: AsyncConnection[Any]) -> None:
     )
 
 
+async def notice_sent(conn: AsyncConnection[Any], owner: str, user_id: int) -> bool:
+    """The end-to-end notice of the account was recorded as sent (`noticed`)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.telegram_notice WHERE owner_id = %s AND user_id = %s", (owner, user_id)
+    )
+    return await cur.fetchone() is not None
+
+
 async def noticed(conn: AsyncConnection[Any], owner: str, user_id: int) -> bool:
-    """Record the end-to-end notice of a linked account; False when it was sent before."""
+    """Record that Telegram took the end-to-end notice of a linked account (only after it did); False when it was
+    recorded before."""
     cur = await conn.execute(
         "INSERT INTO runner.telegram_notice (owner_id, user_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
         (owner, user_id),

@@ -316,12 +316,15 @@ def test_a_429_pauses_every_client_of_the_bot_until_retry_after(caplog: pytest.L
                 await second.get_me()
             assert (paused.value.kind, paused.value.retry_after) == ("rate_limited", 3.0)
             assert_clean(paused.value)
+            assert (first.paused(), second.paused()) == (3.0, 3.0)  # what a caller checks before it starts its work
             assert len(telegram.requests) == 1
             async with TelegramClient(TOKEN, TelegramOptions(transport=httpx.MockTransport(telegram))) as free:
+                assert free.paused() == 0.0
                 assert (await free.get_me()).id == BOT["id"]  # no pause shared: not held
             now[0] += 3
             assert (await second.get_me()).id == BOT["id"]
             assert pause.remaining() == 0.0
+            assert second.paused() == 0.0
 
     asyncio.run(body())
     messages = [record.getMessage() for record in caplog.records if record.name == client_module.__name__]
