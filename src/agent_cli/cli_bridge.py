@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from .daemon import agent_argv
-from .keys import _ensure_home, _write_new_file, check_private_file
+from .keys import _ensure_home, _write_new_file
+from .private_file import check_private_file
 from .runtime import Completed
 from .runtime import run_argv as _default_run_argv
 from .store import StoreError

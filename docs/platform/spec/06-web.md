@@ -132,6 +132,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
 | `/o/:org/workgroups` | workgroups (§7.2) | org:member (edit: admin) |
 | `/o/:org/pulls` and `/o/:org/w/:wg/pulls` | pull requests of the default / a workgroup, "Fix conflicts" (§5.6, KOR-48) | wg:read (link, fix: wg:write) |
+| `/o/:org/starts` | who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715) | org:member (only readable workgroups) |
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
 | `/o/:org/monitoring` | monitoring (§9.1) | org:member |
@@ -1468,7 +1469,9 @@ sessions and their usage, rows are memoized. The reachability of the sessions' d
 (`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
 10 000 is read), not per row. Every row, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
-in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
+in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7). The tab is the start tree of the task (rule
+E-61, ADR-715): every row also shows when the session started and how many subagents it started; above the tree a link
+"Who started whom in the organization" leads to the same view at the scope of the organization (§5.3a).
 
 Below every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as the main
 session, is the button "tmux starten" (KONZEPT E-56, change of 2026-12-04; ADR-544 section "Change of 2026-12-04";
@@ -1479,6 +1482,30 @@ click (no handler took the link), the row says: "Kein Terminal aufgegangen? Einm
 agent-platform window install". The browser asks once whether it may open such a link, and macOS asks once whether
 "DFX Agent Link" may control Terminal; a refused one is said by the handler itself in an alert (ADR-544, "Change of
 2026-12-04" item 5), not by the page.
+
+### 5.3a Who started whom (`/o/:org/starts`, [ADR-715](../adr/715-who-started-whom.md))
+
+A page of the category "Tasks": a tree from the creator of each task over the task's main session down to every
+subagent, at any depth. A line from a node down to a node below it means that the upper one started the lower one. The
+creator is the one the hub names for the task (the session that captured it with `person.request`, else the author of
+its first `task.meta` written by a person or an agent): a creator's session the user reads (the asking session,
+labelled "Session that asked a person", or an orchestrator, labelled "Orchestrator") is itself a node and the tasks it created hang below it; otherwise the agent or the person is a node at
+the top, named as everywhere (§7.1, ADR-073: "Agent of <name>", "Name not known yet", the ID never as the main line), or "Creator not recorded". Each session shows exactly its short ID (the first two groups
+of the ID), its model (the name in a badge whose colour follows the model family – colour and name, never colour
+alone), its start time (§12.4) and how many sessions or tasks it started; a task's main session also its title (a link
+to the task) and the pin. The header names the time of the data and the number of sessions, in total and per model.
+Structure only: no prompt, answer, brief or tool call.
+
+The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
+titles come from the event reader as in the task lists). The order is the hub's: the tasks the user pinned first, then
+the latest activity. A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
+holds in every browser; the top nodes follow the best placed task each holds, also below an orchestrator. Live: the
+`session` frames of the listed tasks join the tree at once (a new session, or a changed model of a shown one); a session of a task the read did not list that reached the
+browser after the read was sent (a task created since) reads the tree again at most once per window of the
+monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also after a read that failed. The rows are a windowed list
+`starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
+level). The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
+to the task. View type of the UI health report: `starts`.
 
 ### 5.4 Operations tab
 

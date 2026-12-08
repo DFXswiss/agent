@@ -4,12 +4,7 @@ Status: Accepted (2026-12-04)
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
-- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default
-  `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new
-  --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of
-  its own run on it, as a required model, from the next turn. The models one may choose come from one list of the hub,
-  `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model
-  and access whether it is offered now and why not. Quota and billing follow the model.
+- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of its own run on it, as a required model, from the next turn. The models one may choose come from one list of the hub, `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model and access whether it is offered now and why not. Quota and billing follow the model.
 
 Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/README.md`.)
 
