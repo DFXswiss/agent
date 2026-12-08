@@ -1,0 +1,16 @@
+{
+  "ceiling": 6,
+  "names": {
+    "agent_runner.vnc.requests": {
+      "CHECK_SECONDS": "VM-56",
+      "IDLE_SECONDS": "VM-56",
+      "PAIR_SECONDS": "VM-56"
+    },
+    "agent_runner.workvm.browser": {
+      "CALL_TIMEOUT": "WV-32",
+      "PROBE_TIMEOUT": "WV-32",
+      "START_PROBE_TIMEOUT": "WV-32"
+    }
+  },
+  "settings": {}
+}

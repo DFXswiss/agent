@@ -111,7 +111,8 @@ A change that gives a runner device of the platform - by its role: the code, ins
 This is a general rule of the owner ([KONZEPT E-68](docs/platform/KONZEPT.md#e-68),
 [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)), in the owner's words: „Die einzelnen Geräte sind
 eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The
-device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller) and the guest agent
+device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller, with the legacy modules it imports:
+`agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`) and the guest agent
 (`src/agent_guest`). Each of these is a defect:
 
 - A change makes the device decide something the hub can decide: choose or rank (a VM, subscription, model, account,
@@ -119,13 +120,15 @@ device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller
   by a schedule or count of its own, admit or refuse work by a rule of its own, schedule work, elect a device for a
   shared job, or apply a time limit or threshold that is policy - also when the name of the code does not show it and
   the guard does not find it.
-- A change adds an entry to `tests/platform/runner_decisions.json` whose inventory item has the verdict `moves` or
-  `removed`, adds an item of that verdict to [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md),
-  or raises `OPEN_DECISIONS_CEILING` - unless the decision exists on the base branch already and the inventory had
+- A change adds an entry to a work package's file in `tests/platform/runner_decisions/` (an item of the verdict
+  `moves` or `removed`), adds an item of that verdict to
+  [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md), or raises the `ceiling` of a package file -
+  unless the decision exists on the base branch already and the inventory had
   missed it: then the change records it as an item, names the base commit where it exists, and adds nothing else to
   the device.
-- A change adds an entry with the verdict `stays` or with a reason that decides nothing (`transport`, `bound`,
-  `physics`, `format`, `crypto`, `test`) that does not meet ADR-820 §3 (a physical necessity of the device).
+- A change adds an entry to `stays.json` or `not-decisions.json` of `tests/platform/runner_decisions/` (an item of
+  the verdict `stays`, or a reason that decides nothing: `transport`, `bound`, `physics`, `format`, `crypto`, `test`)
+  that does not meet ADR-820 §3 (a physical necessity of the device).
 - A change replaces a decision of the device by a silent default where the hub's value is missing, instead of a visible
   failure (`decision_missing`, ADR-820 §4 and §5).
 

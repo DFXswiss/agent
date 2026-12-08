@@ -176,10 +176,10 @@
 - risk: medium
 
 ### CT-08  What a checkpoint leaves out (git-held files, rebuildable directories)
-- where: `src/agent_runner/contexts/gitpart.py` `REBUILDABLE` (62), `_scan` (297), `_rebuildable` (327), `_decide` (337), `reduce` (392); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (269)
-- names: `agent_runner.contexts.gitpart:REBUILDABLE`, `agent_runner.contexts.gitpart:_rebuildable`, `agent_runner.contexts.gitpart:_decide`, `agent_runner.contexts.gitpart:reduce`, `agent_runner.contexts.gittree:bases`
+- where: `src/agent_runner/contexts/gitpart.py` `HISTORY` (67), `REBUILDABLE` (69), `_scan` (297), `_rebuildable` (327), `_decide` (337), `reduce` (392); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (269)
+- names: `agent_runner.contexts.gitpart:REBUILDABLE`, `agent_runner.contexts.gitpart:HISTORY`, `agent_runner.contexts.gitpart:_rebuildable`, `agent_runner.contexts.gitpart:_decide`, `agent_runner.contexts.gitpart:reduce`, `agent_runner.contexts.gittree:bases`
 - kind: policy-check, choose
-- decides: which workspace files are not stored in a checkpoint: files equal to the pushed commit and untracked directories named `node_modules`, `.venv`, `__pycache__` and five more.
+- decides: which files are not stored in a checkpoint: files equal to the pushed commit, untracked directories named `node_modules`, `.venv`, `__pycache__` and five more, and - since develop d20d3fd (#797), for every archive, also one without a base - the agent program's file history (`HISTORY`, `transcript/file-history/`).
 - inputs: the device's record of pushed commits per repository directory, the fixed name list, the archive content.
 - hub knows today: nothing.
 - two devices differ: a runner version with another list drops other directories; the restored session is told to rebuild different things.

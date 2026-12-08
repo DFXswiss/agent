@@ -1,0 +1,15 @@
+{
+  "ceiling": 4,
+  "names": {
+    "agent_runner.metrics.memory": {
+      "OOM_WINDOW_S": "CT-34",
+      "TIGHT_FACTOR": "CT-34"
+    },
+    "agent_runner.metrics.tasks": {
+      "INTERVAL_S": "AR-03"
+    }
+  },
+  "settings": {
+    "OPERATOR_SUBSCRIPTION_DIR": "CT-37"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "ceiling": 2,
+  "names": {
+    "agent_runner.model.revocation": {
+      "FRESH_S": "MQ-36",
+      "WAIT_S": "MQ-36"
+    }
+  },
+  "settings": {}
+}

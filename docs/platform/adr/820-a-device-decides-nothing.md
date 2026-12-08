@@ -1,7 +1,7 @@
 # ADR-820: A device decides nothing - it carries out what the hub gives it
 
-Status: Accepted (2026-12-08; rule E-68 of the owner). Amends ADR-538 §1 (the role of a runner device) and §6 (what a
-runner device keeps after the strip); amends every decision that puts a choice, a schedule, a policy or a threshold
+Status: Accepted (2026-12-08; rule E-68 of the owner). Amends ADR-538 §1 (the role of a runner device), §4a (the checks
+on content in the guest apply the rule and limits the hub sends) and §6 (what a runner device keeps after the strip); amends every decision that puts a choice, a schedule, a policy or a threshold
 on the device, as section 7 lists.
 
 - [KONZEPT](../KONZEPT.md): [E-68](../KONZEPT.md#e-68), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
@@ -93,20 +93,24 @@ be carried out.
 
 ### 6. The guard
 
-- `tests/platform/test_runner_decisions.py` scans `src/agent_runner` and `src/agent_guest` for the shapes a decision
-  takes - a function named after a choice, ranking, estimate, fallback, retry, admission, schedule, election or policy;
-  a numeric module or class constant named after a time limit, interval, retry, hold, window, share or threshold; a
-  `min` or `max` with `key=`; a call of `random` - and every runner setting (`agent_runner.config.NAMES`).
-- Every name it finds is listed in `tests/platform/runner_decisions.json`, either with the inventory item that judges
-  it or with one of the reasons of section 3 why it decides nothing (`transport`, `bound`, `physics`, `format`,
-  `crypto`, `test`). A name the list does not hold fails the suite (a new decision); a listed name the scan no longer
-  finds fails as well (a stale entry), so the list shrinks with every move.
-- The number of listed names whose item has the verdict `moves` or `removed` is pinned (`OPEN_DECISIONS_CEILING`):
-  it may only go down. The one exception is a decision that exists on the base branch already and that the inventory
-  missed: recording it raises the ceiling, and the change names the base commit where it exists and adds nothing else
-  to the device.
-- Every module of both packages has a line in the inventory's module table (an item or `none - <reason>`); a new
-  module without a line fails.
+- `tests/platform/test_runner_decisions.py` scans the code of section 1 - `src/agent_runner`, `src/agent_guest` and
+  the seven legacy modules the runner imports - for the shapes a decision takes: a function named after a choice,
+  ranking, estimate, fallback, retry, admission, schedule, election or policy; a numeric module or class constant named
+  after a time limit, interval, retry, hold, window, share or threshold, also one bound by tuple unpacking; a `min` or
+  `max` with `key=`; a call of `random`, also through an alias or a function imported from it. It checks every runner
+  setting (`agent_runner.config.NAMES`) as well.
+- Every name it finds is listed in one file of `tests/platform/runner_decisions/`: `not-decisions.json` with one of
+  the reasons of section 3 why it decides nothing (`transport`, `bound`, `physics`, `format`, `crypto`, `test`),
+  `stays.json` with an inventory item of the verdict `stays`, or the file of the work package that holds its item
+  (`WP-00.json`, ..., `WP-SUB.json`) for the verdicts `moves` and `removed`. A name no file holds fails the suite (a
+  new decision); a listed name the scan no longer finds fails as well (a stale entry), so the lists shrink with every
+  move.
+- Each package file holds exactly as many entries as its `ceiling`, which may only go down. Each work package edits
+  only its own file, so parallel packages never touch the same file or line of the guard. The one exception to "only
+  down" is a decision that exists on the base branch already and that the inventory missed: recording it raises the
+  ceiling of its package, and the change names the base commit where it exists and adds nothing else to the device.
+- Every module of section 1 has a line in the inventory's module table (an item or `none - <reason>`), and that line
+  names every item the allow-lists give the module's names; a new module without a line fails.
 - The scan is a net, not a proof: a decision with an innocent name is not found by it. The review rule of `REVIEW.md`
   ("A device decides nothing") covers what the scan cannot see.
 
@@ -141,8 +145,8 @@ The simplest reading of the owner's words is applied; each can be changed by the
 
 ## Consequences
 
-- The inventory and its work packages are the plan; each package is its own pull request, lowers
-  `OPEN_DECISIONS_CEILING` and removes its entries from the allow-list.
+- The inventory and its work packages are the plan; each package is its own pull request, removes the entries of its
+  own allow-list file and lowers that file's `ceiling`.
 - A pull request that gives the device a new decision fails the guard; a reviewer treats a new allow-list entry with an
   item of verdict `moves` or `removed`, or a raised ceiling, as a defect (`REVIEW.md`).
 - No behaviour changes with this decision itself.

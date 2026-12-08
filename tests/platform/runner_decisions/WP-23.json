@@ -1,0 +1,23 @@
+{
+  "ceiling": 10,
+  "names": {
+    "agent_runner.config": {
+      "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "CR-28"
+    },
+    "agent_runner.dfxkeys.issuer": {
+      "POLL_S": "CR-30",
+      "SWEEP_AFTER_S": "CR-31",
+      "fallback_api": "CR-27"
+    },
+    "agent_runner.dfxkeys.tasks": {
+      "TICK_S": "CR-30"
+    }
+  },
+  "settings": {
+    "DFX_KEY_MAX_HEADROOM_USD": "CR-28",
+    "DFX_KEY_MAX_KEYS": "CR-28",
+    "DFX_KEY_MAX_PER_ORG": "CR-28",
+    "DFX_KEY_MAX_USD_PER_DAY": "CR-29",
+    "OPENROUTER_MANAGEMENT_KEY_FILE": "CR-27"
+  }
+}

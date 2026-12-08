@@ -1,0 +1,12 @@
+{
+  "ceiling": 2,
+  "names": {
+    "agent_runner.sync.push": {
+      "WAITING_REMIND_S": "CT-29"
+    },
+    "agent_runner.sync.ws": {
+      "HEARTBEAT_S": "AR-02"
+    }
+  },
+  "settings": {}
+}

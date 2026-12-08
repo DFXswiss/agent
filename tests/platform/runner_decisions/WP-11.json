@@ -1,0 +1,33 @@
+{
+  "ceiling": 17,
+  "names": {
+    "agent_runner.contexts.checkpoint": {
+      "BACKOFF_BASE_S": "CT-04",
+      "BACKOFF_CAP_S": "CT-04",
+      "Checkpointer._retry": "CT-12",
+      "Checkpointer.evict": "CT-13",
+      "MAX_ATTEMPTS": "CT-04",
+      "retry_delay": "CT-04"
+    },
+    "agent_runner.contexts.gitpart": {
+      "Blobs._evict": "CT-09",
+      "Blobs.evict": "CT-09",
+      "_decide": "CT-08"
+    },
+    "agent_runner.contexts.gittree": {
+      "KEEP_DAYS": "CT-24"
+    },
+    "agent_runner.contexts.restore": {
+      "HUB_STEP_S": "CT-14",
+      "LOCAL_STEP_S": "CT-14",
+      "Restorer.candidates": "CT-15",
+      "Restorer.fallback": "CT-18",
+      "choose": "CT-15"
+    },
+    "agent_runner.contexts.store": {
+      "fallback_times": "CT-05",
+      "retry_upload": "CT-12"
+    }
+  },
+  "settings": {}
+}

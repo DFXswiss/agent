@@ -11,10 +11,10 @@
 - `src/agent_guest/catalog.py` | GU-09, GU-10
 - `src/agent_guest/clock.py` | none - time and IDs
 - `src/agent_guest/config.py` | GU-16, GU-26, GU-29
-- `src/agent_guest/contexts.py` | GU-21, GU-27
+- `src/agent_guest/contexts.py` | GU-21, GU-27, GU-35
 - `src/agent_guest/contract_version.py` | none - version from files
 - `src/agent_guest/control.py` | GU-08, GU-21
-- `src/agent_guest/delivery.py` | GU-16, GU-17
+- `src/agent_guest/delivery.py` | GU-16, GU-17, GU-34
 - `src/agent_guest/draftpr.py` | GU-22
 - `src/agent_guest/driver.py` | GU-01, GU-02
 - `src/agent_guest/fault.py` | GU-29
@@ -133,7 +133,7 @@
 - `src/agent_guest/mcp_tools/browser_wait.py` | none - one-line browser forwarder
 - `src/agent_cli/pg.py` | GU-33
 - `src/agent_cli/keys.py` | none - signed text formats
-- `src/agent_cli/account_login.py` | GU-32
+- `src/agent_cli/account_login.py` | GU-32, GU-36
 - `src/agent_cli/store.py` | none - exception type only
 - `src/agent_cli/a38_review.py` | GU-31
 - `src/agent_cli/a38_errors.py` | none - exception types only
@@ -350,11 +350,11 @@
 - adr538: none
 - risk: medium
 
-### GU-17  Prompt delivery into the terminal: waits, retries, refusals
+### GU-17  Prompt delivery into the terminal: what can be typed, withdrawal
 - where: `src/agent_guest/delivery.py` `Delivery.deliver` (424), `Delivery._wait_ready` (526), `Delivery._drop` (499), `Delivery._refuse` (659), `deliverable` (251)
-- names: `agent_guest.delivery:deliverable`, `agent_guest.delivery:WAIT_SECONDS`, `agent_guest.delivery:ACCEPT_SECONDS`, `agent_guest.delivery:RETRIES`, `agent_guest.delivery:WITHDRAWN_SECONDS`, `agent_guest.delivery:INTERRUPT_SETTLE_SECONDS`, `agent_guest.delivery:Delivery._drop`, `agent_guest.delivery:Delivery._refuse`, `agent_guest.delivery:Delivery._again`
+- names: `agent_guest.delivery:deliverable`, `agent_guest.delivery:WITHDRAWN_SECONDS`, `agent_guest.delivery:INTERRUPT_SETTLE_SECONDS`, `agent_guest.delivery:Delivery._drop`, `agent_guest.delivery:Delivery._again`
 - kind: retry-policy, threshold, policy-check, fallback
-- decides: how long a prompt waits for a starting session (120 s), how often typing is retried (3), when it is refused `delivery_failed`, that text starting with `!` or `/name` or holding control characters is never delivered, and that a prompt held for a session that was suspended meanwhile is withdrawn silently so the runner hands it over again.
+- decides: the terminal mechanics of a delivery: that text starting with `!` or `/name` or holding control characters cannot be typed into the agent program, the settle time after an interrupt, and that a prompt held for a session that was suspended meanwhile is withdrawn so the runner hands it over again. The waits, the retry count and the refusal after them are GU-34.
 - inputs: the session state, the screen of the pane, the journal; the 1.5 s settle time is tuned to the runner's pause-then-suspend (`agent_runner.billing.pause`, `agent_runner.model.fallback`).
 - hub knows today: the outcome (`prompt_accepted`, `prompt_refused delivery_failed`).
 - two devices differ: a prompt the hub accepted is refused on one guest version and delivered on another (the `!` and `/` rule is visible to the person); the silent withdrawal only works with a runner that hands the prompt over again.
@@ -569,6 +569,45 @@
 - verdict: stays
 - why: the device's own database process on its own hardware; the own-device package already pins its PostgreSQL, a platform device should too (a runbook matter).
 - adr538: none
+- risk: low
+
+### GU-34  How long a delivery waits, how often it retries, and when it refuses the prompt
+- where: `src/agent_guest/delivery.py` `Delivery.deliver` (424), `Delivery._wait_ready` (526), `Delivery._refuse` (659)
+- names: `agent_guest.delivery:WAIT_SECONDS`, `agent_guest.delivery:ACCEPT_SECONDS`, `agent_guest.delivery:RETRIES`, `agent_guest.delivery:Delivery._refuse`
+- kind: threshold, retry-policy, admit
+- decides: how long a prompt waits for a starting session (120 s) and for the agent program to accept it, how often typing is retried (3), and that the prompt is refused `delivery_failed` after that.
+- inputs: the constants of the guest, the session state and the screen of the pane.
+- hub knows today: the outcome (`prompt_accepted`, `prompt_refused delivery_failed`).
+- two devices differ: a guest of another version waits or retries differently, so the same prompt is delivered on one VM and refused on another; the start deadline the hub sends for the session (WP-06, `start.deadline_s`) and the guest's own 120 s can disagree.
+- verdict: moves
+- why: a wait, a retry count and a refusal after them are policy (ADR-820 section 2), not a property of the terminal; the hub sends them with the session start (`delivery.wait_s`, `delivery.accept_s`, `delivery.retries`) as it sends the start deadline, and the guest carries them out. Split from GU-17 by Review 1; the terminal mechanics stay there.
+- adr538: none
+- risk: medium
+
+### GU-35  Which files of the conversation the guest exports into a context archive
+- where: `src/agent_guest/contexts.py` `_transcript` (423)
+- names: `agent_guest.contexts:_transcript`
+- kind: policy-check, choose
+- decides: which files of the agent program's directory go into a checkpoint: the conversation, its companion directory and its todos, but not the agent program's file history (since develop d20d3fd, #797), and never settings, credentials or hooks.
+- inputs: the conversation ID, the files below the session's program directory, the fixed rule in the code.
+- hub knows today: nothing; it stores the sealed archive.
+- two devices differ: guests of different versions export different parts of the conversation, so the same checkpoint holds the file history on one VM and not on another, and a restore on another device finds a different set (CT-08 drops the file history again on the runner).
+- verdict: moves
+- why: what a checkpoint keeps is platform policy (rule E-67 of develop says what the hub stores); with P7 the guest applies the rule the hub sends, as CT-08 says for the runner side. The refusal of settings, credentials and hooks protects the successor session and stays a fixed rule of the guest. Added after Review 1: the inventory was read at c8fe593 and develop d20d3fd brought this rule.
+- adr538: P7
+- risk: medium
+
+### GU-36  How long the login automation waits for the page, the sign-in mail and the end of the login
+- where: `src/agent_cli/account_login.py` `MAIL_WAIT_SECONDS` (43), `FINISH_WAIT_SECONDS` (44), `URL_WAIT_SECONDS` (45); reached from `src/agent_runner/login/automation.py`
+- names: `agent_cli.account_login:MAIL_WAIT_SECONDS`, `agent_cli.account_login:FINISH_WAIT_SECONDS`, `agent_cli.account_login:URL_WAIT_SECONDS`
+- kind: threshold
+- decides: that a login gives up when the login program opens no page within 30 s, when no sign-in mail arrives within 600 s, or when the program does not finish within 600 s.
+- inputs: the constants of the module and the device's clock.
+- hub knows today: the outcome of the login request (failed, with the message).
+- two devices differ: a device of another version gives up a login earlier or later, so the same mailbox signs in on one device and fails on another.
+- verdict: moves
+- why: these are time limits of a login, policy and not physics; with ADR-538 P2 the login runs on the central executor, and the hub sends the limits with the login request as WP-25 says for the other time limits of a login. Found by the guard after Review 1 extended its scan to the legacy modules the runner imports.
+- adr538: P2
 - risk: low
 
 ## Notes

@@ -1,0 +1,18 @@
+{
+  "ceiling": 9,
+  "names": {
+    "agent_runner.catchup.plan": {
+      "RETRY_AFTER_S": "SE-61"
+    }
+  },
+  "settings": {
+    "ANTHROPIC_USAGE_URL": "AM-01",
+    "CLAUDE_OAUTH_CLIENT_ID": "AM-01",
+    "CLAUDE_TOKEN_URL": "AM-01",
+    "LOGIN_ARGV": "AM-01",
+    "MODEL_UPSTREAM_ANTHROPIC": "AM-01",
+    "MODEL_UPSTREAM_OPENROUTER": "AM-01",
+    "OPENROUTER_KEY_FILE": "AM-01",
+    "SUBSCRIPTION_LOGIN_ARGV": "AM-01"
+  }
+}

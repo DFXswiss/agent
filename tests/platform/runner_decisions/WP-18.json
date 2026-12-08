@@ -1,0 +1,21 @@
+{
+  "ceiling": 5,
+  "names": {
+    "agent_runner.queries.analysis_api": {
+      "MAX_DAYS": "CT-41"
+    },
+    "agent_runner.queries.projection": {
+      "BUDGET": "CT-39"
+    },
+    "agent_runner.queries.rights": {
+      "decide": "CT-38"
+    },
+    "agent_runner.queries.tools.get_operation": {
+      "MAX_WAIT_S": "CT-42"
+    },
+    "agent_runner.queries.tools.list_members": {
+      "within_budget": "CT-40"
+    }
+  },
+  "settings": {}
+}
