@@ -1,8 +1,8 @@
 // Platform overview of devices and VMs (06-web.md section 7.6) against the real hub: the route and the category
 // "Platform" of the main navigation (ADR-765) exist only for platform admins (the verified platform log grants `operator` or `inviter`); the hub refuses everybody else.
 // An admin sees every device of the platform – also those of orgs the admin is not a member of, which other specs of
-// the suite enroll in parallel – and per device its VMs in groups; names of foreign orgs never appear, only IDs with
-// "private" or "Team".
+// the suite enroll in parallel – as one row each on the landing page, and on the page of a device its VMs in groups
+// (calm pages, ADR-796); names of foreign orgs never appear, and no ID either: what the thing is, in words.
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
@@ -39,7 +39,13 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
   await expect(platformEntry(page)).toHaveCount(1);
   await expect(platformEntry(page)).toHaveAttribute('href', '/platform/fleet');
   await expect(page.getByTestId('platform-fleet.live')).toBeVisible();
-  await expect(page.getByTestId('platform-fleet.summary').or(page.getByTestId('platform-fleet.error'))).toBeVisible();
+  // the landing page (ADR-796): the figures and one row per device, or the note that there is none
+  await expect(
+    page
+      .getByTestId('platform-fleet.overview')
+      .or(page.getByTestId('platform-fleet.empty'))
+      .or(page.getByTestId('platform-fleet.error')),
+  ).toBeVisible();
   await expect(page.getByTestId('platform-fleet.error')).toHaveCount(0);
   const fleet = (await user.request('GET', '/v1/platform/fleet')) as {
     devices: { device_id: string; org_ids: string[] }[];
@@ -52,12 +58,32 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
   await expect(page.getByTestId('platform-fleet.devices').or(page.getByTestId('platform-fleet.empty'))).toBeVisible();
   const shown = page.getByTestId('platform-fleet.device');
   if ((await shown.count()) > 0) {
-    // every device has the six groups of VMs
-    await expect(shown.first().getByTestId('platform-fleet.group')).toHaveCount(6);
-    const foreign = fleet.orgs.find((item) => item.org_id !== ada.org);
-    const label = page.locator(`[data-testid="platform-fleet.org"][data-org="${foreign?.org_id ?? ''}"]`).first();
-    if (foreign !== undefined && (await label.count()) > 0) {
-      await expect(label).toHaveAttribute('data-kind', /^(private|team|private-of)$/);
+    // no ID on the landing page: a device is named or said in words, its ID behind the copy control
+    await expect(page.getByTestId('platform-fleet.screen')).not.toContainText(
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/,
+    );
+    await expect(shown.first().getByTestId('platform-fleet.device.online')).toHaveText(/^(Online|Offline)$/);
+    // the VMs of a device are on its page: the six groups, each closed unless it needs attention
+    await shown.first().getByTestId('platform-fleet.device.link').click();
+    await expect(page).toHaveURL(/\/platform\/fleet\/[0-9a-f-]{36}$/);
+    await expect(page.getByTestId('platform-fleet.device.screen')).toBeVisible();
+    // other specs remove devices in parallel: the device, or the note that the overview no longer holds it
+    await expect(
+      page.getByTestId('platform-fleet.device').or(page.getByTestId('platform-fleet.device.gone')),
+    ).toBeVisible();
+    if ((await page.getByTestId('platform-fleet.device').count()) > 0) {
+      await expect(page.getByTestId('platform-fleet.group')).toHaveCount(6);
+      const foreign = fleet.orgs.find((item) => item.org_id !== ada.org);
+      const label = page.locator(`[data-testid="platform-fleet.org"][data-org="${foreign?.org_id ?? ''}"]`).first();
+      if (foreign !== undefined && (await label.count()) > 0) {
+        await expect(label).toHaveAttribute('data-kind', /^(private|team|private-of)$/);
+      }
     }
+    await page.getByTestId('platform-fleet.back').click();
+    await expect(page).toHaveURL(/\/platform\/fleet$/);
   }
+  // every device has its full list with search and filters
+  await visit(page, '/platform/fleet/all');
+  await expect(page.getByTestId('platform-fleet.all')).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: 'Search devices' })).toBeVisible();
 });
