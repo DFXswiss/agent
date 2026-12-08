@@ -1,4 +1,5 @@
-# Platform static gate of the pull requests to develop that touch its paths (below) and of every push to develop:
+# Platform static gate of the pull requests to develop, staging and main that touch its paths (below) and of every
+# push to these branches:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
 # (scripts/check_migrations.py), `make platform-lint platform-types`
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job
@@ -11,10 +12,11 @@ name: platform-static
 
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
 # of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
-# develop always runs it.
+# develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): their
+# release pull requests and every push to them run the same gate.
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, staging, main]
     paths:
       - "src/**"
       - "scripts/**"
@@ -27,7 +29,7 @@ on:
       - ".agent/migrations.json"
       - ".github/workflows/platform-static.yml"
   push:
-    branches: [develop]
+    branches: [develop, staging, main]
 
 # actions, pull-requests and issues: the step `review 1` reads whether the release workflow is active, the pull request
 # and its comments

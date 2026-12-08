@@ -392,6 +392,28 @@
     },
     {
       "args": {
+        "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAYWxpY2UuZXhhbXBsZUBleGFtcGxlLm9yZw",
+        "ke2": "KjPuR_btsk7Zw4zIkPAKBRIgGEGzMw00Ydk2TNzFl3haNmecFiogu4plXGwQh1g7aRxx2IOXnzLSgf2MNwd0DNG7Om6w2_uOOV5zIT_wP6LXrt_rHzDTciGyL9XBJnzVszT8-XgE9Rxxs7A01Btixh7YkzLuLtsRfWiUwvlDZF-fdDP9gnoKUxQ9vWNqrEcV83jJ4c0acv-q6TyeoLoP1RI1d-j0ENO4KQbhRYS24BhkEGcFErEqlpK-ayu-GB9y7bxuJTdjL_raAhbYzuoCNYpQ-0viBMCWoE6WrMOOdKwS25h9p1sfGNYXs-YT8m_xk-5tpnx2PBwLKID1NsKsEp9ywHOwDyLVxTWo7rj-SEQN5B3FCFP3iwBakCav6HVCdg8vitKusnljb1VAmheex0mr06i1t60xYoCsYU1_TBIA",
+        "password": "Grüne Wiese am See, 7 Birken und 1 Uhu",
+        "state": "ByU-em2Fdb7YRoRnvAKa-zA7PnCprtg3mMxlv68RHQmCXv6ayeXz_YP2H7w26HW14Yu2UAWzAdb6-TdcT89PN0i45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHqJHLLd_5z23pvfi9fJ3-S3j12Mtpy_QY2VYkH2RtOIw4KYUREm817ljzoPQLvZ_KSVEyQqX3jhfZSud7CWW1_AUi45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHq"
+      },
+      "error": "header_invalid",
+      "name": "login_ke2_padded",
+      "op": "client_login_finish"
+    },
+    {
+      "args": {
+        "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAYWxpY2UuZXhhbXBsZUBleGFtcGxlLm9yZw",
+        "password": "Grüne Wiese am See, 7 Birken und 1 Uhu",
+        "response": "BCurs0ICijxrKDz4mkvWJ8RZJsULfZUned_Qqh1auSi6UMuPCrnDwZKIROTenZ3an1VvVUIY-CV7R3P8-r14MwA",
+        "state": "kMpoRTGy5jp_cbzLhmUTYuu1z6z5IBcaVroxxArSnAFgKiArPGLRW8Q4uIaL3ICmwVudGbQeCgMD-6hn2zy4Qw"
+      },
+      "error": "header_invalid",
+      "name": "registration_finish_response_padded",
+      "op": "client_registration_finish"
+    },
+    {
+      "args": {
         "export_key": "apHtkgVGmIxjCevlUZ1TdyvU_tgW7GLjnarNnIsLANA",
         "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
       },
