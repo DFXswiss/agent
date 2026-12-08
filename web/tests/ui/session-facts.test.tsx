@@ -1,7 +1,10 @@
 // U-WEB-ui (KOR-40): errors the guest reported (`session.error`) in the chat, the runtime of sessions and tasks and
 // whether the hub reaches a session's device.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { formatDuration } from '../../src/core/monitoring/units';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putSession, type TaskRow } from '../../src/core/store/slices/tasks';
 import { setActiveOrg } from '../../src/core/store/slices/session';
@@ -72,14 +75,17 @@ describe('session.error in the chat', () => {
 });
 
 describe('runtime and reachability', () => {
-  it('counts the runtime of a running session and task and names a reachable device', async () => {
+  it('counts the runtime of a running session and task from the hub start and names a reachable device', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-11-21T12:10:00.000Z') });
+    // the hub names the start each clock counts from (contracts/changes/TASK-SESSION-FACTS.md)
     const t = await page({
-      task: { created_at: '2026-11-21T12:00:00.000Z', closed_at: null },
+      task: { created_at: '2026-11-21T12:00:00.000Z', runtime_ms: null, runtime_since: '2026-11-21T12:00:00.000Z' },
       session: {
         state: 'working',
         created_at: '2026-11-21T12:01:00.000Z',
         first_working_at: '2026-11-21T12:02:00.000Z',
+        runtime_ms: null,
+        runtime_since: '2026-11-21T12:02:00.000Z',
       },
       devices: { devices: [device(true)] },
     });
@@ -93,10 +99,10 @@ describe('runtime and reachability', () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/devices`).length).toBeGreaterThan(0);
   });
 
-  it('stops at the end, hides an unknown end and names an unreachable device', async () => {
+  it('shows the whole runtime of an ended one, none without it and names an unreachable device', async () => {
     const t = await page({
-      task: { created_at: '2026-11-21T12:00:00.000Z', closed_at: '2026-11-21T12:00:30.000Z', state: 'closed' },
-      session: { state: 'stopped', created_at: '2026-11-21T12:00:00.000Z', ended_at: '2026-11-21T12:05:00.000Z' },
+      task: { closed_at: '2026-11-21T12:00:30.000Z', state: 'closed', runtime_ms: 30_000, runtime_since: null },
+      session: { state: 'stopped', ended_at: '2026-11-21T12:05:00.000Z', runtime_ms: 300_000, runtime_since: null },
       devices: { devices: [device(false)] },
     });
     expect(screen.getByTestId('task.runtime')).toHaveTextContent('Runtime 30 s');
@@ -121,12 +127,43 @@ describe('runtime and reachability', () => {
       ),
     );
     const child = screen.getAllByTestId('sessions.node')[1]!;
-    expect(within(child).queryByTestId('session.runtime')).toBeNull(); // ended, but no end known (an older hub)
+    expect(within(child).queryByTestId('session.runtime')).toBeNull(); // no runtime from the hub (an older hub)
     expect(within(child).queryByTestId('session.device.reachable')).toBeNull();
   });
 
+  it('shows the facts of the shared fixture as the agent tool prints them', async () => {
+    // contracts/fixtures/api/task-get.response/valid/facts.json: the hub computes it
+    // (tests/platform/hub/tasks/test_facts.py) and the agent tool prints the same values
+    // (tests/platform/tool/test_facts.py): task 3723 s, main session 3717 s, ended child 1800 s at 13:02:03, the
+    // roles review and merge, the main session's controls
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-21T13:02:03.000Z') });
+    const shared = JSON.parse(
+      readFileSync(resolve(process.cwd(), '../contracts/fixtures/api/task-get.response/valid/facts.json'), 'utf8'),
+    ) as { task: TaskRow; sessions: { session: Record<string, unknown> }[] };
+    const t = await taskWorld();
+    const place = { org_id: t.org, wg_id: t.wg };
+    const task = { ...shared.task, ...place, task_id: TASK, main_session_id: MAIN };
+    const [main, child] = shared.sessions.map((item) => item.session);
+    const sessions = [
+      { session: { ...main, ...place, task_id: TASK, session_id: MAIN }, transitions: [] },
+      { session: { ...child, ...place, task_id: TASK, parent_session_id: MAIN }, transitions: [] },
+    ];
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions, transitions: [], attention: null }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
+    await screen.findByTestId('task.screen');
+    expect(screen.getByTestId('task.runtime')).toHaveTextContent(`Runtime ${formatDuration(3723)}`);
+    expect(screen.getByTestId('chat.control.stop')).toBeVisible();
+    expect(screen.getByTestId('chat.control.menu')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.tabs.sessions'));
+    const nodes = await screen.findAllByTestId('sessions.node');
+    const runtimes = nodes.map((node) => within(node).getAllByTestId('session.runtime')[0]!.textContent);
+    expect(runtimes).toEqual([`Runtime ${formatDuration(3717)}`, `Runtime ${formatDuration(1800)}`]);
+    expect(screen.getAllByTestId('session.role').map((badge) => badge.dataset.role)).toEqual(['review', 'merge']);
+  });
+
   it('shows no reachability when the devices cannot be read and no runtime for a malformed time', async () => {
-    await page({ task: { created_at: 'garbage' }, devices: { devices: 'nope' } });
+    await page({ task: { runtime_ms: null, runtime_since: 'garbage' }, devices: { devices: 'nope' } });
     expect(screen.queryByTestId('task.runtime')).toBeNull();
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
     const node = (await screen.findAllByTestId('sessions.node'))[0]!;

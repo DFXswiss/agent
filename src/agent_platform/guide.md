@@ -534,7 +534,8 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
 elsewhere; `window open <task_id> --session <session_id>` attaches to one session of the task, a subagent's as well
-(E-56, change of 2026-12-04), and closes once that session ended. `window install` also registers the handler of the
+(E-56, change of 2026-12-04), and closes once that session ended (an older hub that does not say so leaves it
+waiting, and the window says that). `window install` also registers the handler of the
 button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
 `dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
 nothing. `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
@@ -571,8 +572,10 @@ reach the repository, the platform holds it and the chat of `task show` and `tas
 for `github_access` the `action` and its link `url` (`install_app`, `approve_app`: an organisation's approval,
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
-it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`), and `undelivered_control`
+it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the
+task's `runtime_s`, `session show` the session's `runtime_s` (both the runtime the hub serves: `runtime_ms`, or the
+clock from `runtime_since` while it runs; null when the hub shows none) and whether the hub reaches its device
+(`device_reachable`, the hub's `device_online`), and `undelivered_control`
 (null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
 windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
 online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
@@ -582,7 +585,8 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
 task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
 number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
-pull request, or one nobody reported, such as a person's link) and the task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
+pull request, or one nobody reported, such as a person's link) and the task's `last_change` (the hub's
+`last_change_at`). The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
@@ -1153,7 +1157,9 @@ A used-up subscription is passed over: the next subscription of the organization
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
 Your user's hosted orchestrator never uses their own subscription: it runs on the subscriptions of an organization of
-your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable).
+your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable). Your
+user has exactly one hosted orchestrator, always the same one (ADR-763): the hub refuses a second one
+(`orchestrator_unavailable`, reason `exists`), so never try to create another.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 

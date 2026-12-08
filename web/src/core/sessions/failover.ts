@@ -2,7 +2,8 @@
 // `session_row` `interrupted_at` (the session's device failed while it was active; the session continues there or on
 // another device by itself) and `failover_of` (this session continues the session lost to a device failure, from the
 // last synchronised checkpoint). Older hubs send neither field, so anything missing or malformed means "nothing to
-// show". An ended session (`stopped`, `failed`) is no longer interrupted.
+// show". An ended session is no longer interrupted: the hub sends its `interrupted_at` null
+// (contracts/changes/TASK-SESSION-FACTS.md).
 // With `cut` true next to `failover_of` (ADR-631 section 6 step 4, `api/objects.json#/$defs/session_row`) the session
 // named there did not fail: its device was short of room, cut its turn that waited for a work VM and ended it, and this
 // session repeats that turn after a move. That is reported as `cut`, so the task page shows the move (`TaskMoveNote`)
@@ -21,8 +22,6 @@ export interface DeviceFailure {
   readonly cut: boolean;
 }
 
-const ENDED: ReadonlySet<unknown> = new Set(['stopped', 'failed']);
-
 function time(value: unknown): number | null {
   try {
     return parseTime(value);
@@ -35,7 +34,7 @@ function time(value: unknown): number | null {
 export function deviceFailure(entry: SessionEntry | null | undefined): DeviceFailure | null {
   const raw: unknown = entry?.row;
   const row: Readonly<Record<string, unknown>> = isRecord(raw) ? raw : {};
-  const interruptedAt = ENDED.has(row.state) ? null : time(row.interrupted_at);
+  const interruptedAt = time(row.interrupted_at);
   const failoverOf = isUuid7(row.failover_of) ? row.failover_of : null;
   const cut = failoverOf !== null && row.cut === true;
   return interruptedAt === null && failoverOf === null ? null : { interruptedAt, failoverOf, cut };

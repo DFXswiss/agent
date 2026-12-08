@@ -243,7 +243,8 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
           <time dateTime={row.created_at}>{time(row.created_at)}</time>
         </Item>
         <Item label={t('task.details.changed')} testId="task.details.changed">
-          <time dateTime={changed}>{time(changed)}</time>
+          {/* the hub's `last_change_at`; an older hub sends none */}
+          {changed === null ? t('tickets.panel.none') : <time dateTime={changed}>{time(changed)}</time>}
         </Item>
         <ChargesTotal row={row} />
         <ConsumptionGlance row={row} />

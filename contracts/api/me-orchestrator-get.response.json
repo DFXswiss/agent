@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-orchestrator-get.response.json",
   "title": "GET /v1/me/orchestrator response",
-  "description": "the user's hosted orchestrators (ADR-320, ADR-432 section 7): orchestrators lists every one whose task is not closed, newest first (at most 100; truncated: true when there are more), each with its number (the smallest no other open one of the user held at its creation, for the names Orchestrator, Orchestrator 2, ...), its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; orchestrator is the first of them (null without one) for clients before ADR-432 section 7",
+  "description": "the user's hosted orchestrator (ADR-320, ADR-763: exactly one per user, always the same one): orchestrator names it, also when its task is closed (null while the user has none), with its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; orchestrators holds the same entry while its task is not closed, else nothing, for the web client of ADR-432 section 7 during a rollout (truncated is no longer sent); number is 1 for every hosted orchestrator created since ADR-763",
   "type": "object",
   "properties": {
     "orchestrator": {
