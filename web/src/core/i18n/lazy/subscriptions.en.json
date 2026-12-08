@@ -28,7 +28,7 @@
   "hours.series": "Tokens",
   "hours.axis.x": "Hour (your time)",
   "hours.axis.y": "Tokens per hour",
-  "preview.switch": "Preview as long as the range",
+  "preview.switch": "Preview",
   "preview.note": "Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.",
   "preview.caption": "Preview · without further use",
   "preview.short": "Preview",
