@@ -105,8 +105,10 @@ def test_a_link_after_a_move_ends_the_former_devices_link_and_its_write(bot: Bot
     assert (accepted.status_code, accepted.json()) == (200, {"version": 2})
 
 
-def test_the_newest_open_hosted_orchestrator_serves_the_link(bot: Bot) -> None:
-    # a second hosted orchestrator of the owner (any number, ADR-432 section 7) on another device: the newest serves
+def test_the_hosted_orchestrator_the_hub_names_serves_the_link(bot: Bot) -> None:
+    """The link goes to the device of the orchestrator `GET /v1/me/orchestrator` names (`THE_ONE_ORDER`, ADR-763): an
+    open one before a closed one, the newest first - also with rows of two from before ADR-763."""
+    # a second hosted orchestrator row of the owner on another device: the newest serves
     newer = bot.other_device()
     bot.hub.clock.advance(1)
     task, _session = insert_session(bot.hub, bot.scene.draft, bot.user, newer)
@@ -115,17 +117,18 @@ def test_the_newest_open_hosted_orchestrator_serves_the_link(bot: Bot) -> None:
         assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) == uuid.UUID(newer.id)
     refused(bot.send(bot.link()), 403, "device_not_assigned")
     assert bot.send(bot.link(newer)).status_code == 200
-    # closing it hands the channel back to the newest one still open
+    # closing it hands the channel back to the open one
     execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", task)
     with bot.hub.pool.connection() as connection:
         assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) == uuid.UUID(bot.device.id)
     refused(bot.send(bot.link(newer)), 403, "device_not_assigned")
     assert bot.send(bot.link()).status_code == 200
-    # and with every one closed nobody serves
+    # with every one closed the hub still names the newest (ADR-763: a prompt reopens it), and its device serves
     execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", bot.scene.task)
     with bot.hub.pool.connection() as connection:
-        assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) is None
+        assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) == uuid.UUID(newer.id)
     refused(bot.send(bot.link()), 403, "device_not_assigned")
+    assert bot.send(bot.link(newer)).status_code == 200
 
 
 def test_an_owner_without_a_hosted_orchestrator_cannot_link(bot: Bot) -> None:

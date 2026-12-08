@@ -1,14 +1,14 @@
-"""U-HUB-agents (acceptance 1: a user has any number of hosted orchestrators, ADR-320 and ADR-432 section 7, next to
-any number of orchestrators made by hand; the Telegram channel of ADR-706 adds no limit).
+"""U-HUB-agents (acceptance 1: a user has exactly one hosted orchestrator, ADR-320 and ADR-763, next to any number of
+orchestrators made by hand, ADR-432; the Telegram channel of ADR-706 adds no limit).
 
 - Two concurrent `POST /v1/tasks` with `orchestrator: true` of one user, on two connections and threads through the
-  real path: both succeed, serialised by the user's lock, with the numbers 1 and 2 in `hub.hosted_orchestrator_task`,
-  and the table of 0053 names one of them.
-- A user with a hosted orchestrator still creates ordinary tasks, asks for an orchestrator pairing of another of its
-  sessions by hand (ADR-082), and creates a further hosted orchestrator; beside its claimed hosted orchestrator it
-  pairs, confirms and claims two more orchestrators of ordinary tasks by hand and holds three active ones.
-- Structurally, no code refuses a further hosted orchestrator with `id_conflict`, and `hosted.check_new` is called only
-  by the task creation.
+  real path: serialised by the user's lock, one succeeds with the number 1 in `hub.hosted_orchestrator_task`, the
+  other is `409 orchestrator_unavailable` with reason `exists` (ADR-763), and the table of 0053 names the one.
+- A user with a hosted orchestrator still creates ordinary tasks and asks for an orchestrator pairing of another of its
+  sessions by hand (ADR-082), but no second hosted orchestrator; beside its claimed hosted orchestrator it pairs,
+  confirms and claims two more orchestrators of ordinary tasks by hand and holds three active ones.
+- Structurally, no code refuses a hosted orchestrator with `id_conflict` (the refusal is `orchestrator_unavailable`),
+  and `hosted.check_new` is called only by the task creation.
 - `agents.scope.ORCHESTRATION_WRITES` is pinned: the Telegram channel adds no write of the hosted orchestrator's agent.
 """
 
@@ -56,7 +56,7 @@ def waiting(holder: psycopg.Connection[Any]) -> int:
     return int(found[0]) if found is not None else 0
 
 
-def test_two_concurrent_creations_of_one_user_store_both(world: World, migrated_db: HubDatabase) -> None:
+def test_two_concurrent_creations_of_one_user_store_one(world: World, migrated_db: HubDatabase) -> None:
     user = world.user()
     draft = world.private_org(user)
     sent = [body(draft, user), body(draft, user)]
@@ -79,18 +79,18 @@ def test_two_concurrent_creations_of_one_user_store_both(world: World, migrated_
     for thread in threads:
         thread.join(timeout=60)
         assert not thread.is_alive()
-    assert [status for status, _ in outcomes] == [200, 200]
-    tasks = sorted(item["task_id"] for item in sent)
+    assert sorted(status for status, _ in outcomes) == [200, 409]
+    refusal = next(answer for status, answer in outcomes if status == 409)
+    assert (refusal["error"], refusal["detail"]) == ("orchestrator_unavailable", {"reason": "exists"})
     stored = rows(
-        world.hub,
-        "SELECT task_id::text, number FROM hub.hosted_orchestrator_task WHERE user_id = %s ORDER BY task_id",
-        user.id,
+        world.hub, "SELECT task_id::text, number FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id
     )
-    assert [task for task, _ in stored] == tasks
-    assert sorted(number for _, number in stored) == [1, 2]
-    [(newest,)] = rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id)
-    assert newest in tasks
-    assert rows(world.hub, "SELECT count(*) FROM hub.audit WHERE action = 'task.create'") == [(2,)]
+    assert len(stored) == 1
+    [(task, number)] = stored
+    assert task in {item["task_id"] for item in sent}
+    assert number == 1
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id) == [(task,)]
+    assert rows(world.hub, "SELECT count(*) FROM hub.audit WHERE action = 'task.create'") == [(1,)]
 
 
 def test_a_hosted_orchestrator_limits_nothing_else(world: World, fleet: Fleet) -> None:
@@ -105,11 +105,12 @@ def test_a_hosted_orchestrator_limits_nothing_else(world: World, fleet: Fleet) -
     asked = scene.user.browser.post(f"/v1/sessions/{session}/orchestrator", json={})
     assert asked.status_code == 200, asked.text
     assert asked.json()["available"] is True
-    # and a further hosted orchestrator
-    further = body(scene.draft, scene.user)
-    assert create(scene.user, further).status_code == 200
+    # but no second hosted orchestrator (ADR-763)
+    further = create(scene.user, body(scene.draft, scene.user))
+    assert further.status_code == 409, further.text
+    assert further.json()["detail"] == {"reason": "exists"}
     ordered = "SELECT task_id::text FROM hub.hosted_orchestrator_task WHERE user_id = %s ORDER BY number"
-    assert rows(world.hub, ordered, scene.user.id) == [(scene.task,), (further["task_id"],)]
+    assert rows(world.hub, ordered, scene.user.id) == [(scene.task,)]
 
 
 def _claimed(scene: Scene, *, gen: int, gesture: bool) -> str:
@@ -178,7 +179,7 @@ def _called(node: ast.AST) -> str | None:
     return None
 
 
-def test_nothing_refuses_a_further_hosted_orchestrator() -> None:
+def test_no_id_conflict_refuses_a_hosted_orchestrator() -> None:
     root = Path(agent_hub.__file__).parent
     refusing: set[str] = set()
     callers: set[str] = set()
