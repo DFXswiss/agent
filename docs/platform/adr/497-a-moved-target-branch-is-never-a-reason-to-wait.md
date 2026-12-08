@@ -83,7 +83,8 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   conflicting files; and the notice no longer names
   `github.rebase` - the owner's rule allows only a signed merge commit, no rebase and no forced push - but moving the
   pull request into the repository with a new branch name and merging its base there, since `github.merge_base` does
-  not take a fork. A task is told of a conflict this way whether
+  not take a fork. Once the task moved it so (a branch of the task in the repository at its head commit,
+  `keeper.moved`), its conflict is told no more, on no base tip. A task is told of a conflict this way whether
   it is idle, waiting for a person or suspended; a turn in progress gets it in the first round after the turn.
 - The sender line `PLATFORM_BRANCH` names a conflict or a migration renumbering, not a movement.
 - ADR-352 section 5 is amended: after a merge the tests the repository requires for the new head run at once; the
@@ -178,4 +179,5 @@ fork's head is computed in the repository, which holds that head (the keeper sti
 head with the same files is the same conflict (ADR-608 section 2). Before, it had none and was told again on every new
 head. The keeper's own round of a
 fork's pull request keeps its rule of once per base tip; the watch writes into the same row, so a conflict is told once
-by whichever reaches the session first.
+by whichever reaches the session first. Once the task moved the fork's pull request into the repository (`keeper.moved`,
+c92f3ca0), neither tells its conflict again.

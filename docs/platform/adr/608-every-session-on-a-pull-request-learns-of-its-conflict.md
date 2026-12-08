@@ -77,7 +77,9 @@ identity gets a token for exactly that repository with `contents: read` (ADR-681
 conflict once the keeper's merge of the current base tip into the head confirms it (amended by c92f3ca0 on 2026-12-08:
 before, `mergeable` false or `dirty` alone was one, and GitHub's answer of an older base tip told conflicts that did
 not exist; `mergeable` null with a `dirty` state is `checking`; a pull request from a fork is merged the same way, read
-in the repository, which holds its head commit, so its files are named too); its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
+in the repository, which holds its head commit, so its files are named too; once the task moved a fork's pull request
+into the repository - a branch of the task there at its head commit, `keeper.moved` - its conflict is `checking` and
+told no more, also not in the states below); its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
 nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (not computed here, or a fork's row from before c92f3ca0) - gets a
 `conflict` row in `runner.branch_keeper` with the files of the keeper's own merge (cause 4; the same files on a new
 head are the same conflict and are not told again - unless the pull request was read `clean` in between: a fixed
