@@ -68,7 +68,8 @@ def _columns(connection: Connection, table: str) -> list[tuple[str, str, bool]]:
 
 def _events(kept: Kept) -> int:
     # tgtype bits: 1 row, 2 before (absent: after), 8 delete, 16 update
-    return 1 | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
+    before = 2 if kept.timing == "BEFORE" else 0
+    return 1 | before | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
 
 
 def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
@@ -88,8 +89,10 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
             assert " WHEN " not in definition, definition
         assert kept.columns() <= {column for column, _, _ in _columns(owner, table)}, table
         for sel_kind, _ in kept.sel:
-            assert sel_kind.startswith("=") or sel_kind == "owner" or sel_kind in SEL_KINDS, (table, sel_kind)
+            assert sel_kind.startswith("=") or sel_kind in {"owner", "credential", *SEL_KINDS}, (table, sel_kind)
     assert history.trigger_names()["credential"] == ("credential_history_rules", "credential_history")
+    # only the credential records run before the change (their cascade children name their owner through them)
+    assert {table for table, found in HISTORY.items() for kept in found if kept.timing != "AFTER"} == {"credential"}
 
 
 def test_every_table_is_kept_exempt_or_append_only(owner: Connection) -> None:
@@ -143,6 +146,7 @@ UPDATE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 NULLED = re.compile(r"(\w+)\s*=\s*NULL\b", re.IGNORECASE)
+NEVER_REMOVED = frozenset({"kept", "additive"})
 DYNAMIC = {
     # the restore replaces the seeded rows of an empty database by exported ones (`TableRule.seeded`)
     "backup/restore.py": "seeded tables only",
@@ -171,7 +175,10 @@ def scan(text: str) -> set[tuple[str, str, str]]:
 
 
 def covered(operation: str, table: str, column: str) -> bool:
-    """Whether `HISTORY`, `ARCHIVED` or `EXEMPT` keeps what the operation loses."""
+    """Whether `HISTORY`, `ARCHIVED` or `EXEMPT` keeps what the operation loses. A table the hub never deletes or
+    overwrites (`kept`) or only adds to (`additive`) takes no delete and no SET NULL: only its additive upserts."""
+    if table in EXEMPT and EXEMPT[table][0] in NEVER_REMOVED:
+        return operation == "update"
     if table in ARCHIVED or table in EXEMPT:
         return True
     for kept in HISTORY.get(table, ()):
@@ -236,7 +243,13 @@ def test_the_scan(text: str, expected: set[tuple[str, str, str]]) -> None:
 
 def test_the_coverage_rule() -> None:
     assert covered("delete", "metric_sample", "")  # archived
-    assert covered("delete", "request_nonce", "")  # exempt
+    assert covered("delete", "request_nonce", "")  # archived (the replay window)
+    assert covered("delete", "push_key", "")  # exempt: a secret
+    # a table the hub never removes from takes no delete and no SET NULL, only its additive upsert
+    for table in ("usage_daily", "task", "ui_health_daily"):
+        assert not covered("delete", table, ""), table
+        assert not covered("null", table, "x"), table
+        assert covered("update", table, ""), table
     assert not covered("delete", "device_presence", "")  # update only: 0095 keeps its deletes
     assert covered("update", "device_presence", "")
     assert not covered("update", "ceremony_of_tests", "")  # unknown
@@ -371,6 +384,102 @@ def test_a_credential_keeps_its_owner_and_only_the_personal_rules_keep_their_tex
     assert (kept[("delete", str(company))][3], kept[("delete", str(company))][4]) == ("org", org)
     assert (kept[("delete", str(secret))][3], "ct" in kept[("delete", str(secret))][2]) == ("user", False)
     assert kept[("delete", str(rules))][2]["ct"] == "\\x" + b"sealed".hex()
+
+
+def test_a_credential_key_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
+    """D3: a `cred` scope names the owner of the records - a user, or an org with company records."""
+    org = _org(writer)
+    user = _principal(writer)
+    for owner in (org, user):
+        writer.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)",
+            (owner, FIXED_NOW),
+        )
+        writer.execute(
+            "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+            " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s)",
+            (owner, user, bytes(80), user, bytes(64), FIXED_NOW),
+        )
+    writer.execute("DELETE FROM hub.key_wrap")
+    writer.execute("DELETE FROM hub.scope_epoch")
+    for table in ("key_wrap", "scope_epoch"):
+        assert sorted((row[3], row[4]) for row in _history(writer, table)) == sorted([("org", org), ("user", user)])
+
+
+def test_an_update_is_kept_in_the_scope_the_row_had(writer: Connection) -> None:
+    """(a): the old values belong to the old scope - a VM that leaves its workgroup, a usage row of another owner."""
+    device = _principal(writer, "device")
+    wg = uuid7()
+    writer.execute(
+        "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
+        " state_at) VALUES ('vm-0000000c', %s, %s, 'running', 'g1', 2, 2048, 20, %s, %s)",
+        (device, wg, FIXED_NOW, FIXED_NOW),
+    )
+    writer.execute("UPDATE hub.vm SET wg_id = NULL, state = 'pool'")
+    [(op, _key, old, kind, sel)] = _history(writer, "vm")
+    assert (op, old["wg_id"], kind, sel) == ("update", str(wg), "wg", wg)
+    first, second = _principal(writer), _principal(writer)
+    record = _credential(writer, first, "claude_subscription", "user")
+    writer.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1, 1,"
+        " 1, 0, 0)",
+        (record, first, first, uuid7(), uuid7(), FIXED_NOW),
+    )
+    writer.execute("UPDATE hub.subscription_usage SET requests = requests + 1")  # additive: nothing to keep
+    writer.execute("UPDATE hub.subscription_usage SET owner_id = %s", (second,))
+    [(op, _key, old, kind, sel)] = _history(writer, "subscription_usage")
+    assert (op, old, kind, sel) == ("update", {"owner_id": str(first)}, "user", first)
+
+
+def test_a_notification_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
+    """D1: an org's notification belongs to that org (also for a user of several orgs), an account notification
+    (no org) to its user."""
+    org = _org(writer)
+    user = _principal(writer)
+    for org_id in (org, None):
+        writer.execute(
+            "INSERT INTO hub.notification (id, recipient_id, kind, org_id, created_at) VALUES (%s, %s, %s, %s, %s)",
+            (uuid7(), user, "agent.account_change" if org_id is None else "task.idle", org_id, FIXED_NOW),
+        )
+    writer.execute("DELETE FROM hub.notification")
+    assert sorted((row[3], row[4]) for row in _history(writer, "notification")) == sorted(
+        [("org", org), ("user", user)]
+    )
+
+
+def test_a_github_app_is_selected_by_the_org_of_its_record(writer: Connection) -> None:
+    """D2: the App of a company record belongs to the record's org - when the record still exists (a direct delete)
+    and when its delete removed the App by cascade (the record's history row, written before the cascade)."""
+    org = _org(writer)
+    admin = _principal(writer)
+    for app_id in (1, 2):
+        record = _credential(writer, org, "github", "org")
+        writer.execute(
+            "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, %s, 'app', %s, %s)",
+            (record, app_id, admin, FIXED_NOW),
+        )
+        if app_id == 1:
+            writer.execute("DELETE FROM hub.github_app WHERE identity_id = %s", (record,))
+        writer.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
+    kept = _history(writer, "github_app")
+    assert [(row[2]["app_id"], row[3], row[4]) for row in kept] == [(1, "org", org), (2, "org", org)]
+
+
+def test_a_github_app_of_an_unknown_record_is_exported_to_nobody(migrated_db: HubDatabase, writer: Connection) -> None:
+    """A record neither live nor in the history (removed with the triggers off) names no owner: `org` without an ID,
+    which no export selects."""
+    org = _org(writer)
+    record = _credential(writer, org, "github", "org")
+    writer.execute(
+        "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 3, 'app', %s, %s)",
+        (record, _principal(writer), FIXED_NOW),
+    )
+    with migrated_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")  # neither the cascade nor the history fires
+        admin.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
+    writer.execute("DELETE FROM hub.github_app")
+    assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("org", None)]
 
 
 def test_the_rows_of_a_cascade_are_kept(writer: Connection) -> None:

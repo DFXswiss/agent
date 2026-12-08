@@ -22,8 +22,11 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
 
 0. the kinds of the selection (`row_history.sel_kind`), one per column of argument 1, the first with a value wins:
    a kind (`org`, `wg`, `user`, `device`, `task`, `session`, `hub`), `=<column>` (the kind is that column's value;
-   `cred` counts as `user`, `platform` as `hub`) or `owner` (`org` when the ID is an org's, else `user`);
-1. the columns of the selected ID (`row_history.sel_id`; empty for `hub`), read from the new row, else the old;
+   `cred` counts as `owner`, `platform` as `hub`), `owner` (`org` when the ID is an org's, else `user`) or
+   `credential` (the ID is a credential record's: its owner, also when a cascade of the record's delete removed it -
+   then the owner its own history row names, which the record's BEFORE DELETE trigger wrote);
+1. the columns of the selected ID (`row_history.sel_id`; empty for `hub`), read from the old row: the old values
+   belong to the scope the row had;
 2. the key columns (`row_history.row_key`);
 3. the excluded columns (secrets): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
@@ -51,6 +54,8 @@ class Kept:
     watched: tuple[str, ...] = ()
     digested: tuple[str, ...] = ()
     events: str = "UPDATE OR DELETE"
+    timing: str = "AFTER"
+    """`BEFORE` only where a cascade child must find the row's history (`credential`); the row is changed alike."""
     when: str = ""
     """A trigger condition on `OLD` (empty: none)."""
     suffix: str = "history"
@@ -197,18 +202,34 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "browser_session": (Kept(_user(), ("key_id",)),),
         "ceremony": (Kept(_user(), ("id",), excluded=("challenge", "hub_value")),),
         "agent": (Kept(_user(), ("id",), excluded=AGENT_SECRETS, watched=AGENT_WATCHED),),
-        "scope_epoch": (Kept(_user("scope_id"), ("scope", "scope_id", "epoch"), when="OLD.scope = 'cred'"),),
+        # a credential key epoch of a user or of an org's company records (`cred` scope of the owner's ID)
+        "scope_epoch": (Kept((("owner", "scope_id"),), ("scope", "scope_id", "epoch"), when="OLD.scope = 'cred'"),),
         "key_wrap": (
             Kept((("=scope", "scope_id"),), ("scope", "scope_id", "epoch", "recipient_id"), excluded=("wrap",)),
         ),
         "platform_cred_wrap": (Kept(_user(), ("user_id", "cred_epoch", "platform_epoch"), excluded=("wrap",)),),
         "credential": (
-            # the personal rules are the user's own text and stay complete (sealed); every other kind is a secret
-            Kept((("owner", "owner_id"),), ("id",), when="OLD.kind = 'personal_rules'", suffix="history_rules"),
-            Kept((("owner", "owner_id"),), ("id",), excluded=("ct",), when="OLD.kind <> 'personal_rules'"),
+            # the personal rules are the user's own text and stay complete (sealed); every other kind is a secret.
+            # BEFORE: the history row exists before the cascade removes the record's children, which name their
+            # owner through it (`github_app`)
+            Kept(
+                (("owner", "owner_id"),),
+                ("id",),
+                when="OLD.kind = 'personal_rules'",
+                suffix="history_rules",
+                timing="BEFORE",
+            ),
+            Kept(
+                (("owner", "owner_id"),),
+                ("id",),
+                excluded=("ct",),
+                when="OLD.kind <> 'personal_rules'",
+                timing="BEFORE",
+            ),
         ),
         "credential_notice": (Kept((("owner", "owner_id"),), ("device_id", "owner_id", "kind")),),
-        "notification": (Kept(_user("recipient_id"), ("id",)),),
+        # an org's notification belongs to the org, an account notification (no org) to its user
+        "notification": (Kept((("org", "org_id"), ("user", "recipient_id")), ("id",)),),
         "push_subscription": (
             Kept(
                 _user(),
@@ -221,9 +242,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "invite": (Kept((("=scope", "org_id"),), ("id",), excluded=("package_ct",)),),
         "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
         "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",)),),
-        # a company GitHub App: the person who set it (the record's org has no column here; the record's own row
-        # in `credential` is kept by its trigger)
-        "github_app": (Kept(_user("set_by"), ("identity_id",)),),
+        # a company GitHub App belongs to the owner of its record (the org, as GITHUB_APP_ROWS of the export)
+        "github_app": (Kept((("credential", "identity_id"),), ("identity_id",)),),
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),
         "github_enablement": (Kept(WG, ("identity_id", "wg_id")),),
         "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
@@ -278,6 +298,7 @@ ARCHIVED: tuple[str, ...] = (
     "outbox_receipt",
     "metric_sample",
     "metric_rollup",
+    "request_nonce",
 )
 """Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
 
@@ -291,7 +312,6 @@ it, `cursor` a position, `additive` an update only adds, `kept` the hub never de
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
-        "request_nonce": ("3a", "replay protection of signed requests; the audit keeps who acted when (ADR-111)"),
         "push_key": ("3a", "the hub's private push key (ADR-456)"),
         "community_message": (
             "3b",

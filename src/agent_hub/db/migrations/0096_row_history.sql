@@ -15,7 +15,11 @@
 --
 -- Arguments of `hub.keep_row()` (each a comma-separated list; `agent_hub.storage.history` documents them):
 -- 0 the selection kinds, 1 their columns, 2 the key columns, 3 the excluded columns, 4 the watched columns (empty:
--- every column), 5 the digested columns (kept as `<column>_sha256`, the hex SHA-256 of the UTF-8 text).
+-- every column), 5 the digested columns (kept as `<column>_sha256`, the hex SHA-256 of the UTF-8 text). The selection
+-- is read from the old row (the old values belong to its scope then). `credential` names a credential record's owner:
+-- the live record's, else the one the record's own history row names. That row exists before the record's cascade
+-- reaches its children, because the triggers of `hub.credential` run BEFORE the change (they return the row
+-- unchanged, so the change itself is the same); `row_history_credential` finds it.
 --
 -- `hub.ui_health_daily` (anonymous daily counters, ADR-086 section 5) is no longer purged: the job is gone, and the
 -- trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing.
@@ -36,6 +40,8 @@ CREATE TABLE hub.row_history (
 );
 CREATE INDEX row_history_table ON hub.row_history (table_name, changed_at);
 CREATE INDEX row_history_sel ON hub.row_history (sel_kind, sel_id);
+CREATE INDEX row_history_credential ON hub.row_history ((row_key ->> 'id'))
+  WHERE table_name = 'credential' AND op = 'delete';
 
 CREATE TRIGGER row_history_no_change BEFORE UPDATE OR DELETE ON hub.row_history
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
@@ -58,7 +64,6 @@ DECLARE
   excluded text[] := string_to_array(TG_ARGV[3], ',');
   watched  text[] := string_to_array(TG_ARGV[4], ',');
   digested text[] := string_to_array(TG_ARGV[5], ',');
-  now_row  jsonb := COALESCE(new_row, old_row);
   kept     jsonb;
   kind     text;
   sel      uuid;
@@ -78,16 +83,34 @@ BEGIN
   END LOOP;
   kept := kept - excluded;
   IF TG_OP = 'UPDATE' AND kept = '{{}}'::jsonb THEN
-    RETURN NULL;
+    IF TG_WHEN = 'AFTER' THEN
+      RETURN NULL;
+    END IF;
+    RETURN NEW;
   END IF;
+  -- the scope of the old values: the old row's (an update may move the row to another scope)
   FOR i IN 1 .. cardinality(kinds) LOOP
     kind := kinds[i];
-    sel := NULLIF(COALESCE(now_row ->> columns[i], old_row ->> columns[i]), '')::uuid;
+    sel := NULLIF(old_row ->> columns[i], '')::uuid;
     EXIT WHEN sel IS NOT NULL;
   END LOOP;
   IF left(kind, 1) = '=' THEN
-    kind := now_row ->> substr(kind, 2);
-    kind := CASE kind WHEN 'cred' THEN 'user' WHEN 'platform' THEN 'hub' ELSE kind END;
+    kind := old_row ->> substr(kind, 2);
+    kind := CASE kind WHEN 'cred' THEN 'owner' WHEN 'platform' THEN 'hub' ELSE kind END;
+  END IF;
+  IF kind = 'credential' THEN
+    -- the owner of a credential record: the live record, else the history row its own delete wrote before
+    SELECT CASE c.owner_kind WHEN 'org' THEN 'org' ELSE 'user' END, c.owner_id INTO kind, sel
+      FROM hub.credential c WHERE c.id = sel;
+    IF NOT FOUND THEN
+      SELECT h.sel_kind, h.sel_id INTO kind, sel FROM hub.row_history h
+        WHERE h.table_name = 'credential' AND h.op = 'delete' AND h.row_key ->> 'id' = old_row ->> columns[1]
+        ORDER BY h.changed_at DESC LIMIT 1;
+      IF NOT FOUND THEN
+        kind := 'org';
+        sel := NULL;
+      END IF;
+    END IF;
   ELSIF kind = 'owner' THEN
     kind := CASE WHEN EXISTS (SELECT 1 FROM hub.org o WHERE o.id = sel) THEN 'org' ELSE 'user' END;
   END IF;
@@ -96,7 +119,12 @@ BEGIN
   END IF;
   INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)
     SELECT TG_TABLE_NAME, lower(TG_OP), jsonb_object_agg(k, old_row -> k), kept, kind, sel FROM unnest(keys) AS k;
-  RETURN NULL;
+  IF TG_WHEN = 'AFTER' THEN
+    RETURN NULL;
+  ELSIF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
 END
 $$;
 REVOKE ALL ON FUNCTION hub.keep_row() FROM PUBLIC;
@@ -127,10 +155,10 @@ CREATE TRIGGER community_moderator_history AFTER UPDATE OR DELETE ON hub.communi
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('hub', '', 'user_id', '', '', '');
 CREATE TRIGGER community_request_history AFTER UPDATE OR DELETE ON hub.community_request
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('hub', '', 'user_id', 'wrap,wrap_sig', '', '');
-CREATE TRIGGER credential_history_rules AFTER UPDATE OR DELETE ON hub.credential
+CREATE TRIGGER credential_history_rules BEFORE UPDATE OR DELETE ON hub.credential
   FOR EACH ROW
   WHEN (OLD.kind = 'personal_rules') EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'id', '', '', '');
-CREATE TRIGGER credential_history AFTER UPDATE OR DELETE ON hub.credential
+CREATE TRIGGER credential_history BEFORE UPDATE OR DELETE ON hub.credential
   FOR EACH ROW
   WHEN (OLD.kind <> 'personal_rules') EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'id', 'ct', '', '');
 CREATE TRIGGER credential_notice_history AFTER UPDATE OR DELETE ON hub.credential_notice
@@ -152,7 +180,7 @@ CREATE TRIGGER dfx_key_history AFTER UPDATE OR DELETE ON hub.dfx_key
 CREATE TRIGGER dfx_key_cost_history AFTER UPDATE OR DELETE ON hub.dfx_key_cost
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'device_id,session_id', '', 'cost_micro_usd', '');
 CREATE TRIGGER github_app_history AFTER UPDATE OR DELETE ON hub.github_app
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'set_by', 'identity_id', '', '', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('credential', 'identity_id', 'identity_id', '', '', '');
 CREATE TRIGGER github_default_history AFTER UPDATE OR DELETE ON hub.github_default
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('=scope', 'scope_id', 'scope,scope_id', '', '', '');
 CREATE TRIGGER github_enablement_history AFTER UPDATE OR DELETE ON hub.github_enablement
@@ -170,7 +198,7 @@ CREATE TRIGGER key_wrap_history AFTER UPDATE OR DELETE ON hub.key_wrap
 CREATE TRIGGER mailbox_use_history AFTER UPDATE OR DELETE ON hub.mailbox_use
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', '', '');
 CREATE TRIGGER notification_history AFTER UPDATE OR DELETE ON hub.notification
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'recipient_id', 'id', '', '', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org,user', 'org_id,recipient_id', 'id', '', '', '');
 CREATE TRIGGER operator_quota_history AFTER UPDATE OR DELETE ON hub.operator_quota
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('device', 'device_id', 'device_id', '', 'snapshot', '');
 CREATE TRIGGER operator_sample_history AFTER UPDATE OR DELETE ON hub.operator_sample
@@ -203,7 +231,7 @@ CREATE TRIGGER quota_unreadable_history AFTER UPDATE OR DELETE ON hub.quota_unre
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'owner_id', '', '', '');
 CREATE TRIGGER scope_epoch_history AFTER UPDATE OR DELETE ON hub.scope_epoch
   FOR EACH ROW
-  WHEN (OLD.scope = 'cred') EXECUTE FUNCTION hub.keep_row('user', 'scope_id', 'scope,scope_id,epoch', '', '', '');
+  WHEN (OLD.scope = 'cred') EXECUTE FUNCTION hub.keep_row('owner', 'scope_id', 'scope,scope_id,epoch', '', '', '');
 CREATE TRIGGER session_history AFTER UPDATE OR DELETE ON hub.session
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('session', 'id', 'id', '', 'device_id,vm_id,estimate_ms,placed_at,wait_until,wait_at,github_wait_until,github_wait_at,not_before', '');
 CREATE TRIGGER subscription_account_history AFTER UPDATE OR DELETE ON hub.subscription_account

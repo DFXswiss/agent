@@ -199,7 +199,8 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
         expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
     for table, triggers in HISTORY.items():
         for kept in triggers:
-            kind = 1 | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
+            before = 2 if kept.timing == "BEFORE" else 0
+            kind = 1 | before | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
             expected.append((table, f"{table}_{kept.suffix}", "O", kind, "keep_row"))
     # ... the move of a deleted row of a bulk table into its archive ...
     for table in ARCHIVED:
