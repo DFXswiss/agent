@@ -1452,6 +1452,32 @@ def test_the_history_keeps_the_cut_and_its_prompt(moves: Moves) -> None:
     ]
 
 
+def test_a_busy_after_the_timeout_is_kept_and_changes_nothing_more(moves: Moves, published: MemoryPublisher) -> None:
+    """A `busy` to a cut that comes after `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW` cleared the mark: the history keeps
+    it after the clearing (`answered` `busy`, no second `closed`), and as the mark is no longer open it changes nothing
+    more - no `move_after_turn`, no reconcile hint, the task row stays as it is."""
+    task, session, prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    requested = moves.mark(session).requested_at
+    assert requested is not None
+    moves.desk.online(moves.short, ROOM)  # no longer short: the next round only clears the overdue mark
+    moves.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", moves.short.id)
+    moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
+    assert moves.run() == 0
+    assert not moves.mark(session).open
+    before = moves.desk.rows("SELECT * FROM hub.task WHERE id = %s", task)
+    published.clear()
+    assert moves.answer(session, "busy", requested=format_time(requested))[0][1] == "ok"
+    assert release_history(moves, session) == [
+        (1, "requested", requested, None, prompt, False),
+        (2, "closed", requested, None, prompt, True),
+        (3, "answered", requested, "busy", prompt, True),
+    ]
+    assert moves.desk.rows("SELECT * FROM hub.task WHERE id = %s", task) == before
+    assert moves.desk.rows("SELECT move_after_turn FROM hub.task WHERE id = %s", task) == [(None,)]
+    assert reconciles(published, moves.short) == 0
+
+
 def test_a_cut_does_not_wait_for_the_cooldown(moves: Moves) -> None:
     task, session, _prompt = _cut_scene(moves)
     moves.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now(), task)
