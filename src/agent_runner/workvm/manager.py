@@ -2477,7 +2477,12 @@ class WorkVms:
             return await self._resume_queued(vm)
 
     async def _resume_queued(self, vm: WorkVm) -> WorkVm | None:
-        """The resume of `_resume`: its turn in the queue, then the start in its slot."""
+        """The resume of `_resume`: its turn in the queue, then the start in its slot. Once `attempt` set the row to
+        `starting` (`mine`), any exception that leaves before `_start_stopped` takes the VM's lock - a caller cancelled
+        during `admission.started` or the queue's `records.wait_remove`, or an error there - puts the row back to
+        `stopped`, shielded (`_stopped_again`), so the slot pass finds no row left `starting` to delete with its disk;
+        `_start_stopped` does so itself for a cancel while it waits for the lock."""
+        mine = False  # whether this request set the row to `starting`
         waiter = Waiter(
             secrets.token_hex(8),
             slot=vm.slot,
@@ -2489,6 +2494,7 @@ class WorkVms:
         )
 
         async def attempt() -> WorkVm | None:
+            nonlocal mine
             while True:
                 async with self.slot_lock:
                     enough, free = await self._fits(vm.memory_mib, waiter.admit)
@@ -2500,6 +2506,7 @@ class WorkVms:
                     if current is None:
                         raise _Gone
                     if fits:
+                        mine = True  # from here on an exit before `_start_stopped` puts the row back
                         await self.deps.admission.started(waiter.kind)  # it boots: the next one sees its cores taken
                         return current
                 # no pool entry goes while the volume is away: its deletion would count as done (`volume_away`)
@@ -2521,6 +2528,10 @@ class WorkVms:
         except _Gone:
             current = await records.get(self.deps.db, vm.id)
             return current if current is not None and current.state != "deleted" else None
+        except BaseException:  # after the update to `starting`: the row never stays `starting`
+            if mine:
+                await self._stopped_again(vm, stop=False)
+            raise
         if (waited := time.monotonic() - queued) > SLOW_QUEUE_SECONDS:
             self._slow_start(starting.id, waited, waiter.reason)
         try:
@@ -2541,15 +2552,23 @@ class WorkVms:
         left, as in the passes (`_relist`); the row stays `starting` and the resume a start in flight (`_resuming`)
         meanwhile, and it goes back to `stopped` only from `starting` (one conditional update, `_stopped_again`) -
         also when the caller is cancelled or fails during them, so the slot pass finds no row left `starting` to
-        delete. So it does on every other exit of the start: a caller cancelled (or any unexpected error) during
-        `limactl start` or the ready check puts the VM back to `stopped` with its disk, shielded and under the VM's
-        lock it holds (`_start_cancelled`), and the cancel is raised once the row is back; a transient failure's put
-        back is shielded as well (`_keep_stopped`). After a start that succeeded the update to `running` is shielded
-        too (`_to_the_end`): a caller cancelled during it waits for the row to be `running` and the cancel is raised
-        afterwards, so the slot pass never deletes a running instance whose row stayed `starting`."""
+        delete. So it does on every other exit of the start: a caller cancelled while it waits for the VM's lock puts
+        the row back, shielded, with `_stopped_again` (which takes the lock itself), and one cancelled (or any
+        unexpected error) during `limactl start` or the ready check puts the VM back to `stopped` with its disk,
+        shielded and under the VM's lock it holds (`_start_cancelled`), and the cancel is raised once the row is back;
+        a transient failure's put back is shielded as well (`_keep_stopped`). After a start that succeeded the update
+        to `running` is shielded too (`_to_the_end`): a caller cancelled during it waits for the row to be `running`
+        and the cancel is raised afterwards, so the slot pass never deletes a running instance whose row stayed
+        `starting`."""
         evidence = self.evidence()
         missing = False
-        async with self._lock(vm.id):
+        lock = self._lock(vm.id)
+        try:
+            await lock.acquire()
+        except BaseException:  # cancelled while it waits for the VM's lock: the row never stays `starting`
+            await self._stopped_again(vm, stop=False)  # it holds no lock: `_put_back` takes it itself
+            raise
+        try:
             start = asyncio.ensure_future(asyncio.to_thread(self.deps.lima_for(vm.slot).start, vm.lima_name))
             try:
                 await asyncio.shield(start)  # a cancel leaves `limactl start` running: the put back waits for it
@@ -2573,6 +2592,8 @@ class WorkVms:
                 await self._emit_state(running, "created")
                 self.deps.log(f"runner.workvm resumed workvm_id={vm.id} slot={vm.slot}")
                 return running
+        finally:
+            lock.release()
         try:
             cause = await self._resume_held(vm, evidence, missing=missing)
         except BaseException:  # a cancelled caller (the look can hang): the row never stays `starting`
@@ -2601,11 +2622,13 @@ class WorkVms:
         return "volume" if await self.volume_gone("resume", subject, evidence) else None
 
     async def _stopped_again(self, vm: WorkVm, *, stop: bool) -> None:
-        """The VM whose start failed and that is kept goes back to `stopped`, only from `starting` (one conditional
-        update). With `stop` its instance may run (the start failed after Lima found it): `limactl stop` first, under
-        the VM's lock, as `_keep_stopped` does. Shielded (`_to_the_end`): a caller cancelled during the stop or the
-        update never leaves the row `starting` with no start in flight, which the slot pass would delete with its disk
-        (`start_interrupted`); its cancel is raised once the row is back."""
+        """The VM whose start failed and that is kept, or whose start never began (`_resume_queued` left before it, or
+        `_start_stopped` was cancelled while it waited for the VM's lock; then without `stop`), goes back to `stopped`,
+        only from `starting` (one conditional update). With `stop` its instance may run (the start failed after Lima
+        found it): `limactl stop` first, under the VM's lock, as `_keep_stopped` does. Shielded (`_to_the_end`): a
+        caller cancelled during the lock wait, the stop or the update never leaves the row `starting` with no start in
+        flight, which the slot pass would delete with its disk (`start_interrupted`); its cancel is raised once the row
+        is back."""
         await _to_the_end(self._put_back(vm, stop=stop))
 
     async def _put_back(self, vm: WorkVm, *, stop: bool) -> None:

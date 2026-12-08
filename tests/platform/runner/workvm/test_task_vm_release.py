@@ -1929,6 +1929,118 @@ def test_a_resume_cancelled_during_the_update_to_running_keeps_the_vm_running(
     assert again["workvm_id"] == vm_id
 
 
+def cancelled_before_the_start(world: World, hang: Callable[[WorkVms, asyncio.Event], Callable[[], None]]) -> None:
+    """A resume cancelled after its queue set the row to `starting` and before `_start_stopped` began: `hang` makes
+    one step of that window wait (it sets the event once there) and returns how to undo it. The row ends `stopped`,
+    a slot pass deletes nothing, and the same VM resumes later."""
+    live_session(world, SESSION)  # the VM is needed: only the row left `starting` could delete it
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        there = asyncio.Event()
+        undo = hang(vms, there)
+        resuming = asyncio.ensure_future(vms.request(session(), {}))
+        await asyncio.wait_for(there.wait(), 10)
+        during = states(world)
+        resuming.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await resuming
+        kept, marked = states(world), dict(vms.resuming)
+        undo()
+        await vms.slot_pass()
+        return vm_id, during, kept, marked, states(world), await vms.request(session(), {})
+
+    vm_id, during, kept, marked, after_pass, again = world.run(body)
+    assert during == {"task": "starting"}
+    assert (kept, marked, after_pass) == ({"task": "stopped"}, {}, {"task": "stopped"})
+    assert not any("start_interrupted" in line for line in world.logs)
+    assert not any(operation == "delete" for operation, _slot in world.calls)
+    assert again["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
+async def _never() -> None:
+    await asyncio.Event().wait()
+
+
+def test_a_resume_cancelled_during_its_admission_leaves_the_vm_stopped(world: World) -> None:
+    """Review 1 of #759 at b8809d8f: a caller cancelled in `admission.started`, right after the queue set the row to
+    `starting`, left it `starting`, and the next slot pass deleted the VM with its disk. Now the row goes back."""
+
+    def hang(vms: WorkVms, there: asyncio.Event) -> Callable[[], None]:
+        started = vms.deps.admission.started
+
+        async def hangs(kind: str, **kwargs: Any) -> None:
+            there.set()
+            await _never()
+
+        vms.deps.admission.started = hangs  # type: ignore[method-assign]
+
+        def undo() -> None:
+            vms.deps.admission.started = started  # type: ignore[method-assign]
+
+        return undo
+
+    cancelled_before_the_start(world, hang)
+
+
+def test_a_resume_cancelled_while_it_leaves_the_queue_mirror_leaves_the_vm_stopped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #759 at b8809d8f: a caller cancelled in `records.wait_remove`, once the queue found the slot and
+    set the row to `starting`, left it `starting` (`contextlib.suppress(Exception)` lets a cancel through), and the
+    next slot pass deleted the VM with its disk. Now the row goes back."""
+    remove = records.wait_remove
+
+    def hang(vms: WorkVms, there: asyncio.Event) -> Callable[[], None]:
+        async def hangs(db: Any, ticket: str) -> None:
+            if not there.is_set():  # the first removal, the one of `_queued`; the one of `_leave` passes
+                there.set()
+                await _never()
+            await remove(db, ticket)
+
+        monkeypatch.setattr(records, "wait_remove", hangs)
+        return lambda: monkeypatch.setattr(records, "wait_remove", remove)
+
+    cancelled_before_the_start(world, hang)
+
+
+def test_a_resume_cancelled_while_it_waits_for_the_vm_lock_leaves_the_vm_stopped(world: World) -> None:
+    """Review 1 of #759 at b8809d8f: a caller cancelled while `_start_stopped` waited for the VM's lock left the row
+    `starting`, and the next slot pass deleted the VM with its disk. Now the row goes back, under the lock once it is
+    free (the put back takes it itself: no deadlock)."""
+    live_session(world, SESSION)  # the VM is needed: only the row left `starting` could delete it
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        lock = vms._lock(vm_id)
+        await lock.acquire()  # another holder of the VM's lock
+        try:
+            resuming = asyncio.ensure_future(vms.request(session(), {}))
+            while not lock._waiters:
+                await asyncio.sleep(0.01)
+            during = states(world)
+            resuming.cancel()
+            await asyncio.sleep(0.05)
+            waits = not resuming.done()  # the put back waits for the lock
+        finally:
+            lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await resuming
+        kept, locked = states(world), lock.locked()
+        await vms.slot_pass()
+        return vm_id, during, waits, kept, locked, states(world), await vms.request(session(), {})
+
+    vm_id, during, waits, kept, locked, after_pass, again = world.run(body)
+    assert during == {"task": "starting"}
+    assert waits
+    assert (kept, locked, after_pass) == ({"task": "stopped"}, False, {"task": "stopped"})
+    assert not any("start_interrupted" in line for line in world.logs)
+    assert not any(operation == "delete" for operation, _slot in world.calls)
+    assert again["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
 def test_a_new_start_deletes_no_stopped_vm_for_its_disk_while_the_volume_is_away(world: World) -> None:
     """Review 1 of #759: the queue of a new start deleted the oldest stopped VM for its disk while the volume was
     away, where the deletion counts as done and the disk stays out of sight. The volume goes while a request the disk

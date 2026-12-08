@@ -127,7 +127,9 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      Review 1 of #759: the row goes back to `stopped`, shielded, also when the caller is cancelled during `limactl
      start` or the ready check (the instance stopped once `limactl start` has ended, log `resume_cancelled`) or during
      the stop of a start kept for a transient reason, where it stayed `starting` and the slot pass deleted the VM
-     (`start_interrupted`); and a new start in the queue deletes no stopped VM for its disk while the volume is away.
+     (`start_interrupted`), or between the queue's update to `starting` and the start (the admission, the removal
+     from the queue's mirror, the wait for the VM's lock); the update to `running` after a start that succeeded is
+     shielded too; and a new start in the queue deletes no stopped VM for its disk while the volume is away.
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:

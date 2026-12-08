@@ -449,9 +449,12 @@ state file while it waits and asks systemd once, for its answer.
   `deletion_held step=resume`, the VM stopped again). A start of it that fails otherwise, for no transient reason,
   deletes it only with the volume in place: while the cached answer or a fresh look says the volume is away, the VM
   is stopped again as well (`deletion_held step=resume`, `cause=volume_away` for the cached answer). The row goes back
-  from `starting` to `stopped` also when the caller is cancelled during these looks, during `limactl start` or the
-  ready check (once `limactl start` has ended, the instance is stopped; log `resume_cancelled`) or during the stop
-  of a start kept for a transient reason, so the slot pass finds no row left `starting` to delete. A hold whose cause is not the volume - the second listing failed (`relist_failed`) or
+  from `starting` to `stopped`, shielded, also when the caller is cancelled (or a step fails) after the queue set it
+  `starting` and before the start (the admission, the removal from the queue's mirror, the wait for the VM's lock),
+  during these looks, during `limactl start` or the ready check (once `limactl start` has ended, the instance is
+  stopped; log `resume_cancelled`) or during the stop of a start kept for a transient reason, so the slot pass finds
+  no row left `starting` to delete; after a start that succeeded the update to `running` is shielded as well. A hold
+  whose cause is not the volume - the second listing failed (`relist_failed`) or
   still names the instance (`instance_present`) - is answered with a sentence of its own, that the stopped VM could
   not be started yet and is kept stopped with its disk, instead of the volume's.
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
