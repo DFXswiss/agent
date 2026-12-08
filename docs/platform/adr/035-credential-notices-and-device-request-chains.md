@@ -24,7 +24,9 @@ Status: Accepted (2026-11-22)
    newer than the read; the owner stays listed until every changed kind was re-read, so re-reading one kind never
    hides the deletion of another. The runner therefore re-reads every kind of a listed owner (at most four reads). A
    job prunes notices of devices that lost eligibility. The row holds identifiers, the kind and a time (credential
-   metadata of 04-crypto.md §7), never a version or content; the record itself remains hard-deleted.
+   metadata of 04-crypto.md §7), never a version or content; the record itself remains hard-deleted. Since rule
+   [E-66](../KONZEPT.md#e-66) (2026-12-08) a deleted or pruned notice and the removed record (without its sealed
+   contents) are kept in `hub.row_history` (`02-data-model.md` §2.10); no API reads them, so the record stays unusable.
 2. **Eligibility** for `CK`, `GET /v1/me/devices` and device requests is one rule: an active, enabled device that is an
    active member of an org and assigned to a workgroup of that org in which the user (an active member) has access -
    the W2 `cred` reader rule, answered from the membership projections.

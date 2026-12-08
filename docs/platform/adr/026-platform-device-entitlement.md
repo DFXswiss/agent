@@ -18,7 +18,8 @@ unlimited private organizations and assign platform devices to them (finding of 
 - `POST /v1/passkeys/register/begin {invite_id}` binds the ceremony to the invitation; `register/finish` records
   `invite.registered_user`. One invitation registers at most one user. An org invitation can then be accepted only
   by that user (or by an existing user who never registered through it, `04-crypto.md` §5.2a). Registrations without
-  a following `accept` or private genesis within 24 h are deleted by a hub job.
+  a following `accept` or private genesis within 24 h are deleted by a hub job (since rule
+  [E-66](../KONZEPT.md#e-66), 2026-12-08, their rows are kept in `hub.row_history`, `02-data-model.md` §2.10).
 - A **private organization** can only be created with an unused platform invitation bound to the caller
   (`platform_invite_required`); one private org per platform invitation. Such orgs get `org.platform_access = true`.
 - Any user may create **non-private organizations**; they get `platform_access = false` until the operator appends a

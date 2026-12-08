@@ -10,6 +10,12 @@ written in M0 from this document; afterwards the schema files are authoritative 
 this document for semantics. Both implementations validate inbound messages against the schemas in tests
 (contract tests, `07-testing.md` §4).
 
+Rule [E-66](../KONZEPT.md#e-66): the hub does not delete what it received. Where this document says that the hub
+deletes, purges, prunes or replaces a row (a registration without accept, a hard-deleted credential, a push
+subscription the push service no longer knows, checkpoints and logs beyond their keep, expired uploads, receipts), the
+answers of the API change as described, but the old row is kept, unreadable by any API (`02-data-model.md`
+principle 6 and §2.10); the exempt places and their reasons are listed there.
+
 ## 1. Conventions
 
 | Topic | Rule |
@@ -1622,4 +1628,4 @@ same pair and kind under another link ID).
 | Subagents | settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits` |
 | Context checkpoints (ADR-072 §6) | chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 8 GiB, kept 3 per task, 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min) |
 | List reads (ADR-086 §2) | pages: events and logs ≤ 1000 (default 200), lists ≤ 200 (default 50); hard caps without paging: whiteboard history 10 000 events, invitations 1 000, device lists 10 000, the log of `GET /v1/platform/enrollments` 10 000 entries, monitoring overview 2 000 sessions; UI health read 10 000 rows |
-| UI health report | body ≤ 8 KiB, ≤ 64 views; per view `count` ≤ 100 000, `blocked_ms` ≤ 3 600 000, `max_bucket` ≤ 6; versions other than the hub's own count as `other`; kept 90 days; anonymous rate limit |
+| UI health report | body ≤ 8 KiB, ≤ 64 views; per view `count` ≤ 100 000, `blocked_ms` ≤ 3 600 000, `max_bucket` ≤ 6; versions other than the hub's own count as `other`; read for at most 90 days, kept (E-66); anonymous rate limit |

@@ -37,7 +37,9 @@ object of its own at the hub (B), or A first and B later (C). The owner chose B,
    object ID, the workgroup, the uploading user, the number and length of the chunks and the times – never the name,
    the type or the content ([04-crypto.md](../spec/04-crypto.md) §7). The sealed bytes of every attachment of an
    organization stay within `AGENT_HUB_ATTACHMENT_ORG_BYTES`; an upload without a new chunk for 6 hours is removed by
-   the job `attachments.expire`; complete objects stay with their workgroup.
+   the job `attachments.expire` (since rule [E-66](../KONZEPT.md#e-66), 2026-12-08: moved into
+   `hub.attachment_object_removed` / `hub.attachment_chunk_removed`, [ADR-111](111-bounded-hub-storage.md) §7);
+   complete objects stay with their workgroup.
 4. **Browser.** The composer takes files by a button, by drag and drop and by pasting an image; each is uploaded and
    committed when the prompt is sent, before the prompt is sealed, so a prompt never names an object the hub does not
    hold complete (a prompt still needs a text). The chat shows the attachments of every prompt: images (PNG, JPEG,

@@ -40,6 +40,10 @@ Every table is in the backup (`agent_hub.backup.tables`) and in the column map o
 
 - `join` inserts the member row (idempotent). A request is replaced by a new one of the same user and removed when
   the user stores the self-wrap. A deleted message keeps its row as a tombstone; nothing is purged in v1.
+- Rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, 2026-12-08): a replaced or removed request, an unmute
+  and a removed moderator are kept in `hub.row_history` (`02-data-model.md` §2.10). The erasure of the header,
+  ciphertext and signature of a deleted message ([ADR-069](../adr/069-community-chat.md) §5) and the sealed wraps are
+  recorded exceptions until the owner decides ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)).
 - Rollback of the hub to a release before the community: the migration is forward-only like every hub migration;
   the runbook step is `DROP TABLE hub.community_message, hub.community_request, hub.community_reject,
   hub.community_wrap, hub.community_member, hub.community_moderator, hub.community_epoch; DELETE FROM

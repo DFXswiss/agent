@@ -4,16 +4,21 @@ Scope: the storage bounds of the hub ([ADR-111](../adr/111-bounded-hub-storage.m
 one-time cleanup of what was stored before them, giving the space back to the file system and the growth alert.
 Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like `agent-hub migrate`.
 
+Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
+below bound the **live** tables, what readers load. What leaves a live table moves into its archive
+`hub.<table>_removed` (migration `0097_removed_archives`), and every other delete or overwrite is kept in
+`hub.row_history` (migration `0096_row_history`). The database therefore grows; section 6 says how to size the disk.
+
 ## 1. What bounds what
 
-| Data | Bound | Where |
-|---|---|---|
-| Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the commit; job `storage.context_retention` (hourly) |
-| Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` |
-| Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
-| Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
-| Raw metric samples | 7 hours (rollups 90 days) | the rollup pass (5 min) |
-| Every other table | its named bound | `agent_hub.storage.bounds`, checked by `test_bounds.py` |
+| Data | Bound of the live table | Where | What is kept |
+|---|---|---|---|
+| Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the commit; job `storage.context_retention` (hourly) | `context_object_removed`, `context_chunk_removed` |
+| Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` | nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66 |
+| Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing | the events (append-only) |
+| Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) | `outbox_receipt_removed` |
+| Raw metric samples | 7 hours (rollups 90 days) | the rollup pass (5 min) | `metric_sample_removed`, `metric_rollup_removed` |
+| Every other table | its named bound | `agent_hub.storage.bounds`, checked by `test_bounds.py` | `row_history` or exempt with its reason: `agent_hub.storage.history`, checked by its guard test |
 
 ## 2. Rollout
 
@@ -26,24 +31,28 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 3. Run the cleanup (section 3) and give the space back (section 4).
 4. Set `AGENT_HUB_TEXTFILE_DIR` to the textfile directory of the hub host's node_exporter (section 5).
 
+The rollout of E-66 (migrations `0096_row_history` and `0097_removed_archives`) has a precondition: before it is
+deployed, measure the growth and the free disk and size the data disk (section 6).
+
 ## 3. One-time cleanup of the backlog
 
 ```sh
-agent-hub storage-cleanup --kinds                  # every phase with the hub's settings
-agent-hub storage-cleanup --closed-days 1 --kinds  # free space sooner: checkpoints of tasks closed a day ago
-agent-hub storage-cleanup --phase terminal         # one phase (repeatable): contexts, terminal, receipts, samples
+agent-hub storage-cleanup --kinds                  # every default phase (terminal)
+agent-hub storage-cleanup --phase terminal         # one phase (repeatable): terminal, browser
 agent-hub storage-cleanup --phase browser          # prepared, never in a default run: the browser's pictures
 ```
+
+- Since E-66 the phases `contexts`, `receipts` and `samples` (and with them the use of `--closed-days`) are gone: the jobs move
+  such rows into their archives, and a move frees no disk. Only `terminal` and `browser` remain, the recorded exception
+  of rule E-46 (ADR-111 §2).
 
 - `--phase browser` removes every stored `browser.action` event - the platform browser's record, a JPEG of the page
   per action (ADR-085) - through `hub.prune_browser`, accounted for in `event_pruned` like the terminal events. The
   owner has not decided on these pictures: run it only on that decision. New actions keep arriving.
 
-- Runs beside the live hub as its writer role; every object, terminal batch and row batch is deleted in its own short
+- Runs beside the live hub as its writer role; every terminal or browser batch is deleted in its own short
   transaction, with a pause of `--pause-ms` (default 50) after every batch of `--batch` (default 2000). Stop it at any
   time (Ctrl-C) and start it again: it finds its remaining work anew.
-- A task closed earlier than `--closed-days` loses the original conversation: a prompt to it starts a new main session
-  that reads the task's messages (ADR-072 §7, `context_missing`); its repositories are where it left them on GitHub.
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, one `{"phase", "removed", "bytes", "seconds"}`
   per phase, `{"after": …}`. Keep the lines in the incident or change record: they are the measurement.
 - Exit codes: 0 done, 2 configuration error, 3 database not reachable.
@@ -65,6 +74,8 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 ```
 
 - Tables, small first after the cleanup: `outbox_receipt`, `metric_sample`, `context_object`, `context_chunk`, `event`.
+  Since E-66 a live table gives back only the space of the rows the jobs moved to its archive; the database as a whole
+  does not shrink, the archive holds the same rows.
 - As the owner role only (like `migrate`), at a quiet time. `VACUUM FULL` writes the live rows of a table into a new
   file before it drops the old one: the disk needs free space of the size of the live rows of that table (measure with
   the `after` line of the cleanup). Without that room, reclaim the small tables first (they free the room for the
@@ -82,4 +93,32 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   every minute (database and table sizes, active tasks, `agent_hub_database_bytes_per_active_task`). The hub user
   needs write access to that directory.
 - Alert `agent-hub-database-per-task` (warning, 30 min): above 50 MiB per active task. Look at `agent_hub_table_bytes`:
-  the table that grew has lost its bound (`agent_hub.storage.bounds`). Run the cleanup for its phase.
+  a live table that grew has lost its bound (`agent_hub.storage.bounds`). Since E-66 the archives
+  (`*_removed`) and `row_history` grow by design and raise the figure as well: then size the disk (section 6); never
+  delete from them.
+
+## 6. Growth under E-66 and sizing the disk
+
+Nothing the hub received is deleted any more, so the database grows. Figures from this repository (ADR-111 and
+`tests/platform/hub/storage/test_measured_sizes.py`; quota readings every 15 minutes,
+`agent_hub/subscriptions/history.py`; device samples every 15 s, `08-monitoring.md`):
+
+| Table | Expected growth per day | Basis |
+|---|---|---|
+| `outbox_receipt_removed` | about 0.5 million rows, about 100 MB | 3.6 million rows / 683 MB in 7 days (1 December) |
+| `metric_sample_removed` | about 575 000 rows, about 240 MB | 1.15 million rows / 484 MB in 48 h (1 December) |
+| `metric_rollup_removed` | about 10 MB from day 90 on | estimate |
+| `context_object_removed`, `context_chunk_removed` | unknown, upper bound about 20 GB | 0.8 GB/h on 30 November at the full checkpoint sizes of that day; checkpoints are smaller since ADR-111 §1, no figure in the repository - the main risk |
+| `row_history` | below 10 MB (about 3-6 MB for 20 owners and 10 devices) | estimate |
+| subscription samples | about 0.1-0.2 MB per subscription from day 90 on | estimate |
+
+Before deploying E-66:
+
+1. Measure the daily sum of the checkpoint sizes from the audit, as the owner or writer role:
+   `SELECT date_trunc('day', at) AS day, sum((detail->>'size')::bigint) AS bytes FROM hub.audit WHERE action =
+   'session.context_saved' AND at > now() - interval '14 days' GROUP BY 1 ORDER BY 1;`
+2. Measure the free space of the hub's data disk (`df -h` of the PostgreSQL data directory) and the database size
+   (`SELECT pg_database_size(current_database());`).
+3. Size the data disk for at least the measured daily checkpoint bytes plus about 0.4 GB a day for the other archives,
+   over the time until the next resize, with margin. The data disk was 95 % full on 30 November (ADR-111): do not deploy
+   E-66 onto a disk without that room.

@@ -66,7 +66,10 @@ Status: Accepted (2026-11-23)
    zero-knowledge promise), and a new `role_grant` value would break the runners' platform-log verification, which
    accepts only `inviter`. Moderators remove any message and mute or unmute users; a moderator cannot be muted.
    Authors delete their own messages. A deletion erases header, ciphertext and signature at the hub and keeps a
-   tombstone (ID, author, time, `author` or `moderator`); the ID can never be posted again. Every post, deletion,
+   tombstone (ID, author, time, `author` or `moderator`); the ID can never be posted again. Under rule
+   [E-66](../KONZEPT.md#e-66) (the hub does not delete, 2026-12-08) this erasure of the content is a recorded exception
+   until the owner decides ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)); the metadata of the message and the
+   mutes are kept in `hub.row_history` (`02-data-model.md` §2.10). Every post, deletion,
    mute, unmute, key creation, key request, wrap, rejection and moderator change is audited (actor, time, target ID;
    never text or names). The hub marks moderators in the pages it serves, so clients can show a badge.
 6. **Visibility of users.** A user appears to others only through messages they wrote, with the display name they
