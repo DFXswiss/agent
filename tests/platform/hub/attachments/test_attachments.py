@@ -287,5 +287,11 @@ def test_abandoned_uploads_expire(outbox: Outbox, caplog: pytest.LogCaptureFixtu
     assert jobs.expire(hub) == 1
     assert caplog.messages == ["attachments.expire removed=1"]
     assert set(stored(outbox)) == {done.object_id, going_on.object_id}
+    # rule E-66: the abandoned upload and its chunk moved to the archives
+    with outbox.hub.pool.connection() as connection:
+        archived = connection.execute("SELECT id::text, state FROM hub.attachment_object_removed").fetchall()
+        chunks = connection.execute("SELECT object_id::text, chunk_index FROM hub.attachment_chunk_removed").fetchall()
+    assert archived == [(left.object_id, "uploading")]
+    assert chunks == [(left.object_id, 0)]
     # the abandoned object can be uploaded again from the start
     assert error(put(scene.writer.browser, scene.wg, left, 0)) == (200, {"replayed": False})

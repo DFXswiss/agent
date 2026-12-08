@@ -134,6 +134,12 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
     clock.advance(7 * 3600)
     assert run(hub).samples_pruned == 1
     assert count(hub, "metric_sample") == 0
+    # rule E-66: the pass is a move - every pruned sample and rollup is in its archive, typed as it was
+    assert count(hub, "metric_sample_removed") == 4
+    assert count(hub, "metric_rollup_removed") == 1
+    with hub.pool.connection() as connection:
+        [(ts, device)] = connection.execute("SELECT ts, device_id::text FROM hub.metric_rollup_removed").fetchall()
+    assert (ts, device) == (bucket_start(now - timedelta(days=91)), DEVICE)
 
 
 def test_a_backlog_of_raw_samples_goes_in_batches(

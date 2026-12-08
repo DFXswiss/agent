@@ -103,6 +103,21 @@ def test_subscribe_list_and_remove(hub: HubHarness, user: Actor) -> None:
     assert _rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'notification.push_unsubscribe'") == [(1,)]
     hub.flush_read_log()
     assert _rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'read.me.push_subscriptions'") == [(1,)]
+    # rule E-66: the renewal (its language) and the removal are kept, with the digest the list shows and no key
+    kept = _rows(
+        hub,
+        "SELECT op, old_values, sel_kind, sel_id::text FROM hub.row_history WHERE table_name = 'push_subscription'"
+        " ORDER BY changed_at",
+    )
+    assert [(op, kind, sel) for op, _, kind, sel in kept] == [("update", "user", user.id), ("delete", "user", user.id)]
+    assert kept[0][1] == {"lang": "de"}
+    removed = kept[1][1]
+    assert removed["endpoint_sha256"] == webpush.endpoint_digest(ENDPOINT)
+    assert {"endpoint", "p256dh", "auth"}.isdisjoint(removed)
+    assert (removed["id"], removed["lang"]) == (subscription_id, "en")
+    # the removed subscription stays removed for its owner and the sender
+    with hub.pool.connection() as connection:
+        assert store.targets(connection, [UUID(user.id)]) == []
 
 
 def test_only_the_owner_removes(user: Actor, world: World) -> None:

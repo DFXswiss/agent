@@ -85,6 +85,43 @@ def test_a_registration_without_accept_is_released_after_24_hours(
     assert release(hub) == 0
 
 
+def test_a_released_registration_is_kept_without_its_secrets(browser: FakeBrowser, orphan: tuple[str, Account]) -> None:
+    """Rule E-66: every row the release deletes and the invitation's reset are kept in `row_history` (selected by the
+    user), without the sealed bundle, the ceremony challenge and the key wraps; the user stays unable to sign in."""
+    hub = browser.hub
+    invite, account = orphan
+    user = uuid.UUID(account.user_id)
+    hub.clock.advance(DAY)
+    assert release(hub) == 1
+    kept = rows(
+        hub,
+        "SELECT table_name, op, old_values, sel_kind, sel_id FROM hub.row_history WHERE sel_id = %s"
+        " ORDER BY changed_at, table_name",
+        user,
+    )
+    deleted = {table for table, op, *_ in kept if op == "delete"}
+    assert deleted >= {table for table, _ in USER_TABLES}
+    assert {(kind, sel) for *_, kind, sel in kept} == {("user", user)}
+    values = {table: old for table, op, old, *_ in kept if op == "delete"}
+    assert "ct" not in values["identity_bundle"]
+    assert {"challenge", "hub_value"}.isdisjoint(values["ceremony"])
+    assert "wrap" not in values["key_wrap"]
+    assert values["passkey"]["user_id"] == account.user_id
+    # the registration set the invitation's user (kept: it had none), the release reset it (kept: the user)
+    [(old,)] = rows(
+        hub,
+        "SELECT old_values FROM hub.row_history WHERE table_name = 'invite' AND op = 'update'"
+        " AND old_values ->> 'registered_user' IS NOT NULL",
+    )
+    assert (old["registered_user"], old["registered_at"] is not None) == (account.user_id, True)
+    assert "package_ct" not in old
+    # the readers treat the user as gone, exactly as before
+    assert set(user_rows(hub, account.user_id).values()) == {0}
+    with pytest.raises(AssertionError):
+        browser.login(account)
+    assert rows(hub, "SELECT registered_user FROM hub.invite WHERE id = %s", invite) == [(None,)]
+
+
 def test_an_accepted_invitation_keeps_the_user(browser: FakeBrowser, orphan: tuple[str, Account]) -> None:
     hub = browser.hub
     _, account = orphan

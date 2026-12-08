@@ -200,10 +200,19 @@ def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published
     devices = sorted([desk.scene.device.id, desk.scene.other_device.id])
     assert sorted(_hints(published)) == [(device, {"owner_id": writer.id}) for device in devices]
     assert len(desk.world.rows("SELECT 1 FROM hub.credential_notice WHERE owner_id = %s", writer.id)) == 2
+    # the sealed secret is gone from every table; rule E-66 keeps the rest of the record (its header and signature)
+    # in `row_history` only, where no reader looks
     dump = "\n".join(database_dump(desk))
     assert b64u_decode(record["ct"]).hex() not in dump
-    assert b64u_decode(record["sig"]).hex() not in dump
-    assert record["header"]["salt"] not in dump
+    with desk.hub.pool.connection() as connection:
+        [(kept, kind, sel)] = connection.execute(
+            "SELECT old_values, sel_kind, sel_id::text FROM hub.row_history WHERE table_name = 'credential'"
+            " AND op = 'delete'"
+        ).fetchall()
+        live = "\n".join(str(row) for row in connection.execute("SELECT c::text FROM hub.credential c").fetchall())
+    assert (kept["id"], kept["kind"], "ct" in kept, kind, sel) == (target_id, "github", False, "user", writer.id)
+    assert b64u_decode(record["sig"]).hex() in kept["sig"]
+    assert b64u_decode(record["sig"]).hex() not in live
     assert writer.browser.delete("/v1/me/credentials/github").status_code == 404
 
 

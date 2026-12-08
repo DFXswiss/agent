@@ -106,6 +106,11 @@ def test_quota_snapshots_keep_the_newest_fetch(meter: Meter) -> None:
     assert meter.rows(
         'SELECT "window", used_percent FROM hub.quota_snapshot WHERE owner_id = %s ORDER BY "window"', writer
     ) == [("five_hour", 40.0), ("seven_day", 3.0), ("weekly:opus", 85.0)]
+    # rule E-66: the replaced reading is kept in row_history (the older fetch replaced nothing)
+    assert meter.rows(
+        "SELECT op, row_key ->> 'window', old_values, sel_kind, sel_id::text FROM hub.row_history"
+        " WHERE table_name = 'quota_snapshot'"
+    ) == [("update", "five_hour", {"used_percent": 12.5}, "user", writer)]
 
 
 def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Meter) -> None:
@@ -188,6 +193,12 @@ def test_an_unavailable_quota_drops_the_older_windows_of_the_owner(meter: Meter)
     assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer) == [(1,)]
     assert meter.status("quota", {**unavailable, "fetched_at": meter.time()}, meter.low) == ("ok", None)
     assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer) == [(0,)]
+    # rule E-66: every dropped window is kept in row_history, the readers no longer see it
+    dropped = meter.rows(
+        "SELECT row_key ->> 'window' FROM hub.row_history WHERE table_name = 'quota_snapshot' AND op = 'delete'"
+        " ORDER BY 1"
+    )
+    assert dropped == [("five_hour",), ("seven_day",), ("weekly:opus",)]
     # the newest report is a refusal: the web says "not readable"
     assert len(meter.rows("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", writer)) == 1
     answer = meter.scene.writer.browser.get("/v1/me/quotas").json()
