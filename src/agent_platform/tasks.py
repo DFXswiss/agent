@@ -36,10 +36,11 @@ as the web client does. `task show` prints the device and VM of the main session
 reason (`waiting`, a code of the closed list of `diagnose`).
 
 ADR-087 (device failure; twin of `web/src/core/sessions/failover.ts`): `task show` prints `device_failure` when the
-main session's row reports one - `interrupted_since` while the session's device failed and the session has not ended
-(the task waits `scheduling/device_failed` and continues there or on another device by itself), `continued_from` when
-the session continues a session lost to a device failure (from the last synchronised checkpoint), and `text` saying
-both. Older hubs send neither field, and a malformed value counts as missing.
+main session's row reports one - `interrupted_since` while the session's device failed (the hub sends `interrupted_at`
+null once the session ended; contracts/changes/TASK-SESSION-FACTS.md; the task waits `scheduling/device_failed` and
+continues there or on another device by itself), `continued_from` when the session continues a session lost to a
+device failure (from the last synchronised checkpoint), and `text` saying both. Older hubs send neither field,
+and a malformed value counts as missing.
 
 The queue (ADR-083 section 3; twin of `web/src/core/chat/queue.ts`): `task queue` lists the task's prompts not yet
 delivered to a live main session in event order (`GET /v1/tasks/{task}/queue`) - position, prompt event, author,
@@ -61,9 +62,11 @@ The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of
 it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`, `result`, `question`, `merge`,
 `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), the record's next step
 (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its `last_change` (the
-later of the last activity and the last state change). The tool computes none of them (contracts/changes/
-ATTENTION-STATE.md). It also names the number of the task's linked pull requests and of those without an outcome as
-the row carries them (`pr_links`, `pr_open`; null from an older hub; contracts/changes/PR-LINKS.md).
+hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
+TASK-SESSION-FACTS.md). The runtime (`runtime_s`, `agent_platform.sessions.runtime_seconds`) is the hub's as well.
+The tool computes none of them (contracts/changes/ATTENTION-STATE.md). It also names the number of the task's linked
+pull requests and of those without an outcome as the row carries them (`pr_links`, `pr_open`; null from an older hub;
+contracts/changes/PR-LINKS.md).
 
 KOR-77 (ADR-107, E-41): the rows carry the ticket fields (`status`, `urgency`, `assignee_id`, `topic_id` and the
 topic's name; `task show` also the sealed `description`, `github_org`, `github_repo`), and `task list` filters by them
@@ -76,7 +79,6 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlencode
 
@@ -176,11 +178,16 @@ def _seal(account: Account, place: tuple[str, str, str], kind: str, body: dict[s
     return seal(account, org, (WG, wg), kind, body, wg=wg, task=task)
 
 
-def _placement(device: str | None, vm: str | None) -> dict[str, str] | None:
+AUTOMATIC = "automatic"
+"""`placement` of `POST /v1/tasks` for `task create --auto`: the platform chooses, the workgroup default does not apply
+(the composer's "Automatic", ADR-075 addendum E-58)."""
+
+
+def _placement(device: str | None, vm: str | None, auto: bool = False) -> dict[str, str] | str | None:
     if device is None:
         if vm is not None:
             raise PlatformError("invalid_argument")
-        return None
+        return AUTOMATIC if auto else None
     if not is_uuid7(device) or (vm is not None and not VM_ID.fullmatch(vm)):
         raise PlatformError("invalid_argument")
     return {"device_id": device} if vm is None else {"device_id": device, "vm_id": vm}
@@ -211,6 +218,7 @@ def task_create(
     device: str | None = None,
     vm: str | None = None,
     *,
+    auto: bool = False,
     github_identity: str | None = None,
     title: str | None = None,
     analysis: dict[str, str] | None = None,
@@ -219,7 +227,9 @@ def task_create(
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (on the chosen device and VM and with the chosen GitHub
     identity and working modes, if any; without a device choice an admin's workgroup without a device gets one first,
-    `ensure_device`). `title` replaces the title derived from the prompt and `analysis` makes it an analysis task
+    `ensure_device`). `auto` names "automatic" instead of a device: the platform chooses and the workgroup default
+    does not apply (only without a device: the command line refuses both together). `title` replaces the title derived
+    from the prompt and `analysis` makes it an analysis task
     (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
     a second, newly sealed creation under a known ID (`id_conflict`). Without a `text` the main session starts without
@@ -233,11 +243,11 @@ def task_create(
         raise PlatformError("invalid_argument")
     else:
         fixed = title
-    placement = _placement(device, vm)
+    placement = _placement(device, vm, auto)
     chosen: dict[str, object] = {} if github_identity is None else {"github_identity": _id(github_identity)}
     if modes:
         chosen["modes"] = mode_names(modes)
-    assigned = ensure_device(account, org, wg) if placement is None else None
+    assigned = ensure_device(account, org, wg) if device is None else None
     task = uuid7() if task is None else _id(task)
     events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
     if prompt is not None:
@@ -292,12 +302,11 @@ def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
-    """Device, VM and state of the task's main session (`main_session_id` among `sessions`), None without one."""
+    """Device, VM, state and the hub's `running` of the task's main session (`main_session_id` among `sessions`), None
+    without one."""
     session = _main_row(answer)
-    return None if session is None else {key: session.get(key) for key in ("session_id", "state", "device_id", "vm_id")}
-
-
-ENDED = ("stopped", "failed")
+    keys = ("session_id", "state", "running", "device_id", "vm_id")
+    return None if session is None else {key: session.get(key) for key in keys}
 
 
 def _time(value: object) -> str | None:
@@ -312,7 +321,8 @@ def device_failure(session: dict[str, Any] | None) -> dict[str, Any] | None:
     """The device failure the main session's row reports (module docstring), None when it reports none."""
     if session is None:
         return None
-    since = None if session.get("state") in ENDED else _time(session.get("interrupted_at"))
+    # the hub sends `interrupted_at` null once the session ended (contracts/changes/TASK-SESSION-FACTS.md)
+    since = _time(session.get("interrupted_at"))
     origin = session.get("failover_of") if is_uuid7(session.get("failover_of")) else None
     if since is None and origin is None:
         return None
@@ -344,21 +354,6 @@ def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
         if isinstance(value, str):
             return value
     return None
-
-
-def last_change(row: dict[str, Any]) -> str | None:
-    """The task's last change: its last activity or its last state change, whichever is later (the tab "Details");
-    a missing or malformed time counts as none."""
-
-    def at(name: str) -> tuple[datetime, str] | None:
-        value = row.get(name)
-        try:
-            return parse_time(value), cast(str, value)
-        except CryptoError:
-            return None
-
-    times = [found for found in (at("last_activity_at"), at("state_at")) if found is not None]
-    return max(times)[1] if times else None
 
 
 def task_prompt(account: Account, task: str, text: str, files: list[str] | None = None) -> dict[str, Any]:
@@ -509,13 +504,13 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     }
     return {
         "task": {**{key: row.get(key) for key in keys}, **agent_fields(agents, row), **ticket},
-        "runtime_s": runtime_seconds(row.get("created_at"), row.get("closed_at"), True, time.time()),
+        "runtime_s": runtime_seconds(row, time.time()),
         "placement": row.get("placement"),
         "main_session": main_session(answer),
         "device_failure": device_failure(_main_row(answer)),
         "agent_state": record_field(row, answer.get("attention"), "agent_state"),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
-        "last_change": last_change(row),
+        "last_change": _time(row.get("last_change_at")),
         "waiting": waiting_reason(row),
         "waiting_action": row.get("waiting_action"),
         "pr_links": row.get("pr_links"),

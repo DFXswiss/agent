@@ -326,6 +326,14 @@
       "group": "device"
     },
     {
+      "action": "device.pause",
+      "group": "device"
+    },
+    {
+      "action": "device.resume",
+      "group": "device"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
@@ -419,6 +427,10 @@
     },
     {
       "action": "pr.outcome",
+      "group": "pr"
+    },
+    {
+      "action": "pr.conflict",
       "group": "pr"
     },
     {
@@ -854,6 +866,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.pr_watch",
+      "group": "read"
+    },
+    {
       "action": "read.device.attachment.chunk",
       "group": "read"
     },
@@ -1122,7 +1138,7 @@
       "group": "read"
     },
     {
-      "action": "read.me.subscriptions.history",
+      "action": "read.me.subscriptions.summary",
       "group": "read"
     },
     {

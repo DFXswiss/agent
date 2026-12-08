@@ -4,15 +4,16 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n';
-import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession } from '../../src/core/store/slices/tasks';
+import { loadTask } from '../../src/core/tasks/send';
 import { ModelSection } from '../../src/ui/settings/sections/model';
 import { ModelQuotasSection, section } from '../../src/ui/settings/sections/model-quotas';
 import { ModelSwitchLine } from '../../src/ui/screens/task/ModelSwitchLine';
-import { switchRow } from '../core/credentials/switch-rows';
+import { servedSwitch } from '../core/credentials/switch-rows';
+import { answer as summaryAnswer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -133,6 +134,8 @@ describe('model access and quotas', () => {
     let answer: () => unknown = () => QUOTAS;
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer());
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    // the card's figures are the hub's summary (ADR-091 section 3b)
+    t.client.on(SUMMARY, () => summaryAnswer(Date.parse(AT), variant(Date.parse(AT), [])));
     // without an active organization nothing is read
     mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
     expect(screen.queryByTestId('model-quotas.loading')).toBeNull();
@@ -208,22 +211,25 @@ describe('model access and quotas', () => {
 });
 
 describe('model switch line', () => {
-  const hello = (t: Awaited<ReturnType<typeof taskWorld>>) =>
-    act(() => {
-      applyFrame(t.store, 'hello', { heads: {}, hub_time: '2026-11-24T12:00:00Z' }, 0, frameHandlers());
-    });
-
-  it('shows the newest switch with its cause, reloads on a state change and a reconnect', async () => {
+  it('shows the newest switch the hub names with the task and reads the task again on a state change', async () => {
     const t = await taskWorld();
     const session = sessionRow(t, { state: 'working' });
     const row = taskRow(t, { main_session_id: session.session_id });
-    let rows: unknown[] = [];
-    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null }));
+    const route = `GET /v1/tasks/${row.task_id}`;
+    let found: unknown = null;
+    t.client.on(route, () => ({ task: row, sessions: [], transitions: [], model_switch: found }));
+    // the page read the task when it opened (`loadTask` keeps its `model_switch`)
+    await loadTask(t.context, row.task_id);
     mount(t, [{ path: '/t', element: <ModelSwitchLine row={row} /> }], '/t');
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(1));
     expect(screen.queryByTestId('task.model-switch')).toBeNull();
-    rows = [switchRow(1)];
-    act(() => putSession(t.store, { ...session, state: 'suspended' } as never, [], 0));
+    expect(t.client.of(route)).toHaveLength(1);
+    let state = 'working';
+    const change = () => {
+      state = state === 'working' ? 'suspended' : 'working';
+      act(() => putSession(t.store, { ...session, state } as never, [], 0));
+    };
+    found = servedSwitch();
+    change();
     expect(await screen.findByTestId('task.model-switch')).toHaveTextContent(
       `Model switched: own subscription → DFX access over OpenRouter (deepseek/flash) · used up until ${clock(LATER)}`,
     );
@@ -256,30 +262,36 @@ describe('model switch line', () => {
       ],
     ];
     for (const [detail, text] of cases) {
-      rows = [switchRow(2, detail)];
-      hello(t);
+      found = servedSwitch(detail);
+      change();
       await waitFor(() => expect(screen.getByTestId('task.model-switch')).toHaveTextContent(text));
     }
     expect(screen.getByTestId('task.model-switch')).toHaveAttribute('data-cause', 'released');
     // a failed read keeps what is shown
-    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => {
+    t.client.on(route, () => {
       throw new HubError('unavailable', 503);
     });
-    hello(t);
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(11));
+    change();
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(11));
     expect(screen.getByTestId('task.model-switch')).toHaveAttribute('data-to', 'subscription');
-    // a row outside the contract's lists is no switch
-    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [switchRow(3, { cause: 'later' })], next_before: null }));
-    hello(t);
+    // a switch outside the contract's lists is none, and so is the answer of an older hub
+    t.client.on(route, () => ({ task: row, sessions: [], model_switch: servedSwitch({ cause: 'later' }) }));
+    change();
     await waitFor(() => expect(screen.queryByTestId('task.model-switch')).toBeNull());
+    found = servedSwitch();
+    t.client.on(route, () => ({ task: row, sessions: [] }));
+    change();
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(13));
+    expect(screen.queryByTestId('task.model-switch')).toBeNull();
   });
 
-  it('reads nothing of a session that is not known yet', async () => {
+  it('reads nothing while neither the task nor a session changes', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { main_session_id: null });
-    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }));
+    const route = `GET /v1/tasks/${row.task_id}`;
+    t.client.on(route, () => ({ task: row, sessions: [], transitions: [], model_switch: null }));
     mount(t, [{ path: '/t', element: <ModelSwitchLine row={row} /> }], '/t');
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(1));
+    expect(t.client.of(route)).toHaveLength(0);
     expect(screen.queryByTestId('task.model-switch')).toBeNull();
   });
 });

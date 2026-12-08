@@ -142,8 +142,10 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     removed = run_ok(ada.tool, "github", "remove", "--identity", identity)
     assert (removed["status"], removed["owner_kind"]) == ("removed", "org")
     left = run_ok(ada.tool, "github", "accounts")
-    # the hub's choice of every workgroup (#656): no account is usable or automatic any more
+    # the hub's choice of every workgroup (#656, with the accounts of other people since #628): no account is usable
+    # or automatic any more
     choices = left.pop("choices")
     assert left == {"ok": True, "identities": [], "defaults": [], "enablement": []}
     assert wg in {choice["wg_id"] for choice in choices}
-    assert all(choice == {"wg_id": choice["wg_id"], "usable": [], "automatic": None} for choice in choices)
+    nothing: dict[str, Any] = {"usable": [], "usable_others": [], "automatic": None}
+    assert all(choice == {"wg_id": choice["wg_id"], **nothing} for choice in choices)

@@ -203,6 +203,8 @@ ADR544_AUDIT = "terminal.connect terminal.close"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
+# ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
+ADR608_AUDIT = "pr.conflict"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
 KOR47_AUDIT = "github.default github.primary task.github_identity runner.operator_github_users"
 # ADR-081 section 5 (contracts/changes/KOR-50.md): a session moved to another model access, a task's consent.
@@ -252,6 +254,9 @@ PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 DRAFT_PR_AUDIT = "session.pr_missing"
 ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
 """ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
+DEVICE_PAUSE_AUDIT = "device.pause device.resume"
+"""ADR-075 addendum 11 (contracts/changes/DEVICE-PAUSE.md): a platform operator closed a device for new
+sessions or opened it again."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

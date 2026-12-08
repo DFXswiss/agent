@@ -139,7 +139,8 @@ CPU and disk.
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): the
 > credential settings in the table below (`OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`,
-> `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`,
+> `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `DFX_KEY_MAX_KEYS`, `DFX_KEY_MAX_USD_PER_DAY`,
+> `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`,
 > `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`,
 > `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`,
 > `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `MODEL_UPSTREAM_ANTHROPIC`,
@@ -574,8 +575,11 @@ point 9).
   than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
   new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
   still fill its running VMs. The refusal does not wait for a passing peak (`PASSING`): the hub places the next
-  attempt elsewhere (ADR-049). The attempt right after such a refusal is the hub's last resort - it found no better
-  device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
+  attempt elsewhere (ADR-049). The check and the booking of the start's core (§3.8: every start holds a core while it
+  boots) are one step under the device's lock, as for a slot (§3.4), so new main sessions of several workgroups that
+  arrive together count each other and do not all pass on the same idle cores; a start that then takes a slot hands
+  the booking to the slot (counted once), and a start that is refused or fails afterwards gives it back. The attempt
+  right after such a refusal is the hub's last resort - it found no better device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
   other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
   long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
   refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
@@ -1048,12 +1052,20 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place. The place belongs to the task
-  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for another
-  `WORKVM_QUEUE_SECONDS`, and the next request of the task or session stands where the first one stood - in the queue
-  and in the device's admission (its age). Only the request after a time-out continues a place: a request that comes
-  while another one of the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task
-  keeps its first age for ever. The place ends with the VM, another failure, or the end of the session or task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
-  admitted in the last 30 minutes, `Admission.estimate_s`; none when none was admitted). A request goes when every
+  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for the wait its answer
+  asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another `WORKVM_QUEUE_SECONDS`
+  (31 minutes by default, `_kept_seconds`), and the next request of the task or session within that time stands where
+  the first one stood - in the queue and in the device's admission (its age). A kept place holds nobody back while no
+  request of it waits. Only the request after a time-out continues a place: a request that comes while another one of
+  the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task keeps its first age
+  for ever. An implicit start that timed out while no call waited is answered to the next call; its place is kept for
+  the same time again from that answer on (once, only while it is still kept, `_renew_place`). An implicit start
+  cancelled for a larger one of its scope (ADR-390) hands its place on to that one (`_resized`). The place ends with
+  the VM, another failure, the end of the session or task, or when nobody took it up within the kept time; places live
+  in memory, so a runner restart forgets them with the queue. The `timeout` answer names the device (the label of its
+  `device.profile` in the request's organization, in printable ASCII, else "this device"), the place, how many wait,
+  an estimate (the place times the mean interval of the work VMs admitted in the last 30 minutes,
+  `Admission.estimate_s`; none when none was admitted) and how long the place is kept. A request goes when every
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).
@@ -1163,7 +1175,11 @@ use it up to 100 %.
   A session start refused for a passing peak (`cpu`, `disk`, `turn`) chooses again every 2 s for up to 60 s first
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile: a peak passes within twice the 30 s of a VM's boot (Release 44,
-  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
+  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). This wait is for the slot
+  of a VM only: the host check of a new main session (§3.3; `host_cpu`, `host_memory`) runs before it and refuses at
+  once, also for a CPU peak that would pass within those 60 s - a burst of boots included, whose cores it counts like
+  the slot's check -, because the hub places the next attempt on another device and the attempt that comes back
+  passes as the last resort. Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
   `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
   budget_mib= in_flight=` and `ahead_mib=` (turn) or `released_mib=` (memory) -, and the refused placement names the
   reason (`runner.vm.placement … code=capacity_exhausted detail=`). A stopped VM of an older golden whose replacement
@@ -1943,11 +1959,13 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   the queue; no call is in progress (`Calls.running`) and none that reached a VM began in the turn (the call answered
   `starting` whose implicit start waits, `workvm_status`, `workvm_sync` and a call that failed before it reached a VM
   aside; a browser action counts); no delivery row open and no other queue prompt handed over in the turn; no job in a
-  work VM of the task or of a subagent; no operation of the task's sessions since the turn began of a class other than
-  `read` (`contracts/ops/classes.json`) in any state but `rejected` and `denied`, also one held before its
-  registration - the waiting `workvm.request` or `browser.open` and those the gate refused aside; no other session of
-  the task works, resumes or starts; no terminal attached; no held continuation. Otherwise `busy`, and the gate opens
-  again.
+  work VM of the task or of a subagent; no operation of the task's sessions of a class other than `read`
+  (`contracts/ops/classes.json`) that is open (`received`, `accepted`, `executing`) whatever its age, also one of an
+  earlier turn, or that was recorded since the turn began in any state but `rejected` and `denied`, also one held
+  before its registration - the waiting `workvm.request` or `browser.open` and those the gate refused aside; no other
+  session of the task works, resumes or starts; no terminal attached; no held continuation; and, read last, no
+  browser action of the task in flight (`Moves.acting_of`, from its leaving check to its end, whatever call or
+  operation it belongs to; ADR-631 addendum item 9). Otherwise `busy`, and the gate opens again.
 - **`releasing` / `cutting`.** Still under the locks: the task's sessions get the leaving mark (their work VM scopes take
   no new call, job or start), the main session moves to `stopping` with `device_short` - the Deliverer refuses it,
   `Turns` refuses its children, `PANE_STATES` has no `stopping`, so no prompt, instruction or typed turn starts after
@@ -2181,11 +2199,12 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - Further subscriptions (KOR-69, ADR-090 §4; `quota/further.py`): towards a hub whose state carries
   `subscriptions.api`, the polling device lists the owner's `claude_subscription` records (`GET
   /v1/device/subscriptions`, at most every 900 s) and polls every non-primary one that holds a token with the rules
-  above (900 s, `429`, 24 h after `401`/`403` unless a new login); items `quota {owner_id, subscription_id, windows |
-  unavailable, fetched_at}` without `limited` (these subscriptions serve no session of the owner). A record under an
-  older `CK` epoch than the newest one the device holds is first re-sealed under it (`PUT
-  /v1/device/subscriptions/{id}` without a request), so a rotation by a client that does not know further
-  subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
+  above (900 s, `429`, 24 h after `401`/`403` unless a new login; a record whose version changed since its last
+  measurement - a new login, a renewal, a re-seal - is measured at the next tick, §10.6a, but never before the wait
+  after a `429` ended); items `quota {owner_id, subscription_id, windows | unavailable, fetched_at}` without
+  `limited` (these subscriptions serve no session of the owner). A record under an older `CK` epoch than the newest
+  one the device holds is first re-sealed under it (`PUT /v1/device/subscriptions/{id}` without a request), so a
+  rotation by a client that does not know further subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
 - Renewal of further subscriptions (KOR-71, ADR-092 §2; `quota/renewal.py`): the same polling device renews a full
   login (`kind: "oauth_login"` with `token` and `refresh_token`) `1800 s` before its `expires_at` and at once after a
   `401` of the usage endpoint (then it measures again at the next tick instead of reporting "not readable"): `POST
@@ -2224,7 +2243,14 @@ from the usage endpoint's answer (`quota/need.py`):
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
-record whose own login just ended is measured again at once. The hub keeps the need until a reading without one,
+record whose own login just ended is measured again at once. A further subscription whose record version changed (a
+login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading
+without a need withdraws the reported need within seconds. In both cases only the wait after a `429` (§10.6) holds the
+measurement back until it ended. When that early reading of a new version fails for a passing reason (a transport
+error or timeout, a status other than 200, 401, 403 and 429, an invalid document or one without windows), it is tried
+again after 30, 60, 120 and 240 s instead of 900 s, until a reading, a `401`/`403` or a `429` settles it; after the
+last try the record waits for its round. A failed reading reports nothing, so it never reports the withdrawn need
+again. The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`). The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
 cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
@@ -2252,7 +2278,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   marks nothing. The quota polls (§10.6, §10.8) mark and release with the same rule. Stored in
   `runner.access_limit` (access key, `until`, `readable`, `limited_at`; the `401`/`403` block of an operator file with
   the file's identity), read at start; a row whose `until` passed is released. A `402` of a `platform` session on an
-  org device marks `dfxkey:<device_id>` for 120 s.
+  org device marks `dfxkey:<device_id>` for 120 s, again at each further `402`; while the issuer's room of the day is
+  used up (below, **Measuring**) its limit stays until 00:00 UTC.
 - **Order** (`model.access.resolve`): the preference's steps, exhausted accesses skipped; the operator pool picks the
   file with the lowest estimated load first - the known `used_percent` of its fullest window plus 10 points per session
   bound since that reading and 2 points per older bound session; a file without a reading starts from the mean of the
@@ -2381,21 +2408,30 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   without headroom is not listed) and `dfx_keys.keys` in its device state.
 - **Issuing**: per request the issuer deletes a key left over for the same request (by name), creates one key named
   `dfx-` + the whole request ID (the first characters of a UUIDv7 are its time part and would not tell requests
-  apart) with `limit` = `min(headroom_usd, cap)`, seals it with HPKE to the device's `device_kem`, signs the envelope
-  with its device signing key, forgets the key and sends `dfx_key_issued`. The issuer keeps at most one live key per
-  organization and device: a request for a pair that already has a live key is not answered. It touches only keys
-  whose name starts with `dfx-` (any other key of the provider account is never read, changed or deleted).
+  apart) with `limit` = `min(headroom_usd, cap)`, at most the room left of the day (below), seals it with HPKE to the
+  device's `device_kem`, signs the envelope with its device signing key, forgets the key and sends `dfx_key_issued`.
+  The issuer keeps at most one live key per organization and device: a request for a pair that already has a live key
+  is not answered. It keeps at most `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (50) live keys per organization and
+  `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (1000) keys in total, those being revoked included until they are deleted, by the
+  issuer or at the provider (orphan sweep, below); further requests are refused. It touches only keys whose name starts with `dfx-` (any other key of the provider account is
+  never read, changed or deleted).
 - **Orphan sweep**: keys named `dfx-…` that the hub lists neither as a request nor as a key (left by a crash, a
-  failover or a key the hub forgot) are deleted by the issuer, so no key outlives its listing.
+  failover or a key the hub forgot) are deleted by the issuer, so no key outlives its listing. The sweep also forgets
+  every key the issuer issued that the provider no longer has (deleted by another issuer or by hand; a read of the key
+  answers `404`), so it no longer counts against the issuer's bounds.
 - **Org device**: accepts the envelope (`dfx_key_held` of its device state) only when the signer is a platform device
   certified in its verified platform log and the header names this device, its KEM key and an organization it serves;
   keeps it sealed in `runner.dfx_key` and opens it only to provision a `platform` session. Its usage items carry the
   origin `platform` and are not charged by the hub (the provider's figures are, below).
 - **Measuring**: every 60 s the issuer reads each listed key's spend and sends the provider's cumulative figure
   `dfx_key_usage {key_ref, org_id, device_id, spent_micro_usd, at}` and sets `limit = spent + min(headroom_usd,
-  AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (5))`; `disabled` switches the key off at the provider, `revoke` reads the
-  final spend, reports it and deletes the key. The credit pause of ADR-062 §6 acts on an org device's `platform`
-  sessions; sessions on own access there are never touched.
+  AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (5))`. A new key's limit and every raise above the highest limit counted for
+  the key count against `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500) per UTC day of the issuer (`sync_state`
+  `dfx_key_granted`; a raise counts before the change): beyond it a request is refused and a raise takes only what is
+  left, until the next day. Each platform device with the management key is an issuer with its own bounds.
+  `disabled` switches the key off at the provider, `revoke` reads the final spend, reports it and deletes the key. The
+  credit pause of ADR-062 §6 acts on an org device's `platform` sessions; sessions on own access there are never
+  touched.
 - **Accepted limit**: the hub learns a key's spend only from the issuer's poll, so a key may spend up to its limit
   between two polls (at most one poll interval of overspend per key, bounded by its headroom) before it is disabled
   or its limit is lowered; that spend is booked at the next report.
@@ -2710,6 +2746,32 @@ merge commit; the IDs come from the time of the round or one above every ID of t
 requests that share one, skip every ID another open pull request has, and never pass 14 digits (ADR-504 §6). On a
 repair branch (ADR-504 §7) it renames nothing in the repaired series and its notice ends with the repair sentence.
 
+**The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper. `GET
+/v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
+linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
+the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. A new conflict - a base tip without a keeper
+row, a new head whose conflicting files differ or are not named (a fork's, or not computed here), or a conflict that
+comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
+or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
+turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
+until the turn ends and tells the agent at its next tool answer (#498); for a `failed` or `stopped` session the notice
+is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of
+the open task where ADR-608 §3 allows it. The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
+device are handed over the same way. A conflict the hub reports as told (`told_key`) is not told again. A pull request
+a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main
+session only and told by
+the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
+notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
+merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
+a time (`watch.PARALLEL`). A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
+same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not
+count: that conflict was fixed and came back). An idle or suspended session the keeper skips (no person of its last turn who still writes
+in the workgroup, or a head branch protected in the workgroup) is told by the watch; a notice counts as told once the
+session's agent took it (its platform prompt accepted), and a session that ends before leaves the conflict untold, so it
+is sealed for the hub; a notice acts for the person of the last turn, else for the person sealed into
+a notice the hub relays for the link. A link the device could not read or open is reported `checking`, so it goes
+behind the others in the hub's order.
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
@@ -2891,7 +2953,7 @@ Pipeline for every `request_operation`:
    pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
-   upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
+   upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, never for a commit), narrowed to what the

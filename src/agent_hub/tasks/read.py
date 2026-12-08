@@ -21,12 +21,14 @@
   (ADR-108 section 1).
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
-  backfill has not derived one; the state of its agent on the web client's tab "Details") and `usage`, the task totals
-  of the chat's usage strip (`agent_hub.consumption.totals.usage_totals`, over every session of the task).
+  backfill has not derived one; the state of its agent on the web client's tab "Details"), `model_switch`, the task's
+  newest model switch (`model_switch`, null without one), and `usage`, the task totals of the chat's usage strip
+  (`agent_hub.consumption.totals.usage_totals`, over every session of the task).
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
-  time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), and `subscriptions`, the Claude
-  subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5).
+  time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the
+  session's device is online now (`agent_hub.stream.presence.is_online`, null without a device), and `subscriptions`,
+  the Claude subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5).
 
 Rows hold metadata only; the title and every content stay in events.
 """
@@ -52,6 +54,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.tasks import EPOCH, decode_cursor, encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.sessions import controls, rows
+from agent_hub.stream import presence
 from agent_hub.subscriptions import sessions as served
 
 Connection = psycopg.Connection[Any]
@@ -327,6 +330,25 @@ def count_tasks(connection: Connection, wgs: list[UUID], *, state: str | None, t
     }
 
 
+MODEL_SWITCHED = "session.model_switched"
+"""The audit action of a model switch of a session (ADR-081 section 5)."""
+SWITCH_FIELDS = ("from_access", "to_access", "from_model", "to_model", "cause", "until")
+"""The detail of a model switch (`agent_hub.audit.detail_schemas`) that `model_switch` serves."""
+
+
+def model_switch(connection: Connection, task: UUID) -> dict[str, Any] | None:
+    """The task's newest model switch (`session.model_switched`, ADR-081 section 5) with its time and session, null
+    without one; its detail is the one the audit row's schema checked when it was written."""
+    found = connection.execute(
+        "SELECT at, session_id, detail FROM hub.audit WHERE task_id = %s AND action = %s ORDER BY seq DESC LIMIT 1",
+        (task, MODEL_SWITCHED),
+    ).fetchone()
+    if found is None:
+        return None
+    at, session, detail = found
+    return {"at": rows.as_json(at), "session_id": rows.as_json(session), **{key: detail[key] for key in SWITCH_FIELDS}}
+
+
 def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
     """A task with its sessions and transitions (module docstring); the caller checked `task:read`."""
     sessions = [
@@ -335,13 +357,14 @@ def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
             "usage": rows.usage_json(connection, session["session_id"]),
             "transitions": rows.session_transitions(connection, session["session_id"], TASK_TRANSITIONS),
         }
-        for session in rows.task_sessions(connection, task)[:SESSIONS_MAX]
+        for session in rows.task_sessions(connection, task, SESSIONS_MAX)
     ]
     return {
         "task": rows.task_json(connection, task),
         "sessions": sessions,
         "transitions": rows.task_transitions(connection, task, TASK_TRANSITIONS),
         "attention": attention_row_json(connection, task),
+        "model_switch": model_switch(connection, task),
         "usage": usage_totals(connection, task),
     }
 
@@ -354,6 +377,7 @@ def get_session(connection: Connection, session_id: UUID, now: datetime, window:
         "SELECT id FROM hub.session WHERE parent_session_id = %s ORDER BY created_at, id LIMIT %s",
         (session_id, CHILDREN_MAX),
     ).fetchall()
+    device = session.get("device_id")
     usage = rows.usage_json(connection, session_id)
     tokens = 0 if usage is None else sum(usage[name] for name in served.TOKENS)
     return {
@@ -363,6 +387,7 @@ def get_session(connection: Connection, session_id: UUID, now: datetime, window:
         "vm": rows.vm_json(connection, session["vm_id"]),
         "children": [str(row[0]) for row in children],
         "undelivered_control": controls.undelivered(connection, session, now, window),
+        "device_online": None if device is None else presence.is_online(connection, device, now, window),
         "subscriptions": served.served_one(
             connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
         ),

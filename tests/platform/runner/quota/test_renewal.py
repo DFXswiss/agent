@@ -184,6 +184,7 @@ def test_an_owner_change_meanwhile_is_merged_and_a_newer_login_wins(store_dsn: s
         polls = poller(env, double)
         await polls.tick(DESIRED, DUE)
         hub.add(login(name="Renamed", use={"pool": True, "orgs": []}), owner=ALICE, version=2, record_id=renamed)
+        double.token = renewed(1)[0]  # the merged version is measured at once, with the renewed token
         await polls.tick(DESIRED, DUE + renewal.RETRY_S)
         merged = hub.opened(renamed)
         assert (merged["name"], merged["use"], merged["token"]) == (
@@ -192,6 +193,9 @@ def test_an_owner_change_meanwhile_is_merged_and_a_newer_login_wins(store_dsn: s
             renewed(1)[0],
         )
         assert hub.served[renamed].record["header"]["version"] == 3
+        assert auth.run.counters["refresh"] == 1  # measured with the renewed token: not renewed again
+        assert "windows" in (await quota_items(env))[-1]
+        double.token = TOKEN
         # a newer login replaced the record meanwhile: the renewal is dropped
         del hub.served[renamed]  # removed by its owner: listed no more
         grant(auth, "second-refresh-token-0123456789")
@@ -200,6 +204,7 @@ def test_an_owner_change_meanwhile_is_merged_and_a_newer_login_wins(store_dsn: s
         await polls.tick(DESIRED, DUE + 900)  # listed anew: the new record is due at once
         fresh = login("fresh-login-token", refresh="fresh-login-refresh", expires_at=time_text(DUE + 2 * LIFETIME))
         hub.add(fresh, owner=ALICE, version=2, record_id=relogged)
+        double.token = "fresh-login-token"  # the newer login is measured at once, with its own token
         await polls.tick(DESIRED, DUE + 900 + renewal.RETRY_S)
         assert hub.served[relogged].record["header"]["author"] != env.context.identity.device.device_id
         assert await pending_rows(env) == []
@@ -237,6 +242,7 @@ def test_a_pending_renewal_wins_over_a_refusal_of_another_device(store_dsn: str)
         # meanwhile another device got invalid_grant with the old refresh token and marked the record
         marked = {k: v for k, v in login().items() if k not in ("token", "refresh_token")}
         hub.add({**marked, "relogin": "renewal_refused"}, owner=ALICE, version=2, record_id=record)
+        double.token = renewed(1)[0]  # the written version is measured at once, with the renewed token
         await polls.tick(DESIRED, DUE + renewal.RETRY_S)
         found = hub.opened(record)
         assert (found["token"], found["refresh_token"]) == renewed(1)

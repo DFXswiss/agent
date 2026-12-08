@@ -9,7 +9,12 @@ took gives a merge or a notice - and §5 runs the tests a new head needs at once
 in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-without-conflicts.md) (2026-12-02): section
 4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them;
 amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a GitHub App company record's merge commit is
-signed by GitHub, and a merge its installation may not write for `workflows` ends `behind` (amendment "Signed").
+signed by GitHub, and a merge its installation may not write for `workflows` ends `behind` (amendment "Signed");
+amended by [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub assigns
+every linked pull request of an open task to the device of the task's newest main session, whatever opened it, and
+a conflict is told to that session in any state - held for the next step of a turn, relayed through the hub for a
+session that failed or stopped - once per conflict state instead of once per base tip (amendment "2026-12-04,
+ADR-608").
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
@@ -204,3 +209,18 @@ between every two pull requests that changed guest contracts, because each picke
 `CONTRACTS_DIGEST` and `--bump` are gone; each change is one file `src/agent_guest/contract_changes/<NAME>.json`
 (`scripts/guest_version.py --record`), the version is derived from these files, the check compares a pull request with
 its base, and a later gate names the change.
+
+## Amendment (2026-12-04, ADR-608)
+
+§3, first bullet: the keeper no longer looks only at the open pull requests its tasks opened. Its candidates are also
+every linked pull request of an open task the hub assigns to the device of the task's newest main session, whatever
+opened it (`github.watch.extra`), and a conflict of one is told to that session in any state: held for the next step
+of a turn, handed over by the watch for a working session the keeper never tells, relayed through the hub for a
+session that failed or stopped ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)).
+
+§3, bullet "Every base tip is one action and one notice per session and pull request": a conflict is told once per
+conflict state, not once per base tip. A later head whose conflicting files differ on the same tip renews the row of
+that tip (new head, files and time, so a new notice ID) and is told again; the same named files on a new head are the
+same conflict and are not told again - unless the pull request was read `clean` in between: a fixed conflict that
+comes back is a new one, also in files the session was told before; a conflict without a file list (a fork's, or one too large to compute) is new on
+every new head (ADR-608 section 2).

@@ -65,7 +65,8 @@ ADR-080 (test runs), ADR-083 (ordered prompt queue) and ADR-049 (the hub's next 
 For every task whose newest main session is live on a failed device (interrupted, or idle/suspended), at each sweep:
 
 1. **Candidates** are the scheduler's for a new session of the task (ADR-075: devices assigned to the workgroup,
-   online, keys, the owner's credential key, credit, the task's chosen device and VM - the pin is applied first)
+   online - a device a platform operator closed for new sessions counts as offline, ADR-075 addendum 11 -, keys, the
+   owner's credential key, credit, the task's chosen device and VM - the pin is applied first)
    **without the failed device**. When the failed device belongs to an organization (`device.kind = 'org'`), only
    other devices of **that organization** qualify: a session on own hardware moves only to the organization's further
    own devices, never to DFX devices. A session on a DFX device moves to any candidate. A task pinned to the failed
@@ -186,6 +187,11 @@ For every task whose newest main session is live on a failed device (interrupted
   a live session the hub can no longer reach, not a step of the machine.
 - **Ending the session `failed`**: the task would show "Retry" and the attempt chain of ADR-049 would count it.
 - **A button "move now"**: not needed for the requirement; the deadline is a setting.
+
+## Change note (2026-12-04, contracts/changes/TASK-SESSION-FACTS.md)
+`session_row.interrupted_at` is null once the session ended (`stopped`, `failed`): the hub decides that an ended
+session is no longer interrupted, and web client and agent tool show the field as sent instead of each ignoring it
+for an ended session. The column `hub.session.interrupted_at` keeps its value (failover and audit read it).
 
 ## Addendum 2026-12-05: a device short of room (ADR-631)
 

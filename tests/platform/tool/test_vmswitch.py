@@ -4,6 +4,8 @@ prints the hub's answer; malformed arguments and answers are refused."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
@@ -11,6 +13,7 @@ from agent_runner.crypto.ids import uuid7
 from .conftest import Tool
 from .hubfake import HubFake, User
 
+DERIVED = Path(__file__).parents[3] / "contracts/fixtures/api/workgroup-get.response/valid/derived.json"
 SINCE = "2026-11-25T10:00:00.000Z"
 VM = "vm-0000000a"
 UPGRADE = {
@@ -19,6 +22,8 @@ UPGRADE = {
     "state": "waiting",
     "holds": [{"reason": "session_active", "session_id": uuid7(), "since": SINCE}],
     "sessions": [],
+    "status": "held",
+    "without_state": [],
 }
 
 
@@ -58,6 +63,21 @@ def test_preview_shows_the_status_of_the_vm(tool: Tool, hub: HubFake, account: U
     assert tool.run("wg", "vm-switch", "--wg", wg, "--vm", "vm-000000ff", "--preview")[1]["error"] == "not_found"
     hub.hooks[("GET", f"/v1/workgroups/{wg}")] = lambda body, request: (200, {"devices": "x"})
     assert tool.run("wg", "vm-switch", "--wg", wg, "--vm", VM, "--preview")[1]["reason"] == "response_invalid"
+
+
+def test_preview_prints_the_status_of_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
+    """KONZEPT E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the hub tests produce and
+    the web client renders): the preview prints the hub's `status` and `without_state` as served, computing neither."""
+    wg = _wg(hub, account)
+    fixture = json.loads(DERIVED.read_text())
+    hub.hooks[("GET", f"/v1/workgroups/{wg}")] = lambda body, request: (200, fixture)
+    vm = fixture["devices"][0]["vms"][0]
+    code, document = tool.run("wg", "vm-switch", "--wg", wg, "--vm", vm["vm_id"], "--preview")
+    assert code == 0, document
+    assert (document["upgrade"]["status"], document["upgrade"]["without_state"]) == (
+        vm["upgrade"]["status"],
+        vm["upgrade"]["without_state"],
+    )
 
 
 def test_switch_posts_the_request(tool: Tool, hub: HubFake, account: User) -> None:

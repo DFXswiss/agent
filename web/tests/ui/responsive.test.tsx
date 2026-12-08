@@ -149,9 +149,13 @@ describe('bottom navigation', () => {
     expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.work')).toBeNull();
     expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');
-    fireEvent.click(within(sheet).getByTestId('shell.more.settings'));
-    expect(harness.router.state.location.pathname).toBe('/settings');
+    // the settings are the account entry of the header on every width, not an item of "More" (ADR-765)
+    expect(within(sheet).queryByTestId('shell.more.settings')).toBeNull();
+    expect(within(sheet).queryByTestId('shell.more.account')).toBeNull();
+    fireEvent.click(within(sheet).getByTestId('shell.more.security'));
+    expect(harness.router.state.location.pathname).toBe('/security');
     expect(screen.queryByTestId('shell.more')).toBeNull();
+    await act(async () => harness.router.navigate(`/o/${ids.org}/members`));
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     fireEvent.click(screen.getByTestId('shell.more.close'));
     expect(screen.queryByTestId('shell.more')).toBeNull();
@@ -161,12 +165,12 @@ describe('bottom navigation', () => {
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(screen.getByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('shell.more.watch')).not.toHaveAttribute('aria-current');
-    expect(screen.getByTestId('shell.more.settings')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('shell.settings')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByTestId('shell.more.close'));
-    // the settings are current on each page of the account
+    // the account entry of the header is current on each page of the account
     await act(async () => harness.router.navigate('/settings/connections'));
+    expect(screen.getByTestId('shell.settings')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
-    expect(screen.getByTestId('shell.more.settings')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('shell.more.security')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByTestId('shell.more.close'));
     await act(async () => harness.router.navigate(`/o/${ids.org}/pulls`));

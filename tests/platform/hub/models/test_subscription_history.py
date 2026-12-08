@@ -1,29 +1,27 @@
 """U-HUB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the samples of the course of "net free" - kept from
 the `quota` items of a further subscription and of the owner's primary record and from the `operator_quota` snapshots
 of a platform device, one per subscription and 5-minute bucket (the newest measurement wins) -, their retention of 90
-days (job `subscriptions.prune_history`) and `GET /v1/me/subscriptions/history` (the caller's own records; the token
-files of the organizations the caller is a member of and the platform log grants)."""
+days (job `subscriptions.prune_history`) and the samples of a span (`own_rows`: the caller's own records;
+`operator_rows` with `operator_grouped`: the token files of an organization's devices), which the course of `GET
+/v1/me/subscriptions/summary` reads (`test_subscription_summary.py`)."""
 
 from __future__ import annotations
 
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
-from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs
-from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 
 
@@ -61,8 +59,29 @@ def _samples(meter: Meter, record: str) -> list[tuple[Any, ...]]:
     )
 
 
-def _history(actor: Actor, **query: str) -> Any:
-    return actor.browser.get("/v1/me/subscriptions/history", params=query)
+def _query(query: dict[str, str], now: Any) -> history.Query:
+    return history.checked(query["since"], query.get("until"), query["step"], now)
+
+
+def _own(meter: Meter, owner: Actor, query: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
+    """The rows `history.own_rows` gives the owner (the course of `GET /v1/me/subscriptions/summary` builds its samples
+    from them), per record in their order: `{record: [{at, reading, state, fable_state}]}`."""
+    with meter.hub.pool.connection() as connection:
+        rows = history.own_rows(connection, UUID(owner.id), _query(query, meter.hub.clock()))
+    found: dict[str, list[dict[str, Any]]] = {}
+    for record, at, reading, state, fable in rows:
+        sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
+        found.setdefault(str(record), []).append(sample)
+    return found
+
+
+def _files(keys: Keys, query: dict[str, str]) -> list[dict[str, Any]]:
+    """The token-file samples of the organization of the scene as the summary's course reads them: the rows of
+    `history.operator_rows`, grouped per label by `history.operator_grouped`."""
+    span = _query(query, keys.hub.clock())
+    with keys.hub.pool.connection() as connection:
+        rows = history.operator_rows(connection, UUID(keys.org), span)
+    return history.operator_grouped(rows, span.until)
 
 
 def test_a_further_subscription_keeps_one_sample_per_bucket_with_its_states(keys: Keys) -> None:
@@ -376,7 +395,7 @@ def test_a_stored_token_file_sample_reads_with_the_fable_value_of_todays_rule() 
     assert history.fable_floor(entry(90, None)) == entry(90, None)
 
 
-def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Keys) -> None:
+def test_the_samples_of_the_own_records_and_of_the_token_files(keys: Keys) -> None:
     meter = keys.bill.meter
     writer, reader = meter.scene.writer, meter.scene.reader
     primary, further = _primary(meter, writer), _further(meter, writer)
@@ -406,11 +425,7 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
         device=keys.device,
     )
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
-    response = _history(writer, **query)
-    assert response.status_code == 200, response.text
-    found = response.json()
-    assert (found["since"], found["until"], found["step"]) == (query["since"], query["until"], 1800)
-    by_id = {item["id"]: item["samples"] for item in found["subscriptions"]}
+    by_id = _own(meter, writer, query)
     assert set(by_id) == {primary, further}  # never another person's record
     # first the newest sample before the span (the page counts the newest reading, also an older one), then per step
     before = since - timedelta(minutes=5)
@@ -426,155 +441,32 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
     ]
     assert by_id[further][1]["state"] == {"usable": True, "binding": "seven_day", "release": None}
     assert [sample["at"] for sample in by_id[primary]] == [format_time(times[0])]
-    assert [item["id"] for item in found["subscriptions"]] == sorted(by_id)
-    # the token files only for an organization the platform log grants them
-    assert found["operator"] == []
-    _grant_operator_subscriptions(keys)
-    found = _history(writer, **query).json()
-    [org] = found["operator"]
-    assert org["org_id"] == keys.org
-    files = {item["label"]: [sample["at"] for sample in item["samples"]] for item in org["subscriptions"]}
+    files = {item["label"]: [sample["at"] for sample in item["samples"]] for item in _files(keys, query)}
     # before the span the newest of both devices (seat-a of 11:50 beats the second device's 11:40), then per step
     assert files == {
         "seat-a": [format_time(since - timedelta(minutes=10)), format_time(times[1]), format_time(times[2])],
         "seat-b": [format_time(since - timedelta(minutes=30))],
     }
-    assert [item["label"] for item in org["subscriptions"]] == ["seat-a", "seat-b"]
-    assert org["subscriptions"][0]["samples"][0]["entry"]["state"] == "usable"
+    assert [item["label"] for item in _files(keys, query)] == ["seat-a", "seat-b"]
+    assert _files(keys, query)[0]["samples"][0]["entry"]["state"] == "usable"
     # a device that left the organization is no longer counted
     keys.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 100 WHERE org_id = %s AND principal_id = %s",
         keys.org,
         keys.issuer.id,
     )
-    [left] = _history(writer, **query).json()["operator"]
-    assert {item["label"]: [sample["at"] for sample in item["samples"]] for item in left["subscriptions"]} == {
+    assert {item["label"]: [sample["at"] for sample in item["samples"]] for item in _files(keys, query)} == {
         "seat-a": [format_time(second)],
         "seat-b": [format_time(since - timedelta(minutes=30))],
     }
-    # a person outside the organization sees no token files and none of the writer's records
-    stranger = meter.scene.stranger
-    assert _history(stranger, **query).json() == {
-        **query,
-        "step": 1800,
-        "subscriptions": [],
-        "shared": [],
-        "operator": [],
-    }
-    assert audit_rows(meter.desk, "read.me.subscriptions.history")
-    refused = writer.browser.get(
-        "/v1/me/subscriptions/history", params={"since": query["since"], "step": "60"}, extensions={"contract": False}
-    )
-    assert refused.status_code == 400
-    assert refused.json()["error"] == "request_invalid"
-
-
-FOUR_WINDOWS = [
-    window("five_hour", 12.5, "2026-12-04T15:00:00.000Z"),
-    window("seven_day", 40, "2026-12-08T09:00:00.000Z"),
-    window("weekly:opus", 3, "2026-12-08T09:00:00.000Z"),
-    window("weekly:claude-fable-5-2", 61, "2026-12-08T09:00:00.000Z"),
-]
-
-
-def _pages(actor: Actor, query: dict[str, str]) -> list[Any]:
-    """Every page of a paged read, from `start` to the page without `next_cursor`."""
-    pages: list[Any] = []
-    cursor: str | None = history.FIRST
-    while cursor is not None:
-        response = _history(actor, **query, cursor=cursor)
-        assert response.status_code == 200, response.text
-        pages.append(response)
-        cursor = response.json()["next_cursor"]
-    return pages
-
-
-def test_two_hundred_subscriptions_over_90_days_come_in_pages_the_signed_clients_accept(keys: Keys) -> None:
-    """2026-12-04: a user with 200 subscriptions measured for 90 days (the longest range of the web, 6-hour steps:
-    the newest sample before the span and 360 in it, 361 per subscription) - far more than the 8 MiB a signed client
-    accepts in one answer. Read with `cursor`, every page stays below it and together the pages hold every
-    subscription with every sample exactly once, by ID."""
-    meter = keys.bill.meter
-    writer = meter.scene.writer
-    ids = sorted(_further(meter, writer) for _ in range(200))
-    step = 21600
-    until = datetime.fromtimestamp((int(meter.hub.clock().timestamp()) // step + 1) * step, UTC)
-    since = until - timedelta(days=90)
-    reading = {
-        "fetched_at": format_time(since),
-        "device_id": meter.low.id,
-        "unreadable": False,
-        "windows": FOUR_WINDOWS,
-    }
-    state = {"usable": True, "binding": "seven_day", "release": None}
-    meter.execute(
-        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
-        " SELECT c.id, c.owner_id, b, b, %s, %s, %s FROM hub.credential c CROSS JOIN generate_series(%s::timestamptz,"
-        " %s::timestamptz, interval '6 hours') b WHERE c.owner_id = %s AND c.kind = 'claude_subscription'",
-        Jsonb(reading),
-        Jsonb(state),
-        Jsonb(state),
-        since - timedelta(hours=6),
-        until - timedelta(hours=6),
-        writer.id,
-    )
-    query = {"since": format_time(since), "until": format_time(until), "step": str(step)}
-    pages = _pages(writer, query)
-    assert len(pages) > 1
-    assert all(len(page.content) < MAX_RESPONSE_BYTES for page in pages)
-    assert sum(len(page.content) for page in pages) > MAX_RESPONSE_BYTES  # one answer would not be accepted
-    entries = [entry for page in pages for entry in page.json()["subscriptions"]]
-    assert [entry["id"] for entry in entries] == ids
-    assert {len(entry["samples"]) for entry in entries} == {361}
-    assert all(page.json()["operator"] == [] for page in pages)
-
-
-def test_a_page_holds_at_least_one_subscription_and_the_token_files_come_first(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The pages of `cursor`: a record larger than the room of a page still comes (one per page), the token files of
-    the granted organizations only on the first page, a record without a sample in no page; a malformed cursor is
-    refused with its pointer."""
-    monkeypatch.setattr(history, "PAGE_BYTES", 1)
-    meter = keys.bill.meter
-    writer = meter.scene.writer
-    measured = sorted(_further(meter, writer) for _ in range(3))
-    _further(meter, writer)  # never measured: no entry
-    keys.bill.platform(keys.issuer)
-    _grant_operator_subscriptions(keys)
-    since = bucket_start(meter.hub.clock()) - timedelta(hours=1)
-    fetched = format_time(since + timedelta(minutes=5))
-    for record in measured:
-        _reading(meter, writer, record, fetched, window("seven_day", 10))
-    _snapshot(keys, fetched, _subscription("seat-a", "usable", fetched_at=fetched))
-    query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
-    pages = [page.json() for page in _pages(writer, query)]
-    assert [[entry["id"] for entry in page["subscriptions"]] for page in pages] == [[record] for record in measured]
-    assert [page["next_cursor"] for page in pages] == [*measured[:2], None]
-    [org] = pages[0]["operator"]
-    assert [item["label"] for item in org["subscriptions"]] == ["seat-a"]
-    assert [page["operator"] for page in pages[1:]] == [[], []]
-    # after the last measured record: an empty last page
-    after = _history(writer, **query, cursor=measured[-1]).json()
-    assert (after["subscriptions"], after["next_cursor"], after["operator"]) == ([], None, [])
-    # the whole answer without a cursor, as before
-    whole = _history(writer, **query).json()
-    assert [entry["id"] for entry in whole["subscriptions"]] == measured
-    assert "next_cursor" not in whole
-    refused = writer.browser.get(
-        "/v1/me/subscriptions/history", params={**query, "cursor": "next"}, extensions={"contract": False}
-    )
-    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
-    with pytest.raises(HubError) as raised:
-        history.checked(query["since"], query["until"], "1800", meter.hub.clock(), "NOT-A-UUID")
-    assert raised.value.detail == {"pointers": ["/cursor"]}
+    # a person without records has no samples
+    assert _own(meter, meter.scene.stranger, query) == {}
 
 
 def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) -> None:
     """The page lists only the files of the devices' current snapshots: a file measured in the span and then dropped
-    from the snapshot is no longer in the answer, so the web and the CLI count the same files."""
+    from the snapshot is no longer among the samples, so the course counts the files the page lists."""
     meter = keys.bill.meter
-    writer = meter.scene.writer
     keys.bill.platform(keys.issuer)
     _grant_operator_subscriptions(keys)
     since = bucket_start(meter.hub.clock()) - timedelta(hours=1)
@@ -585,8 +477,7 @@ def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) 
     _snapshot(keys, format_time(measured), seat_a, seat_c)
 
     def labels() -> list[str]:
-        [org] = _history(writer, **query).json()["operator"]
-        return [item["label"] for item in org["subscriptions"]]
+        return [item["label"] for item in _files(keys, query)]
 
     assert labels() == ["seat-a", "seat-c"]
     _snapshot(keys, format_time(since + timedelta(minutes=20)), seat_a)
@@ -599,8 +490,7 @@ def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) 
     _snapshot(keys, format_time(since + timedelta(minutes=22)), late)
 
     def reads() -> list[str]:
-        [org] = _history(writer, **query).json()["operator"]
-        seat = {item["label"]: item for item in org["subscriptions"]}["seat-a"]
+        seat = {item["label"]: item for item in _files(keys, query)}["seat-a"]
         return [sample["entry"]["fetched_at"] for sample in seat["samples"]]
 
     assert reads() == [late["fetched_at"]]
@@ -610,9 +500,8 @@ def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) 
 
 def test_a_read_sample_beats_a_newer_one_never_read_and_the_span_may_end_in_the_future(keys: Keys) -> None:
     """The page keeps the newest read of a label: in a step a sample of a device that never read the file counts only
-    without a read one, also before the span. The web and the CLI read up to the end of the step that holds now."""
+    without a read one, also before the span. The course reads up to the end of the step that holds now."""
     meter = keys.bill.meter
-    writer = meter.scene.writer
     keys.bill.platform(keys.issuer)
     keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
@@ -628,10 +517,7 @@ def test_a_read_sample_beats_a_newer_one_never_read_and_the_span_may_end_in_the_
         )
     until = since + timedelta(hours=1)  # half an hour in the future
     query = {"since": format_time(since), "until": format_time(until), "step": "1800"}
-    response = _history(writer, **query)
-    assert response.status_code == 200, response.text
-    [org] = response.json()["operator"]
-    [seat] = org["subscriptions"]
+    [seat] = _files(keys, query)
     before, inside = seat["samples"]
     assert [before["at"], inside["at"]] == [
         format_time(since - timedelta(minutes=25)),

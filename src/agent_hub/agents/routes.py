@@ -36,9 +36,9 @@ The main orchestrator on platform hardware (ADR-082 section 6, `agents/orchestra
   and the pairing with the stored handover.
 The device is hinted (`session.orchestrator {session_id}`) after the request and after the handover.
 
-- `GET /v1/me/orchestrator` (user: browser session or agent): the user's hosted orchestrators whose task is not closed
-  (ADR-320, ADR-432 section 7, `agents/hosted.py`) - each with its task, newest main session and that session's
-  orchestrator agent - and the newest of them (or null) for older clients.
+- `GET /v1/me/orchestrator` (user: browser session or agent): the user's one hosted orchestrator (ADR-320, ADR-763,
+  `agents/hosted.py`) with its task, newest main session and that session's orchestrator agent, or null while the
+  user has none; the same entry in the list of the clients of ADR-432 section 7 while its task is not closed.
 """
 
 from __future__ import annotations

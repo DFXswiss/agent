@@ -23,8 +23,9 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { closeTask, loadChat } from '../../../core/chat/actions';
 import { formatDuration } from '../../../core/monitoring/units';
 import { selectNewestTitle, selectRenamed } from '../../../core/operations/renamed';
-import { runtimeSeconds } from '../../../core/sessions/runtime';
+import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { type TaskAction, taskAction } from '../../../core/tasks/details';
 import { loadTask, sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -85,7 +86,7 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
   const { t, error } = useI18n();
   const [confirm, setConfirm] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  if (task.state === 'closed') return null;
+  if (!taskAction(task, 'close')) return null;
   const close = async () => {
     setCode(null);
     try {
@@ -157,7 +158,9 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   useLiveReload(app.store, () => void loadTask(app.tasks, row.task_id).catch(() => null));
   const { state, userId } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
+  // the writer right from the verified log (zero trust) and the actions the hub allows by the task's state
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
+  const may = (action: TaskAction) => writer && taskAction(row, action);
   // the task's attention record for its one state in the head (absent: the main session and the row decide)
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
   const now = useNow(false);
@@ -213,7 +216,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
               {t('operations.renamed')}
             </span>
           )}
-          <TaskAgent row={row} writer={writer && row.state !== 'closed'} />
+          <TaskAgent row={row} writer={may('rename_agent')} />
           <span className="flex flex-wrap items-center gap-2">
             {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
             <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
@@ -221,13 +224,13 @@ function TaskView({ row }: { readonly row: TaskRow }) {
             </span>
             <AnalysisBadge row={row} testId="task.analysis" />
           </span>
-          <TaskRuntime start={row.created_at} end={row.closed_at} />
+          <TaskRuntime row={row} />
           <TaskPlacement row={row} />
           <div className="flex flex-wrap items-start gap-x-4">
-            <TaskIdentity row={row} writer={writer && row.state !== 'closed'} orgName={directory.orgName} />
-            <TaskProfile row={row} writer={writer && row.state !== 'closed'} />
+            <TaskIdentity row={row} writer={may('set_identity')} orgName={directory.orgName} />
+            <TaskProfile row={row} writer={writer} />
           </div>
-          <TaskModes row={row} writer={writer && row.state !== 'closed'} directory={directory} />
+          <TaskModes row={row} writer={may('set_modes')} directory={directory} />
         </div>
         {writer && <TaskMenu task={row} />}
       </header>
@@ -254,11 +257,11 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   );
 }
 
-/** The runtime of the task: from its creation to its close, or to now while it is open (KOR-40). */
-export function TaskRuntime({ start, end }: { readonly start: string; readonly end: string | null }) {
+/** The runtime of the task the hub serves (KOR-40; from its creation to its close); its clock runs while it is open. */
+export function TaskRuntime({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
-  const now = useNow(end === null, RUNTIME_TICK_MS);
-  const seconds = runtimeSeconds(start, end, true, now);
+  const now = useNow(runtimeRuns(row), RUNTIME_TICK_MS);
+  const seconds = runtimeSeconds(row, now);
   if (seconds === null) return null;
   return (
     <span className="text-xs text-gray-600" data-testid="task.runtime">

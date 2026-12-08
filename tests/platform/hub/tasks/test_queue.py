@@ -379,6 +379,30 @@ def test_who_may_withdraw_which_prompt(desk: Desk) -> None:
     assert (response.status_code, response.json()) == (200, {"state": "withdrawing"})
 
 
+def test_a_prompt_row_of_another_workgroup_is_not_withdrawn(desk: Desk) -> None:
+    """A prompt row stored in the scope of another workgroup than its task's is no prompt of the task: its withdrawal
+    is `not_found` and writes nothing (check 7 of `agent_hub.events.store`)."""
+    scene = desk.scene
+    task, _session = desk.started()
+    announce(desk, scene.device, scene.other_device)
+    prompt = follow(desk, task)
+    other = new_id()
+    scene.draft.add("wg_create", scene.admin, wg=other, epoch=1)
+    scene.draft.add("grant", scene.admin, subject=scene.writer.id, wg=other, access="write")
+    wraps = scene.draft.wraps(scene.admin, "wg", other, 1, [scene.admin, scene.writer])
+    response = scene.draft.post(scene.admin, wraps)
+    assert response.status_code == 200, response.text
+    # the same rows as a stored prompt of another workgroup's scope that names this task
+    desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", other, task)
+    response = withdraw(scene.writer.browser, task, prompt)
+    assert (response.status_code, response.json()["error"]) == (404, "not_found")
+    assert desk.rows("SELECT count(*) FROM hub.prompt_withdrawal WHERE event_id = %s", prompt) == [(0,)]
+    assert audit_rows(desk, "prompt.withdraw") == []
+    desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", scene.wg, task)
+    response = withdraw(scene.writer.browser, task, prompt)
+    assert (response.status_code, response.json()) == (200, {"state": "withdrawing"})
+
+
 def test_only_a_prompt_in_the_queue_can_be_withdrawn(desk: Desk) -> None:
     writer = desk.scene.writer.browser
     task, session = desk.started()

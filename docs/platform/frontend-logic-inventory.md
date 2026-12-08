@@ -28,12 +28,13 @@ end tracks them.
 - **Compatibility fallbacks for older hubs** (task `status`/`urgency`, `agent_path` numbering, old-hub paging): they
   are removed once no supported hub lacks the field, not moved.
 
-## In progress elsewhere
+## Moved already
 
 - **"Abos" figures** (net free per subscription, headline, Fable variant, history curve, 7-day preview, "usable now x
-  of y", next release, least-free order, token-file state): task `01a24219-07a5`, pull request #637.
-  `web/core/subscriptions/subscriptions.ts:590-869`, `history.ts`, `preview.ts`, `core/credentials/quotas.ts:70`;
-  CLI twins `cli/subhistory.py`, `cli/subpreview.py`. Not duplicated here.
+  of y", next release, least-free order, token-file state): moved by pull request #637 (task `01a24219-07a5`). The hub
+  computes them (`GET /v1/me/subscriptions/summary`, `agent_hub.subscriptions.summary`, ADR-091 §3e); the page and the
+  tool (`subscriptions summary`) show them as they are. Only "Model access and quotas" keeps `freePercent` of
+  `core/credentials/quotas.ts`, by the same rule (part of M4). Not duplicated here.
 
 ## Areas
 
@@ -54,14 +55,14 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/sessions/runtime.ts:6`, `ui/screens/task/TaskScreen.tsx:254`, `ui/task-tabs/sessions/SessionsTab.tsx:89` | runtime of a task (created to closed) and a session (first working to end); the hub's consumption defines both differently | task and session rows | `cli/sessions.py:142`, `cli/tasks.py:511` | `runtime_ms` on task and session rows, one definition |
-| `ui/task-tabs/chat/ChatComposer.tsx:25`, `SessionsTab.tsx:82`, `core/sessions/failover.ts:18`, `core/store/slices/tasks.ts:107` | four copies (three different sets) of the "ended" session states decide Stop/End, the runtime, "interrupted" and the stale-row guard | `session_row.state` | `cli/tasks.py:293`, `cli/sessions.py:176` | `running` and `controls` on `session_row` |
-| `core/tasks/details.ts:8` `lastChange` | last change = max(state_at, last_activity_at) | task row | `cli/tasks.py:350` | `last_change_at` on the task row |
-| `core/sessions/failover.ts:29` `deviceFailure` | ignores `interrupted_at` of ended sessions | session row | `cli/tasks.py:304` | hub sends `interrupted_at: null` for ended sessions |
-| `SessionsTab.tsx:150` | is the session's device reachable | `GET /v1/orgs/{org}/devices` | `cli/sessions.py:155` | `device_online` on `session_row` |
-| `core/profiles/profiles.ts:54` `sessionRole` | effective rights profile (own, nearest parent, task) | session rows | no | `effective_profile` on session rows (hub has `hub/profiles/store.py:84` `effective`) |
-| `ui/screens/task/TaskScreen.tsx:85,213`, `TaskFields.tsx:252`, `TaskModes.tsx:60`, `TaskProfile.tsx:54` | which task actions exist (menu, start agent, modes, profile) | task row | no | `actions` on the task row |
-| `core/credentials/switches.ts:69` | newest model switch by scanning org audit rows | `GET /v1/orgs/{org}/audit` | no | `model_switch` on the task read |
+| `core/sessions/runtime.ts:6`, `ui/screens/task/TaskScreen.tsx:254`, `ui/task-tabs/sessions/SessionsTab.tsx:89` | runtime of a task (created to closed) and a session (first working to end); the hub's consumption defines both differently | task and session rows | `cli/sessions.py:142`, `cli/tasks.py:511` | done by #661: the hub serves `runtime_ms` and `runtime_since` on task and session rows, one definition; the web `runtimeSeconds(start,end,running,now)`, `SessionsTab.ENDED_STATES` and the CLI's `runtime_seconds(start,end,running,now)` and `sessions.ENDED_STATES` are removed |
+| `ui/task-tabs/chat/ChatComposer.tsx:25`, `SessionsTab.tsx:82`, `core/sessions/failover.ts:18`, `core/store/slices/tasks.ts:107` | four copies (three different sets) of the "ended" session states decide Stop/End, the runtime, "interrupted" and the stale-row guard | `session_row.state` | `cli/tasks.py:293`, `cli/sessions.py:176` | done by #661: the hub serves `running` and `controls` on `session_row`; `ChatComposer.ENDED`, `failover.ts` `ENDED`, `slices/tasks.ts` `FINAL`, `OrchestratorAction.RUNNING` and the CLI's `tasks.ENDED` are removed |
+| `core/tasks/details.ts:8` `lastChange` | last change = max(state_at, last_activity_at) | task row | `cli/tasks.py:350` | done by #661: the hub serves `last_change_at` on the task row; the web computation and the CLI's `last_change()` are removed |
+| `core/sessions/failover.ts:29` `deviceFailure` | ignores `interrupted_at` of ended sessions | session row | `cli/tasks.py:304` | done by #661: the hub sends `interrupted_at: null` once a session ended; the ended-state filters of web `deviceFailure` and CLI `device_failure` are removed |
+| `SessionsTab.tsx:150` | is the session's device reachable | `GET /v1/orgs/{org}/devices` | `cli/sessions.py:155` | done by #661: `device_online` on `GET /v1/sessions/{session}`; the CLI's `device_reachable()` is removed (the web shows the hub's own `online` of the device list) |
+| `core/profiles/profiles.ts:54` `sessionRole` | effective rights profile (own, nearest parent, task) | session rows | no | done by #661: the hub serves `effective_profile` on session rows (`effective_many`); `sessionRole` is removed |
+| `ui/screens/task/TaskScreen.tsx:85,213`, `TaskFields.tsx:252`, `TaskModes.tsx:60`, `TaskProfile.tsx:54` | which task actions exist (menu, start agent, modes, profile) | task row | no | done by #661: the hub serves `actions` on the task row (no `set_profile` for an analysis or an orchestrator task); the client gates each control with its verified write right and the hub's action |
+| `core/credentials/switches.ts:69` | newest model switch by scanning org audit rows | `GET /v1/orgs/{org}/audit` | no | done by #661: the hub serves `model_switch` on `GET /v1/tasks/{task}`; `loadModelSwitch` and `SWITCH_ACTION` are removed |
 
 ### M3 Usage, consumption, billing and prices
 
@@ -129,7 +130,7 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/pulls/status.ts:156,163` | asks a device even for merged/closed links | `hub.pr_link.outcome` stored, not served | `cli/pulls.py:289,313` | `outcome`, `outcome_at` on link rows |
+| `core/pulls/status.ts` | asked a device even for merged/closed links (until #699); still reads the state of a link without an outcome fresh through a device and does not show `watch` (ADR-608) | `hub.pr_link.outcome`, served since #699 as `outcome` and `outcome_at` on the link rows; the stored state of a link without an outcome is served since ADR-608 as `watch` on the link rows (state, `current`), once a link has a report | `cli/pulls.py`: it takes the outcome and reads no device for it, and follows `watch` while `current` is true | `outcome`, `outcome_at` on link rows |
 | `core/pulls/links.ts:189,219` | links per task by reading all workgroup links | `/v1/workgroups/{wg}/pr-links` | no | `pr_links`, `pr_open` on the task row |
 
 ### M11 Audit filters
@@ -143,11 +144,11 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/tasks/placement.ts:172` `validChoice` | effective default placement | `/v1/workgroups/{wg}` | no | `effective_placement` |
-| `core/tasks/placement.ts:152` `applyAutomatic` | second request for "automatic" | `POST /v1/tasks` | no | `placement: "automatic"` on create |
-| `core/tasks/vmswitch.ts:81,106` | upgrade status and sessions without state | `vm_upgrade` | no | `status`, `without_state` |
+| `core/tasks/placement.ts:172` `validChoice` | effective default placement | `/v1/workgroups/{wg}` | no | done by #659: the hub serves `effective_placement` and `default_stale`; `validChoice` is removed |
+| `core/tasks/placement.ts:152` `applyAutomatic` | second request for "automatic" | `POST /v1/tasks` | no | done by #659: `POST /v1/tasks` takes `placement: "automatic"`; `applyAutomatic` and `releaseTaskPlacement` are removed |
+| `core/tasks/vmswitch.ts:81,106` | upgrade status and sessions without state | `vm_upgrade` | no | done by #659: the hub serves `upgrade.status` and `upgrade.without_state`; `switchStatus` and `withoutState` are removed |
 | `core/agents/hosted.ts:185` | the hosted orchestrator's next step | `/v1/me/orchestrator` | no | done by #649: the hub serves the orchestrator `status` (ADR-320 §1a) and the page derives nothing |
-| `core/store/slices/agents.ts:75,80` | which agent is the main orchestrator | `/v1/me/agents` | no | `main` flag |
+| `core/store/slices/agents.ts:75,80` | which agent is the main orchestrator | `/v1/me/agents` | no | dropped: since #432 (ADR-432, KONZEPT E-63) a user has any number of orchestrators and none is the main one, so there is nothing to serve |
 
 ### M13 Working modes
 
@@ -173,9 +174,9 @@ after M1.
 
 | Area | Pull request | State |
 |---|---|---|
-| Abos figures | #637 (task `01a24219-07a5`) | in progress elsewhere |
+| Abos figures | #637 (task `01a24219-07a5`) | done (with the merge of #637) |
 | M1 Agent state, situation and next step | #644 | done (merged) |
-| M2 Task and session facts | #661 | open; the session check of `hosted.ts` was removed by #649 |
+| M2 Task and session facts | #661 | done by #661; the session check of `hosted.ts` was removed by #649 |
 | M3 Usage, consumption, billing and prices | #645 | open |
 | M4 Subscription status and model access | - | planned after #637 (Abos) and #641 (model choice) |
 | M5 Overview counters across organizations | #662 | open; the subscriptions on "Needs a decision" follow #637 |
@@ -184,7 +185,7 @@ after M1.
 | M8 GitHub accounts and device choice per purpose | #656 | open |
 | M9 Notifications | #658 | open |
 | M9 Community | #664 | open |
-| M10 Pull-request links | #699 | open |
+| M10 Pull-request links | #699 | done (merged); #608 (ADR-608) also serves the stored state of an open pull request as `watch` on the link rows, which the CLI follows - the web's move of that part is open |
 | M11 Audit filters | #653 | open |
-| M12 Placement, VM switch and main agent | #659 | open; the hosted orchestrator's next step was done by #649 (merged) |
+| M12 Placement, VM switch and main agent | #659 | placement and VM switch done by #659; the main agent row was dropped with #432 (merged); the hosted orchestrator's next step was done by #649 (merged) |
 | M13 Working modes | #654 | open |

@@ -50,6 +50,8 @@ CATEGORIES: dict[str, str] = {
     "source address of an open pairing, which login confirmed which pairing, which actions were taken by an agent, "
     "the mode of a pairing and its nonce (ADR-067)",
     "internal": "Hub bookkeeping without user data (applied schema migrations)",
+    "placement": "Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device "
+    "for new sessions, which operator, and the reason the operator wrote",
     "billing": "Usage charges and prepaid credit (ADR-062, AUD-04 A4): amounts, token and runtime quantities, model, "
     "access origin and VM size of each charge, balances, credit history, the price list versions, the USD/CHF rates "
     "and the CHF equivalent of each booking (books); per-device DFX keys (ADR-081): request, key reference, issuer, "
@@ -84,7 +86,8 @@ CONTENT: dict[str, frozenset[str]] = {
     "uuids": frozenset({"ARRAY"}),
     "json": frozenset({"jsonb", "text"}),  # a JSON document whose strings are tokens (signed entries, headers)
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
-    # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062)
+    # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062); the
+    # reason a platform operator gave for closing a device for new sessions
     "operator": frozenset({"text", "jsonb"}),
     # a device's hardware name its runner proposes (model and chip, maker and model, else the host name; 04-crypto.md
     # section 7): words with spaces, never a label (labels are sealed in `device.profile`)
@@ -131,6 +134,7 @@ dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid exp
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
+  placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
   inbox_drained:uuids
@@ -197,6 +201,10 @@ support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
   sealed:code@ciphertext linked_by:uuid@ids outcome:code outcome_at:time outcome_seen_at:time
+pr_link_watch: contexts | wg_id:uuid@ids epoch:number tag:code state:code conflict_key:code checked_at:time
+  polled_at:time conflict_since:time told_key:code told_at:time told_session_id:uuid@ids
+pr_link_notice: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids conflict_key:code
+  sealed:code@ciphertext created_at:time
 pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids
   user_id:uuid@ids role:code sealed:code@ciphertext at:time created_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time

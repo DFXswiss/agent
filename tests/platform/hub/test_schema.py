@@ -143,6 +143,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
+        # migration 0091_device_placement_pause: a platform operator closed the device for new sessions
+        ("placement_paused_at", TS),
+        ("placement_paused_by", U),
+        ("placement_pause_reason", T),
     ],
     "device_presence": [
         ("device_id", U),
@@ -435,6 +439,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome", T),  # HOT-53, migration 0058: what became of it (merged, closed)
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
+    ],
+    # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
+    "pr_link_watch": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("state", T),
+        ("conflict_key", T),
+        ("checked_at", TS),
+        ("polled_at", TS),
+        ("conflict_since", TS),
+        ("told_key", T),
+        ("told_at", TS),
+        ("told_session_id", U),
+    ],
+    "pr_link_notice": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("task_id", U),
+        ("conflict_key", T),
+        ("sealed", T),
+        ("created_at", TS),
     ],
     # ADR-650, migration 0081_pr_involvement: who took part in a pull request
     "pr_involvement": [
@@ -1096,6 +1123,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
+    "pr_link_watch": ("wg_id", "epoch", "tag"),  # ADR-608
+    "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -1277,6 +1306,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
+        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
