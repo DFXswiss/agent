@@ -629,8 +629,9 @@ stays.
   guest to the accepted `UserPromptSubmit` as hook context after the text (05-runner.md §5.4, §6.2). Prompt text is
   never a sender. `via_agent`: the hub received the prompt from the author's agent (audit `event.append` with
   `agent_id`) - the hub's report, shown as a qualifier. A prompt whose verified body carries `channel: "telegram"`
-  (ADR-706) gets the qualifier that it came over Telegram from the person's linked account instead
-  (`speaker.VIA_TELEGRAM`, which replaces "through their agent").
+  (ADR-706) and that the hub reports `via_agent` gets the qualifier that it came over Telegram from the person's linked
+  account instead (`speaker.VIA_TELEGRAM`, which replaces "through their agent"); without `via_agent` the body's
+  `channel` is ignored and the line is the plain one (a person's own signature never claims a channel).
 - **Triggered by.** Operations (§8.3), sessions (a main session: the author of the prompt it was created for; a
   child: the triggering person of its `subagent.request`) and consumption items (`usage`, `runtime`) carry
   `triggered_by`; operation and session rows show it, `GET /v1/orgs/{org}/billing` and `GET /v1/tasks/{task}/charges`
@@ -1010,8 +1011,8 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 > every `cred` wrap for a platform device without a central certificate, deletes those it holds and the sealed rows of
 > the epochs of the platform key above once the central family covers them, and refuses such a device the credential
 > reads and notices of this section. From step P1 the hub can route the device requests and operations that need a
-> credential (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`, `github.pull_status`, the GitHub
-> operations of §9, `mail.find`, `dfx.debug`) to a central executor, and from P2 and P4 those of sessions on platform
+> credential (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`, `github.pull_status`,
+> `telegram.link`, the GitHub operations of §9, `mail.find`, `dfx.debug`) to a central executor, and from P2 and P4 those of sessions on platform
 > devices go only there (devices of an organization: ADR-538 §6, D-538-1). This section describes the state built
 > today.
 
@@ -1581,7 +1582,7 @@ of its `operation.result` event); any other original the hub names is never answ
 | `task.meta` | `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""` |
 | `task.fields` | `{values,labels}`: at most 50 values, field ID → integer, string (an option ID, a text of 1–500 characters on one line, a date `YYYY-MM-DD`), at most 50 option IDs or boolean; `labels` at most 20 label IDs; the full set every time, the newest event of a task wins; header like a user's `task.meta` (right `wg_write`); not delivered to devices (ADR-455 §2) |
 | `task.agent_name` | `{name}` (1–80 characters on one line, or null = automatic name); header `session=""`, `ref=""` (KOR-52, ADR-095 §2) |
-| `prompt` | `{text,attachments,channel?}`; `attachments` lists at most 10 files attached to the prompt as `{object,name,type,bytes,epoch,salt,digest}` (ATT-01, ADR-109, `04-crypto.md` §4.14; empty for a prompt of text only); `channel` (ADR-706) only `"telegram"`: the hosted orchestrator's agent tool wrote the prompt from a text of a linked Telegram account (absent: the web or a tool); header `session=""`, `ref=""` (prompts address the task) |
+| `prompt` | `{text,attachments,channel?}`; `attachments` lists at most 10 files attached to the prompt as `{object,name,type,bytes,epoch,salt,digest}` (ATT-01, ADR-109, `04-crypto.md` §4.14; empty for a prompt of text only); `channel` (ADR-706) only `"telegram"`: the hosted orchestrator's agent tool wrote the prompt from a text of a linked Telegram account (absent: the web or a tool); readers honour it only for a prompt of an agent author (the runner's sender line only when the hub reports `via_agent`, §4.6.4; the web only when the verified author kind is `agent`) and ignore it on a prompt a person signed; header `session=""`, `ref=""` (prompts address the task) |
 | `session.input` | `{text}` (1–4096 characters): a text message the starter of a local session wrote in the browser (no keystrokes, KONZEPT E-46); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`). The local session is removed (ADR-484): `POST /v1/events` refuses the kind and no route takes it; the stored events of ended local sessions stay readable |
 | `whiteboard.entry` | `{level,text}` (Markdown, ≤ 64 KiB) |
 | `whiteboard.edit` | `{text,base_event_id}` |

@@ -1,6 +1,6 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner
@@ -161,7 +161,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 ### 5. Outbound: the mirror, and the end-to-end notice
 - The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`, plain
   text, split at 4096 UTF-16 code units), in order; a chat gets the messages written from its `linked_at` on. It keeps
-  one row per message and chat with the number of parts sent (runner migration `0076_telegram`, tables
+  one row per message and chat with the number of parts sent, stored after each part, so each part goes at least once
+  (a crash between Telegram's answer and storing the count sends that one part again; Telegram has no idempotency
+  key) (runner migration `0076_telegram`, tables
   `runner.telegram_poll`, `runner.telegram_update`, `runner.telegram_out`, `runner.telegram_notice`;
   [05-runner.md](../spec/05-runner.md) §17.8) and reads the text at send time from the session's local event drafts;
   the runner tables hold no text.
