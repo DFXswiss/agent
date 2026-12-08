@@ -11,7 +11,7 @@
   overview) and, once per hub, the fleet of the platform overview (`fleet`: further devices, VMs of every group,
   foreign organizations).
 - `POST /volume/subscriptions {"user_id"}`: what the Claude subscriptions of the joined user need at volume, after the
-  user's own client wrote the records (`web/e2e/volume/views.ts`; a record is sealed under its owner's credential
+  user's own client wrote the records (`web/e2e/volume/fixtures.ts`; a record is sealed under its owner's credential
   key, which this process never holds): their readings, the usage per person and session, and the subscriptions of
   another owner (the founder) shared with the volume org (`subscriptions`).
 - `POST /volume/live {"seconds", "rate"}`: live load for `seconds` - session events of the live sessions (in other

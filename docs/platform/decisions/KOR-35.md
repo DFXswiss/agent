@@ -519,7 +519,7 @@ account and platform of today, rounded up:
 
 - **Data set.** `subscriptions` (64): the volume user's own Claude subscriptions. A record is sealed under its
   owner's credential key, which only the user's browser holds, so the test's own side writes them as the web client
-  does (`ownSubscriptions` of `web/e2e/volume/views.ts`, before the first signed-in view of a worker); the device
+  does (`ownSubscriptions` of `web/e2e/volume/fixtures.ts`, in the worker fixture after the first sign-in); the device
   double adds what has no content (`POST /volume/subscriptions`). In the order of their IDs every third is used up
   (the week at 100 %), every third lies between 8 and 99 %, every sixth has no reading but usage, every sixth is
   unused (measured only), and every twelfth is not logged in.
