@@ -639,10 +639,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Waiting for an answer" and "Needs a decision" the cards "Question for you" (with the reason beside it), "With a
   person" the cards "Waiting for …". A card belongs to a tile's list by the `situation` the hub names on its record, to
   "No agent" by its `overview`, and to "Waiting for me" by the person it `waits_for`; the client derives none of them.
-- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
-  ready – waiting for you", never "Ready"): every row of `GET /v1/workgroups/{wg}/tasks` carries its record
-  (`attention`), which live `attention` frames keep current; the head of a task and its tab "Details" (§5.2b) show the
-  same line as the card. The ticket status of ADR-107 is a
+- **The same word everywhere**: the head of a task and its tab "Details" (§5.2b) show the same line as the card
+  ("Result ready – waiting for you", never "Ready"). The rows of the task lists (§5.1, §5.1a) show the hub's situation
+  word with its status mark instead (§5.1a "Status mark"): every row of `GET /v1/workgroups/{wg}/tasks` carries its
+  record (`attention`), which live `attention` frames keep current. The ticket status of ADR-107 is a
   person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05; which step a record offers is the
   hub's `next_action`, and a waiting task's step in the countdown panel §4.4 the row's `waiting_action`): `question` shows the agent's
@@ -806,16 +806,17 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 ### 5.1 Task list (`/o/:org/w/:wg`)
 
-Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, state badge
-(the one state of §4.0; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
+Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, status mark
+(the hub situation and mark of §5.1a; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
 state. Composer at the top (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
 write access.
 
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
 "Load more" (`next_before`, 50 per page) appears only when the window reaches the loaded end and loads on request only
-– no automatic infinite scroll. Titles and owners of the rows come from one store selector per list; rows are memoized
-on their content; time formats are created once per locale.
+– no automatic infinite scroll. Titles and owners of the rows and the attention map each come from one store selector
+per list; every row receives its own attention record and is memoized on that content; time formats are created once
+per locale.
 
 **Being unlocked (ADR-058 §2).** When the user may read a workgroup but holds no key of its current epoch (typically an
 admin reading it by inheritance before a key holder has delivered the key by catch-up), the task list keeps its
@@ -832,18 +833,44 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
-workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). Columns as
-§5.1 plus the workgroup; the same window and "Load more" as §5.1 (list `tasks.overview`). Filters: state, workgroup,
-"only mine" (signed owner), title search (in the browser). Empty state explains how to create a task. Details:
-`decisions/KOR-32.md`.
+workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The page head
+has "Tasks", its introduction and "Capture task" (the form is collapsed initially). The one view switch of ADR-455
+offers List, Table and Board; `?view=<id>` names an applied saved view, never a presentation mode. The first white card
+has title search, organization where applicable, workgroup, "Only my tasks" and reset. The closed
+"More filters and figures" card contains the counters, situation, task state and order plus status, urgency, person,
+topic, GitHub organization and repository.
 
-**Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
-"Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
-value is ignored). The start page has no counters for them: its one overview (§4.0) lists a tile's tasks itself
+**List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,
+Workgroup, Status, Owner and Last activity. The title cell keeps every secondary fact of §5.1; Status is the mark
+below. Below `md`, the shared table frame, header and separators are absent; each row is its own white card link with
+a gray 1 px border, 12 px corners, a gap to the next card and those four facts as label/value lines. It is the same
+windowed `tasks.overview` list and has the same "Load more" as §5.1.
+
+**Board.** Except that Board suspends a chosen situation and reloads the hub list without it, the same loaded rows,
+through a bounded window with the same controls as the List (a switch between List and Board starts it at the newest
+rows) and without a second request or list state, appear in four columns: "Needs a decision"
+(`attention.overview = waiting`), "Running" (`working`), "No agent" (`no_agent`) and "Completed" (`overview =
+null`). A row without an attention record appears in no column until its record arrives. The client never derives a
+column from task or session state. Each card is one link with title, workgroup, owner, the status mark and activity;
+there is no preview. From `md` all columns are side by side; below `md`, a four-part chooser initially shows the first
+non-empty column in the order Needs a decision, Running, No agent, Completed (Needs a decision when all are empty),
+then keeps the column the person chooses. An empty column says "No tasks in this column"; with no tasks at all only
+the page's empty state appears. "Show older/newer",
+"Jump to the newest" and "Load more" move or extend the one bounded board window just as they do for the List.
+
+**Status mark.** The word is the existing hub situation text (closed uses "Closed"); its decorative 16 px SVG is
+amber half-ring and dot for answer/person/merge/decision, blue quarter-ring for working, dashed gray for paused/todo,
+green outlined check for result, red filled cross for stuck, and dark filled check for closed. A missing attention
+record says "Loading…" without a mark. Empty state explains how to create a task. Details: `decisions/KOR-32.md`.
+
+**Situation filter.** In the "More filters and figures" card, "Situation" offers four lists of the attention records
+("Waiting for me", "Stuck", "Running", "Finished today"); it is kept in the address
+(`?situation=mine|blocked|working|done`; an unknown value is ignored). The start page has no counters for them: its
+one overview (§4.0) lists a tile's tasks itself
 ("Finished today" there is the same list as here). Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
-it. "All tasks" returns to the full list.
+it. "All tasks" returns to the full list. This situation view keeps its row entries and has no view switch.
 
 **Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
@@ -868,10 +895,10 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
-and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
-offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
-tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
-has no agent and counts as "No agent started"), then per status and per urgency
+and agent tasks in one loaded set; with several organizations each row names "organization · workgroup", and the filters
+offer the organization and the workgroups of all of them. The closed "More filters and figures" card contains the
+counters of the hub's situations (HOT-53: `by_situation` and filter `situation`; a captured task that was never
+started has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
 hub over every organization of the user but the ones not listed – unverified, or not chosen by a saved view –,
 `exclude_org`, at most 100; while more are not listed, the listed workgroups by `wg` when at most 100, else the
@@ -882,7 +909,8 @@ a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
-the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
+the last numbers and says so. The closed "More filters and figures" card contains those counters and the remaining
+filters. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 (ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
 highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
 keeps it); in those orders every row shows the six figures (`tasks.row.consumption`; "not measured" for a CPU or
@@ -902,9 +930,9 @@ shared searchable picker – in a popup: every label not archived and every chos
 (archived)", so it can be cleared –, "Every label of the organization is archived" when none is left to offer, the
 button reads "All" or "N chosen", and a task matches when it carries every chosen label) filters the opened
 `task.fields` of the loaded rows with the bounded search above; "Manage labels" creates, renames, colors and archives
-them. A view switch "List | Table" (`tasks.mode`; the list is the default and unchanged; the same segmented control,
-`ToggleGroup`, as Home's "By situation | By person") shows the table (`TableView`, a component of its own that another mode of the
-switch – a board – can sit beside):
+them. A view switch "List | Table | Board" (`tasks.mode`; the list is the default, and its rows show each task's hub
+status mark (ADR-108); the same segmented control, `ToggleGroup`, as Home's "By situation | By person") shows the
+table (`TableView`) or the board as further modes of the same view:
 
 - Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
   loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
@@ -1021,6 +1049,11 @@ headers and are the view's `github_org` and `github_repo` (the inputs above the 
 are shown, so each filter has one control); the title column's header is the search, the view's `search`, and the search
 field above is hidden meanwhile. A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
+
+The board uses the same loaded, filtered rows as the list except for the situation filter: its four columns are the
+hub's `attention.overview` values waiting, working and no agent, plus closed for null; a missing attention record is
+not classified by the browser. The stored situation choice and grouping remain unchanged while board mode suppresses
+them, and apply again after another mode is chosen. The board and list cards share the bounded `WindowedList`.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -1835,6 +1868,22 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 
 ### 7.3 Devices (`/o/:org/devices`)
 
+- **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
+  and nowhere else in the organization's pages. Besides what the next point lists, the card shows what the monitoring
+  overview (§9.1) measured: the age of the newest value (greyed when stale), "Unreachable", a stopped synchronisation
+  (`sync_fatal`), the disk as a third bar of the same style ("10 GiB of 100 GiB disk space in use"; its share is the hub's
+  `disk_share`, the client computes none, so without it there is no disk bar), network ("Network:
+  ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …") and the prepared VMs ("Prepared VMs: 1"), and the
+  buttons "VMs of your workgroups (n)" – its VM, session and work VM rows follow the card in the same windowed list, as
+  §9.1 describes them – and "Charts". Beside the memory bar stands the installed RAM the runner reports (`memory_total_mib`)
+  with the words that the bar counts the memory above the reserve the system keeps ("32 GiB installed; the bar counts
+  the memory above the reserve the system keeps for itself"; the client computes no reserve, E-58), so the bar's "18 of
+  28 GiB" is never read as a second figure of the same memory; the sample's own CPU and memory figures are not shown
+  (the bars carry the hub's, the charts both series), and the details leave out what a bar names (the installed memory is
+  never a detail, it always stands beside the memory bar; the free disk only while there is no disk bar). R-7.2 stays met on the card: CPU and RAM by their bars, storage by the
+  disk bar or the free disk, network, runtime as uptime, reachability as presence and "Unreachable", state as presence
+  and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
+  the history of each in its charts.
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
@@ -1852,10 +1901,11 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   and both bars take their red from the same reasons) and its (i): the rule with the device's load, bound, really free
   memory, promise, queue and threshold, each with the hub's verdict (the load per core in percent when the runner does
   not report its cores; a hub that names no reasons is said to be older instead; an (i) still open when a poll ends the
-  warning stays and says that the warning has ended); the monitoring and fleet pages name the same reasons in their
-  badge, the queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
-  VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
-  Research · 3 of 16 sessions", the limit the hub's `session_limit`) (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
+  warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
+  queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs
+  (only while there is no CPU bar, which names the cores; §12.3b), free disk (only while there is no disk bar), running
+  VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
+  "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -1885,8 +1935,8 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
-  host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
-  default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  host name). Wherever a hub list names the device – this list (the one card of a device, ADR-760; the monitoring pages name
+  no device), the "Device" choice of the composer and the default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
@@ -2079,7 +2129,11 @@ there).
   a runner device of the platform.
 - **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
-  the code → success shows the subscription e-mail; the token never appears in the UI.
+  the code → success shows the subscription e-mail; the token never appears in the UI. The device choice offers only
+  devices that can run the login (`loginDevices`: `GET /v1/me/devices?purpose=subscription_login`, the choice of a
+  further subscription and of the agent tool's login), never one whose login program is missing (it announced
+  `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
+  when a device of the user announced it.
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
@@ -2102,7 +2156,9 @@ there).
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
-`subscriptions`, rule E-58) – no device choice – and continue as the relay of the credentials section (link in a new
+`subscriptions`, rule E-58) – no device choice; without such a device the flow says so and names a missing login
+program when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
+subscription's own mailbox do) – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
@@ -2164,6 +2220,23 @@ the record. A record that does not open or holds a body outside the contract is 
 saving new rules replaces it. Every new session of the user reads the rules; running sessions keep theirs. The list of
 stored credentials (§8.2) shows the record with its length.
 
+### 8.2b Organization skills (ADR-433, rule E-68)
+
+The page "Organization skills" of the category "Organization" (`/o/:org/skills`, ADR-642; settings section
+`settings/org-skills`, page `skills` of `settings/pages.ts`; the former `/settings#org-skills` leads there) of the
+active organization
+(`ActiveOrg`): the organization's source of the team's Claude Code skills (repository, branch or commit, manifest
+path, or "No source"), for each workgroup the source its sessions use (its own override, the organization's, or none)
+and a link to the starts in the audit of the organization (`/o/:org/audit?action=session.skills`: the commit and the
+number of skills, or the error; the audit is their one place, E-61). Admins
+choose the organization or a workgroup, enter repository, branch or commit and manifest path and "Save source" (a
+`settings.skills` event of the org scope, sealed in the browser, `core/org-skills/skills.ts`) or "Remove source"; a
+field outside the rules is named before anything is sent. Members read the section; there is no default source. A
+start that could not use the source is a notification `skills.failed` to the admins that opens this section of its own organization (the click makes that
+organization the active one, `notificationOrg`), and the
+task's chat names the source and the commit of every start (`session.status` `skills`; a setting the device could not
+read names no source and says so).
+
 ### 8.3 Connected agents (KOR-24, `11-agent-access.md`)
 
 - `/settings` → "Connected agents": `GET /v1/me/agents`, each with name and computer (opened from the sealed label),
@@ -2184,15 +2257,18 @@ stored credentials (§8.2) shows the record with its length.
 
 ### 9.1 Monitoring (`/o/:org/monitoring`)
 
-- Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
-  uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
-  tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
-  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
-  memory is then labelled "Host (VM process)". Above the tree a warning gives the hub's count of the VMs and work VMs
-  with a memory alarm in a sample that is not stale, also while their device is closed (`summary.memory_alarms` of the
-  overview, refreshed with every read of it), and one the hub's count of the devices with low capacity
-  (`summary.capacity_low`). The network shows the hub's rates of the newest sample (`net_rx_rate`/`net_tx_rate`),
+- Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`). The devices are not shown here
+  (ADR-760): each device is shown once, as its card on the page "Devices" (§7.3), which holds its measured values,
+  the drill-down to the VMs of own workgroups, then sessions (CPU, memory, tasks, workspace size, state, usage: tokens,
+  cost, context %), below a session its work VMs (KOR-29: CPU, memory, disk, network, runtime, charts), and the charts
+  of each. The page shows a warning with the hub's count of the VMs and work VMs with a memory alarm in a sample that
+  is not stale, also while their device is closed (`summary.memory_alarms` of the overview, refreshed with every read
+  of it), one with the hub's count of the devices with low capacity (`summary.capacity_low`; the badge of each device
+  on "Devices" names what is short), "No warnings: …" while both are 0, and a link to "Devices". A workgroup VM and a
+  work VM show the memory inside them like §7.6 (light with reasons, available memory and share, reserve, pressure,
+  OOM kills, swap; `08-monitoring.md` §1.1); their host memory is then labelled "Host (VM process)"; a VM of a device
+  names the hub's session limit of the device in its toggle ("Sessions (3 of 16)"). The network shows the hub's rates
+  of the newest sample (`net_rx_rate`/`net_tx_rate`),
   else the totals; memory and disk the hub's shares of the sample (`mem_share`, `disk_share`), the context % the hub's
   `context_share` of the session; the cost is the hub's `cost_micro_usd` shown in USD (presentation only). A value is
   greyed with its age once the client clock is past the hub's `stale_at` of its sample. Their charts add "Memory in
@@ -2214,14 +2290,16 @@ stored credentials (§8.2) shows the record with its length.
   link back. The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0. View type of the UI health report:
   `monitoring.unassigned`.
-- Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
-  session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
+- Volume (ADR-086 §1): the tree is flattened into rows. On "Devices" the VMs of an open card and their sessions while
+  opened, each session's work VM rows right after it, follow the card in the device list `devices` (§7.3; its labels
+  count entries, a card and each row below it, and while older pages of devices exist its total is every device of the
+  log plus the rows of the open cards). On the subpage the unassigned VMs and sessions are shown the same way as the
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered. Rows are memoized on their
   content. The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
-  `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
-  devices at 10 000 (`devices_truncated`) it says "Showing the first N devices; the hub has more".
+  `truncated`, ADR-086 §2) "Devices" and the subpage say "Showing the 2,000 most recently active of N sessions"; when it
+  cut the devices at 10 000 (`devices_truncated`) they say "Showing the first N devices; the hub has more".
 - Charts (uPlot) via `GET /v1/monitoring/series?range=`: ranges 15 min, 1 h, 6 h, 24 h, 7 d, 30 d, 90 d; the hub
   answers each range's window and whether it read raw samples or rollups, which the line under the range switch names
   once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)
@@ -2365,11 +2443,16 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
-  orchestrator, ADR-320), Tasks (the overview of §5.1a, the category "Tasks"), Notifications, More; the other items of
-  the top level – AI subscriptions, Community, Organization, Monitoring and audit, Platform – and the security page
-  under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar (the top level, then the
-  workgroups of the active org) + content.
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: a white bottom navigation with a
+  24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
+  category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
+  Monitoring and audit, Platform – and the security page are full-width rows in the More sheet; settings stays in the
+  header account entry. From `md` to `lg` the main navigation is a white row with icons. From `lg` it is a 240 px
+  full-height white sidebar with a 64 px brand row, 20 px icons, the top level and then the active org's workgroups;
+  the content column has its own exactly 64 px white header with the discovered header items right-aligned and its
+  bottom border directly below the action bar. Notices never sit in that bar: they take a full-width row below it,
+  across the shell below `lg` and across the content column from `lg`. Below `sm`, every header action stays reachable
+  as a 44 px icon control; its full accessible name remains, while textual labels are hidden to keep the bar bounded.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
@@ -2432,7 +2515,10 @@ which brings it to 223.9 KiB. The slot rules of the sign-in methods in the ident
 (AUTH-02, #615), which every sign-in runs, took it to 225.1 KiB (measured with `npm run build:check` on fe0dbd2c); the
 area `platform-fleet`, which only the lazily loaded platform overview uses, is lazily added as well (the label of its
 navigation entry is the area `platform-fleetnav`), which brings it to 224.0 KiB (measured on develop f212b33 with this
-change).
+change). The texts of the one device card (ADR-760: its memory line, disk, network, uptime, prepared VMs, the toggle of
+its VMs, the session limit of a VM row and the monitoring page's sentences around it) are the lazily added area
+`device-card`, used only by the lazily loaded device and monitoring screens: 223.8 KiB (measured with
+`npm run build:check` on the merge of #760 with develop 2101dad2).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

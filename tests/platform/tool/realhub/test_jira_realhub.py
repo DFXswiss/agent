@@ -374,6 +374,21 @@ def test_saved_views(real: RealHub) -> None:
         {"mine": True},
         {"column": "activity", "direction": "desc"},
     )
+    board = run_ok(
+        ada.tool,
+        "task",
+        "view",
+        "save",
+        "--org",
+        org,
+        "--name",
+        "Mine",
+        "--view",
+        "Mine",
+        "--mode",
+        "board",
+    )
+    assert board["mode"] == "board"
     applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "security")
     assert [row[f"field:{ids['ID']}"] for row in applied["rows"]] == ["SEC-001", "SEC-002", "SEC-010"]
     assert applied["rows"][0]["labels"] == ["security"]

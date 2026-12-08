@@ -36,8 +36,9 @@ test('a lazily loaded stylesheet whose bytes were changed is refused and never a
       cpu_ratio: 1 + index / 4,
     })),
   );
-  await openPage(page, 'monitoring');
-  const item = page.locator(`[data-testid="monitoring.device"][data-device="${user.device}"]`);
+  // the charts of a device are a button of its card on the page "Devices" (ADR-760)
+  await openPage(page, 'devices');
+  const item = page.locator(`[data-testid="devices.item"][data-device="${user.device}"]`);
   await item.getByTestId('monitoring.device.charts-toggle').click();
   await expect.poll(() => served.length).toBeGreaterThan(0);
   // Chromium's own refusal (not the helper's rejection, which a network failure would cause as well)

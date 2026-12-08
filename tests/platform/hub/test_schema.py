@@ -684,7 +684,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("oom_kills", BI),
         ("mem_state", T),
         ("mem_alarms", A),
-        # the CPU health measured inside the guest (CPU-HEALTH, migration 0097_cpu_health)
+        # the CPU health measured inside the guest (CPU-HEALTH, migration 0099_cpu_health)
         ("cpu_busy_ratio", R),
         ("cpu_job_busy_ratio", R),
         ("cpu_psi_some_avg10", R),
@@ -692,7 +692,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("load1", R),
         ("cpu_probe", T),
     ],
-    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 0097_cpu_health)
+    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 0099_cpu_health)
     "job_memory": [
         ("device_id", U),
         ("job_id", T),
@@ -898,7 +898,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uptime_seconds", BI),
         ("reachable", BOOL),
         ("state", T),
-        # CPU-HEALTH (migration 0097_cpu_health)
+        # CPU-HEALTH (migration 0099_cpu_health)
         ("cpu_busy_ratio_avg", R),
         ("cpu_busy_ratio_max", R),
         ("cpu_job_busy_ratio_avg", R),
@@ -908,7 +908,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("load1_avg", R),
         ("load1_max", R),
         ("cpu_psi_some_total_usec", BI),
-        # the memory inside a VM or work VM as series (migration 0097_cpu_health)
+        # the memory inside a VM or work VM as series (migration 0099_cpu_health)
         ("guest_mem_total_bytes_avg", BI),
         ("guest_mem_total_bytes_max", BI),
         ("guest_mem_available_bytes_avg", BI),
@@ -1328,6 +1328,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
+        ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1359,7 +1360,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
-        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0097_cpu_health
+        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0099_cpu_health
         ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
         ("job_memory", "(ended_at)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
@@ -1490,6 +1491,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
+                "skills.failed",  # ADR-433, migration 0098_skill_sets
             ],
         ),
         (
@@ -1529,7 +1531,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
         ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
-        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0097_cpu_health
+        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0099_cpu_health
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",
