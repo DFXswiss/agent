@@ -857,7 +857,9 @@ describe('work VMs (KOR-29)', () => {
 
 describe('CPU health of VMs and work VMs', () => {
   it('shows the CPU state, the busy shares, the CPU pressure and the load, and the CPU charts', async () => {
+    // the device cards with their VMs and work VMs are on the page "Devices" (ADR-760)
     const t = await setup({
+      path: devicesPath,
       body: (w) => {
         const body = overview(w, Date.now());
         const of = (id: string, extra: Record<string, unknown>) => ({
@@ -901,8 +903,8 @@ describe('CPU health of VMs and work VMs', () => {
       if (metric === 'guest_mem_available_bytes') return { points: [[iso(t.now), 2 * 2 ** 30]], ...window };
       return { points: [], ...window };
     });
-    await screen.findAllByTestId('monitoring.device');
-    fireEvent.click(within(device(DEV)).getByTestId('monitoring.device.vms-toggle'));
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
     const first = within(vm('vm-00000001'));
     const badge = first.getByTestId('monitoring.vm.cpu-state');
     expect(badge).toHaveAttribute('data-level', 'full');
