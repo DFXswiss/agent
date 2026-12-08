@@ -64,7 +64,8 @@ def cleanup_command(args: argparse.Namespace) -> int:
         return EXIT_UNAVAILABLE
     settings = cleanup.Settings(
         keep=config.context_keep,
-        closed_days=args.closed_days or config.context_closed_days,
+        closed_days=config.context_closed_days if args.closed_days is None else args.closed_days,
+        log_closed_days=config.log_closed_days,
         batch=args.batch,
         pause_ms=args.pause_ms,
     )
@@ -115,9 +116,10 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     parser.add_argument("--kinds", action="store_true", help="also report events and bytes per event kind")
     parser.add_argument(
         "--closed-days",
-        type=_count(HIGHEST_CLOSED_DAYS),
+        type=_count(HIGHEST_CLOSED_DAYS, 0),
         default=None,
-        help="checkpoints of tasks closed this many days ago go (default AGENT_HUB_CONTEXT_CLOSED_DAYS)",
+        help="checkpoints of tasks closed this many days ago go (default AGENT_HUB_CONTEXT_CLOSED_DAYS; logs follow"
+        " AGENT_HUB_LOG_CLOSED_DAYS)",
     )
     parser.set_defaults(handler=cleanup_command)
     vacuum = subparsers.add_parser(

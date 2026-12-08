@@ -2,10 +2,12 @@
 
 The commit of a checkpoint deletes what it supersedes (`agent_hub.contexts.store.commit`). Two things are left here:
 
-- **Closed tasks** (`closed`). A task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago loses its
-  checkpoints and its logs (the full outputs of test runs and work VM jobs, ADR-080; since HOT-37 part 2). A prompt
-  to it later starts the documented emergency path (`context_missing`: the new session reads the task's messages,
-  ADR-072 section 7) instead of the original conversation. The job `storage.context_retention` deletes them.
+- **Closed tasks** (`closed`, one rule per kind). A closed task loses its checkpoints `AGENT_HUB_CONTEXT_CLOSED_DAYS`
+  (default 0: the next pass after the close; ADR-111 addendum 2026-12-08, rule E-67) and its logs (the full outputs
+  of test runs and work VM jobs, ADR-080; since HOT-37 part 2) `AGENT_HUB_LOG_CLOSED_DAYS` (default 30) days after
+  the close. A prompt to it later starts the documented emergency path (`context_missing`: the new session reads the
+  task's messages, ADR-072 section 7) instead of the original conversation. The job `storage.context_retention`
+  deletes them.
 - **Superseded checkpoints** of the stored backlog (`superseded`): what the commit rule deletes - the complete
   checkpoints of a task beyond `AGENT_HUB_CONTEXT_KEEP` - unless a successor still waits to restore it
   (`agent_hub.contexts.store.UNPINNED`). The commits keep the rule; the cleanup (`agent_hub.storage.cleanup`) applies
@@ -23,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import psycopg
@@ -45,12 +47,17 @@ class Rule:
     params: Mapping[str, Any] = field(default_factory=dict)
 
 
-def closed(cutoff: datetime) -> Rule:
-    """Checkpoints and logs (complete or uploading) of tasks closed before `cutoff`."""
+Kind = Literal["context", "log"]
+"""`hub.context_object.kind`: a checkpoint or a log."""
+
+
+def closed(cutoff: datetime, kind: Kind) -> Rule:
+    """Objects of `kind` (`context`: checkpoints, `log`: logs; complete or uploading) of tasks closed before
+    `cutoff`."""
     return Rule(
-        "EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
+        "o.kind = %(kind)s AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
         " AND t.closed_at < %(cutoff)s FOR SHARE)",
-        {"cutoff": cutoff},
+        {"cutoff": cutoff, "kind": kind},
     )
 
 

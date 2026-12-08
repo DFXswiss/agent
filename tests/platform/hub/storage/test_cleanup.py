@@ -21,13 +21,17 @@ from tests.platform.hub.storage.support import DEVICE, Store
 
 
 def backlog(store: Store) -> dict[str, Any]:
-    """Stored backlog: checkpoints of a task beyond `keep`, of a task closed long ago and of one closed recently."""
+    """Stored backlog: checkpoints of a task beyond `keep`, checkpoints and logs of a task closed long ago and of one
+    closed recently."""
     task = store.task()
     session = store.session(task)
     old = [store.checkpoint(session, size=100) for _ in range(3)]
     newest = store.checkpoint(session, size=100)
-    closed = store.checkpoint(store.session(store.task(closed_days=40)), size=50)
-    recent = store.checkpoint(store.session(store.task(closed_days=10)), size=20)
+    long_ago, lately = store.session(store.task(closed_days=40)), store.session(store.task(closed_days=10))
+    closed = store.checkpoint(long_ago, size=50)
+    closed_log = store.checkpoint(long_ago, kind="log", size=60)
+    recent = store.checkpoint(lately, size=20)
+    recent_log = store.checkpoint(lately, kind="log", size=15)
     store.event(session, "session.output", size=30)
     ended = store.session()
     for _ in range(3):
@@ -43,7 +47,16 @@ def backlog(store: Store) -> dict[str, Any]:
         store.sample(age)
     # the rollup pass folded up to the raw retention's edge (ADR-477: the samples of a bucket not folded yet stay)
     store.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s", store.now() - timedelta(hours=7))
-    return {"old": old, "newest": newest, "closed": closed, "recent": recent, "session": session, "ended": ended}
+    return {
+        "old": old,
+        "newest": newest,
+        "closed": closed,
+        "closed_log": closed_log,
+        "recent": recent,
+        "recent_log": recent_log,
+        "session": session,
+        "ended": ended,
+    }
 
 
 PAUSES: list[float] = []
@@ -64,20 +77,21 @@ def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None
     found = backlog(store)
     out = io.StringIO()
     done = cleanup.cleanup(run_of(store, out), kinds=True)
+    # superseded 3 x 100, the checkpoint (50) and the log (60) of the task closed 40 days ago
     assert done == {
-        "contexts": Pruned(4, 350),
+        "contexts": Pruned(5, 410),
         "terminal": Pruned(3, 300),
         "receipts": Pruned(2, 0),
         "samples": Pruned(2, 0),
     }
-    assert store.objects() == {found["newest"], found["recent"]}
-    assert store.count("context_chunk") == 2
+    assert store.objects() == {found["newest"], found["recent"], found["recent_log"]}
+    assert store.count("context_chunk") == 3
     assert store.seqs(found["ended"]) == []
     assert (store.count("outbox_receipt"), store.count("metric_sample")) == (1, 1)
     lines = records(out)
     assert (list(lines[0]), list(lines[-1])) == (["before"], ["after"])
     assert [line["phase"] for line in lines[1:-1]] == list(cleanup.DEFAULT_PHASES)
-    assert (lines[1]["removed"], lines[1]["bytes"]) == (4, 350)
+    assert (lines[1]["removed"], lines[1]["bytes"]) == (5, 410)
     assert lines[1]["seconds"] >= 0
     before, after = lines[0]["before"], lines[-1]["after"]
     assert before["kinds"]["session.output"] == [1, 30]
@@ -85,17 +99,22 @@ def test_the_cleanup_applies_the_rules_once_and_reports_it(store: Store) -> None
     assert "session.terminal" not in after["kinds"]
     assert set(before["tables"]) == set(after["tables"]) >= {"event", "context_chunk"}
     assert before["database"] > 0
-    # gently: a pause after every batch - superseded 2 + 1, closed 1, and one after each full batch of terminal events
-    # (3 at batch 2), receipts and samples
-    assert PAUSES == [0.05] * 6
+    # gently: a pause after every batch - superseded 2 + 1, closed checkpoints 1, closed logs 1, and one after each
+    # full batch of terminal events (3 at batch 2), receipts and samples
+    assert PAUSES == [0.05] * 7
     # a second run finds nothing
     again = io.StringIO()
     assert cleanup.cleanup(run_of(store, again)) == dict.fromkeys(cleanup.DEFAULT_PHASES, Pruned())
     assert "kinds" not in records(again)[0]["before"]
-    # an operator who must free space sooner gives a shorter retention for the run
+    # an operator who must free space sooner gives a shorter retention for the run; it holds for checkpoints only
     shorter = run_of(store, io.StringIO(), closed_days=5, pause_ms=0)
     assert cleanup.cleanup(shorter, ("contexts",)) == {"contexts": Pruned(1, 20)}
+    assert store.objects() == {found["newest"], found["recent_log"]}
     assert PAUSES == []
+    # the logs follow their own days
+    logs = run_of(store, io.StringIO(), log_closed_days=5, pause_ms=0)
+    assert cleanup.cleanup(logs, ("contexts",)) == {"contexts": Pruned(1, 15)}
+    assert store.objects() == {found["newest"]}
     assert cleanup.cleanup(run_of(store, io.StringIO()), ()) == {}
 
 
@@ -105,18 +124,25 @@ def environ(migrated_db: HubDatabase, **extra: str) -> dict[str, str]:
 
 def test_the_cleanup_command(store: Store, migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:
     found = backlog(store)
+    later = store.checkpoint(store.session(store.task(closed_days=3)), size=10)
     cli.CLOCK[0] = store.hub.clock
     try:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(os, "environ", environ(migrated_db, AGENT_HUB_CONTEXT_KEEP="1"))
             argv = ["storage-cleanup", "--batch", "3", "--pause-ms", "0", "--phase", "contexts", "--closed-days", "5"]
             assert main(argv) == 0
+            lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+            assert [line.get("phase") for line in lines] == [None, "contexts", None]
+            # superseded 3, the checkpoints closed 40 and 10 days ago, the log closed 40 days ago (logs: 30 days)
+            assert lines[1]["removed"] == 6
+            assert store.objects() == {found["newest"], found["recent_log"], later}
+            # without `--closed-days`: AGENT_HUB_CONTEXT_CLOSED_DAYS (0) and AGENT_HUB_LOG_CLOSED_DAYS
+            patch.setattr(os, "environ", environ(migrated_db, AGENT_HUB_LOG_CLOSED_DAYS="5"))
+            assert main(["storage-cleanup", "--pause-ms", "0", "--phase", "contexts"]) == 0
+            assert json.loads(capsys.readouterr().out.splitlines()[1])["removed"] == 2
+            assert store.objects() == {found["newest"]}
     finally:
         cli.CLOCK[0] = system_clock
-    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [line.get("phase") for line in lines] == [None, "contexts", None]
-    assert lines[1]["removed"] == 5
-    assert store.objects() == {found["newest"]}
 
 
 @pytest.mark.parametrize(
@@ -125,7 +151,7 @@ def test_the_cleanup_command(store: Store, migrated_db: HubDatabase, capsys: pyt
         (["storage-cleanup", "--batch", "0"], "from 1 to 100000"),
         (["storage-cleanup", "--pause-ms", "x"], "from 0 to 60000"),
         (["storage-cleanup", "--phase", "audit"], "invalid choice"),
-        (["storage-cleanup", "--closed-days", "0"], "from 1 to 3650"),
+        (["storage-cleanup", "--closed-days", "3651"], "from 0 to 3650"),
         (["storage-reclaim", "--lock-timeout-ms", "600001"], "from 1 to 600000"),
         (["storage-reclaim", "--table", "audit"], "invalid choice"),
     ],
@@ -139,9 +165,12 @@ def test_arguments_are_checked(argv: list[str], message: str, capsys: pytest.Cap
 
 def test_the_cleanup_command_refusals(migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(os, "environ", environ(migrated_db, AGENT_HUB_CONTEXT_CLOSED_DAYS="0"))
+        patch.setattr(os, "environ", environ(migrated_db, AGENT_HUB_CONTEXT_CLOSED_DAYS="3651"))
         assert main(["storage-cleanup"]) == cli.EXIT_CONFIG
         assert "AGENT_HUB_CONTEXT_CLOSED_DAYS" in capsys.readouterr().err
+        patch.setattr(os, "environ", environ(migrated_db, AGENT_HUB_LOG_CLOSED_DAYS="0"))
+        assert main(["storage-cleanup"]) == cli.EXIT_CONFIG
+        assert "AGENT_HUB_LOG_CLOSED_DAYS" in capsys.readouterr().err
         unreachable = migrated_db.writer_url.replace(f":{migrated_db.port}/", ":1/")
         patch.setattr(os, "environ", {**environ(migrated_db), "AGENT_HUB_DATABASE": unreachable})
         patch.setattr(cli, "CONNECT_TIMEOUT_SECONDS", 0.5)

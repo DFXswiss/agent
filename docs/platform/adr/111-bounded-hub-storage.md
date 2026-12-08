@@ -67,7 +67,9 @@ the database.**
   window are small. **Reopening**: a prompt to a closed task within the window continues the original conversation as
   before (ADR-072 §1); after it the new main session takes the documented path `context_missing` - it reads the task's
   messages, and its repositories are where the task left them on GitHub (branch, pull request). Idle and failed tasks
-  keep their checkpoints: they are not ended ("Retry" and the next prompt continue them).
+  keep their checkpoints: they are not ended ("Retry" and the next prompt continue them). Superseded by the addendum
+  of 2026-12-08: the default is **0** (the next pass after the close), and the logs keep their 30 days under
+  `AGENT_HUB_LOG_CLOSED_DAYS`.
 - **One-time cleanup.** `agent-hub storage-cleanup` applies the rules once to the stored backlog, beside the running hub,
   as its writer role: the checkpoints beyond `KEEP` and those of tasks closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (or
   `--closed-days` ago, for an operator who must free space sooner), one object per transaction with a pause between
@@ -112,7 +114,8 @@ it, and the browser keeps recording. Whether these pictures go is the owner's de
   `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
   transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
   (8192 in all); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
-  newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone with the checkpoints of a task closed 30 days ago.
+  newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed (since the addendum of
+  2026-12-08 `AGENT_HUB_LOG_CLOSED_DAYS`, apart from the checkpoints).
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
   `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
@@ -154,7 +157,8 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 
 ## Consequences
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
-  and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
+  and give the checkpoints of closed tasks back after 30 days (at once since the addendum of 2026-12-08). Existing
+  full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.
 - No terminal recording is available any more (E-46); the session's conversation and tool calls are. The deletion
   cannot be undone except from a backup taken before it. New hub migration 0051 (`hub.event_pruned`, `hub.prune_terminal`); new setting
@@ -164,6 +168,46 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 - New setting `AGENT_HUB_CONTEXT_CLOSED_DAYS`; new runner table `runner.git_tree` (migration 0043); new member
   `git.json` of the context archive (an older runner refuses such an archive at a restore and takes the reported
   emergency path, `context_invalid`, ADR-072 §7: runners are updated together).
+
+## Addendum 2026-12-08: the hub keeps no gigabytes of checkpoints (rule E-67)
+**Measured cause** (production hub, 2026-12-08): context checkpoints were 78 of the 99 GB of the hub database. The
+largest checkpoint (1585 MiB) was 95 % Claude Code's `file-history/<id>/` (1.5 GB: 732 copies of files, one before
+each edit). The checkpoints of closed tasks were 30 GB, kept 30 days by section 1; the object limit was 8 GiB, so
+nothing stopped such a checkpoint. The owner's rule ([E-67](../KONZEPT.md#e-67)): the hub is an orchestrator
+of cloud sessions and holds what is relevant for that work; what GitHub holds or is stored already is not stored
+again, and gigabytes on the hub are a defect. Three changes:
+
+- **A. The guest no longer exports `file-history`.** `agent_guest.contexts.export_context` leaves out
+  `file-history/<claude_session_id>/` (it changes ADR-072 §2). The copies Claude Code keeps before each edit are no
+  part of the conversation; the files themselves are in the workspace (whose checkpoint part holds only what git does
+  not, section 1) or on GitHub. The resume needs only the conversation file (the spike of ADR-072 §2); what a restored
+  session lacks is Claude Code's rewind of file edits made before the restore. The guest's `stage` still accepts `transcript/file-history/<id>/`, so
+  an older checkpoint restores as before.
+- **B. The checkpoints of a closed task go at once; the logs keep their 30 days.** `AGENT_HUB_CONTEXT_CLOSED_DAYS`
+  applies to checkpoints only and defaults to **0** (0 to 3650): the next hourly pass of `storage.context_retention`
+  after the close deletes them (the owner decided this for closed tasks on 2026-12-08). A prompt to a closed task then
+  takes the documented path `context_missing` (ADR-072 §7): the new session reads the task's messages, its
+  repositories are on GitHub. The logs (ADR-080) follow the new setting `AGENT_HUB_LOG_CLOSED_DAYS` (default 30, 1 to
+  3650), exactly as before. `agent_hub.storage.contexts.closed(cutoff, kind)` is one rule per kind; the job and
+  `agent-hub storage-cleanup` run both, each delete repeats its condition in the same statement and locks the task
+  row for share (a reopening meanwhile keeps the objects). The cleanup's `--closed-days` (now 0 to 3650) is for
+  checkpoints only. The job's log line names the kind (`storage.context_retention kind=… objects=… bytes=…`).
+- **C. The object limit defaults to 32 MiB.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB
+  before), the value the production hub runs with. A larger checkpoint is refused as before (`413 quota_exceeded`,
+  scope `object`); the runner keeps its local copy and reports it (ADR-072 §6).
+- **D. A refused upload goes at once.** A larger checkpoint is refused only at the chunk that crosses the limit, so
+  every refusal left up to the limit in `hub.context_chunk` until `contexts.expire` removed it six hours later, and a
+  session above the limit tries again every ten minutes under a new object (measured 2026-12-08: 376 refusals in
+  four hours left 11 GB). The transaction that writes the audit row `session.context_refused` now also deletes the
+  refused upload: the object of that ID by the calling device in state `uploading`, its chunks by cascade
+  (`agent_hub.contexts.store.record_refusal`). A complete checkpoint and another device's object are never touched;
+  the runner never completes a refused object (it ends it `refused` and keeps its local copy). Response and audit
+  row are unchanged.
+
+No migration, no change of the hub API, the runner or the contracts. Stored backlog: the next passes of the job delete
+the checkpoints of every task closed before (in batches of 500 per hour), or the operator runs
+`agent-hub storage-cleanup --phase contexts` and then `agent-hub storage-reclaim` (runbook
+[hub-storage](../runbooks/hub-storage.md)).
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.

@@ -21,9 +21,9 @@ def superseded(store: Store, keep: int = 1, batch: int = 100) -> set[UUID]:
         return set(contexts.find(connection, contexts.superseded(keep), batch))
 
 
-def closed(store: Store, days: int = 30) -> list[UUID]:
+def closed(store: Store, days: int = 30, kind: contexts.Kind = "context") -> list[UUID]:
     with store.hub.pool.connection() as connection:
-        return contexts.find(connection, contexts.closed(store.now() - timedelta(days=days)), 100)
+        return contexts.find(connection, contexts.closed(store.now() - timedelta(days=days), kind), 100)
 
 
 def test_the_superseded_checkpoints_of_the_backlog(store: Store) -> None:
@@ -52,7 +52,7 @@ def test_the_superseded_checkpoints_of_the_backlog(store: Store) -> None:
 def test_delete_counts_objects_and_bytes(store: Store) -> None:
     session = store.session(store.task(closed_days=40))
     objects = [store.checkpoint(session, size=size) for size in (10, 30)]
-    rule = contexts.closed(store.now() - timedelta(days=30))
+    rule = contexts.closed(store.now() - timedelta(days=30), "context")
     assert contexts.delete(store.hub.pool, rule, objects) == Pruned(2, 40)
     assert contexts.delete(store.hub.pool, rule, objects) == Pruned()  # gone meanwhile: nothing to count
     assert store.count("context_chunk") == 0
@@ -63,7 +63,7 @@ def test_a_task_reopened_between_the_selection_and_the_delete_keeps_its_checkpoi
     task = store.task(closed_days=40)
     kept = store.checkpoint(store.session(task))
     gone = store.checkpoint(store.session(store.task(closed_days=40)))
-    rule = contexts.closed(store.now() - timedelta(days=30))
+    rule = contexts.closed(store.now() - timedelta(days=30), "context")
     found = closed(store)
     assert set(found) == {kept, gone}
     store.execute("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %s", task)  # a prompt reopens it
@@ -89,44 +89,59 @@ def test_a_checkpoint_pinned_or_no_longer_superseded_before_the_delete_stays(sto
     assert store.objects() == {second, third}
 
 
-def test_the_logs_of_a_closed_task_go_with_its_checkpoints(store: Store) -> None:
-    """HOT-37 part 2: the full outputs of test runs and work VM jobs follow the task's retention."""
+def test_the_logs_and_the_checkpoints_of_a_closed_task_have_a_rule_each(store: Store) -> None:
+    """HOT-37 part 2: the full outputs of test runs and work VM jobs follow the task's retention; since 2026-12-08
+    (ADR-111 addendum) with their own days, so the rule of one kind never deletes an object of the other."""
     session = store.session(store.task(closed_days=40))
     log = store.checkpoint(session, kind="log", size=70)
+    checkpoint = store.checkpoint(session, size=20)
     open_log = store.checkpoint(store.session(), kind="log")
-    assert closed(store) == [log]
-    assert contexts.delete(store.hub.pool, contexts.closed(store.now() - timedelta(days=30)), [log]) == Pruned(1, 70)
-    assert store.objects() == {open_log}
+    assert closed(store, kind="log") == [log]
+    assert closed(store) == [checkpoint]
+    rule = contexts.closed(store.now() - timedelta(days=30), "log")
+    assert contexts.delete(store.hub.pool, rule, [log, checkpoint]) == Pruned(1, 70)
+    assert store.objects() == {checkpoint, open_log}
 
 
-def test_closed_tasks_lose_their_checkpoints_after_the_retention(
+def test_closed_tasks_lose_their_checkpoints_at_once_and_their_logs_after_the_retention(
     store: Store, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """ADR-111 addendum 2026-12-08, rule E-67: a closed task's checkpoints go with the next pass
+    (`AGENT_HUB_CONTEXT_CLOSED_DAYS` 0), its logs after `AGENT_HUB_LOG_CLOSED_DAYS` (30) as before."""
     caplog.set_level(logging.INFO, logger="agent_hub.storage")
     context = store.hub.app.state.hub
-    assert context.config.context_closed_days == 30
-    long_closed = store.session(store.task(closed_days=31))
-    store.checkpoint(long_closed, size=7)
-    store.checkpoint(long_closed, state="uploading", size=0)
-    recently = store.checkpoint(store.session(store.task(closed_days=29)))
+    assert (context.config.context_closed_days, context.config.log_closed_days) == (0, 30)
+    just_closed = store.session(store.task(closed_days=0.01))
+    store.checkpoint(just_closed, size=7)
+    store.checkpoint(just_closed, state="uploading", size=0)
+    recent_log = store.checkpoint(just_closed, kind="log", size=5)
+    store.checkpoint(store.session(store.task(closed_days=31)), kind="log", size=9)
+    store.checkpoint(store.session(store.task(closed_days=2)), size=11)
     kept = {
-        recently,
+        recent_log,
         store.checkpoint(store.session(store.task(state="idle"))),
         store.checkpoint(store.session(store.task(state="failed"))),
+        store.checkpoint(store.session(store.task(state="working")), kind="log"),
     }
-    # one batch per pass: the complete checkpoint first (the older ID), then the abandoned upload
+    everything = store.objects()
+    # the settings move the cuts: with more days than the tasks are closed nothing goes
+    waiting = replace(context, config=replace(context.config, context_closed_days=3, log_closed_days=40))
+    assert jobs.context_retention(waiting) == Pruned()
+    assert store.objects() == everything
+    assert caplog.messages == []
+    # one batch per kind and pass: the complete checkpoint first (the older ID) and the old log, then the abandoned
+    # upload, then the checkpoint of the task closed two days ago
     monkeypatch.setattr(jobs, "RETENTION_BATCH", 1)
-    assert jobs.context_retention(context) == Pruned(1, 7)
+    assert jobs.context_retention(context) == Pruned(2, 16)
     assert jobs.context_retention(context) == Pruned(1, 0)
+    assert jobs.context_retention(context) == Pruned(1, 11)
     assert store.objects() == kept
     assert caplog.messages == [
-        "storage.context_retention objects=1 bytes=7",
-        "storage.context_retention objects=1 bytes=0",
+        "storage.context_retention kind=context objects=1 bytes=7",
+        "storage.context_retention kind=log objects=1 bytes=9",
+        "storage.context_retention kind=context objects=1 bytes=0",
+        "storage.context_retention kind=context objects=1 bytes=11",
     ]
     caplog.clear()
     assert jobs.context_retention(context) == Pruned()
     assert caplog.messages == []
-    # the setting moves the cut
-    shorter = replace(context, config=replace(context.config, context_closed_days=1))
-    assert jobs.context_retention(shorter) == Pruned(1, 40)
-    assert store.objects() == kept - {recently}

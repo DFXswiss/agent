@@ -6,8 +6,9 @@ object its own short transaction, with a pause of `--pause-ms` between batches -
 at any time: every phase finds its remaining work anew. Phases (`--phase` runs a subset):
 
 1. `contexts`: checkpoints the commit rule supersedes (`agent_hub.storage.contexts.superseded`: those of a task beyond
-   `AGENT_HUB_CONTEXT_KEEP`) and those of tasks closed more than `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago - or
-   `--closed-days` ago, for an operator who must free space sooner -, one object (with its chunks) per transaction.
+   `AGENT_HUB_CONTEXT_KEEP`), those of tasks closed more than `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (default 0: every
+   closed task) - or `--closed-days` ago -, and the logs of tasks closed more than `AGENT_HUB_LOG_CLOSED_DAYS` ago,
+   one object (with its chunks) per transaction.
 2. `terminal`: every stored terminal event (`agent_hub.storage.terminal`, rule E-46: the hub refuses the kind, so
    one run removes them all), `--batch` events per transaction.
 3. `receipts`: outbox receipts older than an hour below their device's position (`agent_hub.outbox.jobs`).
@@ -36,6 +37,7 @@ from typing import Any, TextIO
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_hub.config import DEFAULT_LOG_CLOSED_DAYS
 from agent_hub.monitoring import rollup
 from agent_hub.outbox import jobs as outbox_jobs
 from agent_hub.storage import contexts, sizes, terminal
@@ -55,6 +57,9 @@ class Settings:
 
     keep: int
     closed_days: int
+    """Days after the close at which a task's checkpoints go."""
+    log_closed_days: int = DEFAULT_LOG_CLOSED_DAYS
+    """Days after the close at which a task's logs go."""
     batch: int = DEFAULT_BATCH
     pause_ms: int = DEFAULT_PAUSE_MS
 
@@ -81,7 +86,8 @@ def _contexts(run: Run) -> Pruned:
     total = Pruned()
     rules = (
         contexts.superseded(run.settings.keep),
-        contexts.closed(run.now - timedelta(days=run.settings.closed_days)),
+        contexts.closed(run.now - timedelta(days=run.settings.closed_days), "context"),
+        contexts.closed(run.now - timedelta(days=run.settings.log_closed_days), "log"),
     )
     for rule in rules:
         while True:  # an object the delete skips no longer meets the rule, so `find` does not name it again
