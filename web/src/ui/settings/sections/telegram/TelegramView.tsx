@@ -334,7 +334,7 @@ function Disconnect({ onDone }: { readonly onDone: () => void }) {
               disabled={busy}
               data-testid="telegram.disconnect.no"
             >
-              {t('telegram-bot.disconnect.no')}
+              {t('credentials.cancel')}
             </button>
           </div>
         </Dialog>
@@ -392,7 +392,7 @@ export function TelegramView() {
             {t('telegram-bot.load-failed', { reason: reason(state.code) })}
           </p>
           <button type="button" className={BUTTON} onClick={reload} data-testid="telegram.retry">
-            {t('telegram-bot.retry')}
+            {t('credentials.retry')}
           </button>
         </>
       )}

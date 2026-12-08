@@ -1,7 +1,8 @@
 // "Link a Telegram account": the device request `telegram.link` to the device of the hosted orchestrator's main session
 // (`core/credentials/telegram.ts`), sent from the click on the button, or the note that all accounts are linked. Without a hosted orchestrator on a device that is running, connecting or paused
 // (`LINK_PHASES`) the flow says so and points to the page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
-// (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read),
+// (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read) as
+// the countdown of GitHub's device code (`CodeExpiry`),
 // `done` (the runner wrote the record with the account; the section reads it again), expired (wrong codes never end the
 // request: the device counts them per Telegram sender) or another failure with its reason. "Close" (offered once the
 // start has its outcome) leads back to the button.
@@ -10,9 +11,8 @@ import { Link } from 'react-router-dom';
 import { checkProgress } from '../../../../core/credentials/login';
 import { MAX_ACCOUNTS } from '../../../../core/credentials/telegram-body';
 import { deepLink, linkDevice, newLinkCode, startLink } from '../../../../core/credentials/telegram';
-import { formatEventTime } from '../../../../core/i18n';
 import { type PreparedRequest, type RequestView, requestErrorCode } from '../../../../core/requests/client';
-import { useNow } from '../../../countdown/useNow';
+import { CodeExpiry } from '../../../countdown/CodeExpiry';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
@@ -81,10 +81,8 @@ function LinkRequest({
   readonly username: string | null;
   readonly onLinked: () => void;
 }) {
-  const { t, locale } = useI18n();
-  const now = useNow(false);
+  const { t } = useI18n();
   const { view, readError } = useRequestView(prepared);
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
     <>
       <p data-testid={`${ID}.code`}>{t('telegram-bot.link.code', { code })}</p>
@@ -101,11 +99,7 @@ function LinkRequest({
           {t('telegram-bot.link.deep')}
         </a>
       )}
-      {view !== null && (
-        <p data-testid={`${ID}.expires`} data-at={view.expiresAt}>
-          {t('telegram-bot.link.expires', { time: formatEventTime(view.expiresAt, { locale, timeZone, now }) })}
-        </p>
-      )}
+      {view !== null && <CodeExpiry expiresAt={view.expiresAt} testId={ID} />}
       <Outcome view={view} readError={readError} onLinked={onLinked} />
     </>
   );
@@ -170,7 +164,7 @@ export function TelegramLink({
       )}
       {phase.kind !== 'checking' && (
         <button type="button" className={BUTTON} onClick={() => setPhase({ kind: 'idle' })} data-testid={`${ID}.close`}>
-          {t('telegram-bot.link.close')}
+          {t('credentials.close')}
         </button>
       )}
     </section>

@@ -25,8 +25,8 @@ import {
 import { mount } from './chat-world';
 
 const SECRET = TOKEN.split(':')[1]!;
-/** The hub's expiry of every link request: the flow shows it, never a window of its own. */
-const EXPIRES = '2026-11-21T12:07:00.000Z';
+/** The hub's expiry of a link request (15 minutes from now): the flow counts down to it, never to a window of its own. */
+const EXPIRES = new Date(Date.now() + 900_000).toISOString();
 
 interface Sent {
   id: string;
@@ -39,7 +39,7 @@ interface Sent {
 /** The device side of device requests: answers are sealed by `t.device` and read by the browser on a frame. */
 function device(t: CredWorld) {
   const sent: Sent[] = [];
-  const state = { refuse: null as HubError | null, failRead: null as HubError | null };
+  const state = { refuse: null as HubError | null, failRead: null as HubError | null, expires: EXPIRES };
   t.client.on('POST /v1/device-requests', (posted) => {
     if (state.refuse !== null) throw state.refuse;
     const header = (posted as { envelope: { header: { id: string; kind: string } } }).envelope.header;
@@ -75,7 +75,7 @@ function device(t: CredWorld) {
         device_id: t.device.id,
         state: request.state,
         created_at: '2026-11-21T12:00:00.000Z',
-        expires_at: EXPIRES,
+        expires_at: state.expires,
         responses,
       };
     });
@@ -240,10 +240,12 @@ describe('TelegramView', () => {
     expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
     expect(within(flow).getByTestId('tglink.deep')).toHaveAttribute('href', `https://t.me/fake_test_bot?start=${code}`);
     expect(await within(flow).findByTestId('tglink.waiting')).toHaveTextContent('Waiting for the bot');
-    // the expiry is the hub's `expires_at` of the request, shown once its view was read
+    // the expiry is the hub's `expires_at` of the request, shown once its view was read, with the countdown of
+    // GitHub's device code
     const expires = await within(flow).findByTestId('tglink.expires');
-    expect(expires).toHaveTextContent('The code is valid until');
-    expect(expires).toHaveAttribute('data-at', String(Date.parse(EXPIRES)));
+    expect(expires).toHaveTextContent(/^The code expires in 1[45]:\d\d\.$/);
+    expect(expires).toHaveAttribute('data-expired', 'false');
+    expect(within(flow).getByTestId('tglink.announce')).toHaveTextContent('The code expires in less than 15 min.');
     expect(d.sent[0]!.posted).toMatchObject({ envelope: { header: { kind: 'telegram.link', device: t.device.id } } });
     expect(JSON.stringify(d.sent[0]!.posted)).not.toContain(code);
     // a failed read of the request is said and read again on the next hint
@@ -302,7 +304,16 @@ describe('TelegramView', () => {
       expect(d.sent).toHaveLength(index + 1);
       return shown;
     };
-    expect(await run(0, () => d.expire(0))).toEqual([
+    // the hub's expiry has passed: the countdown says so before the request's own end arrives
+    d.state.expires = new Date(Date.now() - 1_000).toISOString();
+    const expireLate = async () => {
+      const expires = await screen.findByTestId('tglink.expires');
+      expect(expires).toHaveTextContent('The code has expired.');
+      expect(expires).toHaveAttribute('data-expired', 'true');
+      expect(screen.getByTestId('tglink.announce')).toHaveTextContent('The code has expired.');
+      await d.expire(0);
+    };
+    expect(await run(0, expireLate)).toEqual([
       'timeout',
       'The code expired before the bot received it. Start a new link.',
     ]);
