@@ -106,10 +106,13 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
-    # `capped` counts its largest list (module docstring): the own subscriptions, at most 200
-    # (agent_hub.credentials.records.MAX_SUBSCRIPTIONS); beside them `shared`, at most 100
-    # (agent_hub.subscriptions.shared.MAX_SHARED; ADR-703), each with at most 100 sessions under `tasks` (MAX_SESSIONS)
-    "/v1/me/subscriptions": "capped:200",
+    "/v1/me/subscriptions": (
+        "structural: the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS) and every"
+        " subscription of another owner the caller's sessions may use - never cut, what a session may be placed on is"
+        " shown (ADR-788 section 2 l) -, complete by design like the membership: it grows only with the releases of"
+        " the members of the caller's organizations, each an explicit act of its owner (the hub logs a caller above"
+        " the 5000 one answer holds, shared.SHARED_ANSWER), each with at most 100 sessions under `tasks` (MAX_SESSIONS)"
+    ),
     "/v1/me/subscriptions/usage": (
         "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
@@ -119,7 +122,8 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/subscriptions/summary": (
         "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
-        " may use (at most 100, ADR-703) and per granted token file its figure, the totals per category and provider,"
+        " may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its figure,"
+        " the totals per category and provider,"
         " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES

@@ -5,6 +5,7 @@
   "note": "Notiz (wofür)",
   "starting": "Die Anmeldung auf einem Plattformgerät wird vorbereitet…",
   "no-device": "Gerade kann kein Plattformgerät ein Abo anmelden. Bitte später erneut versuchen.",
+  "login-cli-missing": "Gerade kann kein Plattformgerät ein Abo anmelden: Auf dem Gerät fehlt das Anmeldeprogramm. Ein Operator installiert es dort (das nächste Release des Geräts tut es); versuche es danach erneut.",
   "failed": "Die Anmeldung konnte nicht starten: {reason}",
   "retry": "Erneut versuchen",
   "close": "Schließen",

@@ -1,0 +1,7 @@
+{
+  "source": {
+    "repo": "not a repository",
+    "ref": "main",
+    "manifest": "skills.json"
+  }
+}

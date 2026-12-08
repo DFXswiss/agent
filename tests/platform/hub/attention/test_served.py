@@ -80,6 +80,7 @@ BY_RECORD = {
     "blocked/limit_reached": "failed",
     "blocked/vm_set_aside": "failed",
     "blocked/quota_wait": "paused",
+    "blocked/skills_unavailable": "failed",
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
@@ -127,6 +128,8 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "no_capacity", False, "retry"),
         ("blocked", "vm_set_aside", False, "retry"),
         ("blocked", "operation_refused", False, None),
+        # the admins must fix the organization's skill source first; a retry alone fails the same way (ADR-433)
+        ("blocked", "skills_unavailable", False, None),
         # it continues by itself: nothing to do
         ("blocked", "quota_wait", False, None),
         # only a task pinned to the failed device waits for it; an unpinned one moves by itself (ADR-087 section 3)

@@ -1,4 +1,4 @@
-"""The webhooks and deliveries in the hub database (migration `0097_github_webhooks`, ADR-798 A1.2).
+"""The webhooks and deliveries in the hub database (migration `0099_github_webhooks`, ADR-798 A1.2).
 
 - `create_hook`: a new hook of a GitHub owner with a fresh random secret (`SECRET_BYTES` from `secrets`); a rotation
   (an active hook of the same owner exists) keeps the older ones valid for `ROTATE_GRACE_S` and then retires them,

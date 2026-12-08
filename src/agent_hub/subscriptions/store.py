@@ -23,7 +23,8 @@ and delete it. Further records are created without the mark and never get it.
   `agent_hub.subscriptions.need`), null when it needs nothing. `reading_of(...)`: that reading of one record (also
   of another owner's record, for the usage overview of ADR-103).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
-  the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`).
+  the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`), by the one rule of
+  `agent_hub.subscriptions.shared.released_in` (ADR-788), each with the organizations it is released for.
 - `store_reading(connection, ...)`: the `quota` item of a further subscription (`agent_hub.usage.outbox`): kept when
   the record is a non-primary subscription of the owner (anything else is dropped without an error: the record may
   have been deleted or marked meanwhile), the newer `fetched_at` wins.
@@ -50,9 +51,11 @@ from agent_hub.credentials.records import (
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.log.platform import PlatformState
 from agent_hub.models.quotas import own_usage, subscription_usage
 from agent_hub.subscriptions import need
 from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.shared import released_in
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -218,19 +221,17 @@ def set_use(
     )
 
 
-SHARED = (
-    "SELECT u.credential_id::text, u.owner_id::text FROM hub.subscription_use u"
-    " JOIN hub.credential c ON c.id = u.credential_id AND NOT c.is_primary"
-    " WHERE (u.pool AND %(platform)s) OR u.orgs ?| %(orgs)s::text[] ORDER BY u.credential_id"
-)
-
-
-def shared_for(connection: Connection, device: UUID, orgs: list[str], platform: bool) -> list[dict[str, str]]:
-    """The further subscriptions whose mirrored use names an organization the device serves (or the operator's pool,
-    for a platform device) and whose owner's `CK` the device holds; the runner checks the sealed `use` itself."""
-    rows = connection.execute(SHARED, {"orgs": orgs, "platform": platform}).fetchall()
-    return [
-        {"subscription_id": record, "owner_id": owner}
-        for record, owner in rows
-        if is_eligible(connection, device, owner)
+def shared_for(
+    connection: Connection, device: UUID, orgs: list[str], platform: PlatformState | None
+) -> list[dict[str, Any]]:
+    """The further subscriptions the device may be asked to use (ADR-788): the rule of `shared.released_in` over the
+    organizations the device serves - the operator's pool only with `platform`, the verified platform state, which the
+    caller gives for a platform device only - each with `orgs`, the organizations among them whose sessions may use it,
+    and only those whose owner's `CK` the device holds; ordered by record ID. The runner uses one for a session only
+    when `orgs` names the session's organization and the sealed `use` allows it as well."""
+    found = [
+        {"subscription_id": str(release.id), "owner_id": str(release.owner), "orgs": release.orgs()}
+        for release in released_in(connection, orgs, platform)
+        if is_eligible(connection, device, release.owner)
     ]
+    return sorted(found, key=lambda row: row["subscription_id"])

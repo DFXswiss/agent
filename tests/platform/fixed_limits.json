@@ -64,6 +64,9 @@
   "src/agent_guest/control_routes/pending.py": {
    "MAX_WAIT_SECONDS": "time"
   },
+  "src/agent_guest/control_routes/sessions.py": {
+   "CREATE_MAX_BODY": "size"
+  },
   "src/agent_guest/control_routes/tools.py": {
    "MAX_TOOLS": "answer"
   },
@@ -91,6 +94,7 @@
    "MAX_CHARGES": "rate"
   },
   "src/agent_guest/harness.py": {
+   "MAX_BACKTICK_RUN": "size",
    "MAX_CONTEXT_CHARS": "size",
    "MAX_PERSONAL_RULES_CHARS": "size",
    "memory_max": "resource",
@@ -178,6 +182,11 @@
   "src/agent_guest/sessions.py": {
    "limits": "resource"
   },
+  "src/agent_guest/skills.py": {
+   "MAX_BLOCK_CHARS": "size",
+   "MAX_FILE_BYTES": "size",
+   "MAX_SET_BYTES": "size"
+  },
   "src/agent_guest/transcript.py": {
    "MAX_COUNT": "integer",
    "MAX_LINE": "size",
@@ -263,6 +272,7 @@
   },
   "src/agent_hub/config.py": {
    "DEFAULT_CONTEXT_MAX_OBJECT_BYTES": "size",
+   "DEFAULT_LOG_MAX_OBJECT_BYTES": "size",
    "DEFAULT_SUBAGENT_LIMITS": "time",
    "DEFAULT_SUBAGENT_MAX_DEPTH": "time",
    "DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS": "time",
@@ -283,6 +293,7 @@
    "MAX_SUBAGENT_SETTING": "time",
    "MAX_TOKENS": "size",
    "context_max_object_bytes": "size",
+   "log_max_object_bytes": "size",
    "max_depth": "setting",
    "max_runtime_seconds": "setting",
    "max_total": "setting",
@@ -303,6 +314,7 @@
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
+   "log_max_object_bytes": "size",
    "max_object_bytes": "size"
   },
   "src/agent_hub/contexts/watch.py": {
@@ -573,7 +585,7 @@
    "SERVED_MAX": "answer"
   },
   "src/agent_hub/subscriptions/shared.py": {
-   "MAX_SHARED": "open"
+   "SHARED_ANSWER": "answer"
   },
   "src/agent_hub/subscriptions/summary.py": {
    "MAX_AHEAD_S": "time"
@@ -923,6 +935,9 @@
    "MAX_PULLS": "page",
    "TITLE_MAX": "size"
   },
+  "src/agent_runner/github/pullbatch.py": {
+   "MAX_PULLS": "answer"
+  },
   "src/agent_runner/github/pulls.py": {
    "MAX_COMMENTS": "page",
    "MAX_FILES": "page",
@@ -1119,6 +1134,8 @@
    "MAX_KEY_BYTES": "size"
   },
   "src/agent_runner/model/retry.py": {
+   "LIMIT_ATTEMPTS": "retry",
+   "LIMIT_WAIT_S": "time",
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_runner/model/revocation.py": {
@@ -1306,6 +1323,15 @@
   },
   "src/agent_runner/sessions/service.py": {
    "BACKOFF_MAX_S": "time"
+  },
+  "src/agent_runner/skills/manifest.py": {
+   "MAX_DESCRIPTION": "size",
+   "MAX_FILES_PER_SKILL": "answer",
+   "MAX_FILE_BYTES": "size",
+   "MAX_MANIFEST_BYTES": "size",
+   "MAX_PATH": "size",
+   "MAX_SET_BYTES": "size",
+   "MAX_SKILLS": "answer"
   },
   "src/agent_runner/startguard/reconcile.py": {
    "AGENT_START_MAX_S": "time"
@@ -1740,6 +1766,7 @@
   },
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/assigned/maxItems": "answer",
+   "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
    "/oneOf/1/properties/ci_handovers/maxItems": "answer",
    "/oneOf/1/properties/ci_handovers_out/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",
@@ -2076,7 +2103,7 @@
    "/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/api/subscriptions-list.response.json": {
-   "/properties/shared/maxItems": "open",
+   "/properties/shared/maxItems": "answer",
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-summary.response.json": {
@@ -2347,6 +2374,7 @@
    "/$defs/body_workvm_state/properties/cpus/maximum": "integer",
    "/$defs/body_workvm_state/properties/disk_gib/maximum": "integer",
    "/$defs/body_workvm_state/properties/memory_mib/maximum": "size",
+   "/$defs/body_session_status/oneOf/3/properties/skills/maxItems": "answer",
    "/$defs/body_task_fields/properties/labels/maxItems": "open",
    "/$defs/body_task_fields/properties/values/maxProperties": "open",
    "/$defs/body_topic_fields/properties/fields/maxItems": "open",
@@ -2419,7 +2447,8 @@
    "/properties/limits/properties/cpu_quota/maximum": "integer",
    "/properties/limits/properties/memory_max/maximum": "integer",
    "/properties/limits/properties/runtime_max_sec/maximum": "integer",
-   "/properties/limits/properties/tasks_max/maximum": "integer"
+   "/properties/limits/properties/tasks_max/maximum": "integer",
+   "/properties/harness/properties/skills/maxItems": "answer"
   },
   "contracts/log/invitation-package.json": {
    "/properties/keys/maxItems": "answer"
@@ -2667,6 +2696,10 @@
   },
   "contracts/requests/vnc.open.response.json": {
    "/oneOf/0/properties/idle_seconds/maximum": "time"
+  },
+  "contracts/skills/manifest.json": {
+   "/$defs/skill/properties/files/maxItems": "answer",
+   "/properties/skills/maxItems": "answer"
   },
   "contracts/ws/device/objects.json": {
    "/$defs/heartbeat/properties/sessions/maxItems": "answer",
