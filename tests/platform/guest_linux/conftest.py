@@ -67,6 +67,7 @@ ENV_GENERATOR_DIRS = (
     Path("/usr/local/lib/systemd/system-environment-generators"),
     Path("/usr/lib/systemd/system-environment-generators"),
 )
+GENERATOR_TIMEOUT_S = 10
 NFT_TABLE = "agent_sessions_test"
 NFT_RULES = f"""
 table inet {NFT_TABLE} {{
@@ -135,7 +136,8 @@ def _foreign_manager_env() -> list[str]:
 
 def _generators_setting(names: list[str]) -> list[str]:
     """The names of the system environment generators in effect (`ENV_GENERATOR_DIRS`) whose output sets one of
-    `names`; a masked generator (a link to /dev/null) is no regular file and runs no more."""
+    `names`; a masked generator (a link to /dev/null) is no regular file and runs no more. Each runs as systemd runs it,
+    with stdin from /dev/null and a time limit (`GENERATOR_TIMEOUT_S`): one that hangs fails the run naming it."""
     effective: dict[str, Path] = {}
     for directory in ENV_GENERATOR_DIRS:
         if directory.is_dir():
@@ -145,7 +147,14 @@ def _generators_setting(names: list[str]) -> list[str]:
     for name, path in sorted(effective.items()):
         if not path.is_file() or not os.access(path, os.X_OK):
             continue
-        out = subprocess.run([str(path)], capture_output=True, text=True, check=False).stdout
+        out = subprocess.run(
+            [str(path)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=GENERATOR_TIMEOUT_S,
+        ).stdout
         if any(line.split("=", 1)[0] in names for line in out.splitlines() if "=" in line):
             setting.append(name)
     return setting

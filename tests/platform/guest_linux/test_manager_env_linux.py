@@ -55,8 +55,24 @@ def test_a_variable_of_a_generator_is_cleared_by_masking_it(foreign_generator: P
     assert os.readlink(mask) == os.devnull
 
 
-def test_a_variable_no_generator_sets_fails_the_run(foreign_generator: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A source the fixture cannot clear is a failure that names the variable, never a silent skip."""
+def test_a_variable_no_generator_sets_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A variable that stays although no generator sets it (a source the fixture does not know) is a failure that names
+    the variable, never a silent skip; nothing is masked."""
     monkeypatch.setattr(conftest, "_foreign_manager_env", lambda: [NAME])
+    assert conftest._generators_setting([NAME]) == []
     with pytest.raises(pytest.fail.Exception, match=f"still holds {NAME}"):
         conftest._clear_manager_env()
+    assert not (conftest.ENV_GENERATOR_DIRS[0] / GENERATOR.name).is_symlink()
+
+
+def test_a_generator_that_hangs_fails_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A generator that waits longer than systemd would is a failure naming its file, never a stuck run."""
+    GENERATOR.parent.mkdir(parents=True, exist_ok=True)
+    GENERATOR.write_text("#!/bin/sh\nsleep 30\n")
+    GENERATOR.chmod(0o755)
+    monkeypatch.setattr(conftest, "GENERATOR_TIMEOUT_S", 1)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired, match=GENERATOR.name):
+            conftest._generators_setting([NAME])
+    finally:
+        GENERATOR.unlink()
