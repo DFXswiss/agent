@@ -5,6 +5,7 @@ prompt body."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -109,7 +110,8 @@ def test_the_body_channel_is_opened_with_the_prompt(rig: Rig) -> None:
                 with pytest.raises(verify.PromptRefused) as refused:
                     await opened(event_id)
                 assert refused.value.code == verify.UNREADABLE
-        assert frozenset({"telegram"}) == forms.CHANNELS
+        objects = json.loads((ROOT / "contracts" / "events" / "objects.json").read_text())
+        assert frozenset(objects["$defs"]["body_prompt"]["properties"]["channel"]["enum"]) == forms.CHANNELS
 
     run(rig, body)
 

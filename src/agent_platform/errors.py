@@ -110,6 +110,10 @@ NEXT: dict[str, str] = {
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is not running, connecting or paused): nothing was sent to the hub."
     ),
+    "orchestrator_starting": (
+        "The hub names this session as the hosted orchestrator of this task, but its main session is still starting "
+        "(or continued after a device failure): nothing was sent; the message is handed over again shortly."
+    ),
     "prompt_taken": (
         "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by another "
         "device that served the bot), so nothing was sent again."

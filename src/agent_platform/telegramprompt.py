@@ -15,9 +15,10 @@ the guest control process runs it as that account), and not through the MCP serv
    `invalid_argument` before the hub is asked.
 2. `GET /v1/me/orchestrator` through the relay: unless the hub names exactly this task as the user's hosted
    orchestrator, this session as its newest main session and the orchestrator's phase as one whose main session runs
-   (`telegrambot.LINK_PHASES`: running, connecting, paused), `not_orchestrator` - nothing is written. In every other
-   phase (ended, stopping, closed, waiting, starting) a prompt could start a new session of the task, and a Telegram
-   text never restarts an ended orchestrator.
+   (`telegrambot.LINK_PHASES`: running, connecting, paused), nothing is written: `orchestrator_starting` while its
+   main session is on its way (`STARTING_PHASES`: starting, waiting - the runner keeps the text and hands it over
+   again), else `not_orchestrator`. In every phase but those that run a prompt could start a new session of the task,
+   and a Telegram text never restarts an ended orchestrator.
 3. The text goes as an ordinary prompt of that task, sealed and signed by this agent (`tasks.send_prompt`) with
    `"channel": "telegram"` in its body and `prompt_id` as its event ID, through `POST /v1/tasks/{task}/prompts` (a
    write of `agent_hub.agents.scope.ORCHESTRATION_WRITES`). The answer is `{event_id, scope_seq, session_id}`; the text
@@ -43,26 +44,39 @@ from agent_runner.telegram.forms import CHANNEL
 COMMAND = "telegram-prompt"
 
 
-def is_orchestrator(answer: object, session_id: str, task_id: str) -> bool:
-    """Whether `GET /v1/me/orchestrator` names `task_id` as the user's hosted orchestrator with `session_id` as its
-    newest main session, in a phase whose main session runs (`LINK_PHASES`)."""
+STARTING_PHASES = ("starting", "waiting")
+"""Phases of an orchestrator whose main session is on its way (a start or resume, or the platform continuing it after a
+device failure): no prompt now, but the runner keeps the text (`orchestrator_starting`) instead of telling the chat that
+the orchestrator does not run - the hub's view may lag the runner's."""
+
+
+def named_phase(answer: object, session_id: str, task_id: str) -> str | None:
+    """The phase of the orchestrator when `GET /v1/me/orchestrator` names `task_id` as the user's hosted orchestrator
+    with `session_id` as its newest main session, else None."""
     found = answer.get("orchestrator") if isinstance(answer, dict) else None
     session = found.get("session") if isinstance(found, dict) else None
     status = found.get("status") if isinstance(found, dict) else None
-    return (
-        isinstance(found, dict)
-        and isinstance(session, dict)
-        and isinstance(status, dict)
-        and found.get("task_id") == task_id
-        and session.get("session_id") == session_id
-        and status.get("phase") in LINK_PHASES
-    )
+    if not isinstance(found, dict) or not isinstance(session, dict) or not isinstance(status, dict):
+        return None
+    if found.get("task_id") != task_id or session.get("session_id") != session_id:
+        return None
+    phase = status.get("phase")
+    return phase if isinstance(phase, str) else None
+
+
+def is_orchestrator(answer: object, session_id: str, task_id: str) -> bool:
+    """Whether `GET /v1/me/orchestrator` names `task_id` as the user's hosted orchestrator with `session_id` as its
+    newest main session, in a phase whose main session runs (`LINK_PHASES`)."""
+    return named_phase(answer, session_id, task_id) in LINK_PHASES
 
 
 def telegram_prompt(account: Account, given: dict[str, Any]) -> dict[str, Any]:
     """Steps 2 and 3 of the module docstring for the checked input `given`."""
     session_id, task_id = given["session_id"], given["task_id"]
-    if not is_orchestrator(account.call("GET", "/v1/me/orchestrator"), session_id, task_id):
+    phase = named_phase(account.call("GET", "/v1/me/orchestrator"), session_id, task_id)
+    if phase in STARTING_PHASES:
+        raise PlatformError("orchestrator_starting")
+    if phase not in LINK_PHASES:
         raise PlatformError("not_orchestrator")
     try:
         event_id, sent = tasks.send_prompt(

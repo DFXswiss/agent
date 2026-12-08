@@ -221,6 +221,30 @@ def test_a_disconnect_and_a_new_connection_after_a_link_poll_again(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_failed_link_tells_the_sender_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The right code, but the record could not be written: the sender gets one fixed text (English and German) that
+    the link failed and a new code is needed; the update is answered."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+
+        async def broken(*_args: object, **_kwargs: object) -> int:
+            raise linking.LinkFailed("hub_unreachable")
+
+        monkeypatch.setattr(linking, "add_account", broken)
+        request_id = await open_link(rig)
+        rig.bot.updates = [message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(NEW_USER, texts.LINK_FAILED)]
+        assert "Request a new code" in texts.LINK_FAILED
+        assert "neuen Code" in texts.LINK_FAILED
+        assert await states(rig) == {1: store.ANSWERED}
+        assert rig.hub.bodies(request_id) == FAILED
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_start_is_linked_only_to_a_record_of_its_bot(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The owner stored another bot while the `/start` was on its way: the account is not added to that record."""
 

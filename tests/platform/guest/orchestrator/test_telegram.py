@@ -117,6 +117,7 @@ def test_the_default_task_comes_from_the_session_manager(
     ("code", "expected", "cause"),
     [
         ("not_orchestrator", "state_conflict", "not_orchestrator"),
+        ("orchestrator_starting", "state_conflict", "orchestrator_starting"),
         ("invalid_argument", "request_invalid", "invalid_argument"),
         ("prompt_taken", "id_conflict", "prompt_taken"),
         ("hub_unreachable", "unavailable", "hub_unreachable"),
@@ -138,6 +139,7 @@ def test_a_refusal_of_the_tool_keeps_its_code_as_the_cause(
 def test_the_refusals_that_mean_no_prompt_was_sent() -> None:
     assert orchestrator.TELEGRAM_REFUSALS == {
         "not_orchestrator": "state_conflict",
+        "orchestrator_starting": "state_conflict",
         "invalid_argument": "request_invalid",
         "prompt_taken": "id_conflict",
     }

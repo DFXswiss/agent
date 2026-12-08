@@ -44,4 +44,9 @@ GAP = (
     "Einige Antworten deines Orchestrators konnten hier nicht zugestellt werden. Du findest sie im Gespräch im"
     " Web-Client."
 )
-ALL = (TEXT_ONLY, NOT_RUNNING, NOTICE, MAY_NOT_HAVE_ARRIVED, NOT_DELIVERED, GAP)
+LINK_FAILED = (
+    "The link failed. Request a new code in the web client and send it again."
+    "\n\n"
+    "Die Verknüpfung ist fehlgeschlagen. Fordere im Web-Client einen neuen Code an und sende ihn noch einmal."
+)
+ALL = (TEXT_ONLY, NOT_RUNNING, NOTICE, MAY_NOT_HAVE_ARRIVED, NOT_DELIVERED, GAP, LINK_FAILED)

@@ -229,12 +229,14 @@ def test_an_orchestrator_that_does_not_run_gets_no_prompt(
     orch: Tool, hub: HubFake, vm_relay: RelayFake, placed: dict[str, str], phase: str
 ) -> None:
     """The hub names this task and session, but the orchestrator ended, stops, is closed or waits for a start: the
-    prompt is never sent (it could start a new session), nothing is written and nothing is paired."""
+    prompt is never sent (it could start a new session), nothing is written and nothing is paired. A starting or
+    waiting one is `orchestrator_starting` (the runner keeps the text), every other `not_orchestrator`."""
     answer(hub, view(placed["task"], SESSION, phase))
     events = len(hub.events[placed["wg"]])
     since = len(hub.requests)
     code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
-    assert (code, document["error"]) == (1, "not_orchestrator")
+    expected = "orchestrator_starting" if phase in telegramprompt.STARTING_PHASES else "not_orchestrator"
+    assert (code, document["error"]) == (1, expected)
     assert writes(hub, since) == []
     assert len(hub.events[placed["wg"]]) == events
     # only reads: the check at the hub, never the prompt

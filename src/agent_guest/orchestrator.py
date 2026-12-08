@@ -30,17 +30,17 @@ session users (and Claude Code) can neither read the key nor start the tool.
   is the claimed orchestrator of this VM in a running state (``not_found`` for every other session,
   ``state_conflict`` for the orchestrator's session while it is not claimed or not running, or while the guest does
   not know its task). The tool (``agent-platform telegram-prompt
-  --session``, the guest's own command that the session's agent cannot run) reads the text on stdin with the session
-  and its task, checks at the hub that this session is the user's hosted orchestrator of that task in a phase whose
-  main session runs (running, connecting or paused) and signs the text as a prompt of the task with ``channel:
-  "telegram"``; its answer ``{event_id, scope_seq, session_id}`` is returned. The text is the user's content: never on
-  a command line, in a log or in the journal (its relayed hub request carries the sealed event only). The tool runs
-  outside the lock, as its hub requests go through ``relay``. A refusal of the tool keeps its code as ``cause``:
-  ``not_orchestrator`` (also for an orchestrator the hub reports ended, stopping, closed, waiting or starting) is
-  ``state_conflict``, like the guest's own refusal of a session that is not running, ``invalid_argument`` is
-  ``request_invalid`` (no prompt was sent) and ``prompt_taken`` (the hub holds a prompt with that ID: another device
-  handed the same Telegram message over) is ``id_conflict``; anything else is ``unavailable``, whose outcome the
-  runner treats as unknown.
+  --session``, the guest's own command that the session's agent cannot run) reads the text on stdin with the session and
+  its task, checks at the hub that this session is the user's hosted orchestrator of that task in a phase whose main
+  session runs (running, connecting or paused) and signs the text as a prompt of the task with ``channel: "telegram"``;
+  its answer ``{event_id, scope_seq, session_id}`` is returned. The text is the user's content: never on a command line,
+  in a log or in the journal (its relayed hub request carries the sealed event only). The tool runs outside the lock, as
+  its hub requests go through ``relay``. A refusal of the tool keeps its code as ``cause``: ``not_orchestrator`` (also
+  for an orchestrator the hub reports ended, stopping or closed) and ``orchestrator_starting`` (the hub reports it
+  starting or waiting: the runner keeps the text) are ``state_conflict``, like the guest's own refusal of a session that
+  is not running, ``invalid_argument`` is ``request_invalid`` (no prompt was sent) and ``prompt_taken`` (the hub holds a
+  prompt with that ID: another device handed the same Telegram message over) is ``id_conflict``; anything else is
+  ``unavailable``, whose outcome the runner treats as unknown.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session
   ``stopping``, ``stopped``, ``failed`` or unknown; never for a suspend or the orchestrator's own reload: the hub keeps
@@ -103,6 +103,7 @@ SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 TELEGRAM_COMMAND = ("telegram-prompt", "--session")
 TELEGRAM_REFUSALS = {
     "not_orchestrator": "state_conflict",
+    "orchestrator_starting": "state_conflict",
     "invalid_argument": "request_invalid",
     "prompt_taken": "id_conflict",
 }

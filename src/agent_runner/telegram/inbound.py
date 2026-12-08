@@ -251,7 +251,9 @@ async def _start(item: _Item, bot: Bot) -> str:
         if first:
             await send_fixed(context, owner, item.client, verdict.chat_id, texts.NOTICE)
         return LINKED
-    if outcome == linking.FAILED or (outcome == linking.NO_REQUEST and bot.account(verdict.user_id) is not None):
+    if outcome == linking.FAILED:  # the right code, but the record could not be written: the sender is told once
+        await _answer(item, texts.LINK_FAILED)
+    elif outcome == linking.NO_REQUEST and bot.account(verdict.user_id) is not None:
         await _settle(context, owner, item.update_id, store.ANSWERED)
     else:
         await _settle(context, owner, item.update_id, store.REFUSED, refused=1)

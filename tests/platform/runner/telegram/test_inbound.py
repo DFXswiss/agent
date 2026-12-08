@@ -421,6 +421,29 @@ def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_hub_that_still_sees_the_orchestrator_starting_keeps_the_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner sees the session running and its orchestrator registered, but the hub's phase is still `starting`
+    (or `waiting`): the tool refuses with `orchestrator_starting` (`409 state_conflict` with that cause), and the text
+    is kept - never "not running" - and handed over again at the next pass with the same event ID."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting")]
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert (await updates(rig))[1] == (store.HELD, 1, inbound.prompt_id(bot_of(), message(1, "x")))
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "are you there?"), (MAIN, "are you there?")]
+        assert (await updates(rig))[1][0] == store.ACCEPTED
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_starting_orchestrator_keeps_the_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The session runs but its orchestrator's keys are not registered yet (no `runner.orchestrator` row: it is
     starting): the text is kept - never answered "not running" - and handed over once the orchestrator is claimed."""
