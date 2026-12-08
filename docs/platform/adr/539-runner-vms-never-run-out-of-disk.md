@@ -30,7 +30,7 @@ an ended session's directories: a `stopped` or `failed` session never starts aga
 the runner takes the final checkpoint of a main session when the guest reports `stopped` or `failed` (05-runner.md
 §6.6). The host keeps what matters - the checkpoints (`<home>/contexts/`, the hub), the journal records (acknowledged
 into the runner's store before the guest prunes them, and stored apart from the session's directory), and the
-transcript as `session.output`/`session.tool` events. KONZEPT idea 39 says the same: at the end the sandbox is freed,
+transcript as `session.output`/`session.tool` events. [KONZEPT idea 39](../KONZEPT.md#k-idee-39) says the same: at the end the sandbox is freed,
 logs, results and context are kept. The 7 days were a buffer without a reader.
 
 ## Decision
