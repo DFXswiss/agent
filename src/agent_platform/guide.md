@@ -263,6 +263,19 @@ was stored and nothing needs to be done – do not sync it again. `subscriptions
 remove it with `subscriptions remove --id <id>`.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 
+**How much is left of the subscriptions: look it up, never compute it.** For every question like "how much is left",
+"wie viel Restguthaben haben wir noch", "how many are usable" or "when are they free again", run
+
+```sh
+agent-platform subscriptions summary            # add --fable for what is left for Fable
+```
+
+and quote its `lines` and figures as they are: they are the figures of the page "My subscriptions", computed by the
+hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, and
+every subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
+shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
+subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
+
 ## 3. Set up the rest
 
 ```sh
@@ -966,10 +979,12 @@ agent-platform notifications push-devices                        # apps and brow
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
-agent-platform subscriptions list                                # every Claude subscription: status, use, remaining quota
+agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
+agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
+agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
-agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
+agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
