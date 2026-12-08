@@ -107,7 +107,7 @@ smaller since, no figure since - the main risk); in `row_history` up to 2.9 MB a
 all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity, a heartbeat per 15 s) and up to
 115 MB per device whose full VM start queue changes at every 15 s sample, about 0.06-0.1 MB per subscription for the
 quota readings and from day 90 about 0.09 MB per subscription for the samples; about 0.2 KB per signed request in
-`request_nonce_removed` (moved 600 s after the request, kept for ever, in every export). The repository names no
+`request_nonce_removed` (moved 600 s after the request, kept for ever, exported with the owner of its key). The repository names no
 count of signed requests, sessions, devices or subscriptions: measure them (the nonces of a day:
 `SELECT count(*) FROM hub.request_nonce_removed WHERE removed_at > now() - interval '1 day';` once the archive exists).
 
