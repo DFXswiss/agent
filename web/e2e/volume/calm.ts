@@ -4,7 +4,9 @@
 //
 // - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone);
 // - C3 rows: no list inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`,
-//   `[role=list]`, `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`);
+//   `[role=list]`, `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`),
+//   and no more than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list
+//   markup);
 // - C12 overflow: the document never scrolls sideways (`horizontalOverflow` of `helpers/layout-checks.ts`), and no box
 //   inside `main` holds more than it shows sideways, except `pre`, `.xterm`, Markdown and `[data-scroll-ok]`; a line cut
 //   with an ellipsis is a visible cut, not a hidden one, and does not count;
@@ -46,6 +48,8 @@ export const CALM: Readonly<
 export const MAX_ROWS = 10;
 /** Boxes that may scroll sideways (C12): code, the terminal, Markdown and what a screen marks on purpose. */
 const SCROLL_OK = 'pre, .xterm, [data-testid="markdown"], [data-scroll-ok]';
+/** What is a list by its markup (C3): its direct items are its rows. */
+const LISTS = 'ul, ol, tbody, [role="list"], [role="rowgroup"], [data-calm-list]';
 /** The root of a full-list sub-page (`FullListPage` of `src/ui/calm/`, C4). */
 export const FULL_LIST = '[data-calm-page="full-list"]';
 /** State words of the hub that a page must translate (C8). */
@@ -91,7 +95,14 @@ interface Raw {
 }
 
 /** Reads the page as it is now (runs in the page: no reference to anything outside). */
-function read(input: { scrollOk: string; fullList: string; states: string[]; maxRows: number; samples: number }): Raw {
+function read(input: {
+  scrollOk: string;
+  lists: string;
+  fullList: string;
+  states: string[];
+  maxRows: number;
+  samples: number;
+}): Raw {
   const main = document.querySelector<HTMLElement>('main') ?? document.body;
   const seen = new Map<Element, boolean>();
   const shown = (element: Element): boolean => {
@@ -115,7 +126,7 @@ function read(input: { scrollOk: string; fullList: string; states: string[]; max
   let rows = 0;
   let list: string | null = null;
   const long: string[] = [];
-  const lists = main.querySelectorAll<HTMLElement>('ul, ol, tbody, [role="list"], [role="rowgroup"], [data-calm-list]');
+  const lists = main.querySelectorAll<HTMLElement>(input.lists);
   for (const element of lists) {
     if (!shown(element)) continue;
     const direct = [...element.children].filter(
@@ -124,6 +135,32 @@ function read(input: { scrollOk: string; fullList: string; states: string[]; max
     const count = Math.max(direct, Number(element.dataset.shown) || 0);
     if (count > rows) [rows, list] = [count, nameOf(element)];
     if (count > input.maxRows) long.push(`${nameOf(element)} shows ${count} rows`);
+  }
+  // C3, lists without list markup: repeated siblings that share one `data-testid` (cards in a `div`; an item's own ID
+  // or number in the test id does not make it another kind). They count as a
+  // list when they stand in at least three rows, so the marks of a chart, a tab bar or a line of chips are none; not
+  // inside a list counted above (its items are counted there), a drawing or what is hidden from assistive technology.
+  const groups = new Map<Element, Map<string, HTMLElement[]>>();
+  for (const item of main.querySelectorAll<HTMLElement>('[data-testid]')) {
+    const parent = item.parentElement;
+    if (parent === null || parent.matches(input.lists) || item.closest('svg, [role="img"], [aria-hidden="true"]'))
+      continue;
+    if (!shown(item)) continue;
+    // an item's own ID or number inside its test id (`subcard.<record id>`, `row.3`) names the same kind of item
+    const kind = item.dataset
+      .testid!.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '*')
+      .replace(/([.:-])\d+$/, '$1*');
+    const byId = groups.get(parent) ?? new Map<string, HTMLElement[]>();
+    byId.set(kind, [...(byId.get(kind) ?? []), item]);
+    groups.set(parent, byId);
+  }
+  for (const byId of groups.values()) {
+    for (const [id, items] of byId) {
+      const lines = new Set(items.map((item) => Math.round(item.getBoundingClientRect().top))).size;
+      if (lines < 3) continue;
+      if (items.length > rows) [rows, list] = [items.length, `${id} (siblings)`];
+      if (items.length > input.maxRows) long.push(`${id} (siblings) shows ${items.length} rows`);
+    }
   }
   // C12: boxes that hold more than they show sideways (the innermost ones)
   const wide: HTMLElement[] = [];
@@ -224,6 +261,7 @@ async function figuresAt(page: Page, size: CalmSize): Promise<CalmFigures & { re
   await settled(page);
   const raw = await page.evaluate(read, {
     scrollOk: SCROLL_OK,
+    lists: LISTS,
     fullList: FULL_LIST,
     states: RAW_STATES,
     maxRows: MAX_ROWS,
