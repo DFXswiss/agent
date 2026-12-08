@@ -221,6 +221,23 @@ def test_the_history_of_the_head_and_its_base_is_fetched_from_the_public_reposit
     assert again.done == ["git trusts the workspace"]
 
 
+def test_a_git_directory_that_cannot_be_read_ends_the_check(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONTRIBUTING.md "Python versions": only a missing `.git` means "no checkout"; any other error ends the check
+    instead of a `git init` over it."""
+    real_stat = Path.stat
+
+    def stat(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path.name == ".git":
+            raise PermissionError(13, "Permission denied")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    recorder = Recorder()
+    assert ci.main(["static"], ENV, recorder.steps) == 1
+    assert recorder.lines[-1] == f"agent-ci: {root / '.git'} cannot be read (Permission denied) ended with 1"
+    assert "git init" not in recorder.done
+
+
 @pytest.mark.parametrize(
     "changes",
     [

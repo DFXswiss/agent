@@ -215,7 +215,7 @@ def test_every_metric_of_the_rules_is_written_by_the_exporter_or_the_controller(
     used = set(re.findall(r"\b(agent_ci_[a-z_]+)\b", expressions))
     assert used == {
         "agent_ci_github_actions_oldest_queued_seconds",
-        "agent_ci_oldest_waiting_seconds",
+        "agent_ci_oldest_room_wait_seconds",
         "agent_ci_github_actions_textfile_timestamp_seconds",
         "agent_ci_github_actions_read_ok",
     }

@@ -83,8 +83,9 @@ from psycopg.rows import dict_row
 
 from agent_runner.admission import CI
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
+from agent_runner.ci.github import REF
 from agent_runner.ci.link import LinkRefused
-from agent_runner.ci.repos import branch_name, repo_name
+from agent_runner.ci.repos import repo_name
 from agent_runner.ci.setup import SLUG
 from agent_runner.crypto.encoding import format_time
 from agent_runner.operations import settings as workgroup_settings
@@ -236,6 +237,7 @@ def head_env(value: object) -> tuple[tuple[str, str], ...]:
     if not isinstance(value, dict):
         raise LinkRefused("request_invalid")
     repo, number, sha, base = (value.get(key) for key in ("repo", "number", "sha", "base_ref"))
+    # the base branch by the controller's own rule for it (`github.REF`), so every head it accepts is one this takes
     if (
         repo_name(repo) is None
         or not isinstance(number, int)
@@ -243,7 +245,8 @@ def head_env(value: object) -> tuple[tuple[str, str], ...]:
         or not 1 <= number <= NUMBER_MAX
         or not isinstance(sha, str)
         or SHA.fullmatch(sha) is None
-        or branch_name(base) is None
+        or not isinstance(base, str)
+        or REF.fullmatch(base) is None
     ):
         raise LinkRefused("request_invalid")
     return (

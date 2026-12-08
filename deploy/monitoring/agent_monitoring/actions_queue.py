@@ -38,8 +38,10 @@ from typing import Any
 
 API = "https://api.github.com"
 FILE = "agent_ci_github_actions.prom"
-PAGES = 3
-"""At most 300 runs per state and repository: more would only say "very long" more precisely."""
+PAGES = 2
+"""At most 200 runs per state and repository - more would only say "very long" more precisely - so one repository on
+a 5-minute timer needs at most 48 reads an hour, within GitHub's 60 per address without a token; more repositories
+or a shorter interval need `--token-file`."""
 STATUSES = ("queued", "in_progress")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 Fetch = Callable[[str], Any]

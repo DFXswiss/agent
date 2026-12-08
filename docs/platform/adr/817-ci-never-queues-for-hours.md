@@ -134,8 +134,9 @@ of the measurement and takes effect with the merge.
 
 The controller already writes `agent_ci_checks_waiting` and `agent_ci_oldest_waiting_seconds`
 (`agent_ci.prom`). `deploy/monitoring/agent_monitoring/actions_queue.py` reads the queued and running runs of the
-configured public repositories from GitHub every few minutes (no token needed; at most three reads per repository and
-state, `PAGES`) and writes `agent_ci_github_actions_runs{repo,workflow,status}` and
+configured public repositories from GitHub every few minutes (at most two reads per repository and state, `PAGES`: one
+repository on a 5-minute timer needs at most 48 reads an hour, within GitHub's 60 per address without a token; more
+repositories or a shorter interval need a read-only token, `--token-file`) and writes `agent_ci_github_actions_runs{repo,workflow,status}` and
 `agent_ci_github_actions_oldest_queued_seconds{repo,workflow}` into a textfile. `alerting/ci-queue.yaml` has four
 rules: `ci-github-actions-queue-wait` when a run of a watched repository has waited more than 15 minutes for 5
 minutes, `ci-platform-checks-wait` when a check of the platform CI has waited more than 15 minutes for room,

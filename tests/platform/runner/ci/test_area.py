@@ -351,8 +351,9 @@ HEAD = {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"}
         {**HEAD, "sha": "abc"},
         {**HEAD, "sha": SHA.upper()},
         {**HEAD, "sha": 5},
-        {**HEAD, "base_ref": "../main"},
         {**HEAD, "base_ref": "develop\nX=1"},
+        {**HEAD, "base_ref": "a b"},
+        {**HEAD, "base_ref": "x" * 256},
         {**HEAD, "base_ref": None},
     ],
 )
@@ -381,6 +382,20 @@ def test_a_check_gets_the_head_it_checks_as_its_environment(world: World, spool:
         "AGENT_CI_HEAD_SHA": SHA,
         "AGENT_CI_BASE_REF": "develop",
     }
+
+
+@pytest.mark.parametrize("base", ["_wip", "release/2026.12", "b" * 255, "a/b/c/d/e/f/g/h/i/j/k/l"])
+def test_every_base_branch_the_controller_accepts_is_taken(world: World, spool: Path, base: str) -> None:
+    """The base branch is checked by the controller's own rule (`github.REF`): a head the controller follows never ends
+    `request_invalid` here for its branch name alone."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = (await area.handle("check", {**request(), "head": {**HEAD, "base_ref": base}}))["check_id"]
+        assert (await _ended(area, check_id))["state"] == "passed"
+
+    _run(world, body, spool=spool)
+    assert world.started[-1]["env"]["AGENT_CI_BASE_REF"] == base
 
 
 def test_the_unpack_strips_github_s_top_directory() -> None:

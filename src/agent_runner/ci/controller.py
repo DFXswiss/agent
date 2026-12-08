@@ -105,7 +105,8 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
 `agent_ci_checks_ended_total{state}`, `agent_ci_release_pulls_total{outcome}` (`opened`, `branch_missing`),
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
-`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
+`agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (only checks
+whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
 
 The controller never stores a token or the app key; its log lines carry IDs and codes only. The target of an audit row
@@ -371,6 +372,18 @@ class Metrics:
         runs = [run for head in heads for run in head.runs]
         waiting = [run for run in runs if run.state == "queued"]
         oldest = max((now - run.queued_at for run in waiting), default=0.0)
+        # ADR-817: only checks whose Review 1 comment was found wait for room; the wait counts from the later of their
+        # queueing and the finding (a check held for Review 1 waits for the review, not for the platform)
+        room = max(
+            (
+                now - max(run.queued_at, head.reviewed_at if head.reviewed_at is not None else run.queued_at)
+                for head in heads
+                if head.reviewed
+                for run in head.runs
+                if run.state == "queued"
+            ),
+            default=0.0,
+        )
         age = 0.0 if self.polled_at is None else now - self.polled_at
         metrics = [
             counter("agent_ci_heads_accepted_total", "Pull request heads whose checks run.", None, self.accepted),
@@ -392,6 +405,11 @@ class Metrics:
             gauge("agent_ci_checks_running", "Checks running in a CI VM.", sum(run.state == "running" for run in runs)),
             gauge("agent_ci_checks_waiting", "Checks queued for capacity.", len(waiting)),
             gauge("agent_ci_oldest_waiting_seconds", "Age of the oldest queued check.", round(oldest, 3)),
+            gauge(
+                "agent_ci_oldest_room_wait_seconds",
+                "How long the oldest check whose Review 1 comment was found has waited for room.",
+                round(room, 3),
+            ),
             gauge("agent_ci_poll_age_seconds", "Seconds since the last complete poll.", round(age, 3)),
         ]
         for name, text, pair in (

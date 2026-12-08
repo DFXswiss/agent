@@ -1186,6 +1186,15 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     assert "agent_ci_checks_waiting 1" in text
     assert "agent_ci_checks_running 1" in text
     assert "agent_ci_oldest_waiting_seconds 60" in text
+    # ADR-817: a check held for Review 1 waits for the review, not for room
+    assert "agent_ci_oldest_room_wait_seconds 0" in text
+    reviewed = Head(repository, 8, SHA, None, [Run(check, 10.0), Run(check, 40.0)], reviewed=True, reviewed_at=30.0)
+    released = Head(repository, 9, SHA, None, [Run(check, 5.0)], reviewed=True)  # a release rule's head: no finding
+    text = metrics.render([head, reviewed, released], 70.0)
+    assert "agent_ci_oldest_waiting_seconds 65" in text
+    assert "agent_ci_oldest_room_wait_seconds 65" in text  # the release head's, waiting since it was queued
+    text = metrics.render([head, reviewed], 70.0)
+    assert "agent_ci_oldest_room_wait_seconds 40" in text  # from the finding at 30, not from its queueing at 10
     assert "agent_ci_poll_age_seconds 0" in text
     assert "agent_ci_pickup_seconds_sum 2.5" in text
     assert "agent_ci_check_seconds_count 1" in text

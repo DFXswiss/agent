@@ -35,9 +35,9 @@ tests:
   # start at once.
   - interval: 1m
     input_series:
-      - series: 'agent_ci_oldest_waiting_seconds{server="device-a"}'
+      - series: 'agent_ci_oldest_room_wait_seconds{server="device-a"}'
         values: '0+60x40'
-      - series: 'agent_ci_oldest_waiting_seconds{server="device-b"}'
+      - series: 'agent_ci_oldest_room_wait_seconds{server="device-b"}'
         values: '0x40'
     alert_rule_test:
       - eval_time: 20m

@@ -192,11 +192,24 @@ def pg_version() -> str:
     return Path(pg_bin()).parent.name
 
 
+def _checkout() -> bool:
+    """Whether the workspace is a git checkout already (a run outside the CI VM). `stat`, never `Path.exists`
+    (CONTRIBUTING.md, "Python versions"): only a missing `.git` is no checkout; one that cannot be read ends the
+    check."""
+    try:
+        (ROOT / ".git").stat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise CheckFailed(1, f"{ROOT / '.git'} cannot be read ({error.strerror})") from error
+    return True
+
+
 def history(steps: Steps, head: Head) -> None:
     """Module docstring step 1. Root reads the checkout after it belongs to the account `ci` (the plan, the scope), so
     git is told to trust it."""
     steps(["git", "config", "--global", "--add", "safe.directory", str(ROOT)], what="git trusts the workspace")
-    if (ROOT / ".git").exists():
+    if _checkout():
         return
     steps(["git", "init", "-q"], what="git init")
     steps(["git", "remote", "add", "origin", f"https://github.com/{head.repo}.git"], what="git remote")

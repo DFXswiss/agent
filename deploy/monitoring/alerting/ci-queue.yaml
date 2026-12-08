@@ -3,7 +3,8 @@
 # Producers: the exporter `python -m agent_monitoring.actions_queue` on the monitoring host (a timer every few minutes,
 # agent_ci_github_actions.prom: queued and running runs of the watched public repositories per workflow file, the age
 # of the oldest queued run, whether the lists were read) and the CI controller `agent-ci` on a pool device
-# (agent_ci.prom: agent_ci_oldest_waiting_seconds, the age of the oldest check that waits for room). Both reach
+# (agent_ci.prom: agent_ci_oldest_room_wait_seconds, how long the oldest check whose Review 1 comment was found has
+# waited for room; a check held for Review 1 does not count). Both reach
 # Prometheus through node_exporter's textfile collector like the runner's file.
 #
 # The rules, all in folder Infrastructure, labels severity and component="ci", noDataState and execErrState OK like
@@ -94,7 +95,8 @@ groups:
         annotations:
           summary: A check of the platform CI has waited more than 15 minutes for room on its device
           description: >-
-            agent_ci_oldest_waiting_seconds of the CI controller is above 900. The device's admission of kind ci finds
+            agent_ci_oldest_room_wait_seconds of the CI controller is above 900: a check whose Review 1 comment was
+            found has waited that long. The device's admission of kind ci finds
             no room for the checks that wait (agent_ci_checks_waiting); see the device's capacity and spec 16 section
             6.6.
         data:
@@ -105,7 +107,7 @@ groups:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
-                max by (server) (agent_ci_oldest_waiting_seconds)
+                max by (server) (agent_ci_oldest_room_wait_seconds)
               instant: true
               range: false
               intervalMs: 1000
