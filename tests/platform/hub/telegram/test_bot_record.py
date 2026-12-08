@@ -263,6 +263,31 @@ def test_a_rotation_keeps_the_row_and_delete_marks_it_removed(bot: Bot) -> None:
     assert bot.claimed()
 
 
+def test_deleting_a_record_of_another_kind_leaves_the_mirror_alone(bot: Bot) -> None:
+    """`delete_record` marks a mirror row removed only for `telegram_bot`: deleting the owner's record of another kind
+    through `DELETE /v1/me/credentials/{kind}` changes no `telegram_bot_use` row."""
+    record = bot.created()
+    execute(bot.hub, "UPDATE hub.telegram_bot_use SET state = 'ok', claimed = true WHERE owner_id = %s", bot.user.id)
+    other = uuid7()
+    # the owner's primary record of another kind: a copy of the stored row, so every column check holds
+    execute(
+        bot.hub,
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) SELECT %s, owner_id, 'kas', version, epoch, header_text, ct, sig, updated_at, created_at, true"
+        " FROM hub.credential WHERE id = %s",
+        other,
+        record["header"]["id"],
+    )
+    every_row = "SELECT * FROM hub.telegram_bot_use ORDER BY credential_id"
+    before = bot.rows(every_row)
+    assert before
+    assert bot.user.browser.delete("/v1/me/credentials/kas").json() == {}
+    assert bot.rows("SELECT count(*) FROM hub.credential WHERE id = %s", other) == [(0,)]
+    assert bot.rows(every_row) == before
+    assert bot.claimed()
+    assert bot.removed() == []
+
+
 def test_a_removed_row_of_the_same_record_is_taken_back(bot: Bot) -> None:
     """A write that names the record ID of a removed row takes that row back with a fresh state (never a second row
     of one record)."""
