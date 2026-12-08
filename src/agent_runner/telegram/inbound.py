@@ -16,28 +16,30 @@ person, a group or supergroup, a `channel_post`, a bot, no `from`, any other upd
 next pass with the record that names the new account), `WAIT` when it must wait (the poller stops the batch there and
 offers it again):
 
-- **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer
-  known on this device, or running without a claimed orchestrator (`runner.orchestrator` not relaying) - : the fixed
-  "not running" text, nothing is started. Paused (`suspended`): resumed by the existing path (`prompts.resume` under the
-  delivery's lock, as `modes.drivers` wakes a session) and kept. Starting or resuming: kept. Running on a guest
-  without the change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is
-  stored `delivering` with its event ID, then the guest's agent tool signs the text as a prompt of its own task with
-  that event ID (`guestlink.orchestrator_telegram`, I7) - `prompt_id(bot, update)` at the first hand-over, the stored
-  one at every later hand-over on this device, also after a new token of the same bot (another device derives it
-  afresh: the residual risk of ADR-706 section 4): an answer stores `accepted` with the prompt's
-  `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, another device handed this update over before
-  the bot moved here) stores `accepted` too and sends nothing; `state_conflict`
-  with the cause `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed
-  "not running" text at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent,
-  and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest,
-  `unavailable`, an outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the
-  hub refuses a repeat (`prompt_taken`, then `accepted`), so the text arrives at most once. An update found
-  `delivering` (the daemon stopped after the hand-over) is handed over again the same way. A kept update gets
-  `MAX_HOLDS` passes, then the fixed "not delivered" text, or "may not have arrived" (`uncertain`) once any hand-over
-  had an unknown outcome. Such an update (`unknown` on its row, also one found `delivering`) is never told "not
-  running" or "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it
-  `uncertain` with "may not have arrived" and nothing else; an account no longer linked settles it `uncertain` with no
-  text (the chat is no longer linked), never counted `refused`.
+- **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
+  on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
+  text, nothing is started. Paused (`suspended`): resumed by the existing path (`prompts.resume` under the delivery's
+  lock, as `modes.drivers` wakes a session) and kept. Starting or resuming, or running while its orchestrator's keys are
+  not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
+  change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
+  with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
+  (`guestlink.orchestrator_telegram`, I7) - `prompt_id(bot, update)` at the first hand-over, the stored one at every
+  later hand-over on this device, also after a new token of the same bot (another device, or this one after a record of
+  another bot dropped the rows, derives it afresh: the residual risk of ADR-706 section 4): an answer stores `accepted`
+  with the prompt's `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, another device handed this
+  update over before the bot moved here) stores `accepted` too and sends nothing; `state_conflict` with the cause
+  `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
+  at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent, and this text never
+  will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest, `unavailable`, an
+  outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the hub refuses a repeat
+  (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above). An update
+  found `delivering` (the daemon stopped
+  after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the fixed "not
+  delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome. Such an update
+  (`unknown` on its row, also one found `delivering`) is never told "not running" or "not delivered": an ended or not
+  relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have arrived" and
+  nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer linked), never
+  counted `refused`.
 - the fixed texts are sent once, best effort; a `403` counts a blocked chat, a `401` raises `Revoked` (the poller stops
   until the record changes).
 
@@ -123,9 +125,9 @@ def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
     and whose random part is an HMAC of the bot and the update ID under a key derived from the bot's token
     (`Bot.prompt_key`) - every device that holds the token derives the same ID, so the hub refuses a second hand-over of
     one update (module docstring), and nobody without the token can guess it. Only the first hand-over derives it:
-    `handle` reuses the ID stored with that hand-over, so a new token of the same bot never makes a second prompt on
-    this device. Another device derives the ID afresh: after a new token it differs (the residual risk of ADR-706
-    section 4)."""
+    `handle` reuses the ID stored with that hand-over, so a new token of the same bot makes no second prompt while the
+    stored row exists. Another device, or this one after a record of another bot dropped the rows (`store.set_record`),
+    derives the ID afresh: after a new token it differs (the residual risk of ADR-706 section 4)."""
     found = _message(update)
     date = integer(found[0].get("date")) if found is not None else None
     message = f"{found_bot.bot_id}:{int(update['update_id'])}".encode()
@@ -284,9 +286,9 @@ async def _not_ready(
             outcome = await deliverer.resumer.resume(current)
         log_line(item.context, f"resume owner={item.owner} session_id={item.poll.session_id} outcome={outcome}")
         return await _hold(item)
-    if current.state not in RUNNING:
+    if current.state not in RUNNING or pairing is None:  # starting: its orchestrator's keys are not registered yet
         return await _hold(item)
-    if pairing is None or pairing.state not in orchestrator_store.RELAYING:
+    if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
         return await _final(item, texts.NOT_RUNNING)
     return None
 

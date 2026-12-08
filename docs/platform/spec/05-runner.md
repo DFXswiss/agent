@@ -2490,7 +2490,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 ### 11.1 Device request handling
 
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
-(`seq` 1..n). Expiry 15 min; at most one active request of each kind and slot per user per device (KOR-73, ADR-100
+(`seq` 1..n). Expiry 15 min (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `EXPIRY_BY_KIND`); at most one active request of each kind and slot per user per device (KOR-73, ADR-100
 §2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
 side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 200 slots per user and kind -
 `MAX_SLOTS`, the subscriptions a user may hold -, a further root is `busy`).
@@ -3594,9 +3594,11 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    next `getUpdates` confirms it at Telegram) only after it is settled (`accepted`, `uncertain`, `refused` or
    `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s. A link (below)
    ends the batch as well: the rest is judged at the next pass with the record that names the new account. The
-   version the link wrote is kept (`telegram_poll.linked_version`); while the cached record is older (its re-read after
-   the write failed, and the hub sends the writing device no change notice), the pass fetches the record first and,
-   when that fails too, waits without a `getUpdates`, so no text of the new account is judged with the older record. Right
+   version and ID of the record the link wrote are kept (`telegram_poll.linked_version`, `linked_record`); while the
+   cached record is that record at an older version (its re-read after the write failed, and the hub sends the writing
+   device no change notice), the pass fetches the record first and, when that fails too, waits without a `getUpdates`,
+   so no text of the new account is judged with the older record. Once the cached record holds that version, is another
+   record (a disconnect and a new connection) or none, the wait ends for good (both columns cleared). Right
    after a batch that settled an update, `getUpdates(offset, 0)` confirms the new offset at Telegram before the hub is
    asked again (a failure is logged; the next `getUpdates` confirms it), so a device that loses the owner hands nothing
    it settled to the next one.
@@ -3623,16 +3625,18 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      A request for an owner without a `telegram_bot` record (none cached and the hub answers `404`) is answered
      `failed` `credential_missing` at once; an unreachable hub or another refusal proves no absence and keeps it open.
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
-     or running without a claimed orchestrator → the fixed "not running" text (the bridge never restarts the
-     orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing path (`prompts.resume`
-     under the delivery's lock) and the update `held`; starting or resuming, no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
+     or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
+     bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing
+     path (`prompts.resume` under the delivery's lock) and the update `held`; starting or resuming, running while its
+     orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
      `guest_features.Change("ADR-706")`) → `held`; running → the
      update is stored `delivering` with its event ID and handed to the guest (`POST
      /v1/sessions/{id}/orchestrator/telegram`, §17.3) with that ID as `prompt_id` - at the first hand-over a UUIDv7
      derived from the bot and the update, at every later one the stored ID (also after a new token of the same bot) (millisecond part the message's `date`, random part
      an HMAC-SHA-256 of the bot and update IDs under a key derived from the bot's token, `bot.prompt_key`: every
-     device that holds the token derives the same, and nobody without it can guess it; another device after a new token
-     derives another one, the residual risk of ADR-706 §4), whose agent tool signs it as a `prompt` of
+     device that holds the token derives the same, and nobody without it can guess it; another device after a new token,
+     or this device after a record of another bot dropped the stored rows, derives another one, the residual risk of
+     ADR-706 §4), whose agent tool signs it as a `prompt` of
      its own task with `channel: "telegram"` and that event ID once the hub names this task
      as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and its `status.phase` as `running`,
      `connecting` or `paused`. Any other phase is `not_orchestrator`: the guest answers `409 state_conflict` with
@@ -3646,8 +3650,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      during a paused or connecting transition) → `held` and offered again up to the hold limit; `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
      unreachable guest, `503 unavailable` - → `held` and handed over again at the next pass with the same event ID
-     (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once). An update found
-     `delivering` after a restart of the daemon is handed over again the same way. Once any hand-over of an update had
+     (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once but for the residual risk of ADR-706 §4). An
+     update found `delivering` after a restart of the daemon is handed over again the same way. Once any hand-over of an update had
      an unknown outcome (`unknown` on its row, also one found `delivering`), it is never answered "not running" or
      "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain`
      with the fixed "may not have arrived" text and nothing else; an account no longer linked settles it `uncertain`

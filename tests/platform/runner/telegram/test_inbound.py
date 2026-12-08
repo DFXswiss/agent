@@ -7,12 +7,14 @@ guest is the delivery's double (`support.guest`), as the modes suites have it.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bridge, inbound, store, texts
 from agent_runner.telegram.bot import Account, Bot
@@ -30,6 +32,7 @@ from .support import (
     bot_of,
     guest,
     message,
+    pairing_of,
     refusal,
     run,
 )
@@ -390,16 +393,23 @@ def test_a_paused_orchestrator_is_resumed_and_a_starting_one_awaited(
     run(store_dsn, monkeypatch, body)
 
 
-@pytest.mark.parametrize("ended", ["stopped", "failed", "stopping", "unclaimed", "unknown"])
+async def revoke(rig: Rig) -> None:
+    """The hub revoked the orchestrator of the running session (`runner.orchestrator` `ended`)."""
+    await rig.rows("UPDATE runner.orchestrator SET state = 'ended' WHERE session_id = %s RETURNING session_id", MAIN)
+
+
+@pytest.mark.parametrize("ended", ["stopped", "failed", "stopping", "revoked", "unknown"])
 def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, ended: str
 ) -> None:
     async def body(rig: Rig) -> None:
-        await ready(rig, claimed=ended != "unclaimed")
+        await ready(rig)
         delivery = guest(rig, monkeypatch)
         if ended == "unknown":
             await rig.rows("DELETE FROM runner.session WHERE id = %s RETURNING id", MAIN)
-        elif ended != "unclaimed":
+        elif ended == "revoked":
+            await revoke(rig)
+        else:
             await rig.state(MAIN, ended)
         rig.bot.updates = [message(1, "are you there?")]
         assert await poll(rig) == 0.0
@@ -407,6 +417,26 @@ def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
         assert delivery.env.handed == []
         assert delivery.resumed == []
         assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_starting_orchestrator_keeps_the_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session runs but its orchestrator's keys are not registered yet (no `runner.orchestrator` row: it is
+    starting): the text is kept - never answered "not running" - and handed over once the orchestrator is claimed."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert (await updates(rig))[1][0] == store.HELD
+        async with rig.env.pool.connection() as conn:
+            await orchestrator_store.register(conn, MAIN, pairing_of(MAIN), datetime(2026, 11, 25, tzinfo=UTC))
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "are you there?")]
+        assert rig.bot.sent == []
 
     run(store_dsn, monkeypatch, body)
 
@@ -426,10 +456,12 @@ def test_a_text_that_may_have_arrived_is_never_answered_otherwise(
     settles it `uncertain` with "may not have arrived" and nothing else; nothing is counted `refused`."""
 
     async def body(rig: Rig) -> None:
-        await ready(rig, claimed=path != "not_relaying")
+        await ready(rig)
         delivery = guest(rig, monkeypatch)
         if path == "ended":
             await rig.state(MAIN, "stopped")
+        elif path == "not_relaying":
+            await revoke(rig)
         elif path == "not_orchestrator":
             delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict", cause="not_orchestrator")]
         elif path == "request_invalid":

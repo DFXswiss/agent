@@ -126,7 +126,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   device that serves. So a device whose orchestrator session moved stops at its next pass, whatever its own state, and
   a device with several main sessions of the orchestrator (or of rows from before ADR-763) serves only the one the hub
   names (after a `403` it asks with its next such session). A device the hub refused keeps asking every 30 seconds, without
-  opening the token, and serves again once the hub takes its status (§10). The rule stays the same for any executor
+  opening the token (except once for a cached record version newer than the one its row belongs to: that version is
+  opened and checked with `getMe` first), and serves again once the hub takes its status (§10). The rule stays the same for any executor
   that runs the bridge.
 - Right after it settled updates, the runner confirms the new offset at Telegram (`getUpdates` with that offset and no
   wait) before it asks the hub again, so a device that loses the bot hands nothing it settled to the next one. Should
@@ -138,14 +139,17 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   delivered without a second prompt or a fixed text.
 - Residual risk, stated: the key depends on the token, because no other key is sure to be the same on every device
   that may serve the owner (the owner's `CK` changes its epoch, and a device need not hold the older epochs; a device
-  key or a random key is per device). So one case can still bring a text twice: a hand-over of the update on one
-  device (whatever its outcome, also an accepted one) whose offset Telegram had not yet confirmed (`_acknowledge`
-  failed, or the device stopped before it), then a new token of the same bot and a move of the bot to another device.
-  The second device derives another event ID under the new token,
-  and the hub takes its prompt as a new one. The text then appears twice in the conversation; nothing else is
-  repeated, and the hub's refusal holds for every other case.
+  key or a random key is per device). So two cases can still bring a text twice, both after a hand-over of the update
+  (whatever its outcome, also an accepted one) whose offset Telegram had not yet confirmed (`_acknowledge` failed, or
+  the device stopped before it): a new token of the same bot and a move of the bot to another device, which derives
+  the ID afresh; or, on the same device, a record of another bot in between, which resets the offset and drops the
+  stored update rows (below), and then a record of the first bot with a new token, under which the update offered again
+  gets another ID. In both the hub takes the second prompt as a new one, and the text appears twice in the
+  conversation; nothing else is repeated. Every other repeat of a hand-over carries the stored or the same derived ID
+  and is refused.
 - Telegram numbers updates per bot: a record with another bot starts the offset at 0 and drops the update rows of the
-  former bot.
+  former bot (with their stored event IDs: the second case above); the device's counters `refused` and `blocked`
+  start at 0 as well, as the hub's row of that bot does.
 - For such a text the runner resumes a paused orchestrator session (by the existing resume path; the update waits
   meanwhile) and then hands the text to the guest (`POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`,
   only for the claimed, running orchestrator session). An ended orchestrator gets the fixed "not running" text instead:
@@ -170,7 +174,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   offered again a few seconds later; after 60 passes the chat gets the fixed text that the message was not delivered.
   An unknown outcome (a timeout, a lost answer, the guest's `503 unavailable`, or an update found `delivering` after
   a restart) is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so the text
-  arrives at most once; after 60 such passes the runner settles it `uncertain` and sends the fixed text that the
+  arrives at most once (but for the residual risk above); after 60 such passes the runner settles it `uncertain` and sends the fixed text that the
   message may not have arrived and should be checked in the web. Once any hand-over of an update had an unknown
   outcome (kept as `unknown` on its row), the update is never answered "not running" or "not delivered": an ended or
   not relaying session, `not_orchestrator`, `request_invalid` and the 60-pass limit settle it `uncertain` with the
@@ -269,12 +273,14 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   dropped without an answer.
 - **The prompt is the user's.** It is signed by the user's own agent inside the orchestrator's session, so every reader
   checks it as every prompt (E1–E6), and it is marked as coming over Telegram in the sealed body and in the sender line.
-- **Residual risks, stated.** Whoever controls a linked Telegram account can instruct the orchestrator as the user;
-  the user removes the account in the web. Telegram sees the texts in clear; the user is told and confirms. A leaked
+- **Residual risks, stated.** Whoever controls a linked Telegram account can instruct the orchestrator as the user
+  and reads every answer the orchestrator writes from then on (each is mirrored to every linked chat); the user
+  removes the account in the web. Telegram sees the texts in clear; the user is told and confirms. A leaked
   token lets its holder read the bot's updates and write into the linked chats until the user revokes it at BotFather;
   the device reports `conflict` when another consumer polls and `token_revoked` after the revocation. A text may
   reach the conversation twice after a hand-over of the update (whatever its outcome) whose offset Telegram had not
-  yet confirmed, then a new token of the same bot and a move to another device (§4).
+  yet confirmed, then either a new token of the same bot and a move to another device, or on the same device a record
+  of another bot in between and then the first bot again with a new token (§4).
 - **Claims on a bot.** The hub cannot check who owns a bot, so a bot's claim waits for the serving device's `getMe`
   with the claimant's token (§2): a user who names another person's bot ID without its token never blocks the owner,
   and a failed check (`401`, another bot) releases the claim. The remaining window: until the claimant's device
@@ -338,11 +344,14 @@ E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware
 used only by the central executor, never on a runner device. The Telegram bridge of this ADR does not follow that yet:
 it opens the `telegram_bot` record, calls the Bot API with its token and seals and writes record versions on the runner
 device that serves the hosted orchestrator (`src/agent_runner/telegram/bot.py` `opened`, `bridge.py` `_checked_bot`
-and the poller, `linking.py` `add_account`). The central executor of ADR-538 has no code and no host yet (D-538-2 is
-open), so the bridge has nowhere else to run today.
+and the poller, `linking.py` `add_account`), and it handles the texts in plaintext there: it hands the guest the
+Telegram text of a linked account (`inbound.py` `_hand_over`, `POST /v1/sessions/{id}/orchestrator/telegram`), and the
+mirror reads the assistant texts from the session's drafts in `sync.outbox` and sends them (`mirror.py`). The central
+executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
 - Target: the bridge and the device request `telegram.link` are to move to the central executor of ADR-538 once it
-  exists; the runner then carries only ciphertext and the guest's hand-over of the text. ADR-538 does not list them
+  exists; the runner then carries only ciphertext (the text sealed between the central executor and the guest's boot
+  key, ADR-538 §4a), neither the token nor a text in plaintext. ADR-538 does not list them
   yet (its packages name `github.*`, `mail.find`, `dfx.debug` and the device requests of its own list, not Telegram),
   so that move needs an amendment of ADR-538 by the owner's decision; this ADR does not amend ADR-538.
 - Until the owner decides, this is an open deviation, not a granted exception. The options before the owner: A - grant

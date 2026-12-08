@@ -395,7 +395,7 @@ def test_another_bot_starts_its_updates_afresh(store_dsn: str, monkeypatch: pyte
         delivery = guest(rig, monkeypatch)
         rig.bot.updates = [message(7, "x", user=9999, chat=9999)]
         assert await poll(rig) == 0.0
-        assert (await row(rig)).update_offset == 8
+        assert ((await row(rig)).update_offset, (await row(rig)).refused) == (8, 1)
         assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(7, store.REFUSED)]
         other.updates = [message(3, "to the new bot")]
         await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID), version=2)
@@ -403,7 +403,8 @@ def test_another_bot_starts_its_updates_afresh(store_dsn: str, monkeypatch: pyte
         assert other.offsets == [0, 4]  # the long poll, and the confirmation of the settled update
         assert delivery.env.handed == [(MAIN, "to the new bot")]
         found = await row(rig)
-        assert (found.bot_id, found.update_offset) == (OTHER_BOT_ID, 4)
+        # the counters belong to the bot: the hub's row of the new bot starts at 0 as well
+        assert (found.bot_id, found.update_offset, found.refused, found.blocked) == (OTHER_BOT_ID, 4, 0, 0)
         assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(3, store.ACCEPTED)]
         await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID), version=3)  # the same bot again
         assert await poll(rig) == 0.0
