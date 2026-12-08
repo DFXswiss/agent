@@ -478,6 +478,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'of the page (DFX Workspace, View only), and the counted windows of one subscription (5 hours and week, or the ' +
       'week of Fable: at most 3)',
   },
+  'src/ui/screens/subscriptions/SubscriptionsScreen.tsx': {
+    count: 1,
+    reason: 'the three orders of "Sorted by" (alphabetical, least free, usable again: a closed set)',
+  },
   'src/ui/subscriptions/Why.tsx': {
     count: 3,
     reason:

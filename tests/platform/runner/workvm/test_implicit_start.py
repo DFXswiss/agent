@@ -25,6 +25,7 @@ from agent_runner.workvm.manager import (
     START_PHASES,
     STARTING,
     CallFailed,
+    Place,
     Starting,
     Waiter,
     WorkVms,
@@ -208,7 +209,8 @@ def test_the_starting_answer_names_the_place_among_the_requests_that_still_wait(
 
     answer = world.run(body)
     assert answer["queue_position"] == 3
-    assert answer["message"].startswith(STARTING + " It waits at place 2 of the device's queue; no work VM started")
+    waits = " It waits at place 2 in the queue of this device; no work VM started"
+    assert answer["message"].startswith(STARTING + waits)
     assert answer["message"].endswith("so no estimate.")
 
 
@@ -430,6 +432,30 @@ def test_a_vm_obtained_by_request_clears_a_kept_failure(world: World, monkeypatc
     assert (kept, cleared) == (True, True)
     assert ran["state"] == "running"
     assert [state for state, _ in states(world)].count("created") == 2  # the requested VM and the new implicit one
+
+
+def test_a_time_out_answered_later_keeps_the_place_from_that_answer_on(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-07: an implicit start that times out while no call waits is answered to the next call only; the session
+    waits from that answer on before it asks again. The place of the start's scope is kept for the full kept time from
+    that answer - once, and only while it is still kept: an expired place is not brought back."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.0)
+    key = ("task", TASK)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await current_guest_vm(vms)
+        found = []
+        for left_s in (4, 0):  # 4 s before the place would end, then at the moment it ended
+            await fail_unobserved(world, vms, session())
+            vms.places[key] = place = Place(0.0, world.now, kept_until=world.now + timedelta(seconds=left_s))
+            with pytest.raises(CallFailed):
+                await vms.call(None, session(), "workvm_exec", EXEC)
+            found.append((place.kept_until - world.now).total_seconds() if place.kept_until else None)
+        return [found, vms._kept_seconds()]
+
+    found, kept_s = world.run(body)
+    assert found == [kept_s, 0.0]
 
 
 def test_a_request_clears_only_the_failure_of_the_scope_that_gets_the_vm(
