@@ -27,7 +27,7 @@ A session's gateway holds the credential it was provisioned with at the start (`
   such an access, for a subagent and for a session that is still starting it fails as before.
 - **Served across families** (ADR-791 section 5): before a renewal, and for a `suspended` session at every run, a
   session whose gateway refused a model of another provider family (`model.usage`), or whose binding names another
-  family than its access or a model its family does not serve (a session served across families before the binding
+  family than its access or a model of the other family (a session served across families before the binding
   existed), fails with `model_not_allowed` (with its `session.status` event) and its guest session is stopped, so it
   never stays idle swallowing prompts; a new prompt starts a new session of the task.
 - Renewal and withdrawal of one session run under one lock (`Provisions.lock`) and a withdrawn session is never
@@ -280,13 +280,14 @@ async def _moved(env: SessionEnv, session: LocalSession) -> bool:
 async def misbound(env: SessionEnv, session: LocalSession) -> bool:
     """The session is served across provider families (ADR-791 section 5): its gateway refused a model of another
     family (`access.Provisions.refused`, `model.usage`), or its binding names another family than its access, or a
-    model its family does not serve (a session served across families before the binding existed)."""
+    model of the other family (a session served across families before the binding existed). A model of its own family
+    that this device's catalog does not list is no such case (a catalog of another release)."""
     if session.id in provisions(env.context).refused:
         return True
     family, model = await access.binding(env, desired_of(env, session))
     if family is None:
         return False
-    return access.FAMILY_OF[str(session.model_access)] != family or not access.family_serves(env.catalog, family, model)
+    return access.FAMILY_OF[str(session.model_access)] != family or access.foreign(env.catalog, family, model)
 
 
 async def _ended_misbound(env: SessionEnv, session: LocalSession) -> bool:

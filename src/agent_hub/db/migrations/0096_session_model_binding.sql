@@ -10,7 +10,7 @@
 --
 -- A live session (not `stopped`/`failed`) that already reported its access is bound to what it reported: its access's
 -- family and its model. A session that was served across families before this change (a model of one family next to
--- an access of the other) therefore carries a binding whose model its family does not serve; the runner ends it with
+-- an access of the other) therefore carries a binding to a model of the other family; the runner ends it with
 -- `model_not_allowed` (ADR-791 section 5). Ended sessions keep NULL: what they ran on is history.
 --
 -- Additive: the previous hub code starts on this schema and ignores the new columns.

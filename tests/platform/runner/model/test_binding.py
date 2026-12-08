@@ -6,11 +6,12 @@
   family and runs that model, whatever the preferences, the fallback settings or the task's consent say.
 - The hub's binding (`binding` of the device state) serves a session continued on this device after a failure
   elsewhere; the binding this device stored wins over it.
-- A binding whose model its family does not serve is refused (`model_not_allowed`); a bound session without an
-  access of its family waits (a release) or fails `model_access_unavailable`.
+- A binding to a model of the other family is refused (`model_not_allowed`); one to a model of its own family that
+  this device's catalog does not list, and a bound session without an access of its family, wait (a release) or fail
+  `model_access_unavailable`.
 - A running or paused session served across families - its binding names another family than its access or a model
-  its family does not serve, or its gateway refused a model of another family - fails `model_not_allowed` and its
-  guest session is stopped (never an idle session that swallows prompts).
+  of the other family, or its gateway refused a model of another family - fails `model_not_allowed` and its guest
+  session is stopped (never an idle session that swallows prompts); one that ended meanwhile is left as it is.
 
 Real starts, resumes and journal handling against the fake guest, the credential hub and a real store."""
 
@@ -41,6 +42,7 @@ PLATFORM_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 KEY = "Bearer test-platform-key-SECRETMARKER-0123456789abcdef"
 OWN = limits.own_key(ALICE)
 BOUND = "SELECT bound_family, bound_model_id FROM runner.session WHERE id = %s"
+BIND = "UPDATE runner.session SET bound_family = %s, bound_model_id = %s WHERE id = %s"
 UNBIND = "UPDATE runner.session SET bound_family = NULL, bound_model_id = NULL WHERE id = %s"
 """A session resolved before the binding existed."""
 
@@ -213,7 +215,7 @@ def test_a_bound_session_without_an_access_of_its_family_fails_with_its_reason(s
 @pytest.mark.parametrize("state_", ["working", "idle", "suspended"])
 def test_a_session_served_across_families_before_the_binding_ends_visibly(store_dsn: str, state_: str) -> None:
     """A session that already ran across families when the binding came (the hub bound it to its access's family and
-    its model, which that family does not serve): the renewal fails it `model_not_allowed` and stops its guest
+    its model, a model of the other family): the renewal fails it `model_not_allowed` and stops its guest
     session, also while it is paused."""
 
     async def body(found: FKit) -> None:
@@ -260,6 +262,46 @@ def test_a_well_bound_session_and_an_unbound_one_stay(store_dsn: str) -> None:
         access.provisions(found.context).refused.add(sid)
         await gateways.check_binding(senv, await found.stored(sid))
         assert await failed_with(found, sid) == []
+
+    run(store_dsn, None, body)
+
+
+def test_a_model_of_its_own_family_the_catalog_does_not_list_is_not_served_across_families(store_dsn: str) -> None:
+    """A binding to a model of the session's own family that this device's catalog does not list (a catalog of another
+    release): the running session is not ended, and a resolution finds no access for the required model instead of
+    refusing it as served across families."""
+
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running(found)
+        async with found.env.pool.connection() as conn:
+            await conn.execute(BIND, (access.CLAUDE, "claude-unlisted-1", sid))
+        assert not await gateways.misbound(senv, await found.stored(sid))
+        await gateways.refresh_all(senv, set())
+        assert await failed_with(found, sid) == []
+        with pytest.raises(AccessRefused) as refused:
+            await access.resolve(senv, desired())
+        assert refused.value.reason == "model_access_unavailable"
+
+    run(store_dsn, None, body)
+
+
+def test_a_session_that_ended_before_it_is_ended_is_left_as_it_is(store_dsn: str) -> None:
+    """`_ended_misbound` reads the session before it fails it; when the session ended meanwhile (stopped by a person),
+    no second end is recorded and no guest session is stopped again."""
+
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running(found)
+        session = await found.stored(sid)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET bound_family = 'openrouter' WHERE id = %s", (sid,))
+        await found.state(sid, "stopped")
+        await gateways.refresh(senv, session)  # the row read before the stop
+        assert await failed_with(found, sid) == []
+        assert "stop" not in controls(found, sid)
+        assert f"runner.model model_not_allowed session_id={sid}" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
 
     run(store_dsn, None, body)
 

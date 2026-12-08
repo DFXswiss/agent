@@ -56,9 +56,14 @@ every prompt. The chain in the code (develop at 861a62dd):
    access (ADR-081 §3, a release time, `quota_wait`) or fails `model_access_unavailable`; it is never served from the
    other family. The DFX choice of a wait counts only accesses of the session's family.
 5. **No silent dead session.** A session served across families fails `model_not_allowed` (a new session failure
-   reason) and its guest session is stopped: a binding whose model its family does not serve (refused at the
-   resolution), a binding of another family than the session's access, or a `400` of its gateway for a model of the
-   other family (`model.usage`; a refused model of the same family that the catalog does not list is left as it is).
+   reason) and its guest session is stopped: a binding to a model of the other family (refused at
+   the resolution), a binding of another family than the session's access, or a `400` of its gateway for a model of the
+   other family (`model.usage`). A model of the session's own family that a device's catalog does not list (a catalog
+   of another release) is no such case: it stays a required model that waits or fails `model_access_unavailable`, and
+   its refusal is left as it is. The successor of such a session (the task's next main session after a prompt) does not
+   restore its checkpoint (`agent_hub.contexts.start_failures.refused`, `context_refused`): it starts a new
+   conversation on its own binding and reads the task's messages, since the old conversation carries the other
+   family's model.
    The runner checks this before every renewal of a running session and for every `suspended` one
    (`model.gateways.misbound`). The hub gives such a failure no automatic next attempt (`agent_hub.sessions.recovery`):
    a prompt starts the task again in a new session with its own binding.

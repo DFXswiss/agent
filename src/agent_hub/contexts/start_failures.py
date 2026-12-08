@@ -12,8 +12,10 @@ the workgroup, since the platform's next attempt (`agent_hub.sessions.recovery`)
 from it failed `FAILURES_MAX` times (never again), or when the task's previous start - the newest main session created
 before `session`, without one a device refused for lack of capacity (it never got to its restore, `CAPACITY`) -
 failed from it (the next start goes without it; when that one fails as well, the checkpoint was not the cause, and the
-start after it may try it once more). Instead of `context` the session's entry then names `context_refused
-{object_id}`: the runner takes the reported emergency path `restore_failed` at once (workspace from the task's branch,
+start after it may try it once more), or when that previous main session failed with `model_not_allowed` (ADR-791:
+its conversation carries a model of the other provider family, so its successor starts a new conversation on its own
+binding instead of resuming one that would be refused again). Instead of `context` the session's entry then names
+`context_refused {object_id}`: the runner takes the reported emergency path `restore_failed` at once (workspace from the task's branch,
 the task's messages) and waits for no checkpoint.
 """
 
@@ -32,6 +34,9 @@ START_FAILURES = frozenset({"sandbox_failed", "agent_start_failed"})
 """Failures of a start that a restored checkpoint may have caused."""
 FAILURES_MAX = 2
 """Failed starts from one checkpoint after which it is never offered again."""
+MODEL_NOT_ALLOWED = "model_not_allowed"
+"""A session served across provider families (ADR-791): its conversation carries the model of the other family, so
+the task's next start goes without its checkpoint - a new session on its own binding."""
 CAPACITY = "capacity_exhausted"
 """A session a device refused for lack of capacity never got to its restore (as `device_state._resume_from`)."""
 RESTORE_REPORTS = "restore_reports"
@@ -50,17 +55,19 @@ def refused(connection: Connection, task_id: str, object_id: str, session_id: st
     count = failures(connection, task_id, object_id)
     if count >= FAILURES_MAX:
         return True
-    if count == 0:
-        return False
     row = connection.execute(
-        "SELECT EXISTS (SELECT 1 FROM hub.context_start_failure f WHERE f.session_id = p.id AND f.object_id = %s)"
+        "SELECT EXISTS (SELECT 1 FROM hub.context_start_failure f WHERE f.session_id = p.id AND f.object_id = %s),"
+        " p.state = 'failed' AND p.state_reason = %s"
         " FROM hub.session s JOIN hub.session p ON p.task_id = s.task_id AND p.depth = 0"
         " AND (p.created_at, p.id) < (s.created_at, s.id) AND (p.first_working_at IS NOT NULL OR p.state <> 'failed'"
         " OR p.state_reason <> %s) WHERE s.id = %s"
         " ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
-        (object_id, CAPACITY, session_id),
+        (object_id, MODEL_NOT_ALLOWED, CAPACITY, session_id),
     ).fetchone()
-    return row is not None and bool(row[0])
+    if row is None:
+        return False
+    failed_from_it, crossed = bool(row[0]), bool(row[1])
+    return crossed or (count > 0 and failed_from_it)
 
 
 def offered(

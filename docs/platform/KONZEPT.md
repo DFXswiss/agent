@@ -1952,6 +1952,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** [ADR-641](adr/641-choose-the-model-of-every-task.md): `task.model_id`, `PUT /v1/tasks/{task}/model`,
   die Liste `GET /v1/orgs/{org}/models` aus dem Modellkatalog und den Zugängen der Person, das Modell als verlangtes
   Modell der Sessions ab dem nächsten Turn, Kontingent je Modell.
+- **Änderung 2026-12-08 (ein Modell und eine Anbieterfamilie je Session):** Jede Session ist ab ihrem Start an ein
+  Modell und an die Anbieterfamilie gebunden, die es bedient (Claude-Abos und API-Schlüssel, oder DFX-Zugang über
+  OpenRouter), für ihre ganze Lebensdauer; ein anderes Modell heißt eine neue Session. Eine Änderung des Task-Modells
+  gilt deshalb nicht mehr „ab dem nächsten Turn“ der laufenden Session, sondern für die nächste Session des Tasks.
+  Wortlaut: „no mixing of DeepSeek with Claude, every session gets a clear assignment“; aus dem Auftrag: „a different
+  model means a new session“. Umsetzung: [ADR-791](adr/791-one-model-and-provider-family-per-session.md).
 
 <a id="e-66"></a>
 

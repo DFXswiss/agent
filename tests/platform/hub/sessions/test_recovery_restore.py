@@ -81,6 +81,29 @@ def working_task(desk: Desk) -> tuple[str, str, str]:
     return task, first, checkpoint
 
 
+def test_the_session_after_one_served_across_families_starts_a_new_conversation(desk: Desk) -> None:
+    """ADR-791: a main session that failed `model_not_allowed` carries a model of the other provider family in its
+    conversation. The task's next main session (a person's prompt; no automatic attempt) is not offered the task's
+    checkpoint and gets `context_refused`, so it starts a new conversation on its own binding; the session after that
+    one is offered the checkpoint again."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    checkpoint = context_object(desk, task, first)
+    desk.walk(first, "idle")
+    desk.transition(first, "failed", "model_not_allowed", model_access="subscription")
+    desk.hub.clock.advance(1)
+    online(desk)
+    second = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    found = entry(desk, second)
+    assert "context" not in found
+    assert found["context_refused"] == {"object_id": checkpoint}
+    assert failures(desk, task) == []
+    desk.transition(second, "stopped", device=placed(desk, second))
+    desk.hub.clock.advance(1)
+    third = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    assert entry(desk, third)["context"]["object_id"] == checkpoint
+
+
 def test_a_checkpoint_whose_start_failed_is_left_out_and_retired_after_two(desk: Desk) -> None:
     task, _first, checkpoint = working_task(desk)
     assert failures(desk, task) == []

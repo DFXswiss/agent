@@ -250,9 +250,9 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
   });
 
   it.each([
-    [{ family: 'claude', model_id: 'claude-opus-5-5' }, 'Opus 5.5 (Claude subscriptions)'],
-    [{ family: 'claude', model_id: null }, 'default model (Claude subscriptions)'],
-    [{ family: 'openrouter', model_id: 'vendor/model-1' }, 'vendor/model-1 (DFX access)'],
+    [{ family: 'claude', model_id: 'claude-opus-5-5' }, 'Opus 5.5 (Claude subscriptions and API keys)'],
+    [{ family: 'claude', model_id: null }, 'default model (Claude subscriptions and API keys)'],
+    [{ family: 'openrouter', model_id: 'vendor/model-1' }, 'vendor/model-1 (DFX access over OpenRouter)'],
   ])('names the model a session is bound to with its provider family (ADR-791)', async (binding, model) => {
     const { events } = await lookPage('idle', null, { binding });
     fireEvent.keyDown(window, { key: 'o', ctrlKey: true });

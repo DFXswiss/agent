@@ -2126,11 +2126,13 @@ kinds of that family (those of the preference, else all of the family in the ord
 as a required model (the family default when none is bound), whatever the preference, the fallback settings or the
 task's consent say. Without an access of its family a session waits like any session on a used-up access (a release
 time) or fails `model_access_unavailable`; DFX access is never the fallback of a session bound to `claude`, and no
-subscription serves a session bound to `openrouter`. A session served across families - a binding whose model its
-family does not serve (refused at the resolution), a binding of another family than the session's access, or a `400`
-of its gateway for a model of the other family (`model.usage`) - fails `model_not_allowed` and its guest session is
-stopped, also while it is `suspended` (`model.gateways.misbound`, run before every renewal); a prompt then starts the
-task again in a new session with its own binding.
+subscription serves a session bound to `openrouter`. A session served across families - a binding to a model of the
+other family (refused at the resolution), a binding of another family than the session's access, or a `400` of its
+gateway for a model of the other family (`model.usage`) - fails `model_not_allowed` and its guest session is stopped,
+also while it is `suspended` (`model.gateways.misbound`, run before every renewal); a model of its own family that
+this device's catalog does not list is a required model without an access, not such a case. A prompt then starts the
+task again in a new session with its own binding, which gets `context_refused` for the task's checkpoint
+(`agent_hub.contexts.start_failures`) and so starts a new conversation that reads the task's messages.
 
 ### 10.2 Gateway (`/model/…` in `agent-guest-api`)
 

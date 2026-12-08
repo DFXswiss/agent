@@ -331,11 +331,13 @@ async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
 async def bound(env: Any, desired: Desired) -> Desired:
     """The session as its walk serves it (ADR-791): a bound session runs only on its family and on its bound model -
     the model as a required model, the family's default (no model) for none -, whatever its preferences say; an
-    unbound one as its entry says. A binding whose model its family does not serve is refused (`NOT_ALLOWED`)."""
+    unbound one as its entry says. A binding to a model of the other family is refused (`NOT_ALLOWED`); a model of its
+    own family that this device's catalog does not list stays a required model (no access serves it: a wait or
+    `model_access_unavailable`, as for any required model)."""
     family, model = await binding(env, desired)
     if family is None:
         return desired
-    if not family_serves(env.catalog, family, model):
+    if foreign(env.catalog, family, model):
         raise AccessRefused(NOT_ALLOWED)
     return replace(
         desired, bound_family=family, bound_model_id=model, model_id_pref=model, model_required=model is not None

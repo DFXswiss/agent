@@ -141,6 +141,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         (request.device_id,),
     ).fetchall()
     sessions = [_entry(request, row) for row in rows if request.view.reads_wg(row[3])]
+    _interrupts(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
     pending: list[dict[str, Any]] = []

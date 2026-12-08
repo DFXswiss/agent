@@ -1212,7 +1212,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   task (`task_row.model_id`; "Default (settings)" when none is chosen), for the task's owner with its reason when no
   access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
   of the conversation (rule E-61, ADR-642), not here - for a bound session (`session_row.binding`, ADR-791) the model
-  it is bound to with its provider family ("Opus 5.5 (Claude subscriptions)", "… (DFX access)"; "default model" for a
+  it is bound to with its provider family ("Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
+  words `session show` uses; "default model" for a
   binding without a model), else the model it runs on (`core/sessions/binding.ts`). Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8"). Only the task's owner
   (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
