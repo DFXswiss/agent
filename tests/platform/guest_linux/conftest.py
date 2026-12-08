@@ -59,8 +59,9 @@ SNAP_UNITS = "snap.*"
 # `systemctl set-environment` or a system environment generator), which the session units would then carry.
 MANAGER_ENV = ("LANG", "PATH")
 MANAGER_RESET = Path("/etc/systemd/system.conf.d/zzzz-agent-guest-tests.conf")
-# The directories of the system environment generators, the first one winning for a name
-# (systemd.environment-generator(7)): a generator is masked by a link to /dev/null of its name in the first.
+# The directories of the system environment generators, the first one with an executable file or a mask of a name
+# winning for it (systemd.environment-generator(7)): a generator is masked by a link to /dev/null of its name in the
+# first.
 ENV_GENERATOR_DIRS = (
     Path("/run/systemd/system-environment-generators"),
     Path("/etc/systemd/system-environment-generators"),
@@ -136,26 +137,36 @@ def _foreign_manager_env() -> list[str]:
 
 def _generators_setting(names: list[str]) -> list[str]:
     """The names of the system environment generators in effect (`ENV_GENERATOR_DIRS`) whose output sets one of
-    `names`; a masked generator (a link to /dev/null) is no regular file and runs no more. Each runs as systemd runs it,
-    with stdin from /dev/null and a time limit (`GENERATOR_TIMEOUT_S`): one that hangs fails the run naming it."""
-    effective: dict[str, Path] = {}
+    `names`. As systemd does, a name is taken by the first directory that holds an executable file or a mask of it (a
+    link to /dev/null, which runs nothing); a file that is not executable is skipped and hides nothing, and one that
+    cannot be started runs nothing. Each runs as systemd runs it, with stdin from /dev/null and a time limit
+    (`GENERATOR_TIMEOUT_S`): one that hangs fails the run naming it."""
+    effective: dict[str, Path | None] = {}
     for directory in ENV_GENERATOR_DIRS:
         if directory.is_dir():
             for path in sorted(directory.iterdir()):
-                effective.setdefault(path.name, path)
+                if path.name in effective:
+                    continue
+                if path.is_symlink() and os.path.realpath(path) == os.devnull:
+                    effective[path.name] = None
+                elif path.is_file() and os.access(path, os.X_OK):
+                    effective[path.name] = path
     setting = []
-    for name, path in sorted(effective.items()):
-        if not path.is_file() or not os.access(path, os.X_OK):
+    for name, generator in sorted(effective.items()):
+        if generator is None:
             continue
-        out = subprocess.run(
-            [str(path)],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=GENERATOR_TIMEOUT_S,
-        ).stdout
-        if any(line.split("=", 1)[0] in names for line in out.splitlines() if "=" in line):
+        try:
+            out = subprocess.run(
+                [str(generator)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=GENERATOR_TIMEOUT_S,
+            ).stdout
+        except OSError:  # no interpreter or not an executable format: systemd cannot run it either
+            continue
+        if any(line.split("=", 1)[0].strip() in names for line in out.splitlines() if "=" in line):
             setting.append(name)
     return setting
 
