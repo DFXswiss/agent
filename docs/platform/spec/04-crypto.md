@@ -186,10 +186,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `settings.workgroup` | wg | user | wg write |
 | `rules.org` (`wg`, `task`, `session`, `ref` empty; the rules of the organization, ADR-478 §2) | org | user | org admin |
 | `rules.workgroup` (`wg` = `scope_id`; `task`, `session`, `ref` empty; the rules of the workgroup, ADR-478 §2) | wg | user | wg write |
-| `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in (`header_invalid`) |
+| `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`) |
 | `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2) | wg | user | wg write; at the hub also: `task` names a task of the event's workgroup (`header_invalid`) |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write; at the hub also: `task` names a task of the event's workgroup (`header_invalid`) |
-| `prompt` | wg | user | wg write; at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in (`header_invalid`) |
+| `prompt` | wg | user | wg write; at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`) |
 | `session.input` (`task` and `session` set, `ref` empty; a text message of the starter of a local session, ADR-308; removed by ADR-484: readers still check stored ones, the hub takes no new one) | wg | user | wg write |
 | `session.output`, `session.tool`, `session.hook`, `session.file`, `session.terminal`, `session.status` | wg | device | assigned to wg, and the session runs on this device |
 | `session.output`, `session.tool`, `session.status` of a local session (its text log, written by its starter's agent on the starter's own computer, which is no device; ADR-308 second revision) | wg | user (an agent: as its user) | `local_session_starter`: wg write; readers still check stored ones; since ADR-484 the hub names no starter, so E7 refuses a new one |
@@ -1073,8 +1073,8 @@ when the author is entitled to the new epoch as well (in-flight outbox items, op
 author is never covered by the grace period – readers accept any epoch they hold a key for; E7 for device-authored session kinds
 the session belongs to the author device (hub), and for `ci.check` the binding of its run to the author device and task
 (hub, §4.3, ADR-691), and for `prompt`, `task.meta`, `task.fields` and `task.agent_name` that `task` names a task of
-the event's workgroup (`scope_id`) - for a task created in the same request the workgroup it is created in (hub,
-§4.3, `header_invalid`); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
+the event's workgroup (`scope_id`) - for a task created in the same request the workgroup it is created in, while no
+stored event of another workgroup names that task ID (hub, §4.3, `header_invalid`); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
 The author's keys and `platform_seq` at `lh` must be the ones it has in the current state of the log (every checker,
 `author_not_writer`): a device that rejoined with new keys (§4.7) or was assigned again under a later certification

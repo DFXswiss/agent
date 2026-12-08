@@ -501,8 +501,8 @@ def append_events(
     `created_tasks` maps the ID of a task the caller creates in this transaction (not stored yet) to its workgroup
     (check 7). Refusals
     raise `HubError`; the results keep the order of `events`. Lock order (callers must keep it): org rows
-    (`FOR SHARE`, sorted), `scope_head` rows (sorted), then the audit lock - so write no audit row in the transaction
-    before this call (module docstring).
+    (`FOR SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), `scope_head` rows
+    (sorted), then the audit lock - so write no audit row in the transaction before this call (module docstring).
     """
     flags = list(notify) if notify is not None else [False] * len(events)
     if len(flags) != len(events):
