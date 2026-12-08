@@ -275,6 +275,38 @@ def test_a_wait_of_telegram_pauses_the_whole_bot(store_dsn: str, monkeypatch: py
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_pause_set_during_a_batch_stops_it_before_the_next_update(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-706 section 6: a pause another task sets while the poller handles a batch (the mirror's `429`) ends the
+    batch before its next update; that update waits for the end of the pause and gets its fixed text once after it."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        checked: dict[str, int] = {}
+        assert await poll(rig, checked=checked) == 0.0
+        original = inbound.handle
+
+        async def handled_then_paused(context: Any, current: Any, found: Any, client: Any, update: Any) -> str:
+            outcome = await original(context, current, found, client, update)
+            bot.pause_of(context, ALICE, BOT_ID).hold(7)  # the mirror got a `429` meanwhile
+            return outcome
+
+        monkeypatch.setattr(inbound, "handle", handled_then_paused)
+        rig.bot.updates = [voice(1), voice(2)]
+        assert await poll(rig, checked=checked) == 7.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
+        monkeypatch.setattr(inbound, "handle", original)
+        rig.env.clock.now += 7
+        assert await poll(rig, checked=checked) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY), (CHAT, texts.TEXT_ONLY)]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_fetch_between_the_two_reads_never_revokes_the_new_token(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

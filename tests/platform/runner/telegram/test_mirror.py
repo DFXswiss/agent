@@ -14,12 +14,13 @@ import httpx
 import pytest
 
 from agent_runner.credentials import cache
-from agent_runner.telegram import bot, bridge, mirror, store, texts
+from agent_runner.telegram import bot, bridge, inbound, mirror, store, texts
 from agent_runner.telegram.bot import Revoked
-from agent_runner.telegram.client import split_text
+from agent_runner.telegram.client import TelegramClient, split_text
 
 from ..credentials.kit import ALICE
 from .support import (
+    BOT_ID,
     CHAT,
     LINKED_AT,
     MAIN,
@@ -331,6 +332,39 @@ def test_a_429_on_a_gap_text_loses_no_gap_text(store_dsn: str, monkeypatch: pyte
         assert await once(rig) == 2.0
         assert rig.bot.sent == [(CHAT, texts.GAP), (SECOND_CHAT, texts.GAP)]
         assert {state for state, _parts, _attempts in (await out(rig)).values()} == {store.FAILED}
+        assert await once(rig) == 2.0  # once each
+        assert len(rig.bot.sent) == 2
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_pause_set_while_gap_texts_go_holds_the_next_chat(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-706 section 6: a pause another task sets after the first chat's gap text went (the poller's `429`) stops the
+    pass before the next chat, whose rows stay `pending` untouched; after the pause that chat gets its gap text once."""
+
+    async def body(rig: Rig) -> None:
+        both = [dict(TWO[0]), {**TWO[1], "linked_at": LINKED_AT}]
+        await ready(rig, both)
+        async with rig.env.pool.connection() as conn:
+            await store.put_out(conn, MAIN, "m1", CHAT, state=store.PENDING, parts_sent=0, attempts=4)
+            await store.put_out(conn, MAIN, "m1", SECOND_CHAT, state=store.PENDING, parts_sent=0, attempts=2)
+        original = inbound.send_fixed
+
+        async def sent_then_paused(context: Any, owner: str, client: TelegramClient, chat_id: int, text: str) -> str:
+            outcome = await original(context, owner, client, chat_id, text)
+            bot.pause_of(context, owner, BOT_ID).hold(5)  # the poller got a `429` meanwhile
+            return outcome
+
+        monkeypatch.setattr(inbound, "send_fixed", sent_then_paused)
+        assert await once(rig) == 5.0
+        assert rig.bot.sent == [(CHAT, texts.GAP)]
+        rows = await out(rig)
+        assert rows[("m1", CHAT)][0] == store.FAILED
+        assert rows[("m1", SECOND_CHAT)] == (store.PENDING, 0, 2)
+        monkeypatch.setattr(inbound, "send_fixed", original)
+        rig.env.clock.now += 5
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, texts.GAP), (SECOND_CHAT, texts.GAP)]
         assert await once(rig) == 2.0  # once each
         assert len(rig.bot.sent) == 2
 
