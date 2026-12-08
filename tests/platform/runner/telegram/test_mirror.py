@@ -1,5 +1,6 @@
-"""ADR-706 I11, outbound: every assistant text of the served session goes once to every linked chat, in order, split
-at 4096 UTF-16 units, read from the session's sealed drafts at send time; tool output never; every answer of Telegram.
+"""ADR-706 I11, outbound: every assistant text of the served session goes at least once to every linked chat, in order,
+split at 4096 UTF-16 units, read from the session's sealed drafts at send time; tool output never; every answer of
+Telegram.
 
 Real PostgreSQL and real sealed outbox drafts (the session area's records), the Bot API double through the runner's own
 Telegram client.
