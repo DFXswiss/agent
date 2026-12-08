@@ -335,8 +335,10 @@ counts as "no limit" (the behaviour before this ADR).
 >   `placement_offline` with the action "Choose automatically" - an existing choice is kept, as a choice of an offline
 >   device is. A **new** choice of a closed device (`POST /v1/tasks` `placement`, `PUT /v1/tasks/{task}/placement`,
 >   `PUT /v1/workgroups/{wg}/placement`) is refused `409 placement_invalid` with the pointer of `device_id`, so nobody
->   pins work to a device that is closed. Opening the device re-runs the scheduler for its workgroups (signal
->   `device.pause`).
+>   pins work to a device that is closed. The workgroup default's stored device sent again with the same `PUT` (the
+>   web dialog and `agent-platform wg placement --vm-per-task` do so when only `vm_per_task` changes) is no new choice
+>   and is kept; a task's own choice sent again is refused. Opening the device re-runs the scheduler for its
+>   workgroups (signal `device.pause`).
 > - **Untouched:** sessions that run there, prompts to them, resumes on their own VM, work VMs, test runs and browsers
 >   of running sessions. A new subagent starts on its parent's device as before (`agent_hub.operations.children`
 >   creates it there without the scheduler), also on a closed device: it belongs to work that already runs.

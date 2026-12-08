@@ -216,11 +216,20 @@ def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_waits(watch: Watch
     target = f"/v1/workgroups/{desk.wg}/placement"
     assert writer.put(target, json={"device_id": other, "vm_id": None}).status_code == 200
     close(operator, other)
-    refused = writer.put(target, json={"device_id": other, "vm_id": None}, extensions={"contract": False})
+    # the stored default sent again (the web dialog and the CLI do so when only `vm_per_task` changes) stays
+    kept = writer.put(target, json={"device_id": other, "vm_id": None, "vm_per_task": True})
+    assert (kept.status_code, kept.json()) == (200, {"placement": {"device_id": other, "vm_id": None}, "vm_per_task": True})
+    assert writer.put(target, json={"device_id": other, "vm_id": None, "vm_per_task": False}).status_code == 200
+    # another closed device is a new choice
+    device = desk.scene.device.id
+    close(operator, device)
+    refused = writer.put(target, json={"device_id": device, "vm_id": None}, extensions={"contract": False})
     assert (refused.status_code, refused.json()) == (
         409,
         {"error": "placement_invalid", "detail": {"pointers": ["/device_id"]}},
     )
+    assert writer.get(target).json()["placement"] == {"device_id": other, "vm_id": None}
+    open_again(operator, device)
     body = desk.create(desk.scene.writer).json()
     # the default stored before the close stays and waits as for an offline chosen device
     assert body["task"]["placement"] == {"device_id": other, "vm_id": None}
