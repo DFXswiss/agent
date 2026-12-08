@@ -1754,7 +1754,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 - **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
   and nowhere else in the organization's pages. Besides what the next point lists, the card shows what the monitoring
   overview (§9.1) measured: the age of the newest value (greyed when stale), "Unreachable", a stopped synchronisation
-  (`sync_fatal`), the disk as a third bar of the same style ("10 GiB of 100 GiB disk space in use"), network ("Network:
+  (`sync_fatal`), the disk as a third bar of the same style ("10 GiB of 100 GiB disk space in use"; its share is the hub's
+  `disk_share`, the client computes none, so without it there is no disk bar), network ("Network:
   ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …") and the prepared VMs ("Prepared VMs: 1"), and the
   buttons "VMs of your workgroups (n)" – its VM, session and work VM rows follow the card in the same windowed list, as
   §9.1 describes them – and "Charts". Beside the memory bar stands the installed RAM with the reserve that makes the

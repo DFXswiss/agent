@@ -84,15 +84,17 @@ function CapacityDetails({ hub, diskBar }: { readonly hub: HubDevice; readonly d
   );
 }
 
-/** The disk bar of the measured volume (used of its size), null while the sample names neither. */
+/** The disk bar of the measured volume (used of its size) with the hub's share of the sample (`disk_share`; the client
+ *  computes no share, 08-monitoring.md section 6, E-58); none while the hub gives no share (its values do not fit
+ *  together, or an older hub), and the free disk stays a detail then (`hasDiskBar`). */
 function DiskBar({ device }: { readonly device: MonitoredDevice }) {
   const { t } = useI18n();
   const units = useUnits();
   const latest = device.latest;
-  const used = latest?.disk_used_bytes ?? null;
-  const size = latest?.disk_limit_bytes ?? null;
-  if (used === null || size === null || size === 0) return null;
-  const share = latest?.disk_share ?? Math.min(used / size, 1);
+  if (!hasDiskBar(device)) return null;
+  const used = latest!.disk_used_bytes!;
+  const size = latest!.disk_limit_bytes!;
+  const share = latest!.disk_share!;
   return (
     <Bar
       testId="devices.item.disk"
@@ -105,16 +107,17 @@ function DiskBar({ device }: { readonly device: MonitoredDevice }) {
   );
 }
 
-/** Whether the overview's newest sample names a disk bar (`DiskBar`). */
-const hasDiskBar = (device: MonitoredDevice | null): boolean => {
+/** Whether the overview's newest sample names a disk bar (`DiskBar`): both byte counts and the hub's share. */
+function hasDiskBar(device: MonitoredDevice | null): boolean {
   const latest = device?.latest ?? null;
   return (
     latest !== null &&
     latest.disk_used_bytes !== null &&
     latest.disk_limit_bytes !== null &&
-    latest.disk_limit_bytes > 0
+    latest.disk_limit_bytes > 0 &&
+    latest.disk_share !== null
   );
-};
+}
 
 /** The measured facts in plain sentences: network, uptime, the prepared VMs. */
 function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice | null }) {

@@ -317,11 +317,17 @@ describe('monitoring screen', () => {
   it('names a stopped synchronisation of a device and the session limit of its VMs', async () => {
     await setup({
       path: devicesPath,
+      // the runner reports its free disk as well
+      hub: (w) => [
+        hubRow(w.others.dev1.id, { capacity: { ...CAPACITY, disk_free_mib: 75 * 1024 } as HubDevice['capacity'] }),
+        hubRow(w.others.dev2.id, { online: false }),
+      ],
       body: (w) => {
         const body = overview(w, Date.now());
         const [first, second] = body.devices;
-        // a sample without the hub's disk share (an older hub): the bar takes the share of the two byte counts; an
-        // unreachable VM without the hub's network rates
+        // a sample without the hub's disk share (its values do not fit together, or an older hub): no disk bar, the
+        // client computes no share, and the free disk stays a detail; an unreachable VM without the hub's network
+        // rates
         const disk = { disk_used_bytes: 25 * GIB, disk_limit_bytes: 100 * GIB, disk_share: null };
         return {
           ...body,
@@ -341,9 +347,10 @@ describe('monitoring screen', () => {
     });
     await cards();
     expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveTextContent('Synchronisation stopped');
-    const disk = within(device(DEV)).getByTestId('devices.item.disk');
-    expect(disk).toHaveTextContent('25 GiB of 100 GiB disk space in use');
-    expect(disk.querySelector<HTMLElement>('[role="meter"] > div')!.style.width).toBe('25%');
+    expect(within(device(DEV)).queryByTestId('devices.item.disk')).toBeNull();
+    expect(within(device(DEV)).getByTestId('devices.item.details')).toHaveTextContent('Free disk: 75 GiB');
+    // a device without any sample has no disk bar either
+    expect(within(device(DEV2)).queryByTestId('devices.item.disk')).toBeNull();
     fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
     const vm1 = within(vm('vm-00000001'));
     expect(vm1.getByTestId('monitoring.vm.sessions-toggle')).toHaveTextContent('Sessions (1 of 16)');
