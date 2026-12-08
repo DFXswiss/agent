@@ -172,8 +172,10 @@ gets it in the first round after the turn" are replaced. The central watch
 ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md), `github.watch`) reads every linked pull
 request of an open task, a fork's included, and tells its conflict to the task's session in any state: idle or
 suspended through the keeper's round as before, in a turn at once - the guest holds the notice for the agent's next
-step (#498) -, and for a session that failed or stopped through the hub, which starts the next session for it. A fork's
-conflict has no file list (the keeper computes no merge into a fork), so it is told again on every new head, but not
-while the notice already handed for it still waits for the agent (ADR-608 section 2). The keeper's own round of a
+step (#498) -, and for a session that failed or stopped through the hub, which starts the next session for it. Since
+c92f3ca0 (2026-12-08) a fork's conflict has its file list like any other: the merge of the current base tip into the
+fork's head is computed in the repository, which holds that head (the keeper still never merges into a fork), so a new
+head with the same files is the same conflict (ADR-608 section 2). Before, it had none and was told again on every new
+head. The keeper's own round of a
 fork's pull request keeps its rule of once per base tip; the watch writes into the same row, so a conflict is told once
 by whichever reaches the session first.

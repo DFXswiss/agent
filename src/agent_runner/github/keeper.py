@@ -83,13 +83,16 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    - the session merges with `github.merge_base` once its work is pushed. The row of the App's case names
    `.github/workflows/` as its path, and its notice gives that reason (`NO_WORKFLOWS`): an admin grants the App
    Workflows read and write, or the task merges the base itself with an identity that may.
-7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork and computes no merge; every
+7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork; every
    round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
    longer merges (`mergeable` false; null with an older `mergeable_state` `dirty` is no conflict yet), confirms it as
    the central watch does (`watch._paths`, c92f3ca0): the merge of the current base tip into the head, read in the
    repository, which holds the head commit of every pull request (`read` with `forks`) - GitHub keeps `mergeable` and
    `base.sha` of an older base tip until it recomputed, which told conflicts git and GitHub did not find on the
-   current base. A confirmed conflict gets the row `conflict` for the base tip with its files and the notice
+   current base. The keeper's round tells only what that merge finds: a disagreement with GitHub is counted by the
+   central watch alone, once per tick (`watch._paths`), so a stale answer read by both in one tick is never taken for
+   GitHub's second report; and a base tip whose row is told already, or that the watch wrote a row for, costs no merge
+   (review 1 of c92f3ca0). A confirmed conflict gets the row `conflict` for the base tip with its files and the notice
    (`FORKED`), which names the way the rules allow: the pull request moved into the repository with a new branch
    name, then a signed merge commit - never a rebase or a forced push. The keeper's own round tells it once per base
    tip, again
@@ -1195,11 +1198,9 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
     if client.low():
         raise Skip("quota_low")  # steps a person waits for keep the rest of the account's quota (HOT-52)
     found = await pulls.read_pull(client, item.repo, item.number)
-    if found.get("state") != "open" or found.get("merged") is True:
-        return None
-    if found.get("mergeable") is not False:
-        # no conflict, or GitHub does not know yet (`mergeable` null, also with the `mergeable_state` `dirty` of an
-        # earlier computation): the next round reads it again
+    if found.get("state") != "open" or found.get("merged") is True or found.get("mergeable") is not False:
+        # ended, no conflict, or GitHub does not know yet (`mergeable` null, also with the `mergeable_state` `dirty`
+        # of an earlier computation): the next round reads it again
         return None
     from agent_runner.github import watch as central  # noqa: PLC0415 - the central watch builds on this module
 
@@ -1207,32 +1208,31 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
     # conflict is the merge of the current base tip into the head, as the central watch confirms it (c92f3ca0)
     pull = await read(client, item.repo, item.number, forks=True)
     if pull is None:
-        return None  # ended meanwhile, or no base or common history now
-    paths = await central._paths(deliverer.env, client, item, pull)
-    if paths is None:
-        return None
-    on_tip = Pull(pull.branch, pull.head_sha, pull.base_ref, pull.base_sha, pull.base_sha)
-    return await _tell_conflict(deliverer, session, item, client, on_tip, paths=paths)
-
-
-async def _tell_conflict(
-    deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, pull: Pull, *, paths: list[str]
-) -> str | None:
-    """The conflict of a pull request from a fork (step 7) in the files `paths`, once per base tip: `CONFLICT` when its
-    notice was handed over now, None when it was told before or must wait for a later round."""
+        return None  # ended meanwhile, or the base cannot be read now (no base or common history)
     env: SessionEnv = deliverer.env
-    tip = pull.base_sha
     async with env.transaction() as conn:
-        row = await stored(conn, item, tip)
+        row = await stored(conn, item, pull.base_sha)
     if row is not None and row.notified:
-        return None  # told for this base tip: a new tip that conflicts again is told again
+        return None  # told for this base tip: no merge is computed again (a new tip that conflicts is told again)
     if credit.deferred(env, session):
         return None  # a session a credit or model pause holds takes no notice: the first round after it tells it
+    on_tip = Pull(pull.branch, pull.head_sha, pull.base_ref, pull.base_sha, pull.base_sha)
     if row is None:
+        paths = await central._paths(env, client, item, pull)
+        if paths is None:
+            return None
         async with env.transaction() as conn:
-            await record(conn, item, pull, outcome=CONFLICT, merge_sha=None, paths=paths)
-            row = await stored(conn, item, tip)
-    assert row is not None
+            await record(conn, item, on_tip, outcome=CONFLICT, merge_sha=None, paths=paths)
+            row = await stored(conn, item, pull.base_sha)
+        assert row is not None
+    # a row of this tip the watch or an earlier round wrote is handed with its files
+    return await _tell_conflict(deliverer, item, client, on_tip, row)
+
+
+async def _tell_conflict(deliverer: Any, item: Candidate, client: GitHubClient, pull: Pull, row: Row) -> str | None:
+    """The notice of the conflict row `row` of a pull request from a fork (step 7), once per base tip: `CONFLICT` when
+    it was handed over now, None when it must wait for a later round."""
+    env: SessionEnv = deliverer.env
     if not await _hand_over(deliverer, client, item, pull, row, migrations=""):
         _line(env, f"pending session_id={item.session_id} outcome={CONFLICT} fork=yes")
         return None  # not handed over (a prompt of a person came first, no VM): the next round tries again

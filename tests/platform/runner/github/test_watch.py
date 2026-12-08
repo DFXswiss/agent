@@ -367,6 +367,53 @@ def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_stale_answer_of_a_fork_in_one_tick_of_watch_and_keeper_is_never_told(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of c92f3ca0: the watch and then the keeper read GitHub's stale `mergeable` false of a fork's pull
+    request in one tick. The keeper's round must not take the watch's disagreement for GitHub's second report (which
+    would tell an unnamed conflict that does not exist), and it computes no merge for a base tip it told already."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+    read_pull = pulls.read_pull
+
+    async def from_fork(client: Any, repo_name: str, number: int) -> dict[str, Any]:
+        pull: dict[str, Any] = await read_pull(client, repo_name, number)
+        pull["head"]["repo"] = {**pull["head"]["repo"], "full_name": "someone/hello"}
+        return pull
+
+    monkeypatch.setattr(pulls, "read_pull", from_fork)
+
+    async def tick(deliverer: Any) -> None:
+        await watch.run_once(deliverer)
+        await keeper.run_once(deliverer)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await tick(deliverer)  # the watch writes the confirmed conflict, the keeper tells the idle session
+        assert len(files.prompts) == 1
+        assert f"Conflicting files (1): {APP}." in files.prompts[0][2]
+        await taken(r)
+        trees = len([path for path in github.paths() if "/git/trees/" in path])
+        await tick(deliverer)  # told for this tip: the keeper computes no merge again
+        assert len([path for path in github.paths() if "/git/trees/" in path]) == trees
+        advance(github, "main", {APP: "x = 2\n"})  # the base takes the branch's line: it merges cleanly now
+        # every read of the pull request in this tick - the watch's two, the keeper's two - answers the older tip
+        github.faults({"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 4})
+        await tick(deliverer)
+        assert hub.reports[-1]["state"] == "checking"
+        await tick(deliverer)
+        assert hub.reports[-1]["state"] == "clean"
+        assert len(files.prompts) == 1
+        assert [row[:2] for row in await rows(r)] == [("conflict", [APP])]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_dirty_state_without_a_computed_mergeable_is_no_conflict() -> None:
     """c92f3ca0: only `mergeable` false is a conflict; `mergeable` null with the `mergeable_state` `dirty` of an
     earlier computation is still being computed."""

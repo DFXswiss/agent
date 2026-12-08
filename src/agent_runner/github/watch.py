@@ -493,8 +493,10 @@ async def _paths(
     env: SessionEnv, client: GitHubClient, item: keeper.Candidate, read: keeper.Pull | None = None
 ) -> list[str] | None:
     """The conflicting files of the keeper's merge of the current base tip into the pull request's head - also of a
-    head in a fork, read in the repository (`keeper.read` with `forks`, c92f3ca0; `read`: the pull request a caller
-    read so already, the keeper's watch of a fork). None when the head contains the
+    head in a fork, read in the repository (`keeper.read` with `forks`, c92f3ca0). `read`: the pull request the
+    keeper's watch of a fork read already (`keeper.watch`); that round only tells what the merge finds - a disagreement
+    with GitHub is neither recorded nor counted there, so a stale answer GitHub gives the watch and then the keeper in
+    one tick is never taken for its second report (review 1 of c92f3ca0). None when the head contains the
     current base tip, or when the merge finds none for the first time on this base tip and head: GitHub's state and
     the merge disagree, which they do for a round when GitHub computed `mergeable` against an older base - nothing is
     told yet. `[UNNAMED]` when the merge
@@ -527,10 +529,12 @@ async def _paths(
     if found.conflicts:
         unconfirmed.pop(item.key(), None)
         return sorted(found.conflicts)
+    # the keeper's round (`read`) neither records nor counts a disagreement: only the watch counts GitHub's reports
     state = (pull.base_sha, pull.head_sha)
-    if unconfirmed.get(item.key()) == state:
+    if read is None and unconfirmed.get(item.key()) == state:
         return [UNNAMED]  # GitHub reported the conflict a second time on this tip and head: it is one
-    unconfirmed[item.key()] = state
+    if read is None:
+        unconfirmed[item.key()] = state
     return None
 
 
