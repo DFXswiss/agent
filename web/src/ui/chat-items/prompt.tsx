@@ -54,11 +54,14 @@ export function Prompt({ item }: ChatItemProps) {
       data-withdrawal={withdrawal ?? undefined}
     >
       <span className="text-xs text-gray-600">
-        <span data-testid="chat.prompt.author">{name}</span>{' '}
+        <span data-testid="chat.prompt.author">{name}</span>
         {channel !== null && (
-          <span className="rounded bg-gray-100 px-1" data-testid="chat.prompt.channel" data-channel={channel}>
-            {t(`task.chat.via.${channel}`)}
-          </span>
+          <>
+            {' '}
+            <span className="rounded bg-gray-100 px-1" data-testid="chat.prompt.channel" data-channel={channel}>
+              {t(`task.chat.via.${channel}`)}
+            </span>
+          </>
         )}{' '}
         <EventTime at={at} />
       </span>

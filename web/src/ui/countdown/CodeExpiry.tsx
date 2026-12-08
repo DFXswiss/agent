@@ -18,12 +18,10 @@ export function CodeExpiry({ expiresAt, testId }: { readonly expiresAt: number; 
   return (
     <>
       <p data-testid={`${testId}.expires`} data-expired={left <= 0}>
-        {left > 0 ? t('github.code.expires', { time: remaining(left) }) : t('github.code.expired')}
+        {left > 0 ? t('app.code.expires', { time: remaining(left) }) : t('app.code.expired')}
       </p>
       <LiveRegion
-        text={
-          left > 0 ? t('github.code.expires.announce', { minutes: Math.ceil(left / 60_000) }) : t('github.code.expired')
-        }
+        text={left > 0 ? t('app.code.expires.announce', { minutes: Math.ceil(left / 60_000) }) : t('app.code.expired')}
         testId={`${testId}.announce`}
       />
     </>
