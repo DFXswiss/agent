@@ -8,7 +8,7 @@ check), the limit of linked accounts (`MAX_ACCOUNTS`: the runner's record check 
 the window of the counters (`COUNTER_WINDOW_S`: the runner's bridge holds higher counters alone that long, the hub's
 audit of every counter change relies on it). Copies a module cannot import are compared with them by
 `tests/platform/runner/telegram/test_bot.py`: the hub's `State` (`agent_hub.telegram.store`; the hub imports no runner
-code), the state CHECKs of the migrations `0076_telegram` (runner) and `0097_telegram_bot` (hub), the contracts (also
+code), the state CHECKs of the migrations `0077_telegram` (runner) and `0099_telegram_bot` (hub), the contracts (also
 the window the status request's description names) and the web client's copies. Only the standard library and
 `agent_runner.crypto.encoding`, so the tool imports it without the runner's database modules."""
 

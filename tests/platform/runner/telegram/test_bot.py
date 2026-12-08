@@ -93,8 +93,8 @@ def test_the_states_and_the_account_limit_are_defined_once() -> None:
     root = Path(__file__).resolve().parents[4]
     status = json.loads((root / "contracts" / "api" / "me-telegram-get.response.json").read_text())
     record = json.loads((root / "contracts" / "credentials" / "telegram_bot.json").read_text())
-    runner_sql = (root / "src" / "agent_runner" / "store" / "migrations" / "0076_telegram.sql").read_text()
-    hub_sql = (root / "src" / "agent_hub" / "db" / "migrations" / "0097_telegram_bot.sql").read_text()
+    runner_sql = (root / "src" / "agent_runner" / "store" / "migrations" / "0077_telegram.sql").read_text()
+    hub_sql = (root / "src" / "agent_hub" / "db" / "migrations" / "0099_telegram_bot.sql").read_text()
     states = tuple(status["$defs"]["telegram"]["properties"]["state"]["enum"])
     assert forms.STATES == hub_store.STATES == states == _check_list(runner_sql) == _check_list(hub_sql)
     web = (root / "web" / "src" / "core" / "credentials" / "telegram-body.ts").read_text()
@@ -138,7 +138,7 @@ DEVIATION_PLACES = (
     "src/agent_hub/requests/store.py",
     "src/agent_hub/credentials/routes.py",
     "src/agent_hub/telegram/routes.py",
-    "src/agent_hub/db/migrations/0097_telegram_bot.sql",
+    "src/agent_hub/db/migrations/0099_telegram_bot.sql",
     "contracts/changes/ADR-706.md",
 )
 
