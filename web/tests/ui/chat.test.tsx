@@ -118,6 +118,30 @@ describe('task page', () => {
     expect(await screen.findByTestId('task.error')).toHaveTextContent('Not available');
   });
 
+  it('loads a task again with "Try again" after a failure that can pass', async () => {
+    const t = await taskWorld();
+    let down = true;
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      if (down) throw new HubError('unavailable', 503);
+      return { task: taskRow(t), sessions: [] };
+    });
+    mount(t, [{ path: PAGE, element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
+    const failed = await screen.findByTestId('task.error');
+    down = false;
+    fireEvent.click(within(failed).getByTestId('load-error.retry'));
+    expect(await screen.findByTestId('task.title')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.error')).toBeNull();
+  });
+
+  it('keeps the task open when its closing is not confirmed', async () => {
+    const { t } = await taskPage();
+    fireEvent.click(screen.getByTestId('task.close'));
+    fireEvent.click(screen.getByTestId('task.close.cancel'));
+    expect(screen.queryByTestId('task.close.confirm')).toBeNull();
+    expect(screen.getByTestId('task.close')).toBeInTheDocument();
+    expect(t.client.of(`POST /v1/tasks/${TASK}/close`)).toHaveLength(0);
+  });
+
   it('shows an unverifiable title and the closed state without a task menu', async () => {
     const { t } = await taskPage({
       task: { state: 'closed', closed_at: '2026-11-21T12:00:09.000Z', title_event_id: 'bad' },

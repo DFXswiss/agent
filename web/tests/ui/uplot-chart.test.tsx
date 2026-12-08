@@ -14,6 +14,7 @@ import {
   PREVIEW_TEXT,
 } from '../../src/ui/charts/types';
 import UPlotChart, {
+  HEIGHT,
   TICK_SPACE,
   tickSpace,
   xRange,
@@ -30,6 +31,7 @@ const { plots } = vi.hoisted(() => ({
     set: unknown[][];
     gone: boolean;
     over: HTMLDivElement;
+    sizes: { width: number; height: number }[];
   }[],
 }));
 
@@ -40,13 +42,22 @@ vi.mock('uplot', () => {
     readonly over = document.createElement('div');
     readonly record;
     constructor(options: { series: { label?: string }[] }, data: unknown[]) {
-      this.record = { options, data, set: [] as unknown[][], gone: false, over: this.over };
+      this.record = {
+        options,
+        data,
+        set: [] as unknown[][],
+        gone: false,
+        over: this.over,
+        sizes: [] as { width: number; height: number }[],
+      };
       plots.push(this.record);
     }
     setData(data: unknown[]) {
       this.record.set.push(data);
     }
-    setSize() {}
+    setSize(size: { width: number; height: number }) {
+      this.record.sizes.push(size);
+    }
     destroy() {
       this.record.gone = true;
     }
@@ -306,6 +317,41 @@ describe('what the chart draws and names', () => {
     expect(tooltip.hidden).toBe(true);
   });
 
+  it('follows the width of its container, never narrower than 200 pixels, until it is gone', () => {
+    plots.length = 0;
+    const observed: { callback: () => void; disconnected: boolean }[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        readonly entry;
+        constructor(callback: () => void) {
+          this.entry = { callback, disconnected: false };
+          observed.push(this.entry);
+        }
+        observe() {}
+        disconnect() {
+          this.entry.disconnected = true;
+        }
+      },
+    );
+    try {
+      const view = render(<UPlotChart {...props(data([0, 60]))} />);
+      const host = view.container.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+      Object.defineProperty(host, 'clientWidth', { configurable: true, value: 640 });
+      observed[0]!.callback();
+      Object.defineProperty(host, 'clientWidth', { configurable: true, value: 120 });
+      observed[0]!.callback();
+      expect(plots[0]!.sizes).toEqual([
+        { width: 640, height: HEIGHT },
+        { width: 200, height: HEIGHT },
+      ]);
+      view.unmount();
+      expect(observed[0]!.disconnected).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("names a legend's value in the chart's format, and spans the value axis from zero", () => {
     plots.length = 0;
     const view = render(<UPlotChart {...props(data([0, 60]))} />);
@@ -313,6 +359,8 @@ describe('what the chart draws and names', () => {
     const legend = options.series[1]!.value!;
     expect(legend(null, 42)).toBe('42%');
     expect(legend(null, null)).toBe('–');
+    // the legend's time in the chart's own format
+    expect(options.series[0]!.value!(null, 60)).toBe('60');
     // a fixed top (100 %)
     expect(options.scales.y.range(null, 0, 40)).toEqual([0, 100]);
     // without one: headroom above the largest value, at least one unit high

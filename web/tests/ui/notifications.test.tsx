@@ -2,7 +2,7 @@
 // (error with retry, empty, paging), client-built texts with fallbacks, unread markers, a click that marks read and
 // navigates (also when marking fails), "Mark all read" and its failure, the badge from the profile and from live rows
 // (99+), toasts that close by themselves after 6 s, with their button, or open their target.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
@@ -127,6 +127,28 @@ describe('notification center', () => {
     expect(items()).toHaveLength(MAX_ROWS);
     expect(items()[0]!.closest('li')).toHaveAttribute('data-key', 'n0200');
     expect(screen.queryByTestId('notifications.more')).toBeNull();
+  });
+
+  it('opens a support row in the organization for its members, in the support area for everybody else', async () => {
+    const w = await world();
+    const TASK_ID = '0190f000-0000-7000-8000-0000000000a7';
+    const support = (id: string) =>
+      orgRow(w.org, id, { kind: 'support.access', target: { kind: 'task', org: w.org, task: TASK_ID } });
+    w.client.on('GET /v1/notifications', () => ({ notifications: [support('n1')], next_before: null }));
+    // a member of the organization: the task itself
+    w.store.update('me', (me) => ({
+      ...me,
+      profile: { ...me.profile, orgs: [{ org_id: w.org, role: 'member', private: false, default_wg: w.wg }] },
+    }));
+    const { router } = mount(w, ROUTES, '/notifications');
+    fireEvent.click(await screen.findByTestId('notifications.item'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${w.org}/t/${TASK_ID}`));
+    cleanup();
+    // a support person outside it: the support area, never a page of an organization it does not belong to
+    w.store.update('me', (me) => ({ ...me, profile: { ...me.profile, orgs: [] } }));
+    const other = mount(w, ROUTES, '/notifications');
+    fireEvent.click(await screen.findByTestId('notifications.item'));
+    await waitFor(() => expect(other.router.state.location.pathname).toBe('/support'));
   });
 
   it('navigates even when marking read fails', async () => {

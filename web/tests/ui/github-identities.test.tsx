@@ -499,6 +499,21 @@ describe('which account writes (ADR-113)', () => {
     expect(puts.at(-1)!.body).toEqual({ wg_ids: [t.wg] });
   });
 
+  it('opens the choice of workgroups with those the account is enabled for already chosen', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    hub.enablement = [{ identity_id: COMPANY, wg_id: t.wg }];
+    companyPage(t);
+    fireEvent.click(await screen.findByTestId('company-github.workgroups.edit'));
+    const option = screen.getAllByTestId('company-github.workgroups.option').find((item) => item.dataset.wg === t.wg)!;
+    expect(option).toBeChecked();
+    // saved unchanged: the same workgroups again
+    fireEvent.click(screen.getByTestId('company-github.workgroups.save'));
+    await waitFor(() =>
+      expect(t.client.of(`PUT /v1/github-identities/${COMPANY}/workgroups`).at(-1)!.body).toEqual({ wg_ids: [t.wg] }),
+    );
+  });
+
   it('orders workgroups of the same name by their ID', async () => {
     const { t, hub } = await setup();
     company(hub, COMPANY);

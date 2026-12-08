@@ -43,7 +43,9 @@ function useTime(): (at: string) => string {
 /** Where an agent runs: `platform` for an orchestrator in a session on DFX hardware, else `local`. */
 const kindOf = (entry: AgentEntry): 'local' | 'platform' => (entry.sessionId === null ? 'local' : 'platform');
 
-function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly onDisconnect: () => void }) {
+/** An agent; `onDisconnect` for a live one (an orchestrator), null for one of the history, which has nothing left to
+ *  disconnect. */
+function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly onDisconnect: (() => void) | null }) {
   const { t } = useI18n();
   const time = useTime();
   const kind = kindOf(entry);
@@ -97,7 +99,7 @@ function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly on
           {t(`agents.state.${entry.state}`)}
         </span>
       </div>
-      {LIVE_STATES.includes(entry.state) && (
+      {onDisconnect !== null && (
         <button type="button" className={BUTTON} onClick={onDisconnect} data-testid="agents.item.disconnect">
           {t('agents.disconnect')}
         </button>
@@ -189,7 +191,7 @@ export function AgentsSection() {
           <h3 className="font-semibold">{t('agents.history.title')}</h3>
           <ul className="flex flex-col divide-y divide-gray-200">
             {history.map((entry) => (
-              <Item key={entry.agentId} entry={entry} onDisconnect={() => setTarget(entry)} />
+              <Item key={entry.agentId} entry={entry} onDisconnect={null} />
             ))}
           </ul>
         </section>

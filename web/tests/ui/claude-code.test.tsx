@@ -364,4 +364,19 @@ describe('session screen', () => {
     await sessionPage(other, `/o/${other.org}/s/missing`);
     expect(await screen.findByTestId('session.error')).toHaveTextContent('Not available');
   });
+
+  it('loads a session again with "Try again" after a failure that can pass', async () => {
+    const t = await taskWorld();
+    let down = true;
+    t.client.on(`GET /v1/sessions/${MAIN}`, () => {
+      if (down) throw new HubError('unavailable', 503);
+      return { session: sessionRow(t), children: [] };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
+    await sessionPage(t, `/o/${t.org}/s/${MAIN}`);
+    const failed = await screen.findByTestId('session.error');
+    down = false;
+    fireEvent.click(within(failed).getByTestId('load-error.retry'));
+    expect(await screen.findByTestId('session.title')).toBeInTheDocument();
+  });
 });
