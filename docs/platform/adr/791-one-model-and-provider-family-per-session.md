@@ -43,9 +43,10 @@ every prompt. The chain in the code (develop at 861a62dd):
    (runner migration `0076_session_model_binding`). The hub binds the session from its first transition that reports a
    model access (`hub.session.bound_family`/`bound_model_id`, hub migration `0097_session_model_binding`); the trigger
    `session_binding_fixed` refuses every change. A subagent is a session of its own with its own binding: one that names
-   no model and runs no task's model takes its parent's binding (family and model, `subagents.controller.inherited`),
-   so a task never mixes families without a model someone chose; one that asks for a model (`model_id`) or runs the
-   task's model is bound at its own first resolution to that model's family.
+   no model and runs no task's model takes its parent's binding (family and model: the parent's binding on the device,
+   else the hub's; `subagents.controller.inherited`), so a task never mixes families without a model someone chose;
+   one that asks for a model (`model_id`) or runs the task's model is bound at its own first resolution to that model's
+   family.
 3. **Kept for the lifetime.** `GET /v1/device/state` names `binding {family, model_id}` for a bound session, and for a
    successor after a device failure or a failed attempt (`failover_of`) the binding of the session it continues. The
    runner takes its own stored binding first, else the hub's. Every resolution of a bound session - a resume after a
@@ -78,7 +79,9 @@ every prompt. The chain in the code (develop at 861a62dd):
    (`model_family_changed`, `contexts.restore._refuse`; the same for a cached checkpoint of a session of the other
    family on the device). A checkpoint of a session from before the binding whose model belongs to the other family
    than the access it reported counts as crossed, on the hub and for a cached checkpoint on the device
-   (`contexts.restore._crossed_unbound`).
+   (`contexts.restore._crossed_unbound`); on the hub so does one of a session bound to a model of the other family
+   than its bound family (migration `0097_session_model_binding` bound such live sessions, section 6), however it
+   ended.
    The runner checks this before every renewal of a running session and for every `suspended` one
    (`model.gateways.misbound`). The hub gives such a failure no automatic next attempt (`agent_hub.sessions.recovery`):
    a prompt starts the task again in a new session with its own binding.

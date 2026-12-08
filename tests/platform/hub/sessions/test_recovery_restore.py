@@ -150,6 +150,32 @@ def test_a_conversation_that_crossed_families_before_the_binding_is_not_offered(
     assert entry(desk, second)["context_refused"] == {"object_id": checkpoint, "reason": start_failures.MODEL_FAMILY}
 
 
+def test_a_conversation_the_migration_bound_across_families_is_not_offered(desk: Desk) -> None:
+    """Migration `0097_session_model_binding` bound a live session that already ran across families to the family of
+    its access (`claude`) and its model of DFX access. However it ended afterwards - here a person stopped it -, its
+    checkpoint is refused with the reason `model_family`; one bound to the family's default is offered."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    checkpoint = context_object(desk, task, first)
+    desk.walk(first, "idle", "stopping", "stopped")
+    desk.execute(
+        "UPDATE hub.session SET bound_family = 'claude', bound_model_id = 'deepseek/deepseek-v4.1-flash-1017'"
+        " WHERE id = %s",
+        first,
+    )
+    desk.hub.clock.advance(1)
+    online(desk)
+    second = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    assert entry(desk, second)["context_refused"] == {"object_id": checkpoint, "reason": start_failures.MODEL_FAMILY}
+    with desk.hub.pool.connection() as connection:
+        catalog = desk.hub.config.model_catalog
+        assert start_failures.conversation(connection, catalog, first) == ("claude", True)
+        connection.execute(
+            "UPDATE hub.session SET bound_family = 'openrouter', bound_model_id = NULL WHERE id = %s", (second,)
+        )
+        assert start_failures.conversation(connection, catalog, second) == ("openrouter", False)
+
+
 def test_a_checkpoint_whose_start_failed_is_left_out_and_retired_after_two(desk: Desk) -> None:
     task, _first, checkpoint = working_task(desk)
     assert failures(desk, task) == []

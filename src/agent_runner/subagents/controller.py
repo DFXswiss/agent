@@ -98,6 +98,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
+from agent_runner.prompts.resume import desired_of
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.env import SessionEnv
@@ -234,16 +235,16 @@ def child_desired(
 
 async def inherited(env: Any, parent: LocalSession, desired: Desired) -> Desired:
     """The child of `child_desired` with its parent's binding (ADR-791 section 2) when it names no model of its own
-    and the task has none: it runs on the parent's model and family (the parent's own walk bound it on this device,
-    `runner.session.bound_family`/`bound_model_id`). A requested model or the task's model is one a person chose: the
-    child's own first resolution binds it to that model's family. An unbound parent leaves the child as it is."""
+    and the task has none: it runs on the parent's model and family (`access.binding`: what the parent's own walk
+    stored on this device, else the hub's binding of the parent - a parent that ran since before the binding is bound
+    at the hub first). A requested model or the task's model is one a person chose: the child's own first resolution
+    binds it to that model's family. An unbound parent leaves the child as it is."""
     if desired.model_required:
         return desired
-    async with store_session(env.db) as conn:
-        row = await (await conn.execute(access.BINDING_SQL, (parent.id,))).fetchone()
-    if row is None or row[0] is None:
+    family, model = await access.binding(env, desired_of(env, parent))
+    if family is None:
         return desired
-    return replace(desired, bound_family=row[0], bound_model_id=row[1])
+    return replace(desired, bound_family=family, bound_model_id=model)
 
 
 async def model_refusal(env: Any, desired: Desired) -> tuple[str, str] | None:

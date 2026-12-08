@@ -220,7 +220,13 @@ def test_a_child_without_a_model_takes_its_parents_binding(rig: Rig) -> None:
         assert await inherited(senv, replace(row, id=str(uuid7())), plain) == plain
         async with found.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET bound_family = NULL WHERE id = %s", (parent,))
+        senv.desired = {"sessions": []}
         assert await inherited(senv, row, plain) == plain
+        # a parent that ran since before the binding: bound at the hub only (`binding` of its entry)
+        hub_bound = replace(desired_of(senv, row), bound_family="openrouter", bound_model_id=pro)
+        senv.desired = {"sessions": [wire(hub_bound)]}
+        taken = await inherited(senv, row, plain)
+        assert (taken.bound_family, taken.bound_model_id) == ("openrouter", pro)
 
     run(rig, body)
 

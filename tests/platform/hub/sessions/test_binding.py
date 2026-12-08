@@ -17,7 +17,7 @@ import pytest
 
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
-from agent_hub.sessions.transitions import FAMILIES
+from agent_hub.models.families import FAMILIES
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id

@@ -19,10 +19,10 @@ the task's messages) and waits for no checkpoint.
 `conversation(session)` (ADR-791): an offered checkpoint names the provider family of its conversation (`family`: its
 session's binding, else the family of the access that session reported), so the runner starts a new conversation
 when the restoring session is bound to the other family. A checkpoint whose conversation crossed families - its own
-session failed `model_not_allowed`, or an unbound session ran a model of the other family - is offered to no main
-session: the entry names `context_refused {object_id, reason: "model_family"}` instead, and the runner starts a new
-conversation (emergency path `model_family_changed`). A later checkpoint of a later session is newer and offered as
-usual.
+session failed `model_not_allowed`, or ran a model of the other family than its binding (else its access) - is offered
+to no main session: the entry names `context_refused {object_id, reason: "model_family"}` instead, and the runner
+starts a new conversation (emergency path `model_family_changed`). A later checkpoint of a later session is newer and
+offered as usual.
 """
 
 from __future__ import annotations
@@ -80,19 +80,21 @@ def refused(connection: Connection, task_id: str, object_id: str, session_id: st
 def conversation(connection: Connection, catalog: ModelCatalog, session_id: str) -> tuple[str | None, bool]:
     """`(family, crossed)` of the conversation of a checkpoint's own session `session_id` (module docstring, ADR-791):
     its bound family, else the family of the access it reported (a session from before the binding), None when it
-    reported none; crossed when it failed `model_not_allowed`, or - unbound - when its model is one of the other
-    family (`models.families.foreign`: served across families before the binding existed)."""
+    reported none; crossed when it failed `model_not_allowed`, or when its model - the bound one, else the one it
+    reported - is one of the other family (`models.families.foreign`: served across families before the binding
+    existed; migration `0097_session_model_binding` bound such a live session to the family of its access and the
+    model of the other family, however it ended afterwards)."""
     row = connection.execute(
-        "SELECT bound_family, model_access, model_id, state = 'failed' AND state_reason = %s FROM hub.session"
-        " WHERE id = %s",
+        "SELECT bound_family, bound_model_id, model_access, model_id, state = 'failed' AND state_reason = %s"
+        " FROM hub.session WHERE id = %s",
         (MODEL_NOT_ALLOWED, session_id),
     ).fetchone()
     if row is None:
         return None, False
-    bound, access, model, failed = row
+    bound, bound_model, access, model, failed = row
     family = bound if bound is not None else FAMILIES.get(access)
-    unbound_crossed = bound is None and family is not None and foreign(catalog, family, model)
-    return family, bool(failed) or unbound_crossed
+    ran = bound_model if bound is not None else model
+    return family, bool(failed) or (family is not None and foreign(catalog, family, ran))
 
 
 def offered(
