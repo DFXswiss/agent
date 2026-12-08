@@ -825,6 +825,30 @@ def test_a_handed_check_cancelled_before_its_vm_ends_cancelled(world: World, tmp
     assert reports[-1][1]["reason"] == "closed"
 
 
+def test_a_cancelled_unstarted_check_s_report_is_held_only_until_it_ran(world: World, tmp_path: Path) -> None:
+    """`_settled` keeps the report of a taken check cancelled before it began while it runs, and its done callback
+    removes it again: the set of pending reports never grows."""
+    archive = tmp_path / "head.tar.gz"
+    archive.write_bytes(head_archive())
+    reports: list[tuple[str, int]] = []
+
+    async def body(area: Area) -> int:
+        async def report(state: str, _answer: Mapping[str, Any]) -> None:
+            reports.append((state, len(area._reports)))
+
+        assert await area.take(HANDOVER, HandedOwner(**OWNER), check(), archive, report)
+        [found] = area.checks.values()
+        area.cancel_handed(HANDOVER, "closed")
+        assert found.task is not None
+        await asyncio.gather(found.task, return_exceptions=True)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        return len(area._reports)
+
+    assert _run(world, body) == 0
+    assert reports == [("ended", 1)]  # held while it ran, removed once it had run
+
+
 def test_a_handed_check_cancelled_while_it_runs_ends_cancelled(world: World, tmp_path: Path) -> None:
     """A cancel the source forwards after the check reported `running`: its job is killed and it ends `cancelled`."""
     archive = tmp_path / "head.tar.gz"

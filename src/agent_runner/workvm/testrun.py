@@ -58,13 +58,12 @@ import hashlib
 import json
 import re
 import secrets
-import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from agent_runner import bulkio
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -213,13 +212,23 @@ class Spool:
             return source.read()
 
     async def pieces(self) -> AsyncIterator[bytes]:
-        """The kept bytes in pieces of at most `PIECE_BYTES` (the last `keep` of them)."""
+        """The kept bytes in pieces of at most `PIECE_BYTES` (the last `keep` of them); each file step runs in the
+        threads of `bulkio`, never on the event loop."""
         if self.end == self.start:
             return
-        with open(self.path, "rb") as source:
-            source.seek(-min(self.keep, self.end - self.start), 2)
-            while piece := source.read(PIECE_BYTES):
+        source = await bulkio.run(_open_tail, self.path, min(self.keep, self.end - self.start))
+        try:
+            while piece := await bulkio.run(source.read, PIECE_BYTES):
                 yield piece
+        finally:
+            await bulkio.run(source.close)
+
+
+def _open_tail(path: Path, size: int) -> BinaryIO:
+    """`path` opened for reading at its last `size` bytes."""
+    source = path.open("rb")
+    source.seek(-size, 2)
+    return source
 
 
 # -- runs ------------------------------------------------------------------------------------------------------------
@@ -270,8 +279,8 @@ class TestRuns:
             raise OperationFailed(
                 "not_found", message="The session ended or its task closed before the handed run started."
             )
-        with tempfile.TemporaryDirectory(dir=self.workvms.deps.scratch) as scratch:
-            exported = Path(scratch) / "export.tar"
+        async with bulkio.scratch_dir(self.workvms.deps.scratch) as scratch:
+            exported = scratch / "export.tar"
             if isinstance(handed, Mapping):
                 # ADR-631 section 8: another device handed the run over with the copy it exported
                 ctx = replace(ctx, params=await self.handed(ctx, str(handed.get("object_id")), exported))
@@ -314,7 +323,7 @@ class TestRuns:
         async with self.locks.setdefault(session.id, asyncio.Lock()):
             if not exported_already:
                 await self.export(ctx.env, session, exported)
-            manifest = sync.read_export(exported).manifest
+            manifest = (await bulkio.run(sync.read_export, exported)).manifest
             # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
             digest = hashlib.sha256(
                 json.dumps(

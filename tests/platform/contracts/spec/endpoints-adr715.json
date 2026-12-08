@@ -1,0 +1,36 @@
+{
+  "description": "Endpoints added by ADR-715 (who started whom): the start tree of an organization in one read and the caller's pin of a task; 03-api.md section 4.6.",
+  "rights": [
+    "org:member",
+    "task:read"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/session-starts",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/pin",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tasks/{task}/pin",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

@@ -113,6 +113,7 @@ from typing import Any, cast
 
 from psycopg.rows import dict_row
 
+from agent_runner import bulkio
 from agent_runner.admission import CI
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.link import LinkRefused
@@ -342,7 +343,8 @@ class Area:
     """Key -> the lock a `check` of it holds across its handover and the number of `check` calls that hold or wait for
     it (`check`)."""
     _reports: set[asyncio.Future[None]] = field(default_factory=set)
-    """Reports of taken checks cancelled before they began (kept until they ran)."""
+    """Reports of taken checks cancelled before they began, each held only until it ran (its done callback removes
+    it)."""
     app_login: str | None = None
     """`<slug>[bot]` of the app "agent CI" the controller named (`app`); None until it did."""
     pulls: Any = None
@@ -494,7 +496,7 @@ class Area:
         if joined is not None:
             await self._resume(joined)
             return {"check_id": joined.check_id}
-        if not path.is_file():
+        if not await bulkio.run(path.is_file):
             raise LinkRefused("archive_missing")
         found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path)
         handed = await self._hand(found)
@@ -625,7 +627,9 @@ class Area:
             found.end("cancelled", reason=found.cancel or "stopped")
             self._closed(found)
             if found.report is not None:
-                self._reports.add(asyncio.ensure_future(self._report(found, "ended")))
+                future = asyncio.ensure_future(self._report(found, "ended"))
+                self._reports.add(future)
+                future.add_done_callback(self._reports.discard)
 
     # -- checks another device handed over (ADR-631 section 8) ---------------------------------------------------
 
