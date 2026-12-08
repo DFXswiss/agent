@@ -6,7 +6,7 @@ shared subscriptions are grouped by organization; the operator's pool stays with
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: `GET /v1/me/subscriptions` also gives, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`; the hub's summary counts them in every figure (ADR-091 §3e)
+- Summary: `GET /v1/me/subscriptions` also gives, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`; the hub's summary counts them in every figure (ADR-091 §3e) (amended by ADR-754: one shared with an organization names its owner, and both group them by organization)
 
 Extends [ADR-091](091-subscriptions-at-a-glance.md) (the page and its one count) and
 [ADR-103](103-subscription-usage-per-person.md) (the use per person) on the use of
@@ -91,7 +91,9 @@ The user decided (2026-12-03):
    is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions summary` and `subscriptions history` show the hub's figures, which
-   count them in `workspace`, as the page (each under its label, `shared` true).
+   count them in `workspace`, as the page (each under its label, `shared` true). (Amended by ADR-754: `shared` of
+   `subscriptions list` is a list of groups `{org_id, org, subscriptions}`, the operator's pool last, and an
+   organization share carries `owner_id` and `owner`.)
 6. **Named the same everywhere.** A further record of another owner can serve the user's sessions only as one of
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
