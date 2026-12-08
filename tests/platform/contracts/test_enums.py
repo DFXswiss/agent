@@ -209,6 +209,7 @@ ADR608_AUDIT = "pr.conflict"
 KOR47_AUDIT = "github.default github.primary task.github_identity runner.operator_github_users"
 # ADR-081 section 5 (contracts/changes/KOR-50.md): a session moved to another model access, a task's consent.
 KOR50_AUDIT = "session.model_switched task.model_consent"
+ADR641_AUDIT = "task.model"
 # ADR-084 section 1 (contracts/changes/KOR-48.md): a person's pull-request link and its removal.
 KOR48_AUDIT = "pr.linked pr.unlinked"
 HOT53_AUDIT = "pr.outcome"

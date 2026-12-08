@@ -30,10 +30,13 @@ access is used up nor because it cannot be used right now. `platform` after a us
 `fallback.operator_to_platform` (default on). The result depends only on the stored limits, the latest quota
 readings, the bindings and the settings. A session the desired state does not list yet (a subagent right after its
 `subagent.request`) follows the settings of its parent's entry (`policy.settings`, HOT-31), so it crosses to a `dfx`
-access exactly when its main session would. A subagent that asked for a `model_id` (`Desired.model_required`) takes
-only steps whose catalog allows that model (`serves`): a DeepSeek model therefore goes to `platform` instead of
-silently running a Claude model on a subscription, under the same class rules; `refusal` names why a probe found no
-access for it.
+access exactly when its main session would. A session with a required model (`Desired.model_required`: the model
+chosen for its task, ADR-641 section 2, or the `model_id` a subagent asked for, HOT-31) takes only steps whose
+catalog allows that model (`serves`): a DeepSeek model therefore goes to `platform` instead of silently running a
+Claude model on a subscription, under the same class rules; `refusal` names why a probe found no access for it. On a
+subscription such a session also counts the week of its model's family (ADR-641 section 6): the owner's own
+subscription and an operator entry whose latest reading shows that week used up (`limits.Limits.week_until`) are
+skipped for it, with that week's reset as their release time (`_week`; the operator's `week`).
 
 Nothing allowed is left: with a release time among the skipped accesses (an own credential that cannot be used now:
 `now + limits.RECHECK_S`) the result is a **wait** (`Wait`: `until` = the earliest release, `choice` = a `dfx` access
@@ -131,6 +134,12 @@ class Provisions:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     """One lock per session: renewal and withdrawal of a session never interleave (`model.gateways`)."""
     withdrawn: set[str] = field(default_factory=set)
+    models: dict[str, tuple[str | None, bool]] = field(default_factory=dict)
+    """Session ID -> `(model_id_pref, model_required)` its last resolution was made with (`resolve`): a running main
+    session last resolved with a required model whose entry is no longer required (a cleared task model) changes its
+    model from its next turn; a clear that needs no switch is recorded as resolved with the entry's preference
+    (`prompts.deliver.Deliverer._new_model`, ADR-641 section 3). Unknown after a restart of the daemon - such a session
+    then keeps its model until its next resume."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -340,6 +349,12 @@ async def _operator_resolved(
     return Resolved(choice=choice, credential=body, stamp=stamp, label=OPERATOR, key=limits.operator_key(name))
 
 
+def _week(desired: Desired) -> str | None:
+    """The model whose week of its family a subscription must have left: the required model (ADR-641 section 6), else
+    None - a session without one counts the whole windows only."""
+    return desired.model_id_pref if desired.model_required else None
+
+
 async def _own_step(
     env: Any, desired: Desired, base: selection.Request, kind: str, status: tuple[str, int] | str, *, walk: Walk
 ) -> None:
@@ -362,9 +377,11 @@ async def _own_step(
         return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
 
     limit = _active(known, key)
-    if limit is not None:
-        assert limit.until is not None
-        walk.releases.append((limit.until, build))
+    # a required model also waits for the week of its family (ADR-641 section 6); the whole windows count as before
+    weekly = None if known is None or key is None else known.week_until(key, _week(desired))
+    ends = [until for until in (None if limit is None else limit.until, weekly) if until is not None]
+    if ends:
+        walk.releases.append((max(ends), build))
         return
     walk.found = await build()
 
@@ -374,26 +391,27 @@ async def _operator_step(env: Any, desired: Desired, base: selection.Request, wa
     session's model is left out (HOT-26)."""
     found = _select(env, replace(base, preference="subscription", credentials=frozenset({"subscription"})))
     model = None if found is None else found.model_id
+    week = _week(desired)
     if probe:
-        name = await operator.peek(env.context, desired.org_id, model)
+        name = await operator.peek(env.context, desired.org_id, model, week)
         pool = operator.pool_for(env.context)
         held = None if name is None or pool is None else pool.current(name)
         if name is not None and held is not None:
             walk.found = await _operator_resolved(env, desired, base, name, held, bind=False)
             return False
     else:
-        picked = await operator.pick(env.context, desired.org_id, model)
+        picked = await operator.pick(env.context, desired.org_id, model, week)
         if picked is not None:
             name, token, identity = picked
             walk.found = await _operator_resolved(env, desired, base, name, (token, identity), bind=True)
             return False
-    used = operator.used_up(env.context, desired.org_id, model)
+    used = operator.used_up(env.context, desired.org_id, model, week)
     if not used:
         return False
     until, first = used[0]
 
     async def build() -> Resolved:
-        held = operator.held(env.context, first)
+        held = operator.held(env.context, first, week)
         assert held is not None  # a used-up file stays in the pool while the walk runs
         return await _operator_resolved(env, desired, base, first, held, bind=not probe)
 
@@ -494,10 +512,14 @@ def duplicate(state: Mapping[str, Any] | None, owner: str) -> bool:
 
 async def _hosted_step(env: Any, desired: Desired, base: selection.Request, found: Walk, *, probe: bool) -> bool:
     """The hosted orchestrator's whole walk: the pool of an organization of its owner, never the owner's own access
-    and never `platform` (`model.hosted`, ADR-320 change of 2026-12-04); False for every other session."""
+    and never `platform` (`model.hosted`, ADR-320 change of 2026-12-04); False for every other session. A required
+    model the pool's catalog does not allow (`serves`, ADR-641 section 2) leaves the walk without an access: the
+    session is never run on another model."""
     pooled = await hosted.pool_org(env, desired)
     if pooled is None:
         return False
+    if not serves(env, desired, OPERATOR):
+        return True
     found.fitting.append(OPERATOR)
     await _operator_step(env, replace(desired, org_id=pooled), base, found, probe=probe)
     return True
@@ -599,6 +621,7 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
         resolved = replace(await build(), wait=wait)
     if env.context is not None:
         provisions(env.context).stamps[desired.session_id] = resolved.stamp
+        provisions(env.context).models[desired.session_id] = (desired.model_id_pref, desired.model_required)
         # a new provisioning: a withdrawal of the former access no longer applies (`model.gateways`)
         provisions(env.context).withdrawn.discard(desired.session_id)
         if resolved.stamp.operator is None:

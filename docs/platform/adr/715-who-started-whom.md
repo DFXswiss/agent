@@ -45,7 +45,7 @@ shows where sessions run (devices, VMs). None of them shows the start relation a
    per window of the monitoring overview after the last read (`RELOAD_MS`, 15 seconds, the same schedule the overview
    uses for entities it does not list yet), also after a failed read – one request, never one per session.
 5. **Pin.** `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
-   `0094_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
+   `0095_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
    (rule E-50); a pin is personal and changes nothing for others.
 6. **One place** (E-61). The tree of one task is its tab "Sessions", which gains the start time and how many each
    session started; the page is the same view at the scope of the organization (ADR-642 §1: the same view of another

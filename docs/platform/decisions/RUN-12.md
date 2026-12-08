@@ -19,6 +19,9 @@ an extension point of ADR-032) is recorded as a note in ADR-032.
    returns the built-ins (the session environment keeps its field). ADR-032 carries a note.
 4. For `api_key`/`subscription` the chosen model is the owner's `model_id_pref` when the catalog allows it, else none
    (Claude Code's default, no `--model`, no model environment). The guest passes a chosen model as `--model`.
+   *Changed (2026-12-04, ADR-641 section 2): a task's model arrives as `model_id_pref` with `model_required`; it is
+   never replaced by none or by another model - only an access whose catalog allows it is taken, else the start fails
+   `model_access_unavailable` or waits for a used-up access.*
 
 ## Resolution and provisioning (`model/access.py`, `model/provision.py`)
 5. `access.resolve(env, desired)` walks the preference's kinds lazily: a credential is only opened for the kind being

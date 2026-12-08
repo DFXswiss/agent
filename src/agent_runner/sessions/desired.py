@@ -57,8 +57,9 @@ class Desired:
     vm_dedicated: bool = False
     """The session's workgroup is a test workgroup (ADR-112): its task runs in a fresh VM of its own."""
     model_required: bool = False
-    """`model_id_pref` was asked for explicitly (the `model_id` of a `subagent.request`, never a field of the hub): only
-    an access whose catalog allows that model is taken (`model.access.walk`, HOT-31)."""
+    """`model_id_pref` is a required model: the model chosen for the task (the hub's `model_required`, ADR-641 section
+    2) or the `model_id` of a `subagent.request` (HOT-31). Only an access whose catalog allows that model is taken
+    (`model.access.walk`); the session never runs silently on another model."""
 
 
 def _text(value: object, what: str, allowed: frozenset[str] | None = None, *, maximum: int = 128) -> str:
@@ -81,6 +82,9 @@ def parse(item: object) -> Desired:
     dedicated = data.get("vm_dedicated", False)
     if not isinstance(dedicated, bool):
         raise wire.ResponseInvalid("sessions")
+    required = data.get("model_required", False)
+    if not isinstance(required, bool):
+        raise wire.ResponseInvalid("sessions")
     return Desired(
         session_id=wire.uuid_text(data.get("session_id"), "sessions"),
         task_id=wire.uuid_text(data.get("task_id"), "sessions"),
@@ -95,6 +99,7 @@ def parse(item: object) -> Desired:
         resume_from=None if resume is None else wire.uuid_text(resume, "sessions"),
         vm_id_pref=vm,
         vm_dedicated=dedicated,
+        model_required=required,
     )
 
 

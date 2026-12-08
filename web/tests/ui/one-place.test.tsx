@@ -49,6 +49,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
+  TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -117,6 +118,12 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
 /** Views that overlap with another view and are kept, with the reason (ADR-642 section 6), and the modules that render
  *  them: the check keeps the list of their places. */
 const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  ModelChoice: {
+    modules: ['src/ui/composer/Composer.tsx', 'src/ui/task-tabs/details/TaskModel.tsx'],
+    reason:
+      "the select of the organization's models (ADR-641 section 7): choosing the model of a new task, and the " +
+      "owner's change of it on the tab Details - the same field of one value",
+  },
   // the usage strip (`usage-strip.tsx`), mounted through its slot
   UsageSlot: {
     modules: ['src/ui/task-tabs/chat/ChatTab.tsx'],
