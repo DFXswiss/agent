@@ -1,10 +1,8 @@
 """Jobs of the storage area (ADR-027 section 4; HOT-37, ADR-111).
 
 - `storage.context_retention` (hourly): deletes the checkpoints of tasks closed more than
-  `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (default 0: every closed task) and the logs of tasks closed more than
-  `AGENT_HUB_LOG_CLOSED_DAYS` ago (`agent_hub.storage.contexts`), at most `RETENTION_BATCH` objects per kind and
-  pass, one object per transaction. A pass logs what it removed per kind
-  (`storage.context_retention kind=… objects=… bytes=…`).
+  `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (`agent_hub.storage.contexts`), at most `RETENTION_BATCH` objects per pass, one
+  object per transaction. A pass logs what it removed (`storage.context_retention objects=… bytes=…`).
 - `storage.textfile` (every minute): writes `agent_hub.prom` with the database size per active task for the host's
   node_exporter (`agent_hub.storage.textfile`), only while `AGENT_HUB_TEXTFILE_DIR` is set.
 """
@@ -27,21 +25,13 @@ TEXTFILE_INTERVAL_SECONDS = 60.0
 
 
 def context_retention(context: Any) -> Pruned:
-    """One pass of `storage.context_retention` (module docstring); what it removed of both kinds."""
-    now = context.clock()
-    rules: tuple[tuple[contexts.Kind, int], ...] = (
-        ("context", context.config.context_closed_days),
-        ("log", context.config.log_closed_days),
-    )
-    total = Pruned()
-    for kind, days in rules:
-        rule = contexts.closed(now - timedelta(days=days), kind)
-        with context.pool.connection() as connection:
-            found = contexts.find(connection, rule, RETENTION_BATCH)
-        removed = contexts.delete(context.pool, rule, found)
-        if removed.events:
-            LOG.info("storage.context_retention kind=%s objects=%d bytes=%d", kind, removed.events, removed.bytes)
-        total += removed
+    """One pass of `storage.context_retention` (module docstring)."""
+    rule = contexts.closed(context.clock() - timedelta(days=context.config.context_closed_days))
+    with context.pool.connection() as connection:
+        found = contexts.find(connection, rule, RETENTION_BATCH)
+    total = contexts.delete(context.pool, rule, found)
+    if total.events:
+        LOG.info("storage.context_retention objects=%d bytes=%d", total.events, total.bytes)
     return total
 
 

@@ -60,7 +60,6 @@ SUBAGENT_MAX_DEPTH = "AGENT_HUB_SUBAGENT_MAX_DEPTH"
 SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
 CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
-LOG_CLOSED_DAYS = "AGENT_HUB_LOG_CLOSED_DAYS"
 MODES_TEST = "AGENT_HUB_MODES_TEST"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
@@ -97,7 +96,6 @@ KNOWN_VARIABLES = frozenset(
         SUBAGENT_MAX_TOTAL,
         SUBAGENT_MAX_RUNTIME_SECONDS,
         CONTEXT_CLOSED_DAYS,
-        LOG_CLOSED_DAYS,
         MODES_TEST,
     }
 )
@@ -126,13 +124,9 @@ DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 32 * MIB
 DEFAULT_CONTEXT_KEEP = 1
 """Only the newest complete checkpoint of a task is needed to continue it (HOT-37, ADR-111 section 1)."""
 MAX_CONTEXT_KEEP = 1000
-DEFAULT_CONTEXT_CLOSED_DAYS = 0
-"""Days a closed task keeps its checkpoint: none, it goes with the next retention pass (ADR-111 addendum 2026-12-08,
-rule E-67)."""
+DEFAULT_CONTEXT_CLOSED_DAYS = 30
+"""Days a closed task keeps its checkpoints and logs (ADR-111 section 1)."""
 MAX_CONTEXT_CLOSED_DAYS = 3650
-"""The most days of `AGENT_HUB_CONTEXT_CLOSED_DAYS` and of `AGENT_HUB_LOG_CLOSED_DAYS`."""
-DEFAULT_LOG_CLOSED_DAYS = 30
-"""Days a closed task keeps its logs (ADR-111 section 1)."""
 DEFAULT_CONTEXT_ORG_BYTES = 200 * GIB
 DEFAULT_LOG_KEEP = 500
 """Complete logs kept per task (ADR-080 section 3)."""
@@ -314,10 +308,8 @@ class HubConfig:
     retired: tuple[str, ...] = ()
     """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
     context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
-    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints (ADR-111 section 1 and
-    addendum 2026-12-08; default 0 = at the next pass after the close)."""
-    log_closed_days: int = DEFAULT_LOG_CLOSED_DAYS
-    """`AGENT_HUB_LOG_CLOSED_DAYS`: a task closed this many days ago loses its logs (ADR-111 section 1; default 30)."""
+    """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints and logs (ADR-111
+    section 1; default 30)."""
     modes_test: bool = False
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
 
@@ -404,7 +396,7 @@ def _failover_seconds(environ: Mapping[str, str]) -> int:
 
 
 def _setting(environ: Mapping[str, str], name: str, default: int, maximum: int) -> int:
-    """A count setting of 0 to `maximum` (0 = no limit or no hold, ADR-075 section 1; 0 days = at once)."""
+    """A count setting of 0 to `maximum` (0 = no limit or no hold, ADR-075 section 1)."""
     value = _value(environ, name)
     if value is None:
         return default
@@ -721,11 +713,8 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
             ),
         ),
         retired=tuple(sorted(name for name in environ if name in RETIRED_VARIABLES)),
-        context_closed_days=_setting(
-            environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, MAX_CONTEXT_CLOSED_DAYS
-        ),
-        log_closed_days=_bounded_int(
-            environ, LOG_CLOSED_DAYS, DEFAULT_LOG_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
+        context_closed_days=_bounded_int(
+            environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
         ),
         modes_test=_modes_test(environ),
     )

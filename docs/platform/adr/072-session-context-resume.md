@@ -5,7 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
-- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas; a closed task's go at the next retention pass since the ADR-111 addendum of 2026-12-08, rule E-67), restore with `claude --resume` of the same conversation on any VM or device, the fresh session only as a reported emergency path, PR → task as an opaque tag
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device, the fresh session only as a reported emergency path, PR → task as an opaque tag
 
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
@@ -36,9 +36,7 @@ of `hub.session`; `stopped`/`failed` stay final. A follow-up after `stopping`/`s
 still creates a new main session row (03-api.md §4.6.3), but that row **continues the same conversation**: the runner
 restores the newest context checkpoint of the task into the new sandbox and starts `claude --resume
 <claude_session_id>` with the **same** `claude_session_id`. The transcript keeps every earlier turn; nothing is
-summarised. The `idle`/`suspended` fast path on the same VM is unchanged. A closed task keeps its checkpoint only
-until the next `storage.context_retention` pass after its close (§6, [ADR-111](111-bounded-hub-storage.md) addendum
-2026-12-08, rule E-67); a follow-up after that pass takes the emergency path `context_missing` (§7).
+summarised. The `idle`/`suspended` fast path on the same VM is unchanged.
 
 ### 2. Checkpoint content (context archive v1)
 A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/context/export`), members in this order:
@@ -133,15 +131,14 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
 
 ### 6. Quotas and deletion (settings with generous defaults, PROJECT.md 13/14)
 Hub (HOT-37, [ADR-111](111-bounded-hub-storage.md) §1: a checkpoint holds only what git does not hold, and a closed
-task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`, default 0 since the addendum of 2026-12-08: at once):
+task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`, default 30 days):
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (default 32 MiB per checkpoint since 2026-12-08, 8 GiB before; a checkpoint
 only - a log of ADR-080 has its own `AGENT_HUB_LOG_MAX_OBJECT_BYTES`, default 8 GiB, so logs are unchanged),
 `AGENT_HUB_CONTEXT_KEEP` (default 1 complete
 checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older ones are deleted when a newer one completes, never one pinned for a successor), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
-`session.context_refused {reason, scope, limit, used, requested}` and, in the same transaction, deletes the chunks the
-refused upload stored before - the object by that device while `uploading`, never a complete one (ADR-111 addendum
-2026-12-08, part D); the runner keeps the local copy and a restore on the same device uses it), uploads without a new
+`session.context_refused {reason, scope, limit, used, requested}`; the runner keeps the local copy and a restore on the
+same device uses it), uploads without a new
 chunk for 6 h are removed by a job. Runner: workspace limit `context_workspace_bytes`
 (default 4 GiB), transcript limit `context_transcript_bytes` (default 4 GiB). Reaching a limit gives a clear message
 (audit row, metric, log line), never a silent loss of older checkpoints.
@@ -241,12 +238,13 @@ only the conversation's files, guarded number parsing, a headroom derived from t
 only after a change) are fixed as well.
 
 ## Addendum 2026-12-08: the file history stays out of a checkpoint
-Owner rule of 2026-12-08: the hub stores what is relevant for the work on the hub, never what GitHub also holds or what
-can be built again. Claude Code's `file-history/<claude_session_id>/` holds a copy of every file its agent edited,
-taken before each edit, for Claude Code's own rewind of files. It is not the conversation, a `--resume` does not read
-it (spike KOR-33: only the JSONL is required), and what it copies is the workspace of earlier turns, whose current
-state the checkpoint carries anyway. Measured on 2026-12-08: the largest checkpoint (1585 MiB, uploaded every ten
-minutes) was 95 % file history (1.5 GB, 732 entries) against a conversation of 21 MB.
+Owner rule of 2026-12-08 ([E-67](../KONZEPT.md#e-67)): the hub stores what it needs for its work and nothing twice,
+never what GitHub also holds or what the database holds already - and it deletes nothing. Claude Code's
+`file-history/<claude_session_id>/` holds a copy of every file its agent edited, taken before each edit, for Claude
+Code's own rewind of files. It is not the conversation, a `--resume` does not read it (spike KOR-33: only the JSONL is
+required), and what it copies is the workspace of earlier turns, whose current state the checkpoint carries anyway.
+Measured on 2026-12-08: the largest checkpoint (1585 MiB, uploaded every ten minutes) was 95 % file history (1.5 GB, 732
+entries) against a conversation of 21 MB.
 
 1. The guest no longer exports it (`agent_guest.contexts`); `context.json` `transcript_files` no longer names it.
 2. The runner leaves `transcript/file-history/**` out of every archive before it seals it (`gitpart.HISTORY`), so the
@@ -271,9 +269,8 @@ compacted transcripts resume across VMs. Damaged lines are never reported. Detai
 
 ## Consequences
 - Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device, and
-  after close until the next retention pass deletes the closed task's checkpoint (addendum 2026-12-08 of ADR-111).
-- The hub stores opaque objects of at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB since the ADR-111 addendum of
-  2026-12-08), one complete checkpoint per task; quotas, the retention and the cascade bound it.
+  after close within `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30 days, ADR-111 §1).
+- The hub stores large opaque objects (MB to GB per task); quotas and the cascade bound it.
 - The transcript format is internal to Claude Code and may change; the version rule and the reported fallback keep
   a broken format visible instead of losing the task.
 - The `RESTART_LINE` path of RUN-05 stays only as the reported emergency path.

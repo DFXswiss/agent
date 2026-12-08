@@ -290,8 +290,8 @@ def test_a_log_is_not_held_to_the_object_limit_of_a_checkpoint(checkpoints: Chec
 
 
 def test_a_log_above_its_own_object_limit_is_refused(checkpoints: Checkpoints, limits: Limits) -> None:
-    """The log's limit applies - not that of a checkpoint - and the refusal names it; unlike a refused checkpoint
-    upload (rule E-67), the refused log upload stays until `contexts.expire`."""
+    """The log's limit applies - not that of a checkpoint - and the refusal names it; the refusal deletes nothing,
+    the refused log upload stays until `contexts.expire`."""
     desk = checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
     log = checkpoints.seal_log(task, session, b"x" * (runlog.CHUNK_BYTES + 1))

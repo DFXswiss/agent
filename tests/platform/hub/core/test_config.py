@@ -47,8 +47,7 @@ def test_complete_configuration() -> None:
     assert config.context_keep == 1  # only the newest checkpoint (HOT-37, ADR-111 section 1)
     assert config.context_org_bytes == 200 * 1024**3
     # the storage bounds (HOT-37, ADR-111)
-    # a closed task's checkpoints go at once, its logs after 30 days (ADR-111 addendum 2026-12-08, rule E-67)
-    assert (config.context_closed_days, config.log_closed_days) == (0, 30)
+    assert config.context_closed_days == 30
     assert config.log_keep == 500
     assert config.log_org_bytes == 100 * 1024**3
     assert config.log_max_object_bytes == 8 * 1024**3  # a log keeps the object limit it had before the 32 MiB
@@ -88,12 +87,9 @@ def test_optional_values(tmp_path: Path) -> None:
 
 
 def test_storage_settings() -> None:
-    """HOT-37, ADR-111: the retention of closed tasks' checkpoints and that of their logs are a setting each; the
-    checkpoints may go at once (0)."""
-    config = load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="3650", AGENT_HUB_LOG_CLOSED_DAYS="3650"))
-    assert (config.context_closed_days, config.log_closed_days) == (3650, 3650)
-    config = load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="0", AGENT_HUB_LOG_CLOSED_DAYS="1"))
-    assert (config.context_closed_days, config.log_closed_days) == (0, 1)
+    """HOT-37, ADR-111: the retention of closed tasks is a setting of 1 to 3650 days."""
+    assert load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="3650")).context_closed_days == 3650
+    assert load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="1")).context_closed_days == 1
 
 
 def test_scheduler_settings(tmp_path: Path) -> None:
@@ -223,11 +219,9 @@ def test_owner_database_is_forbidden_in_the_hub_process(value: str) -> None:
         ("AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY", "1.1234567", "non-negative amount"),
         ("AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY", "01", "non-negative amount"),
         ("AGENT_HUB_DFX_KEY_HEADROOM_USD", "-5", "non-negative amount"),
-        ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "-1", "from 0 to 3650"),
-        ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "3651", "from 0 to 3650"),
-        ("AGENT_HUB_LOG_CLOSED_DAYS", "0", "from 1 to 3650"),
-        ("AGENT_HUB_LOG_CLOSED_DAYS", "3651", "from 1 to 3650"),
-        ("AGENT_HUB_LOG_CLOSED_DAYS", "30d", "from 1 to 3650"),
+        ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "0", "from 1 to 3650"),
+        ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "3651", "from 1 to 3650"),
+        ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "30d", "from 1 to 3650"),
         ("AGENT_HUB_STATIC_DIR", "/nonexistent/static", "is not a directory"),
         ("AGENT_HUB_MODEL_CATALOG", "/nonexistent/catalog.json", "is not a file"),
     ],

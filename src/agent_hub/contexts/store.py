@@ -12,13 +12,10 @@ at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` 
 limit that applied), those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
-requested}` (actor the device, result `denied`) in a transaction of its own, after the refused one was rolled back,
-and, for a checkpoint, removes in it the chunks the refused upload stored before: the object of that ID by the calling
-device while it is an `uploading` checkpoint (a complete checkpoint, a log or another device's object is never touched;
-a refused log upload goes with `contexts.expire` as before). The runner never completes a refused
-object (it ends it `refused` and keeps its local copy), so these chunks would only hold the disk until `contexts.expire`
-six hours later (ADR-111 addendum 2026-12-08, rule E-67: a checkpoint above the object limit - 32 MiB by default -
-never holds the disk).
+requested}` (actor the device, result `denied`) in a transaction of its own, after the refused one was rolled back.
+A checkpoint above the object limit - 32 MiB by default (ADR-111 addendum 2026-12-08, rule E-67) - is refused and
+stays on its runner device: the runner never completes a refused object (it ends it `refused` and keeps its local
+copy). The refusal deletes nothing; what the upload stored before stays like any unfinished upload.
 
 **Commit** (`POST /v1/device/contexts/{object}/commit` `{manifest, sig}`, same rights; exactly ADR-072 section 3): the
 object must exist (`404`) and belong to the calling device (`403`); the manifest has the format of
@@ -234,14 +231,7 @@ class QuotaRefused(HubError):
 
 
 def record_refusal(connection: Connection, device: UUID, refused: QuotaRefused, now: datetime) -> None:
-    """The audit row of a refused chunk (module docstring); its own transaction, the refused one is rolled back. The
-    chunks the upload stored before are removed at once (their object, by cascade): the runner never completes a
-    refused object, and they would hold their disk space until `contexts.expire` six hours later. Only a checkpoint
-    (rule E-67); a refused log upload stays until `contexts.expire`."""
-    connection.execute(
-        "DELETE FROM hub.context_object WHERE id = %s AND author_id = %s AND state = 'uploading' AND kind = 'context'",
-        (refused.object_id, device),
-    )
+    """The audit row of a refused chunk (module docstring); its own transaction, the refused one is rolled back."""
     session = refused.session
     append_audit(
         connection,

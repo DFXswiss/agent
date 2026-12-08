@@ -241,21 +241,16 @@ def test_the_object_quota(checkpoints: Checkpoints, limits: Limits) -> None:
     # the refusal is audited although its transaction was rolled back (review 1 decision 6)
     detail = {**quota, "reason": "quota_exceeded", "requested": len(second)}
     assert refusals(checkpoints) == [("denied", session, "context", sealed.object_id, detail)]
-    # what the refused upload stored before is gone at once (ADR-111 addendum 2026-12-08), not after six hours
-    assert stored(checkpoints) == []
-    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.context_chunk") == [(0,)]
+    # the refusal deletes nothing: the chunk stored before stays
+    assert stored(checkpoints) == [sealed.object_id]
     limits(context_max_object_bytes=len(first) + len(second))
     assert checkpoints.put(sealed.object_id, 1, session, second).status_code == 200
-    assert error(checkpoints.commit(sealed)) == (
-        400,
-        {"error": "request_invalid", "detail": {"pointers": ["/manifest/chunks"]}},
-    )
-    assert checkpoints.put(sealed.object_id, 0, session, first).status_code == 200
     assert checkpoints.commit(sealed).status_code == 200
 
 
 def test_the_default_object_limit_is_32_mib(checkpoints: Checkpoints) -> None:
-    """ADR-111 addendum 2026-12-08: the chunk that crosses 32 MiB is refused; the upload's chunks go with it."""
+    """ADR-111 addendum 2026-12-08: the chunk that crosses 32 MiB is refused; the refusal deletes nothing, the
+    unfinished upload stays until `contexts.expire` like any other."""
     limit = 32 * 1024 * 1024
     assert checkpoints.outbox.desk.hub.config.context_max_object_bytes == limit
     task, session = checkpoints.outbox.session()
@@ -267,46 +262,12 @@ def test_the_default_object_limit_is_32_mib(checkpoints: Checkpoints) -> None:
     refused = checkpoints.put(sealed.object_id, 1, session, second)
     quota = {"scope": "object", "limit": limit, "used": near}
     assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+    assert stored(checkpoints) == [sealed.object_id]
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.context_chunk") == [(1,)]
+    clock = checkpoints.outbox.hub.clock
+    clock.advance(store.STALE_UPLOAD.total_seconds() + 1)
+    assert jobs.expire(SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=clock)) == 1
     assert stored(checkpoints) == []
-    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.context_chunk") == [(0,)]
-
-
-def test_a_refusal_removes_only_the_callers_upload(checkpoints: Checkpoints, limits: Limits) -> None:
-    """The removal after a refusal names the object, its device and the state `uploading`: a complete checkpoint of
-    the same task and the uploads of other objects stay."""
-    task, session = checkpoints.outbox.session()
-    saved = checkpoints.saved(task, session)
-    other = checkpoints.seal(task, session)
-    assert checkpoints.put(other.object_id, 0, session, other.chunks[0]).status_code == 200
-    sealed = checkpoints.seal(task, session)
-    first, second = sealed.chunks
-    limits(context_max_object_bytes=len(first) + len(second) - 1)
-    assert checkpoints.put(sealed.object_id, 0, session, first).status_code == 200
-    assert error(checkpoints.put(sealed.object_id, 1, session, second))[0] == 413
-    assert sorted(stored(checkpoints)) == sorted([saved.object_id, other.object_id])
-
-
-def test_a_refusal_never_removes_a_complete_or_foreign_object(checkpoints: Checkpoints) -> None:
-    """The three conditions of the removal each hold on their own: the same object ID complete, or uploading but by
-    another device, stays."""
-    task, session = checkpoints.outbox.session()
-    saved = checkpoints.saved(task, session)
-    pending = checkpoints.seal(task, session)
-    assert checkpoints.put(pending.object_id, 0, session, pending.chunks[0]).status_code == 200
-    device, other = UUID(checkpoints.outbox.device.id), UUID(checkpoints.scene.other_device.id)
-    row = store.SessionRow(
-        org_id=UUID(str(checkpoints.outbox.desk.org)),
-        wg_id=UUID(str(checkpoints.outbox.desk.wg)),
-        task_id=UUID(task),
-        session_id=UUID(session),
-    )
-    hub = checkpoints.outbox.hub
-    with hub.pool.connection() as connection, connection.transaction():
-        for object_id, author in ((saved.object_id, device), (pending.object_id, other)):
-            refused = store.QuotaRefused(row, UUID(object_id), scope="object", limit=1, used=1, requested=1)
-            store.record_refusal(connection, author, refused, hub.clock())
-    assert sorted(stored(checkpoints)) == sorted([saved.object_id, pending.object_id])
-    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.context_chunk") == [(3,)]
 
 
 def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Checkpoints, limits: Limits) -> None:
