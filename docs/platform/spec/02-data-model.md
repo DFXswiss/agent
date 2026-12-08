@@ -104,7 +104,9 @@ Model access with fallback (KOR-50, migration `0025_model_fallback`,
 default false (a person allowed DFX access for the task while its own access is used up), `session.wait_until`
 timestamptz NULL and `session.dfx_choice` bool default false (the wait of a session suspended with
 `model_quota_exhausted`) and `task_attention.wait_until` timestamptz NULL (the time a `quota_wait` / `quota_choice`
-record continues by itself). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
+record continues by itself). The model of a task (KONZEPT E-65, hub migration `0094_task_model`,
+[ADR-641](../adr/641-choose-the-model-of-every-task.md) §1) adds `task.model_id` text NULL (the form of a model ID):
+the model chosen for the task, NULL for the owner's default (`user_settings.model_id`). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
 `session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
 the device time of that report (item `session_wait` with `cause: github_quota`); a live session's wait gives the task
 `working/github_wait` with that time.

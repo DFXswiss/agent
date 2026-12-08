@@ -3289,6 +3289,25 @@
       "owner": "KOR-47"
     },
     {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/model",
+      "name": "task-model-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-model-put.request.json",
+      "response": "api/task-model-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-641"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/github-identities/{id}",
       "name": "device-github-identity-get",
@@ -3380,6 +3399,25 @@
       "read_resource": "org.quotas",
       "streaming": false,
       "owner": "KOR-50"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/models",
+      "name": "org-models",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-models.request.json",
+      "response": "api/org-models.response.json",
+      "read_resource": "org.models",
+      "streaming": false,
+      "owner": "ADR-641"
     },
     {
       "method": "POST",

@@ -1130,7 +1130,15 @@
       "group": "task"
     },
     {
+      "action": "task.model",
+      "group": "task"
+    },
+    {
       "action": "read.org.quotas",
+      "group": "read"
+    },
+    {
+      "action": "read.org.models",
       "group": "read"
     },
     {

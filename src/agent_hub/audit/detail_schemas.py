@@ -1764,6 +1764,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org": {"properties": {}, "required": []},
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
+    "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
@@ -2634,6 +2635,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["mode", "version", "way", "chosen_by", "operation_id", "origin_task"],
+    },
+    "task.model": {
+        "properties": {
+            "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
+        },
+        "required": ["model_id"],
     },
     "task.model_consent": {"properties": {"changed": [{"type": "boolean"}]}, "required": ["changed"]},
     "task.moved": {

@@ -336,6 +336,29 @@ Prompts and answers are encrypted on this computer; the hub never sees them. A t
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
 <wg_id>`).
 
+**The task's model** (ADR-641): every task runs on the model of your user's settings unless one is chosen for it.
+Choose one only when your user asks for a model; the platform's list is the only source, so look it up first:
+
+```sh
+agent-platform models [--org <org_id>]          # every model you can choose: label, model_id, retires, per access
+# (subscription, operator, api_key, platform) whether it offers the model now and why not (not_offered, no_access,
+# quota_used_up with until, not_preferred, dfx_setting), per model state/until/selectable; withheld: models the
+# provider does not offer at all (verified_organizations_only, retired); default: the model of the settings
+agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.txt   # also task start, window new
+agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
+```
+
+The main session and every subagent that names no model of its own run on the task's model; a change applies from
+the main session's next turn (a working turn finishes on its model; an orchestrator's session, or one a terminal
+window is attached to, gets it at its next start or resume). The task is never run on another model: when no
+access of your user offers it, the start fails `model_access_unavailable`. `task show` names the task's `model_id`
+(null: the default) and the model its main session runs on (`main_session.model_id`); `task list` the task's.
+A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
+task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
+with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
+choosing one (not clearing it) is refused with `hub_error: peer_outdated`, which names the `devices` that need a newer
+runner first; tell your user, or create the task without `--model`.
+
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:
 
@@ -346,7 +369,8 @@ agent-platform task list --wg <wg_id> --status todo [--assignee me] [--topic <id
 agent-platform task edit --task <task_id> --status completed
 # or --urgency, --assignee <id>|me|none, --topic <id>|none, --title, --description, --github-org, --repo ('' clears)
 agent-platform task start --task <task_id>
-# the agent starts with the title and description as its first prompt (--text replaces them)
+# the agent starts with the title and description as its first prompt (--text replaces them; --model <model_id>
+# chooses the task's model first)
 agent-platform topic list --org <org_id>
 agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
@@ -513,6 +537,7 @@ agent-platform device pause --device <device_id> --reason "maintenance"  # no ne
 agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
+agent-platform window new --model <model_id>     # the same on a chosen model (the desktop program asks nothing)
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
 agent-platform window open <task_id> --session <session_id>   # one session of the task, a subagent's too
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens

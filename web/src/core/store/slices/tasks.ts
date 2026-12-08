@@ -55,6 +55,8 @@ export interface TaskRow {
    * merged; absent otherwise and from an older hub.
    */
   readonly no_pr_at?: string;
+  /** The model chosen for the task (ADR-641 section 1); null or absent: the person's default (`settings.model_id`). */
+  readonly model_id?: string | null;
   /** The facts the hub computes (contracts/changes/TASK-SESSION-FACTS.md); absent from an older hub, which shows none
    * of them: the later of the last activity and the last state change, */
   readonly last_change_at?: string;
