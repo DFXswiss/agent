@@ -2135,7 +2135,8 @@ this device's catalog does not list is a required model without an access, not s
 task again in a new session with its own binding: no checkpoint of the crossed session is offered (`context_refused`
 with the reason `model_family`, `agent_hub.contexts.start_failures.crossed`), and the runner starts a new conversation
 at once without any cached checkpoint either, reporting the fallback reason `model_family_changed`
-(`contexts.restore`).
+(`contexts.restore`). The device that ended the session marks it (`runner.session.model_crossed`) and restores no
+cached checkpoint of it in any case, also when the hub held none of them and so refused nothing.
 
 ### 10.2 Gateway (`/model/…` in `agent-guest-api`)
 

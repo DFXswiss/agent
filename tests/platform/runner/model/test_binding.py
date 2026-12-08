@@ -228,6 +228,8 @@ def test_a_session_served_across_families_before_the_binding_ends_visibly(store_
         assert await failed_with(found, sid) == ["model_not_allowed"]
         assert "stop" in controls(found, sid)
         assert f"runner.model model_not_allowed session_id={sid} access=subscription" in found.log()
+        # marked: no cached checkpoint of it is ever restored (`contexts.restore`)
+        assert (await found.env.rows("SELECT model_crossed FROM runner.session WHERE id = %s", sid))[0][0] is True
         # withdrawn: the next run leaves it alone
         await gateways.refresh_all(found.kit.session_env, set())
         assert await failed_with(found, sid) == ["model_not_allowed"]

@@ -79,7 +79,9 @@ row `session.context_fallback {reason}` - `context_missing`, `context_invalid`, 
 not reachable, key of the epoch missing), `version_incompatible`, `restore_failed` (the guest refused the stage or an
 earlier start from this checkpoint failed), `model_family_changed` (the hub's `context_refused` names the reason
 `model_family`: the checkpoint's session was served across provider families, ADR-791 - the session starts a new
-conversation at once, without any cached checkpoint of itself or its source, `MODEL_FAMILY_LINE`). Never silent.
+conversation at once, without any cached checkpoint of itself or its source, `MODEL_FAMILY_LINE`; the same for a
+cached checkpoint of a session this device ended for that reason, `store.crossed`, whatever the hub offered). Never
+silent.
 """
 
 from __future__ import annotations
@@ -576,12 +578,21 @@ class Restorer:
             self.env.line(f"cache_unusable object_id={chosen.object_id} reason={failed.reason}")
             return await self.restore(session, chosen.object_id, None)
 
-    async def restore(self, session: LocalSession, object_id: str, cached: StoredObject | None) -> Restored:
-        env = self.env
-        async with env.sessions.transaction() as conn:
+    async def _refuse(self, session: LocalSession, object_id: str, cached: StoredObject | None) -> None:
+        """`RestoreFailed` for a checkpoint this device does not restore: one of a session it ended for serving across
+        provider families (ADR-791, `model_family_changed`), whatever the hub offered, or one a failed start makes it
+        leave out (`store.restore_refused`, `restore_failed`)."""
+        async with self.env.sessions.transaction() as conn:
+            if cached is not None and await store.crossed(conn, cached.session_id):
+                self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=model_family")
+                raise RestoreFailed(MODEL_FAMILY_CHANGED)
             if await store.restore_refused(conn, session.task_id, object_id, session.id):
                 self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=start_failed")
                 raise RestoreFailed("restore_failed")
+
+    async def restore(self, session: LocalSession, object_id: str, cached: StoredObject | None) -> Restored:
+        env = self.env
+        await self._refuse(session, object_id, cached)
         expanded: gitpart.Expanded | None = None
         scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
         try:

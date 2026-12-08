@@ -273,6 +273,30 @@ def test_a_checkpoint_of_a_session_served_across_families_is_never_restored(rig:
     run(rig, body)
 
 
+def test_a_cached_checkpoint_of_a_crossed_session_is_never_restored_without_a_refusal(rig: Rig) -> None:
+    """ADR-791: this device ended the source for serving across families (`runner.session.model_crossed`) before the
+    hub held any checkpoint of it, so the hub names neither `context` nor `context_refused`. The source's pending
+    cached checkpoint is still not restored: a new conversation with the reason `model_family_changed`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        own = await sealed(env, ck, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_crossed = true WHERE id = %s", (sid,))
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), "resume_from": sid}]}
+        request = await start(ck)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(restore_module.MODEL_FAMILY_LINE)
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED]
+        assert any(f"object_id={own} reason=model_family" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            assert not await store.crossed(conn, None)
+            assert not await store.crossed(conn, session_id(9))  # no such session
+
+    run(rig, body)
+
+
 def test_a_refused_checkpoint_is_replaced_by_no_checkpoint_the_hub_holds_and_no_older_one(rig: Rig) -> None:
     """`context_refused`: a cached checkpoint of the source that the hub holds is older than the refused one (the hub
     offered its newest), and so is a pending one older than the refused one in the cache - neither is restored."""

@@ -7,6 +7,10 @@
 -- state: a session continued on this device after a failure elsewhere); every later resolution - a resume, a move after
 -- a used-up access - takes only accesses of that family and runs that model. NULL (a session resolved before this
 -- column) is bound at its next resolution, from the hub's binding when it has one.
+--
+-- `model_crossed`: the runner ended the session with `model_not_allowed` (served across provider families); no cached
+-- checkpoint of it is ever restored, whatever the hub's device state says (`contexts.restore`).
 ALTER TABLE runner.session
     ADD COLUMN bound_family text CHECK (bound_family IN ('claude', 'openrouter')),
-    ADD COLUMN bound_model_id text;
+    ADD COLUMN bound_model_id text,
+    ADD COLUMN model_crossed boolean NOT NULL DEFAULT false;
