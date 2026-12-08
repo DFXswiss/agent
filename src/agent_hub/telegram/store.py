@@ -198,7 +198,16 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
     `bot_id` is not the sealed token's - is stored as the state `mismatch` (the claim released, the counters kept, the
     reported ones in `Outcome.reported`) and answered `mismatch`. `state_at` moves only with a new (or the first)
     state; the claim follows the state (`CLAIMING`, `RELEASING`, else unchanged); a report that changes nothing writes
-    nothing, every other is audited."""
+    nothing, every other is audited.
+
+    The report takes the owner's credential lock first (`records.lock_owner`, the lock every credential write of the
+    owner takes before it touches a record or this row), so the version it compares is the committed one: a write of a
+    new version that runs at the same time either ends before the report reads it (`record_outdated`) or waits until
+    the report ended. The row lock alone would not do: a report that waited for the write's row would still compare the
+    version of its own snapshot and overwrite the `unchecked` of the new version."""
+    from agent_hub.credentials import records  # noqa: PLC0415 - records imports this module (`mirror`)
+
+    records.lock_owner(connection, owner)
     row = connection.execute(
         "SELECT u.state, u.refused, u.blocked, u.state_at, u.device_id, u.claimed, u.bot_id, u.credential_id, c.version"
         " FROM hub.telegram_bot_use u JOIN hub.credential c ON c.id = u.credential_id"

@@ -1,3 +1,6 @@
+-- That this store lives on the runner device is part of the open deviation of ADR-706, section "Deviation from E-62 /
+-- ADR-538 (open owner decision)".
+--
 -- The Telegram bridge of the hosted orchestrator (`telegram/`): IDs, offsets, states and counters only - never a
 -- token, a prompt or an output text (the hub and this store keep no content of the channel).
 --

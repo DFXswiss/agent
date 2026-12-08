@@ -125,6 +125,7 @@ DEVIATION = (
 )
 DEVIATION_PLACES = (
     "docs/platform/spec/05-runner.md",
+    "docs/platform/spec/03-api.md",
     "src/agent_runner/telegram/bot.py",
     "src/agent_runner/telegram/bridge.py",
     "src/agent_runner/telegram/client.py",
@@ -142,9 +143,9 @@ DEVIATION_PLACES = (
 
 def test_every_place_of_the_deviation_names_it_with_one_sentence() -> None:
     """ADR-706 "Deviation from E-62 / ADR-538": the spec, the runner's Telegram modules and the hub code that lets a
-    runner device write the record name the deviation with one identical sentence (whitespace and `--` comment marks
-    aside): the token, the record writes and the plaintext chat texts."""
+    runner device write the record name the deviation with one identical sentence (whitespace, `--` comment marks and
+    `>` quote marks aside): the token, the record writes and the plaintext chat texts."""
     root = Path(__file__).resolve().parents[4]
     for place in DEVIATION_PLACES:
-        text = re.sub(r"\n-- ?", "\n", (root / place).read_text())
+        text = re.sub(r"\n(?:-- ?|> ?)", "\n", (root / place).read_text())
         assert DEVIATION in " ".join(text.split()), place

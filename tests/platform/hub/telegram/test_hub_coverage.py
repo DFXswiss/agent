@@ -14,6 +14,8 @@ PostgreSQL.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 import traceback
 import uuid
 from collections.abc import Callable
@@ -147,6 +149,50 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
     text = "\n".join(found)
     for canary in CANARIES:
         assert canary not in text, canary
+
+
+def _blocked(bot: Bot, pid: int) -> bool:
+    """Whether the backend `pid` waits for a lock another backend holds."""
+    return bool(bot.rows("SELECT cardinality(pg_catalog.pg_blocking_pids(%s)) > 0", pid)[0][0])
+
+
+def test_a_stale_report_never_overwrites_a_new_version_written_at_the_same_time(bot: Bot) -> None:
+    """A report checked with version 1 that starts while the owner writes version 2 of the same bot waits for the
+    owner's credential lock (`records.lock_owner`) and then compares the committed version: `409 version_conflict`
+    with reason `record_outdated`, and the row keeps the `unchecked` of version 2 (no `token_revoked` of a former
+    token over it)."""
+    record = bot.created()
+    record_id = uuid.UUID(record["header"]["id"])
+    assert bot.status("ok").status_code == 200  # the row's state is `ok`: version 2 sets it back to `unchecked`
+    owner_id, device = uuid.UUID(bot.user.id), uuid.UUID(bot.device.id)
+    stale = store.Report("token_revoked", 0, 0, (record_id, 1))
+    outcome: list[BaseException | store.Outcome | None] = []
+    with bot.hub.pool.connection() as writer, bot.hub.pool.connection() as reporter:
+        pid = reporter.info.backend_pid
+
+        def report() -> None:
+            try:
+                with reporter.transaction():
+                    outcome.append(store.report(reporter, owner_id, device, stale, bot.hub.clock()))
+            except HubError as error:
+                outcome.append(error)
+
+        with writer.transaction():
+            _put(writer, bot, bot.record(version=2, record_id=str(record_id)), 1, BOT_ID)  # not committed yet
+            thread = threading.Thread(target=report)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not _blocked(bot, pid):  # the report waits for the write
+                assert thread.is_alive(), outcome
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        thread.join(10)
+    assert not thread.is_alive()
+    [error] = outcome
+    assert isinstance(error, HubError), error
+    assert (error.code, error.detail) == ("version_conflict", {"expected": 2, "reason": "record_outdated"})
+    assert bot.stored_version() == 2
+    assert bot.stored()[0][:3] == (str(record_id), BOT_ID, "unchecked")
 
 
 def test_only_the_bot_constraint_is_bot_in_use(world: World, fleet: Fleet, bot: Bot, owner: Connection) -> None:
