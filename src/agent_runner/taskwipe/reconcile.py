@@ -46,11 +46,11 @@ def wiper_for(run: Run) -> Wiper:
     if isinstance(found, Wiper):
         return found
 
-    async def purge(vms: Any) -> tuple[int, int]:
+    async def purge(vms: Any, task_id: str) -> tuple[int, int]:
         service = service_for(context)
         # no session service (not enrolled): no guest can be asked, but a deleted VM took its sessions with it
         env = service.env if service is not None else SimpleNamespace(db=context.pool, client=None)
-        return await guest.purge(env, vms)
+        return await guest.purge(env, vms, task_id)
 
     built = Wiper(
         pool=context.pool,

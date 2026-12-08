@@ -64,7 +64,9 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    checkouts, transcript, downloads, temporary files), harness file, meta file and user at once - the removal of the
    ADR-539 cleanup without its grace time - and then its rows in the guest's journal database (`journal`, `pending`,
    `prompt_registry`, `ping`, `session`) and the draft pull-request state of its task (`guest_meta`
-   `draft_pr:<task>`). Records the runner has not acknowledged yet must still reach it: while one is left the guest
+   `draft_pr:<task>`; the runner names the task in the request, `task_id`, because the ADR-539 cleanup may have
+   removed the meta file that names it). The guest removes the files inline, so the runner gives the request the time
+   of its other file work in a guest (`FILES_TIMEOUT_S`) instead of the default control timeout. Records the runner has not acknowledged yet must still reach it: while one is left the guest
    removes nothing and answers `503 unavailable` (`detail.cause` `journal_unacked`; `user_left` when the user could
    not be removed). A purged session is unknown to the guest (`404`, counted purged). A deleted VM took its sessions
    with its disk. A session on a stopped VM, on a guest before this change (`taskwipe.guest.PURGE`, change file

@@ -2,8 +2,11 @@
 
 `purge(env, vms)` asks the guest of each session's workgroup VM to remove what is left of the ended session at once -
 its directories (the workspace with its checkouts, the transcript, downloads and temporary files), its harness file,
-its meta file, its system user and its rows in the guest's journal database (`POST /v1/sessions/{id}/control
-{"action": "purge"}`, the guest's `SessionManager.purge`). It answers `(purged, left)`:
+its meta file, its system user, its rows in the guest's journal database and the draft pull-request state of the task
+(`POST /v1/sessions/{id}/control {"action": "purge", "task_id": ...}`, the guest's `SessionManager.purge`; the runner
+names the task, because the ADR-539 cleanup may have removed the session's meta file that names it). The guest removes
+the files inline, so the request has the time of the other file work (`FILES_TIMEOUT_S`). It answers
+`(purged, left)`:
 
 - a VM that is gone (no row, or `deleted`) took the session's directories and its journal with its disk: neither
   counted;
@@ -21,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from agent_runner.guestlink.client import FILES_TIMEOUT_S
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.subagents import guest_features
 from agent_runner.vm import records as vm_records
@@ -31,8 +35,9 @@ AGAIN = 503
 """The guest's answer for a session it cannot purge yet (`unavailable`): asked again by the next attempt."""
 
 
-async def purge(env: Any, vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
-    """Purge each `(session ID, VM ID)` in its guest (module docstring); `env` is the session area's environment."""
+async def purge(env: Any, vms: Sequence[tuple[str, str]], task_id: str) -> tuple[int, int]:
+    """Purge each `(session ID, VM ID)` of the task `task_id` in its guest (module docstring); `env` is the session
+    area's environment."""
     purged = left = 0
     for session_id, vm_id in vms:
         row = await vm_records.get(env.db, vm_id)
@@ -43,7 +48,7 @@ async def purge(env: Any, vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
             continue
         try:
             async with await env.client(row) as guest:
-                await guest.control(session_id, "purge")
+                await guest.control(session_id, "purge", task_id=task_id, timeout=FILES_TIMEOUT_S)
         except GuestRefused as refused:
             if refused.status == AGAIN:
                 left += 1

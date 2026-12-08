@@ -15,10 +15,12 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.guestlink.client import FILES_TIMEOUT_S
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.store.pool import open_pool
 from agent_runner.taskwipe import guest
 
+TASK = "01930004-0000-7000-8000-0000000000aa"
 NEW, OLD, STOPPED, DELETED, UNKNOWN = "vm-0000a001", "vm-0000a002", "vm-0000a003", "vm-0000a004", "vm-0000a005"
 
 
@@ -26,7 +28,8 @@ class Guest:
     def __init__(self, calls: list[tuple[str, str, str]], vm_id: str, answers: dict[str, BaseException]) -> None:
         self.calls, self.vm_id, self.answers = calls, vm_id, answers
 
-    async def control(self, session_id: str, action: str) -> None:
+    async def control(self, session_id: str, action: str, *, task_id: str, timeout: float) -> None:
+        assert (task_id, timeout) == (TASK, FILES_TIMEOUT_S)  # the task named, the time of file work
         self.calls.append((self.vm_id, session_id, action))
         if session_id in self.answers:
             raise self.answers[session_id]
@@ -80,9 +83,9 @@ def test_each_session_is_purged_where_its_guest_can_be_asked(store_dsn: str) -> 
             env, calls = env_with(pool, answers)
             vms = [(first, NEW), (gone, NEW), (again, NEW), (old, OLD), (stopped, STOPPED)]
             vms += [(deleted, DELETED), (unknown, UNKNOWN)]
-            assert await guest.purge(env, vms) == (2, 3)
+            assert await guest.purge(env, vms, TASK) == (2, 3)
             assert calls == [(NEW, first, "purge"), (NEW, gone, "purge"), (NEW, again, "purge")]
-            assert await guest.purge(env, []) == (0, 0)
+            assert await guest.purge(env, [], TASK) == (0, 0)
         finally:
             await pool.close()
 
@@ -101,7 +104,7 @@ def test_any_other_failure_of_the_guest_raises(store_dsn: str, failure: BaseExce
             await prepared(pool)
             env, _ = env_with(pool, {session: failure})
             with pytest.raises(type(failure)):
-                await guest.purge(env, [(session, NEW)])
+                await guest.purge(env, [(session, NEW)], TASK)
         finally:
             await pool.close()
 
@@ -117,7 +120,7 @@ def test_without_a_session_service_a_running_vm_is_left(store_dsn: str) -> None:
         try:
             await prepared(pool)
             env = SimpleNamespace(db=pool, client=None)
-            assert await guest.purge(env, [(running, NEW), (deleted, DELETED)]) == (0, 1)
+            assert await guest.purge(env, [(running, NEW), (deleted, DELETED)], TASK) == (0, 1)
         finally:
             await pool.close()
 

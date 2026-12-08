@@ -42,7 +42,7 @@ from agent_runner.inbox.pull import TARGET, parse_page
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.queries import projection
-from agent_runner.queries.rights import ReadRefused
+from agent_runner.queries.device_api import HUB_INVALID, HUB_UNAVAILABLE
 from agent_runner.reconcile.wire import ResponseInvalid
 from agent_runner.sessions import profiles
 from agent_runner.store.pool import reader
@@ -53,11 +53,8 @@ TAG_PREFIX = b"agent-runner/read-refetch\x00"
 PAGE_LIMIT = 200
 PAGES_MAX = 1000
 """Pages one read asks for at most (a mark spans the task's lifetime; the hub answers at most 4 MiB a page); a longer
-range refuses the read `unavailable`."""
+range refuses the read `unavailable` (`device_api.HUB_UNAVAILABLE`)."""
 TITLE, AGENT_NAME = "task.meta", profiles.AGENT_NAME
-UNAVAILABLE = ReadRefused(
-    "unavailable", "The hub cannot be reached for this task's history right now. Try again later."
-)
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 
@@ -240,7 +237,7 @@ async def _pull(
             if pages == PAGES_MAX:
                 context.log.write(f"runner.queries refetch_cut scope={scope_id} pages={PAGES_MAX}\n")
                 context.log.flush()
-                raise UNAVAILABLE
+                raise HUB_UNAVAILABLE
             pages += 1
             items, more = parse_page(await sync.client.request("GET", f"{TARGET}?cursor={scope_id}:{position}{query}"))
             moved = False
@@ -259,7 +256,7 @@ async def _pull(
     except (HubRefusal, HubTransportError, ResponseInvalid) as failed:
         context.log.write(f"runner.queries refetch_failed scope={scope_id} error={type(failed).__name__}\n")
         context.log.flush()
-        raise UNAVAILABLE from None
+        raise (HUB_INVALID if isinstance(failed, ResponseInvalid) else HUB_UNAVAILABLE) from None
     return events
 
 

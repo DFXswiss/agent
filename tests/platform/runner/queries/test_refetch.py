@@ -18,7 +18,7 @@ from psycopg import sql
 
 from agent_runner.inbox.pull import _Item
 from agent_runner.orgs.book import book_for
-from agent_runner.queries import projection, refetch
+from agent_runner.queries import device_api, projection, refetch
 from agent_runner.queries.rights import ReadRefused
 from agent_runner.sync.http import HubTransportError
 
@@ -211,7 +211,7 @@ def test_the_hub_is_asked_page_by_page_up_to_the_mark(rig: Rig, monkeypatch: pyt
         monkeypatch.setattr(refetch, "PAGES_MAX", 1)
         with pytest.raises(ReadRefused) as refused:
             await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
-        assert refused.value is refetch.UNAVAILABLE
+        assert refused.value is device_api.HUB_UNAVAILABLE
         assert len(refetches(k)) == 6
         assert f"runner.queries refetch_cut scope={WG} pages=1\n" in k.env.log()
         monkeypatch.setattr(refetch, "PAGES_MAX", 1000)
@@ -364,6 +364,7 @@ def test_a_device_that_is_not_enrolled_asks_nothing() -> None:
     assert asyncio.run(main()) == ([], None)
 
 
-def test_the_unavailable_refusal_is_a_read_refusal() -> None:
-    assert isinstance(refetch.UNAVAILABLE, ReadRefused)
-    assert refetch.UNAVAILABLE.error == "unavailable"
+def test_the_refusals_are_those_of_the_device_reads() -> None:
+    """A refetch refuses with the device reads' own refusals (`device_api`), no text of its own."""
+    assert not hasattr(refetch, "UNAVAILABLE")
+    assert device_api.HUB_UNAVAILABLE.error == device_api.HUB_INVALID.error == "unavailable"

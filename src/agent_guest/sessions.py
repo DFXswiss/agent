@@ -1335,18 +1335,19 @@ class SessionManager:
                 self._write_meta(session_id, {**meta, "stopped_at": now})
             return meta, now
 
-    def purge(self, session_id: str) -> str | None:
+    def purge(self, session_id: str, task_id: str | None = None) -> str | None:
         """Remove what is left of the ended session at once (ADR-776: the runner wipes its closed task), whether or not
         the host holds its final state - the host closed the task and keeps what it holds: its directories, harness,
         meta and deferred files and user (``_remove``), then its rows in the journal database (``journal``,
         ``pending``, ``prompt_registry``, ``ping``, ``session``) and the draft pull-request state of its task
-        (``guest_meta`` ``draft_pr:<task>``). ``StateError state_conflict`` for a session that has not ended,
-        ``not_found`` for an unknown one (also once purged). None when everything went, else why the runner must ask
-        again: ``journal_unacked`` while the runner has not acknowledged a journal record of the session (nothing is
-        removed: the records still have to reach the host), ``user_left`` when its user could not be removed. A context
-        staged for the session (``contexts.stage``, outside its directory) goes in the unknown and the purged case: the
-        runner counts ``not_found`` as purged. The journal's freed pages are zeroed (``secure_delete``) and its WAL is
-        emptied after the deletion (``Journal.truncate``), so nothing of the session is left in the database files."""
+        (``guest_meta`` ``draft_pr:<task>``: ``task_id``, else the task of its meta file). ``StateError
+        state_conflict`` for a session that has not ended, ``not_found`` for an unknown one (also once purged). None
+        when everything went, else why the runner must ask again: ``journal_unacked`` while the runner has not
+        acknowledged a journal record of the session (nothing is removed: the records still have to reach the host),
+        ``user_left`` when its user could not be removed. A context staged for the session (``contexts.stage``,
+        outside its directory) goes in the unknown and the purged case: the runner counts ``not_found`` as purged.
+        The journal's freed pages are zeroed (``secure_delete``) and its WAL is emptied after the deletion
+        (``Journal.truncate``), so nothing of the session is left in the database files."""
         session = self.context.state.session(session_id)
         if session is None:
             self._discard_staged(session_id)
@@ -1360,7 +1361,7 @@ class SessionManager:
             ).fetchone()
         if unacked is not None:
             return "journal_unacked"
-        task_id = self.task_id(session_id)  # before `_remove` takes the meta file
+        task_id = task_id or self.task_id(session_id)  # before `_remove` takes the meta file
         if not self._remove(session):
             return "user_left"
         with journal.transaction() as db:

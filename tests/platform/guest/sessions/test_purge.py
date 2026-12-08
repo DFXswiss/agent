@@ -24,8 +24,9 @@ OTHER_TASK = "01a1ee56-5e00-7003-8f1b-340691d99fc4"
 SESSION_TABLES = ("journal", "pending", "prompt_registry", "ping", "session")
 
 
-def control(client: ControlClient, session_id: str) -> tuple[int, object]:
-    reply = client.request("POST", f"/v1/sessions/{session_id}/control", {"action": "purge"})
+def control(client: ControlClient, session_id: str, task_id: str | None = None) -> tuple[int, object]:
+    body = {"action": "purge"} if task_id is None else {"action": "purge", "task_id": task_id}
+    reply = client.request("POST", f"/v1/sessions/{session_id}/control", body)
     return reply.status, reply.json()
 
 
@@ -140,6 +141,32 @@ def test_a_session_without_a_known_task_is_purged_too(
     assert control(control_client, FIRST) == (200, {})
     assert manager.context.state.session(FIRST) is None
     assert draftpr.settled(manager.context) == {(TASK, "example-org/example-repo")}  # no task named: kept
+
+
+def test_the_task_the_runner_names_goes_when_the_meta_file_is_gone(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    """ADR-776: the ADR-539 cleanup removed the meta file that names the session's task an hour after its end; the
+    runner names the task, and its draft pull-request state and cache go with the session, another task's stay."""
+    context = manager.context
+    manager.create(request(session_id=FIRST))
+    manager.stop(FIRST)
+    store_rows(context, FIRST)
+    ack_all(context)
+    Path(manager._meta_file(FIRST)).unlink()
+    draftpr.settled(context).update({(TASK, "example-org/example-repo"), (OTHER_TASK, "example-org/example-repo")})
+    assert control(control_client, FIRST, TASK) == (200, {})
+    assert f"draft_pr:{TASK}" not in meta_keys(context)
+    assert f"draft_pr:{OTHER_TASK}" in meta_keys(context)
+    assert draftpr.settled(context) == {(OTHER_TASK, "example-org/example-repo")}
+    assert context.state.session(FIRST) is None
+
+
+def test_only_the_purge_names_a_task(manager: sessions.SessionManager, control_client: ControlClient) -> None:
+    manager.create(request(session_id=LIVE))
+    reply = control_client.request("POST", f"/v1/sessions/{LIVE}/control", {"action": "stop", "task_id": TASK})
+    assert reply.status == 400
+    assert Path(manager.paths.session_dir(LIVE)).exists()
 
 
 def test_purge_of_an_unknown_session_raises_not_found(manager: sessions.SessionManager) -> None:

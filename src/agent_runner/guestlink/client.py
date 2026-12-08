@@ -264,11 +264,17 @@ class GuestClient:
             body["speaker"] = speaker
         return await self._json("prompts", "POST", path, json=body)
 
-    async def control(self, session_id: str, action: str) -> None:
-        if action not in CONTROL_ACTIONS:
+    async def control(
+        self, session_id: str, action: str, *, task_id: str | None = None, timeout: float | None = None
+    ) -> None:
+        """`task_id` only with `purge` (ADR-776: the task whose draft pull-request state goes with the session);
+        `timeout` for an action that does file work in the guest."""
+        if action not in CONTROL_ACTIONS or (task_id is not None and action != "purge"):
             raise GuestProtocolError("control")
         path = f"/v1/sessions/{_segment(session_id, 'control')}/control"
-        await self._json("control", "POST", path, json={"action": action})
+        body = {"action": action} if task_id is None else {"action": action, "task_id": task_id}
+        extra = {} if timeout is None else {"timeout": timeout}
+        await self._json("control", "POST", path, json=body, **extra)
 
     async def ping(self, session_id: str, ping: Mapping[str, Any]) -> None:
         await self._json("pings", "POST", f"/v1/sessions/{_segment(session_id, 'pings')}/pings", json=dict(ping))

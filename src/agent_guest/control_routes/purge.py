@@ -7,7 +7,8 @@ cleanup, without waiting for its grace time - and the session's rows in the jour
 for a session that has not ended, ``404 not_found`` for one the guest does not know (also once purged), ``503
 unavailable`` with ``detail.cause`` ``journal_unacked`` (the runner has not acknowledged every journal record of the
 session yet: nothing was removed) or ``user_left`` (its user could not be removed): the runner asks again. The draft
-pull-request cache of the session's task (``draftpr.settled``) is dropped with it. The module has no routes.
+pull-request state and cache of the session's task (``draftpr.settled``) are dropped with it: the task the
+runner names (``task_id`` of the request), else the one of the session's meta file. The module has no routes.
 """
 
 from __future__ import annotations
@@ -17,10 +18,12 @@ from agent_guest.control import ControlContext
 from agent_guest.routing import HttpError, Route
 
 
-def purge(context: ControlContext, session_id: str) -> None:
+def purge(context: ControlContext, session_id: str, task_id: str | None = None) -> None:
+    """``task_id``: the task the runner names (the session's meta file that names it may be gone); else the one the
+    meta file names."""
     manager = sessions.manager(context)
-    task_id = manager.task_id(session_id)
-    left = manager.purge(session_id)
+    task_id = task_id or manager.task_id(session_id)
+    left = manager.purge(session_id, task_id)
     if left is not None:
         raise HttpError("unavailable", cause=left)
     if task_id is not None:

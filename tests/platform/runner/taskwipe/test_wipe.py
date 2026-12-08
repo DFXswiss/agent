@@ -88,6 +88,7 @@ class Rig:
     clock: list[float]
     stats: Stats
     purged: list[tuple[tuple[str, str], ...]] = field(default_factory=list)
+    purged_tasks: list[str] = field(default_factory=list)
     purge_answer: Callable[[Sequence[tuple[str, str]]], Awaitable[tuple[int, int]]] | None = None
     wiper: Wiper | None = None
 
@@ -136,8 +137,9 @@ async def rig_for(dsn: str, home: Path) -> AsyncIterator[Rig]:
     async def enqueue(conn: Any, kind: str, body: Any) -> int:
         return await outbox.enqueue(conn, KEY, kind, body)
 
-    async def purge(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+    async def purge(vms: Sequence[tuple[str, str]], task_id: str) -> tuple[int, int]:
         rig.purged.append(tuple(vms))
+        rig.purged_tasks.append(task_id)
         if rig.purge_answer is not None:
             return await rig.purge_answer(vms)
         return len(vms), 0
@@ -655,8 +657,11 @@ def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path
         assert (outside / "keep.txt").read_text(encoding="utf-8") == "not the runner's"
         await assert_caches(rig, home, closed, kept)
         assert (home / "tmp" / f"op-{kept.op_main}" / "export" / "result.json").is_file()
-        [purged] = rig.purged
-        assert sorted(purged) == sorted([(closed.main, "vm-00000101"), (closed.child, "vm-00000101")])
+        # each session of the task purged in its guest, which drops that task's draft pull-request state with it
+        assert ([sorted(vms) for vms in rig.purged], rig.purged_tasks) == (
+            [sorted([(closed.main, "vm-00000101"), (closed.child, "vm-00000101")])],
+            [closed.task],
+        )
         # the erase record of the Mac's box stays, without the link to the task's Mac
         assert await rig.rows("SELECT mac_id FROM runner.mac_erase WHERE box_id = 'mb-00000101'") == [(None,)]
         [audit] = await rig.audits()

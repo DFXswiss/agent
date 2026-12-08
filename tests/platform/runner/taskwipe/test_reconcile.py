@@ -119,10 +119,10 @@ def test_the_step_records_waits_and_wipes(store_dsn: str, tmp_path: Path) -> Non
 
 def test_the_wiper_asks_the_guests_through_the_session_service(monkeypatch: Any) -> None:
     env = SimpleNamespace(db="pool")
-    asked: list[tuple[Any, Any]] = []
+    asked: list[tuple[Any, Any, str]] = []
 
-    async def purge(found: Any, vms: Any) -> tuple[int, int]:
-        asked.append((found, vms))
+    async def purge(found: Any, vms: Any, task_id: str) -> tuple[int, int]:
+        asked.append((found, vms, task_id))
         return 1, 0
 
     monkeypatch.setattr(reconcile, "service_for", lambda context: SimpleNamespace(env=env))
@@ -131,10 +131,10 @@ def test_the_wiper_asks_the_guests_through_the_session_service(monkeypatch: Any)
     wiper = reconcile.wiper_for(as_run(context=context, sync=SimpleNamespace(enqueue=None, wall=lambda: WALL)))
 
     async def ask() -> tuple[int, int]:
-        return await wiper.purge([("s", "vm-00000001")])
+        return await wiper.purge([("s", "vm-00000001")], "t")
 
     assert asyncio.run(ask()) == (1, 0)
-    assert asked == [(env, [("s", "vm-00000001")])]
+    assert asked == [(env, [("s", "vm-00000001")], "t")]
 
 
 def test_the_desired_state_lists_tasks() -> None:

@@ -512,10 +512,12 @@ def remove_files(roots: Sequence[Path], ids: frozenset[str]) -> tuple[int, int]:
 def blob_lock(root: Path) -> IO[bytes] | None:
     """The blob store's exclusive lock (`gitpart.Blobs.in_use`: no checkpoint or restore reads or writes it while it
     is held); None when there is no store; `_Held(BLOB_GATE)` while one holds the shared lock. Runs in the bulk-file
-    pool."""
-    if not root.is_dir():
+    pool. Only a missing store is none: any other error of the open (an unreadable store) raises, on every supported
+    Python version."""
+    try:
+        handle = (root / gitpart.LOCK).open("a+b")
+    except FileNotFoundError:
         return None
-    handle = (root / gitpart.LOCK).open("a+b")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -555,7 +557,7 @@ def files_naming(roots: Sequence[Path], ids: frozenset[str]) -> list[str]:
 # -- the wiper -------------------------------------------------------------------------------------------------------
 
 Enqueue = Callable[[AsyncConnection[Any], str, Mapping[str, object]], Awaitable[int]]
-Purge = Callable[[Sequence[tuple[str, str]]], Awaitable[tuple[int, int]]]
+Purge = Callable[[Sequence[tuple[str, str]], str], Awaitable[tuple[int, int]]]
 Ask = Callable[[str], Awaitable[str | None]]
 """The state of a task at the hub: one of `STATES`, None while it cannot be told (`taskwipe.hubstate.task_state`)."""
 
@@ -716,7 +718,7 @@ class Wiper:
         task_id = row.task_id
         async with self.pool.connection() as conn:
             ids = await collect(conn, task_id)
-        guest, guest_left = await self.purge(ids.vms)
+        guest, guest_left = await self.purge(ids.vms, task_id)
         if guest_left:
             raise _Held(GUEST_GATE)
         paths, size = await bulkio.run(remove_files, self.roots, ids.all)
