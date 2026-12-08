@@ -862,8 +862,8 @@ def _placement_ids(device: str | None, vm: str | None) -> None:
         raise PlatformError("invalid_argument")
 
 
-def _shown_placement(answer: dict[str, Any]) -> dict[str, Any] | None:
-    placement = answer.get("placement")
+def _shown_placement(answer: dict[str, Any], name: str = "placement") -> dict[str, Any] | None:
+    placement = answer.get(name)
     if placement is not None and not isinstance(placement, dict):
         raise unverified("response_invalid")
     return None if placement is None else {"device_id": placement.get("device_id"), "vm_id": placement.get("vm_id")}
@@ -874,7 +874,8 @@ def wg_placement(
 ) -> dict[str, Any]:
     """The workgroup's default device and VM for new tasks: shown without options, set with `--device [--vm]`,
     cleared (automatic choice) with `--auto`; `--vm-per-task on|off` marks a test workgroup whose every task runs in a
-    fresh VM of its own (ADR-112) - alone it keeps the default device as it is."""
+    fresh VM of its own (ADR-112) - alone it keeps the default device as it is. Printed with the hub's
+    `effective_placement` (the default as new tasks get it) and `default_stale` (KONZEPT E-58: the hub decides)."""
     if not is_uuid7(wg) or (auto and device is not None):
         raise PlatformError("invalid_argument")
     _placement_ids(device, vm)
@@ -887,7 +888,13 @@ def wg_placement(
             answer = account.call("PUT", target, {**current, **extra})
     else:
         answer = account.call("PUT", target, {"device_id": device, "vm_id": vm, **extra})
-    return {"wg_id": wg, "placement": _shown_placement(answer), "vm_per_task": answer.get("vm_per_task") is True}
+    return {
+        "wg_id": wg,
+        "placement": _shown_placement(answer),
+        "effective_placement": _shown_placement(answer, "effective_placement"),
+        "default_stale": answer.get("default_stale") is True,
+        "vm_per_task": answer.get("vm_per_task") is True,
+    }
 
 
 def _cred_wrap(account: Account, device: str, kem: str) -> bool:

@@ -1,8 +1,8 @@
 """U-HUB-usage (ADR-703): `shared` of `GET /v1/me/subscriptions` and the rows with the source `shared` the figures of
 `GET /v1/me/subscriptions/summary` count - every subscription of another owner the caller's sessions may use (its use
 names an organization of the caller, or the operator's pool for a granted organization), with its reading without the
-measuring device, the hub's states, the caller's own use per running window and the caller's tasks on it; nothing about
-the owner or other people."""
+measuring device, the hub's states, the caller's own use per running window and the caller's tasks on it; of the owner
+only the ID of an organization share in the list (ADR-754), nothing of other people."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import history, shared, usage
+from agent_hub.subscriptions import history, shared, store, usage
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
@@ -64,10 +64,11 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
     both = _record(meter, reader, primary=False)
     _use(meter, both, reader, pool=True, orgs=[org])
     _later(meter, both)
-    # no platform log: the pool counts for nobody; newest change first
-    assert [(row["id"], row["via"]) for row in _shared(writer)] == [
-        (both, {"pool": False, "orgs": [org]}),
-        (shared, {"pool": False, "orgs": [org]}),
+    # no platform log: the pool counts for nobody; newest change first; an organization share names its owner
+    # (ADR-754)
+    assert [(row["id"], row["via"], row["owner_id"]) for row in _shared(writer)] == [
+        (both, {"pool": False, "orgs": [org]}, reader.id),
+        (shared, {"pool": False, "orgs": [org]}, reader.id),
     ]
     # the caller's own record is another member's shared one
     assert own in {row["id"] for row in _shared(reader)}
@@ -80,10 +81,11 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
     assert outsider not in {row["id"] for row in _shared(writer)}
     # the pool of the operator counts once the log grants it; the pool flag of somebody who is no operator never
     _platform(meter, operator=admin)
-    assert {row["id"]: row["via"] for row in _shared(writer)} == {
-        both: {"pool": False, "orgs": [org]},
-        shared: {"pool": False, "orgs": [org]},
-        pooled: {"pool": True, "orgs": []},
+    assert {row["id"]: (row["via"], row["owner_id"]) for row in _shared(writer)} == {
+        both: ({"pool": False, "orgs": [org]}, reader.id),
+        shared: ({"pool": False, "orgs": [org]}, reader.id),
+        # the operator's pool stays without owner (ADR-754)
+        pooled: ({"pool": True, "orgs": []}, None),
     }
     # the owner lists it among the own subscriptions only
     assert pooled not in {row["id"] for row in _shared(admin)}
@@ -98,17 +100,59 @@ def test_an_organization_counts_only_while_the_owner_is_an_active_member(meter: 
     both = _record(meter, reader, primary=False)
     _use(meter, both, reader, pool=True, orgs=[org])
     _platform(meter, operator=reader)
-    assert {row["id"]: row["via"] for row in _shared(writer)} == {
-        named: {"pool": False, "orgs": [org]},
-        both: {"pool": True, "orgs": [org]},
+    assert {row["id"]: (row["via"], row["owner_id"]) for row in _shared(writer)} == {
+        named: ({"pool": False, "orgs": [org]}, reader.id),
+        both: ({"pool": True, "orgs": [org]}, reader.id),
     }
-    # the owner left the organization: its name in the mirror counts no more
+    # the owner left the organization: its name in the mirror counts no more, and with it the owner's name goes
+    # (ADR-754: only an organization both are active members of shows the owner)
     meter.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s",
         reader.id,
         org,
     )
-    assert {row["id"]: row["via"] for row in _shared(writer)} == {both: {"pool": True, "orgs": []}}
+    assert {row["id"]: (row["via"], row["owner_id"]) for row in _shared(writer)} == {
+        both: ({"pool": True, "orgs": []}, None)
+    }
+
+
+def test_a_withdrawn_release_or_an_ended_membership_removes_the_subscription(meter: Meter) -> None:
+    """ADR-754: a subscription stops being listed with its owner as soon as it is no longer usable for the caller - the
+    owner withdraws the release (`store.set_use`, measure only), or the caller's membership ends - and nobody outside
+    the organization ever sees it."""
+    writer, reader, org = meter.scene.writer, meter.scene.reader, meter.desk.org
+    released = _record(meter, reader, primary=False)
+    _use(meter, released, reader, orgs=[org])
+    assert [(row["id"], row["owner_id"]) for row in _shared(writer)] == [(released, reader.id)]
+    assert _shared(meter.scene.stranger) == []
+    with meter.hub.pool.connection() as connection:
+        store.set_use(connection, UUID(released), UUID(reader.id), pool=False, orgs=[], now=meter.hub.clock())
+    assert _shared(writer) == []
+    with meter.hub.pool.connection() as connection:
+        store.set_use(connection, UUID(released), UUID(reader.id), pool=False, orgs=[org], now=meter.hub.clock())
+    assert [row["id"] for row in _shared(writer)] == [released]
+    meter.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s",
+        writer.id,
+        org,
+    )
+    assert _shared(writer) == []
+
+
+def test_another_owners_subscription_stays_read_only_for_the_caller(meter: Meter) -> None:
+    """ADR-754: naming the owner opens nothing - the record itself stays the owner's: read and delete by a member it is
+    shared with answer as for any record of somebody else (`404 not_found`), and nothing of it changes; a write under
+    its ID is `409 id_conflict` (`tests/platform/hub/subscriptions/test_use.py`)."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    released = _record(meter, reader, primary=False)
+    _use(meter, released, reader, orgs=[meter.desk.org])
+    assert [row["id"] for row in _shared(writer)] == [released]
+    before = meter.rows("SELECT owner_id::text, version, ct FROM hub.credential WHERE id = %s", released)
+    assert writer.browser.get(f"/v1/subscriptions/{released}").status_code == 404
+    assert writer.browser.delete(f"/v1/subscriptions/{released}").status_code == 404
+    assert meter.rows("SELECT owner_id::text, version, ct FROM hub.credential WHERE id = %s", released) == before
+    # its release stays as the owner set it
+    assert [row["id"] for row in _shared(writer)] == [released]
 
 
 def test_the_answer_is_bounded_newest_change_first(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -190,8 +234,10 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
     assert [item["last_used_at"] for item in row["tasks"]] == [last_at[session], last_at[older]]
     assert {item["org_id"] for item in row["tasks"]} == {meter.desk.org}
     assert row["tasks_truncated"] is False
-    # the owner lists it as an own subscription with its device, nobody else learns about the owner
-    assert "owner_id" not in row
+    # an organization share names its owner by ID (ADR-754): the caller's client shows the member name of that
+    # organization; nothing else about the owner (no name, no address, no device)
+    assert row["owner_id"] == reader.id
+    assert not {"name", "email", "device_id", "note"} & set(row)
 
 
 def test_the_tasks_name_only_readable_ones_and_say_when_the_bound_cut_them(

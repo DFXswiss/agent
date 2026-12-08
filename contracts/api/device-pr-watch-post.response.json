@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch-post.response.json",
+  "title": "POST /v1/device/pr-watch response",
+  "description": "Body of a successful response to POST /v1/device/pr-watch (ADR-608): per item in the order asked whether the hub took it (found: false for a link the device does not watch) and, for a conflict, what became of its notice: told (the conflict was told), live (the newest main session lives and takes it), started (a new main session was started for it), or waits (it waits for the next main session; when another writer holds the task row, nothing is kept and the device reports the conflict again with its next tick). A closed task answers found: false; it is never reopened.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "epoch": {
+            "$ref": "../common.json#/$defs/epoch"
+          },
+          "tag": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "wake": {
+            "type": "string",
+            "enum": [
+              "told",
+              "live",
+              "started",
+              "waits"
+            ]
+          }
+        },
+        "required": [
+          "wg_id",
+          "epoch",
+          "tag",
+          "found"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "additionalProperties": false
+}

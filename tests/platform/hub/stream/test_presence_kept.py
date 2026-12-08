@@ -1,5 +1,5 @@
 """U-HUB-stream (presence kept): the hub keeps a device's last contact time (02-data-model.md section 2.1
-`device_presence`, 03-api.md sections 6.2 and 12, migration 0093_device_presence_kept).
+`device_presence`, 03-api.md sections 6.2 and 12, migration 0094_device_presence_kept).
 
 A disconnect, the expiry job and a newer connection end a presence row without deleting it: every device list returns
 the last heartbeat as `last_seen_at` with `online` false, `null` only for a device without a stored contact, and every
@@ -199,21 +199,21 @@ def test_a_connect_after_an_ended_connection_announces_the_device_online(hub: Hu
 
 
 def _old_code(hub: HubHarness, statement: str, *params: object) -> int:
-    """A write of the previous hub code (before 0093_device_presence_kept); the number of rows it changed."""
+    """A write of the previous hub code (before 0094_device_presence_kept); the number of rows it changed."""
     with hub.pool.connection() as connection, connection.transaction():
         return connection.execute(statement, params).rowcount
 
 
 def test_the_previous_hub_code_keeps_the_rule(hub: HubHarness, scene: Scene) -> None:
     """During a rollout the previous hub code writes the rows without naming `disconnected_at` (migration
-    0093_device_presence_kept, trigger `device_presence_kept`): its connect counts as online, its heartbeat of an ended
+    0094_device_presence_kept, trigger `device_presence_kept`): its connect counts as online, its heartbeat of an ended
     connection finds no row, and its disconnect and expiry never delete the row of an ended connection."""
     device = UUID(scene.device.id)
     first, _ = _connect(hub, device, ONE)
     assert _do(hub, presence.disconnect, device, ONE, first, hub.clock.advance(1)) is True
     again = hub.clock.advance(1)
     with hub.pool.connection() as connection, connection.transaction():
-        connection.execute(  # the connect of the previous release (before 0093_device_presence_kept)
+        connection.execute(  # the connect of the previous release (before 0094_device_presence_kept)
             "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
             " VALUES (%s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
             " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at,"

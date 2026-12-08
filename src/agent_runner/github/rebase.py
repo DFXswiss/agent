@@ -16,11 +16,13 @@ Pre-check (after the identity resolution of ADR-078):
 3. the branch head `GET /repos/{repo}/git/ref/heads/{branch}` (missing -> `not_found`) equals `expected_sha` when given
    (else `non_fast_forward`: the lease) and is a commit this task created (`github.commit` or an earlier
    `github.rebase`, `results.own_commits` - also one made on another device of the workgroup, as the hub registered
-   it, so a session that moved devices keeps its own head; else `not_found`): only the task's own branch is rewritten.
+   it, so a session that moved devices keeps its own head; else `not_found`): only the task's own branch is rewritten;
+4. the tip of `onto` in the upstream (`not_found` when missing), fixed for every attempt like the committer time, so a
+   repeated attempt replays onto the same tip even when the upstream moved meanwhile.
 
 Executor:
 
-1. the tip of `onto` in the upstream (`not_found` when missing) and `GET /repos/{repo}/compare/{tip}...{head}`:
+1. `GET /repos/{repo}/compare/{tip}...{head}` with the tip the pre-check fixed:
    `behind_by` 0 -> nothing to do (`up_to_date`); the commits after the merge base must form one line (one parent
    each, the first on the merge base) and be at most `MAX_COMMITS` (else `merge_unsupported`);
 2. each commit in order: its tree merged onto the new line (`merge3.merge_entries`: ancestor = its parent's tree,
@@ -32,13 +34,14 @@ Executor:
    dropped (as `git rebase` drops it). Otherwise the new tree (`POST /git/trees` with the
    line's tree as `base_tree`; GitHub's SHA must equal the local one, `tree_mismatch`) and the commit (`POST
    /git/commits`: the original message and author with its time, the committer identity at the time the pre-check
-   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits; a company account's GitHub
-   App (`signing:"github"`, ADR-681 section 4) sends the message, tree and parent only, GitHub makes the bot author
-   and committer, signs and times the commit; since GitHub's time makes every new commit another one, an attempt first
-   reads the commits an earlier attempt wrote and moved the branch to (`written_before`: the branch's line back to the
-   tip, by parent, tree and message) and takes those again, so a repeated attempt ends at the same head; the App reads
-   the upstream's tip with a read token of the upstream (`_upstream_tip`) and moves the branch with `workflows: write`
-   when the new line changes `.github/workflows/` against the old head (`push.app_widens`));
+   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits onto the same tip; a company
+   account's GitHub App (`signing:"github"`, ADR-681 section 4) sends the message, tree and parent only, GitHub makes
+   the bot author and committer, signs and times the commit; since GitHub's time makes every new commit another one,
+   an attempt first reads the commits an earlier attempt wrote and moved the branch to (`written_before`: the branch's
+   line back to the tip, by parent, tree and message) and takes those again, so a repeated attempt ends at the same
+   head; the App's pre-check reads the upstream's tip with a read token of the upstream (`_upstream_tip`) and the
+   executor moves the branch with `workflows: write` when the new line changes `.github/workflows/` against the old
+   head (`push.app_widens`));
 3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
    the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
@@ -62,7 +65,7 @@ from datetime import datetime
 from typing import Any, cast
 from urllib.parse import quote
 
-from agent_runner.github import access, app, commit, gitobj, merge3, merge_base, ops, push, signing
+from agent_runner.github import access, app, commit, gitobj, identity, merge3, merge_base, ops, push, signing
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import (
@@ -108,6 +111,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         if not request.settings.allows(parent):
             raise CheckFailed("repo_not_allowed", message=checks.NOT_ALLOWED)
         head = await push.head(github, repo, branch)
+        tip = await _upstream_tip(request, github, parent, str(params["onto"]))
         url = ops.text(info.get("html_url"), ops.URL_RE)
         when = int(github.wall())
     if head is None:
@@ -126,32 +130,28 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     )
     if head not in own:
         raise CheckFailed("not_found", message=NOT_OWN)
+    if tip is None:
+        raise CheckFailed("not_found", message=NO_ONTO)
     return PrecheckResult(
-        # `when`: the committer time of every attempt, so a repeated attempt writes the same commits (executor step 3)
-        data={"head_sha": head, "upstream": parent, "html_url": url, "commit": attribution, "when": when},
+        # `when` and `tip`: the committer time and the upstream tip of every attempt, so a repeated attempt writes the
+        # same commits (pre-check step 4, executor step 3)
+        data={"head_sha": head, "upstream": parent, "html_url": url, "commit": attribution, "when": when, "tip": tip},
     )
 
 
-async def _tip(github: GitHubClient, upstream: str, onto: str) -> str:
-    found = await push.head(github, upstream, onto)
-    if found is None:
-        raise OperationFailed("not_found", message=NO_ONTO)
-    return found
-
-
-async def _upstream_tip(ctx: OperationContext, github: GitHubClient, upstream: str, onto: str) -> str:
-    """The tip of `onto` in the upstream. A company account's App reads it with a token of its own for the upstream
-    (`ops.on_repo`, read permissions; ADR-681 section 2): the operation's token is narrowed to the fork. An App not
-    installed on the upstream reads it with the operation's own client, as before ADR-681 (forks share their network's
-    objects, a public upstream answers anyone)."""
+async def _upstream_tip(request: PrecheckRequest, github: GitHubClient, upstream: str, onto: str) -> str | None:
+    """The tip of `onto` in the upstream (pre-check step 4; None when missing). A company account's App reads it with
+    a token of its own for the upstream (`ops.on_repo`, read permissions; ADR-681 section 2): the operation's token is
+    narrowed to the fork. An App not installed on the upstream reads it with the operation's own client, as before
+    ADR-681 (forks share their network's objects, a public upstream answers anyone)."""
     if github.company_app is None:
-        return await _tip(github, upstream, onto)
-    reading = ops.on_repo(ctx.operation, upstream, ops.READ_CONTENTS)
+        return await push.head(github, upstream, onto)
+    reading = ops.on_repo(request.operation, upstream, ops.READ_CONTENTS)
     try:
-        async with ops.identity_client(ctx.context, reading, ctx.data) as reader:
-            return await _tip(reader, upstream, onto)
+        async with ops.identity_client(request.context, reading, identity.current().data()) as reader:
+            return await push.head(reader, upstream, onto)
     except app.NotInstalled:
-        return await _tip(github, upstream, onto)
+        return await push.head(github, upstream, onto)
 
 
 async def _commit_tree(github: GitHubClient, repo: str, sha: str) -> str:
@@ -370,7 +370,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo, branch, onto = str(params["repo"]), str(params["branch"]), str(params["onto"])
     upstream, head = str(data["upstream"]), ops.text(data["head_sha"], ops.SHA_RE)
     url = f"{ops.text(data['html_url'], ops.URL_RE)}/tree/{_ref(branch)}"
-    tip = await _upstream_tip(ctx, github, upstream, onto)
+    tip = ops.text(data["tip"], ops.SHA_RE)
     answer = await github.request("GET", f"/repos/{repo}/compare/{tip}...{head}")
     compared = ops.obj(answer.data)
     base = ops.text(ops.obj(compared.get("merge_base_commit")).get("sha"), ops.SHA_RE)

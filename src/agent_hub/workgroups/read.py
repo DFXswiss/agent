@@ -1,14 +1,15 @@
 """Workgroup and device lists (03-api.md section 4.5).
 
-- `workgroup(wg)`: `{wg_id, org_id, is_default, epoch, devices, members, placement}`; `epoch` is the current epoch of
+- `workgroup(wg)`: `{wg_id, org_id, is_default, epoch, devices, members, vm_per_task}` (the route adds the default
+  placement, `agent_hub.placement.service.view`); `epoch` is the current epoch of
   the workgroup key (`scope_epoch`), `devices` the active devices assigned to the workgroup (as the scheduler sees
   them: active org members with `device.state = active`), newest enrolment first, with presence, capacity,
   `capacity_low`, `assigned_via` (`org` for a device assigned to the whole organization, else `workgroup`; display
   data, clients decide key recipients from the verified log, ADR-075 section 5) and `vms` (the workgroup's live VMs
-  on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported,
-  ADR-093 section 3) and `name_hint` (the hardware name its runner proposed, `agent_hub.device.name_hint`; absent
-  while none is known); `members` the users with access (active members, not revoked),
-  newest grant first; `placement` the workgroup's default device and VM (as stored).
+  on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported with
+  the hub's `status` and `without_state`, `agent_hub.vmswitch.service.shown`, ADR-093 section 3) and `name_hint` (the
+  hardware name its runner proposed, `agent_hub.device.name_hint`; absent while none is known); `members` the users
+  with access (active members, not revoked), newest grant first.
 - `candidates(wg)`: the platform devices the browser may assign to the workgroup (03-api.md section 4.6.1 step 1):
   certified (`certified_seq` = `platform_seq` of the `device_certify` entry the browser verifies), `active`, not yet
   assigned to it, and only when the org has platform access (ADR-026; otherwise none). Order: online devices first,
@@ -48,6 +49,7 @@ from agent_hub.events import paging
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import OCCUPYING, online_after
+from agent_hub.vmswitch.service import shown
 
 Connection = psycopg.Connection[Any]
 DEVICES_MAX = paging.CAP_LARGE
@@ -95,7 +97,13 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
     vms: dict[str, list[dict[str, Any]]] = {}
     for device, vm_id, _wg, state, sessions, golden, upgrade in _vm_rows(connection, "v.wg_id = %s", (wg_id,)):
         vms.setdefault(str(device), []).append(
-            {"vm_id": vm_id, "state": state, "sessions": int(sessions), "golden_version": golden, "upgrade": upgrade}
+            {
+                "vm_id": vm_id,
+                "state": state,
+                "sessions": int(sessions),
+                "golden_version": golden,
+                "upgrade": shown(upgrade),
+            }
         )
     devices = []
     for found in connection.execute(
@@ -136,7 +144,6 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         "epoch": int(row[2] or 1),
         "devices": devices,
         "members": members,
-        "placement": placement(connection, wg_id),
         "vm_per_task": vm_per_task(connection, wg_id),
     }
 
@@ -145,12 +152,6 @@ def vm_per_task(connection: Connection, wg_id: UUID) -> bool:
     """The workgroup is a test workgroup: every task in a fresh VM of its own (ADR-112, `hub.wg_vm_policy`)."""
     row = connection.execute("SELECT vm_per_task FROM hub.wg_vm_policy WHERE wg_id = %s", (wg_id,)).fetchone()
     return row is not None and bool(row[0])
-
-
-def placement(connection: Connection, wg_id: UUID) -> dict[str, Any] | None:
-    """The stored default device and VM of the workgroup."""
-    row = connection.execute("SELECT device_id, vm_id FROM hub.wg_placement WHERE wg_id = %s", (wg_id,)).fetchone()
-    return None if row is None else {"device_id": str(row[0]), "vm_id": row[1]}
 
 
 def candidates(

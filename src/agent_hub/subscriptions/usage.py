@@ -38,15 +38,18 @@ Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions`
 others by owner and ID; people by tokens (descending), then user ID.
 
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
-of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `via`, its newest
+of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `via`, `owner_id`
+(ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
+null when only the operator's pool makes it usable; `Shared.owner_shown`), its newest
 reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
 (`agent_hub.models.quotas.subscription_usage`), `mine`: per running window (`five_hour`, `week`, as above) the
 caller's requests, tokens, sessions, `token_share` and `estimated_percent` (the caller's row; zero without use,
 `estimated_percent` null without a measured window), and `tasks`: the caller's tasks with their sessions on it in the
 running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some
 out; only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest
-slot, as `last_at` of `by_session`). Nothing about the owner (no owner ID, name,
-address or device) and nothing of other people but the measured percentage of the whole subscription. Beside it
+slot, as `last_at` of `by_session`). Nothing else about the owner (no name - the caller's client reads it in the
+organization's member list -, no address, no device, no owner ID of a pool-only one) and nothing of other people but
+the measured percentage of the whole subscription. Beside it
 `shared_truncated`: whether the bound of `usable_by` (`MAX_SHARED`) left some of them out (ADR-086 section 2).
 """
 
@@ -379,6 +382,7 @@ def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: P
             {
                 "id": str(shared.id),
                 "via": shared.via(),
+                "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),
                 "state": None if reading is None else state_of(reading["windows"], now),
                 "fable_state": None if reading is None else state_of(reading["windows"], now, fable=True),

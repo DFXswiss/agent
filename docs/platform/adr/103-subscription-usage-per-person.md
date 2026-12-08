@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-11-26); §4 note 2026-12-04 (how much is left is the hub's summary, ADR-091 §3e);
 amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner the
-caller's sessions may use is shown apart and named by its ID, never by its owner
+caller's sessions may use is shown apart and named by its ID, never by its owner; amended by ADR-754 (2026-12-07):
+the note of ADR-703 - "My subscriptions" names the owner of an organization share, this page keeps the ID
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -76,7 +77,9 @@ The provider measures the quota per subscription only; nobody measures it per pe
   title only where the caller reads the workgroup.
 - Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): every subscription of another owner the caller's
   sessions may use (the operator's pool, an organization's share) is also listed apart on "My subscriptions", used or
-  not, with its measured use - never its owner, nothing of other people's use; the caller's own use of it and the
+  not, with its measured use - never its owner (amended by
+  [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): there, one shared with an organization names its
+  owner; on this page it stays named by its ID), nothing of other people's use; the caller's own use of it and the
   caller's sessions with their tasks stay here, on "Who used how much" (rule E-61; `subscriptions list` gives them
   per subscription as well).
 
