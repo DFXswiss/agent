@@ -1,19 +1,27 @@
 """Routes of the sessions area (03-api.md section 4.6): `GET /v1/sessions/{session}` (`task:read`),
 `POST /v1/sessions/{session}/control` (`task:write`, `{action: "interrupt" | "stop"}`; the hint `session.control`
-reaches the device, the runner reports the resulting transitions)."""
+reaches the device, the runner reports the resulting transitions), and who started whom (ADR-715,
+`agent_hub.sessions.starts`): `GET /v1/orgs/{org}/session-starts` (`org:member`, `404 not_found` for an unknown org, a
+malformed ID and a non-member alike; `task` outside the UUID form is `400 request_invalid` with the pointer `/task`)
+and the caller's pin of a task, `PUT` / `DELETE /v1/tasks/{task}/pin` (`task:read`). The read log
+(`read.org.session_starts`) is written by the pipeline."""
 
 from __future__ import annotations
 
 import asyncio
+import functools
 from typing import Any, Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from agent_hub.auth.fields import Empty
 from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
+from agent_hub.sessions import starts
 from agent_hub.tasks import read, service
 from agent_hub.tasks.routes import _run
 from agent_hub.workgroups.routes import path_id
@@ -49,3 +57,36 @@ async def control_session(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_run, context, service.control, user, path_id(session), body.action)
+
+
+def _starts(context: HubContext, user: UUID, org: UUID, task: UUID | None) -> dict[str, Any]:
+    # one snapshot for every statement of the read: the list, its count (`more`), the creators and the sessions see
+    # the same commits, so a task that leaves meanwhile never makes `more` negative
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return starts.starts(connection, org, user, task=task, now=context.clock())
+
+
+@router.get("/v1/orgs/{org}/session-starts", auth="browser", right="org:member", read_resource="org.session_starts")
+async def get_session_starts(
+    context: Context, principal: CurrentPrincipal, org: str, *, task: str | None = None
+) -> dict[str, Any]:
+    try:
+        focus = parse_uuid(task)
+    except ValueError:
+        raise HubError("request_invalid", detail={"pointers": ["/task"]}) from None
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(functools.partial(_starts, context, user, path_id(org), focus))
+
+
+@router.put("/v1/tasks/{task}/pin", auth="browser", right="task:read")
+async def put_pin(context: Context, principal: CurrentPrincipal, task: str, _body: Empty) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(starts.pin, context, user, path_id(task))
+
+
+@router.delete("/v1/tasks/{task}/pin", auth="browser", right="task:read")
+async def delete_pin(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(starts.unpin, context, user, path_id(task))

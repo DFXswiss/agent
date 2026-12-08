@@ -1380,6 +1380,7 @@ class _Handler(DoubleHandler):
         if ours not in repo.ancestors(theirs):
             raise Reply(409, render.error_body(409, "There are merge conflicts"))
         repo.refs[f"refs/heads/{branch}"] = theirs
+        repo.pushed = int(self.double.clock())
         payload = {"message": f"Successfully fetched and fast-forwarded from upstream {upstream}."}
         return 200, {**payload, "merge_type": "fast-forward", "base_branch": upstream}, []
 
@@ -1520,6 +1521,7 @@ class _Handler(DoubleHandler):
             raise unprocessable("Reference already exists")
         self._workflow_gate(call, repo.branch(repo.default_branch), sha)
         repo.refs[name] = sha
+        repo.pushed = int(self.double.clock())
         payload = render.ref(self.double.urls, repo, name, sha)
         return 201, payload, [("location", payload["url"])]
 
@@ -1538,6 +1540,7 @@ class _Handler(DoubleHandler):
             raise unprocessable("Update is not a fast forward")
         self._workflow_gate(call, repo.refs[name], sha)
         repo.refs[name] = sha
+        repo.pushed = int(self.double.clock())
         return 200, render.ref(self.double.urls, repo, name, sha), []
 
     def _workflow_gate(self, call: Call, old: str | None, new: str) -> None:
@@ -1923,6 +1926,7 @@ class _Handler(DoubleHandler):
         commit = Commit(repo.merged_tree(base, head), (base, head), signature, signature, message, None)
         sha = repo.objects.put_commit(commit)
         repo.refs[f"refs/heads/{pull.base}"] = sha
+        repo.pushed = when
         pull.state, pull.merged_sha, pull.merged_at, pull.closed, pull.updated = "closed", sha, when, when, when
         return 200, {"sha": sha, "merged": True, "message": "Pull Request successfully merged"}, []
 
