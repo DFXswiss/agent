@@ -6,11 +6,7 @@ session's provider family) and ADR-010 (selection); supersedes ADR-641 §3 (no s
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: every session is bound at its first resolution to the provider family of its access (`claude`: the owner's
-  subscription and API key and the organization's subscriptions; `openrouter`: DFX access over OpenRouter) and to its
-  model; the binding is stored on the runner and on the hub, handed to every device that runs the session (also a
-  successor after a failure) and never changes. Selection, resume, failover and fallback serve a session only from its
-  family; a session served across families ends visibly with `model_not_allowed`.
+- Summary: every session is bound at its first resolution to the provider family of its access (`claude`: the owner's subscription and API key and the organization's subscriptions; `openrouter`: DFX access over OpenRouter) and to its model; the binding is stored on the runner and on the hub, handed to every device that runs the session (also a successor after a failure) and never changes. Selection, resume, failover and fallback serve a session only from its family; a session served across families ends visibly with `model_not_allowed`.
 
 Decision of the owner, numbered after its pull request (`adr/README.md`).
 
