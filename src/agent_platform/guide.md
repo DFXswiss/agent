@@ -980,7 +980,7 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 **Cloudflare Pages**
 
 ```sh
-printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <name> --release <wg_id>
+printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <project> --release <wg_id>
 ```
 
 The API token of a Cloudflare account for Pages deployments (ADR-524): a token with only the permission "Cloudflare
