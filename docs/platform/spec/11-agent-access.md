@@ -685,7 +685,8 @@ list and no way to create a second one. The page shows the orchestrator's state 
    profile stay, and the next opening of `/orchestrator` reopens the task with the first prompt (ADR-763 §5).
 
 The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
-forbidden`, reason `orchestrator`). By the owner's decision of 2026-12-01 the orchestrator only captures tasks and
+forbidden`, reason `orchestrator`), and no other task gets it by a change (the same refusal); the task's own snapshot
+decides, not the user's row of `hub.hosted_orchestrator`. By the owner's decision of 2026-12-01 the orchestrator only captures tasks and
 manages other sessions (ADR-320 §3): its profile allows no operation type; the guest offers it no file tool, no
 `AskUserQuestion`, no web search and of the platform tools only `get_context`, `list_tasks`, `get_task`,
 `get_task_messages`, `get_notifications`, and its hook refuses every withheld tool; its agent tool runs only `task

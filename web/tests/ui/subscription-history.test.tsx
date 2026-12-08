@@ -213,7 +213,7 @@ describe('the course of "net free"', () => {
       step: '300',
       ahead: '86400',
     });
-    // the course alone (the switch "Preview as long as the range" off): the 288 steps of the range without the lead
+    // the course alone (the switch "Preview" off): the 288 steps of the range without the lead
     // step, newest first, a gap as "–"
     fireEvent.click(within(section_).getByTestId('subscriptions.preview.switch'));
     fireEvent.click(within(section_).getByTestId('monitoring.chart.table-toggle'));
@@ -239,7 +239,8 @@ describe('the course of "net free"', () => {
     const chart = await within(section_).findByTestId('uplot');
     const toggle = within(section_).getByTestId('subscriptions.preview.switch');
     expect(toggle).toBeChecked();
-    expect(within(section_).getByRole('checkbox', { name: 'Preview as long as the range' })).toBe(toggle);
+    // its name is "Preview" alone (2026-12-07: "Vorschau" instead of "Vorschau gleich lang wie der Zeitraum")
+    expect(within(section_).getByRole('checkbox', { name: 'Preview' })).toBe(toggle);
     expect(within(section_).getByTestId('subscriptions.preview.note')).toHaveTextContent(
       'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.',
     );

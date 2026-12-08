@@ -1,4 +1,5 @@
-# Platform web gate of the pull requests to develop that touch its paths (below) and of every push to develop
+# Platform web gate of the pull requests to develop, staging and main that touch its paths (below) and of every push
+# to these branches
 # (docs/platform/spec/07-testing.md section 8; ADR-552): the release checks, lint, types, the Vitest suite with its
 # coverage thresholds and the build on a GitHub-hosted runner, about two minutes. The execution of every run stays
 # under ten minutes. The Playwright suite against the real hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
@@ -9,9 +10,11 @@ name: platform-web
 
 # A pull request runs it only when it touches what the web client's checks read: the web client, the contracts it
 # builds against, the test vectors and the agent guide its tests load (#621), or this workflow; develop always runs it.
+# staging and main are the branches of the STG and production environments (ADR-758): their release pull requests and
+# every push to them run the same gate.
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, staging, main]
     paths:
       - "web/**"
       - "contracts/**"
@@ -19,7 +22,7 @@ on:
       - "src/agent_platform/guide.md"
       - ".github/workflows/platform-web.yml"
   push:
-    branches: [develop]
+    branches: [develop, staging, main]
 
 # actions, pull-requests and issues: the step `review 1` reads whether the release workflow is active, the pull request
 # and its comments
