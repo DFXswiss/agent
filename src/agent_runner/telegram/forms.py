@@ -6,7 +6,7 @@ the tool's body check), the prompt channel's name (`CHANNEL`: the tool that writ
 bot's states (`STATES`: the tool's status check) and the limit of linked accounts (`MAX_ACCOUNTS`: the runner's record
 check and link, the tool's body check). Copies a module cannot import are compared with them by
 `tests/platform/runner/telegram/test_bot.py`: the hub's `State` (`agent_hub.telegram.store`; the hub imports no runner
-code), the state CHECKs of the migrations `0076_telegram` (runner) and `0096_telegram_bot` (hub), the contracts and the
+code), the state CHECKs of the migrations `0076_telegram` (runner) and `0097_telegram_bot` (hub), the contracts and the
 web client's copies. Only the standard library and `agent_runner.crypto.encoding`, so the tool imports it without the
 runner's database modules."""
 
