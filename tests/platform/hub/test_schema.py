@@ -1147,6 +1147,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
+    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; ADR-538, migration 0097)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -1572,8 +1573,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
-            # a newer certificate replaces the row, none is deleted (E-66; ADR-538, migration 0097_central_executor)
-            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+            # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
+            # migration 0097_central_executor)
+            assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table

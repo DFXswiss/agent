@@ -48,8 +48,8 @@ def verify_certificate(root_public: bytes, certificate: object) -> dict[str, obj
     """The checked body `{device, seq, v}` of a certificate (`header_invalid`, `signature_invalid`)."""
     data = require_keys(certificate, CERT_KEYS)
     body = require_keys(data["cert"], CERT_BODY_KEYS)
-    if body["v"] != VERSION or not isinstance(body["device"], str):
+    if body["v"] != VERSION:
         fail("header_invalid")
-    checked = _cert_body(body["device"], cast(int, body["seq"]))
+    checked = _cert_body(cast(str, body["device"]), cast(int, body["seq"]))
     ed25519_verify_b64u(root_public, data["sig"], P + LABEL_CERT + canonical(checked))
     return checked

@@ -3,15 +3,19 @@ credential operations and device requests to a central executor, and the schedul
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub.central import store
 from agent_hub.crypto import central as crypto
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
 from agent_hub.outbox.handlers_operation import _check_reporter
@@ -87,7 +91,7 @@ def test_the_operator_is_refused(desk: Desk) -> None:
     assert post(desk, certificate(desk, desk.scene.device)).json()["error"] == "params_invalid"
     assert post(desk, certificate(desk, first, root=Ed25519PrivateKey.generate())).status_code == 401
     assert desk.hub.root.get("/v1/platform/central").json() == {"certificates": [], "valid": []}
-    # a newer head replaces the stored certificate; an older or another one of the same head does not
+    # a newer head takes the place of the stored certificate; an older or another one of the same head does not
     assert post(desk, certificate(desk, first)).json() == {"stored": True}
     third, _ = desk.fleet.platform_device()
     assert post(desk, certificate(desk, first)).json() == {"stored": True}
@@ -97,6 +101,92 @@ def test_the_operator_is_refused(desk: Desk) -> None:
         head(desk)
     ]
     assert third.id not in desk.hub.root.get("/v1/platform/central").json()["valid"]
+    # both certificates are stored (E-66), only the newest counts
+    assert stored_seqs(desk, first) == [since, head(desk)]
+
+
+def stored_seqs(desk: Desk, device: Actor) -> list[int]:
+    with desk.hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT seq FROM hub.central_certificate WHERE device_id = %s ORDER BY seq", (device.id,)
+        ).fetchall()
+    return [int(found[0]) for found in rows]
+
+
+def test_the_older_certificate_is_kept(desk: Desk, two: tuple[Actor, Actor]) -> None:
+    """A newer certificate is stored next to the older one (E-66): the older one stays, only the newest counts."""
+    first, _second = two
+    older = certificate(desk, first)
+    assert post(desk, older).json() == {"stored": True}
+    desk.fleet.platform_device()
+    newer = certificate(desk, first)
+    assert post(desk, newer).json() == {"stored": True}
+    assert stored_seqs(desk, first) == [older["cert"]["seq"], newer["cert"]["seq"]]
+    # the newest is listed and judged, the older one again is refused and changes nothing
+    view = desk.hub.root.get("/v1/platform/central").json()
+    assert view == {"certificates": [newer], "valid": [first.id]}
+    with desk.hub.pool.connection() as connection:
+        assert store.valid_certificates(connection, root_public()) == [newer]
+        assert store.is_executor(connection, UUID(first.id), root_public())
+    assert post(desk, older).json()["error"] == "params_invalid"
+    assert post(desk, newer).json() == {"stored": False}
+    assert stored_seqs(desk, first) == [older["cert"]["seq"], newer["cert"]["seq"]]
+    # the writer may not change or delete a stored certificate
+    with desk.hub.pool.connection() as connection:
+        for statement in (
+            "UPDATE hub.central_certificate SET created_at = created_at",
+            "DELETE FROM hub.central_certificate",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), connection.transaction():
+                connection.execute(statement)
+
+
+def racing(desk: Desk, device: Actor, first_sig: bytes | None) -> Any:
+    """`put_certificate` of the device's certificate while another transaction holds an uncommitted insert of the
+    same device and `seq` with `first_sig` (the certificate's own signature when None); its answer or error code."""
+    body = certificate(desk, device)
+    sig = b64u_decode(body["sig"], 64) if first_sig is None else first_sig
+    answer: dict[str, Any] = {}
+
+    def second() -> None:
+        with desk.hub.pool.connection() as connection:
+            try:
+                with connection.transaction():
+                    answer["put"] = store.put_certificate(
+                        connection, root=root_public(), certificate=body, now=desk.hub.clock()
+                    )
+            except HubError as error:
+                answer["put"] = error.code
+
+    with desk.hub.pool.connection() as connection:
+        with connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, %s, %s, %s)",
+                (device.id, body["cert"]["seq"], sig, desk.hub.clock()),
+            )
+            thread = threading.Thread(target=second)
+            thread.start()
+            # the second insert waits for this transaction's row: commit only then
+            for _ in range(500):
+                waiting = connection.execute(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                    " AND datname = current_database()"
+                ).fetchone()
+                if waiting is not None and waiting[0] > 0:
+                    break
+                time.sleep(0.01)
+            else:
+                pytest.fail("the second insert never waited")
+        thread.join(10)
+    return answer["put"]
+
+
+def test_a_concurrent_first_certificate_is_a_repeat_or_refused(desk: Desk, two: tuple[Actor, Actor]) -> None:
+    """Two first POSTs of one device at once: the second insert conflicts and is answered without a server error."""
+    same, other = two
+    assert racing(desk, same, None) == {"stored": False}
+    assert racing(desk, other, bytes(64)) == "params_invalid"
+    assert desk.audit("platform_central.put") == []
 
 
 def test_a_decertified_executor_loses_the_role(desk: Desk, two: tuple[Actor, Actor]) -> None:

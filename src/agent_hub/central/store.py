@@ -11,9 +11,11 @@ and never a key; it routes credential work only to devices named in a **valid** 
 
 Root (`POST /v1/platform/central`, `put_certificate`): a certificate whose signature verifies, whose device is such a
 platform device certified at or before its `seq` and whose `seq` is not beyond the stored platform-log head
-(`params_invalid` otherwise). One row per device: the same bytes again change nothing, a certificate with a higher
-`seq` replaces the stored one (a recertified device), anything else for a stored device is `params_invalid`. Nothing
-is ever deleted (E-66); a device that is no longer valid keeps its row and is simply passed over.
+(`params_invalid` otherwise). Every certificate is kept, one row per device and `seq`, and only the newest of a device
+(its highest `seq`) counts: the same bytes again change nothing, a certificate with a higher `seq` is stored next to
+the older ones and takes their place (a recertified device), anything else for a stored device - also a second insert
+of the same device and `seq` that a concurrent request made first - is `params_invalid`. Nothing is ever changed or
+deleted (E-66; the writer may only insert); a device that is no longer valid keeps its rows and is simply passed over.
 
 **Functions.** A valid central executor takes a function once its runner announces the feature of it
 (`agent_hub.device.features`, header `Agent-Features`):
@@ -78,7 +80,10 @@ def needs_credential(operation_type: str) -> bool:
 
 
 def _stored(connection: Connection) -> list[tuple[UUID, int, bytes]]:
-    rows = connection.execute("SELECT device_id, seq, sig FROM hub.central_certificate ORDER BY device_id").fetchall()
+    """The newest stored certificate of every device (its highest `seq`), by device."""
+    rows = connection.execute(
+        "SELECT DISTINCT ON (device_id) device_id, seq, sig FROM hub.central_certificate ORDER BY device_id, seq DESC"
+    ).fetchall()
     return [(cast(UUID, row[0]), int(row[1]), bytes(row[2])) for row in rows]
 
 
@@ -98,8 +103,10 @@ def executors(connection: Connection, root_key: bytes) -> list[UUID]:
 
 
 def is_executor(connection: Connection, device: UUID, root_key: bytes) -> bool:
-    """The device is named in a valid central certificate."""
-    row = connection.execute("SELECT seq FROM hub.central_certificate WHERE device_id = %s", (device,)).fetchone()
+    """The device's newest central certificate is valid."""
+    row = connection.execute(
+        "SELECT seq FROM hub.central_certificate WHERE device_id = %s ORDER BY seq DESC LIMIT 1", (device,)
+    ).fetchone()
     return row is not None and _valid(connection, device, int(row[0]), root_key)
 
 
@@ -149,19 +156,27 @@ def put_certificate(
     if head is None or seq > head.seq or not _valid(connection, device, seq, root):
         raise HubError("params_invalid")
     found = connection.execute(
-        "SELECT seq, sig FROM hub.central_certificate WHERE device_id = %s FOR UPDATE", (device,)
+        "SELECT seq, sig FROM hub.central_certificate WHERE device_id = %s ORDER BY seq DESC LIMIT 1", (device,)
     ).fetchone()
     if found is not None and (int(found[0]), bytes(found[1])) == (seq, sig):
         recorder.unchanged()
         return {"stored": False}
     if found is not None and int(found[0]) >= seq:
         raise HubError("params_invalid")
-    connection.execute(
+    inserted = connection.execute(
         "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (device_id) DO UPDATE SET seq = EXCLUDED.seq, sig = EXCLUDED.sig,"
-        " created_at = EXCLUDED.created_at",
+        " ON CONFLICT (device_id, seq) DO NOTHING RETURNING seq",
         (device, seq, sig, now),
-    )
+    ).fetchone()
+    if inserted is None:
+        # a concurrent request stored this device and `seq` first: the same bytes are a repeat, others are refused
+        again = connection.execute(
+            "SELECT sig FROM hub.central_certificate WHERE device_id = %s AND seq = %s", (device, seq)
+        ).fetchone()
+        if again is not None and bytes(again[0]) == sig:
+            recorder.unchanged()
+            return {"stored": False}
+        raise HubError("params_invalid")
     append_audit(
         connection,
         AuditRow(
@@ -177,7 +192,8 @@ def put_certificate(
 
 
 def root_view(connection: Connection, root_key: bytes) -> dict[str, Any]:
-    """`GET /v1/platform/central`: every stored certificate (by device) and the devices whose certificate is valid."""
+    """`GET /v1/platform/central`: the newest stored certificate of every device (by device) and the devices whose
+    newest certificate is valid."""
     stored = _stored(connection)
     return {
         "certificates": [_certificate(device, seq, sig) for device, seq, sig in stored],
@@ -186,7 +202,8 @@ def root_view(connection: Connection, root_key: bytes) -> dict[str, Any]:
 
 
 def valid_certificates(connection: Connection, root_key: bytes) -> list[dict[str, object]]:
-    """The valid central certificates (by device), for every verifier to check them itself."""
+    """The newest central certificate of every device whose certificate is valid (by device), for every verifier to
+    check them itself."""
     return [
         _certificate(device, seq, sig)
         for device, seq, sig in _stored(connection)

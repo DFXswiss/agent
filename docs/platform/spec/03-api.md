@@ -1006,12 +1006,13 @@ A central executor is a platform device the platform log certifies like every ot
 certificate names (04-crypto.md §4.15a). The hub stores the certificate and never a key; it judges a certificate
 **valid** while its device is an active platform device with a valid certification in the verified platform log
 (`certified_seq` of ADR-471) made at or before the certificate's `seq` - a decertified device loses the role at once,
-a recertified one needs a new certificate (`agent_hub.central`).
+a recertified one needs a new certificate (`agent_hub.central`). The hub keeps every certificate it stored (E-66) and
+judges only the newest of each device, the one with the highest `seq`.
 
 | Method and path | Auth, right | Answer |
 |---|---|---|
-| `GET /v1/platform/central` | root | `{certificates: [central_certificate], valid: [device_id]}`: every stored certificate (by device) and the devices whose certificate is valid now (read resource `platform.central`) |
-| `POST /v1/platform/central` | root | body `{certificate}` → `{stored}`: the signature must verify under the root key, the device must be an active platform device certified at or before `seq`, and `seq` must not lie beyond the platform-log head (`400 params_invalid` otherwise; a bad signature `401 signature_invalid`); one row per device - the same bytes again are `stored: false`, a higher `seq` replaces the row, anything else `400 params_invalid`; nothing is deleted (E-66); audit `platform_central.put` `{seq, replaced}` with the device; hint `reconcile` to every active platform device |
+| `GET /v1/platform/central` | root | `{certificates: [central_certificate], valid: [device_id]}`: the newest stored certificate of every device (by device; the older ones are kept but not listed) and the devices whose newest certificate is valid now (read resource `platform.central`) |
+| `POST /v1/platform/central` | root | body `{certificate}` → `{stored}`: the signature must verify under the root key, the device must be an active platform device certified at or before `seq`, and `seq` must not lie beyond the platform-log head (`400 params_invalid` otherwise; a bad signature `401 signature_invalid`); the same bytes as the device's newest certificate again are `stored: false`, a higher `seq` is stored next to the older ones and takes their place, a `seq` at or below the newest with other bytes `400 params_invalid` (also when a concurrent request stored the same device and `seq` first; the same bytes then are `stored: false`); nothing is changed or deleted (E-66); audit `platform_central.put` `{seq, replaced}` with the device; hint `reconcile` to every active platform device |
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),

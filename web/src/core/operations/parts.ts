@@ -1,9 +1,9 @@
 // The parameters and the result of an operation (03-api.md sections 9 and 10, ADR-014): the hub's row joined with the
 // decrypted `operation.params` and `operation.result` events of the workgroup scope whose `ref` is the operation.
 // Events count only when the reader verified them, their body names the same operation (`operation_id`) and the
-// device of the row is their author (for the result: the row's `executor_id` while it is set); an event that fails is reported with its code, never as content. The full card
-// view (`view.ts`: subject, facts, lists) builds on these; the start of the app (the attention records) needs only
-// these parts.
+// device of the row is their author (for the result: the row's `executor_id` while it is set); an event that fails is
+// reported with its code, never as content. The full card view (`view.ts`: subject, facts, lists) builds on these;
+// the start of the app (the attention records) needs only these parts.
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
