@@ -39,6 +39,7 @@ def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup
         "billing/pause.py",
         "github/keeper.py",
         "github/moved_target.py",
+        "github/watch.py",
         "model/fallback.py",
         "model/retry.py",
         "modes/drivers.py",
@@ -57,6 +58,7 @@ def test_every_background_use_of_the_last_turns_person_checks_it() -> None:
         "contexts/outcomes.py",
         "github/keeper.py",
         "github/moved_target.py",
+        "github/watch.py",
         "model/fallback.py",
         "model/retry.py",
     ]
