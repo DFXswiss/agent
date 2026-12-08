@@ -33,6 +33,7 @@ they differ (CON-04).
 | `mcp/INDEX.json`, `mcp/hook-deny-reasons.json` | JSON-RPC methods, platform tools, hook events; the fixed deny sentences, block reason and notice template | CTR-02 |
 | `ops/INDEX.json`, `ops/dedupe-fields.json`, `ops/rules.json` | operation types; dedupe fields and windows; formal rules a schema cannot state (branch, path, secret patterns, limits) with examples | CTR-02 |
 | `audit/<action>.json` | `detail` of the audit rows of each action of `enums/audit-actions.json` (flat metadata) | CTR-02 |
+| `skills/manifest.json` | the manifest of an organization skill source and the delivered skill (ADR-433) | ORG-SKILLS |
 | `model-catalog.example.json` | example catalog with the platform default (data, not a schema) | CTR-02 |
 | `vectors/`, `tools/make_vectors.py` | crypto test vectors and their generator | CRY-01/CRY-02 |
 | `tasks/title.json` | cases of the task title derivation (`06-web.md` section 4.2): `prompt` → `title`, the whitespace and line-break sets in `about`; hand-maintained data (no generator), consumed by the web core and the runner | WCR-01 |

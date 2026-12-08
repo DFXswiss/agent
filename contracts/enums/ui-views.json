@@ -83,7 +83,8 @@
       "/subscriptions/usage",
       "/subscriptions/manage",
       "/subscriptions/access",
-      "/o/:org/billing"
+      "/o/:org/billing",
+      "/o/:org/skills"
     ],
     "platform-invites": ["/platform/invites"],
     "platform-fleet": ["/platform/fleet"],

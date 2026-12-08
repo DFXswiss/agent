@@ -35,7 +35,7 @@ export interface Capacity {
   readonly memory_promise_max_mib?: number;
   readonly memory_queued_mib?: number;
   readonly vms_queued?: number;
-  /** The load measurement of the device's last heartbeat (contracts/changes/E-68.md): the CPU use and the RAM use of
+  /** The load measurement of the device's last heartbeat (contracts/changes/E-69.md): the CPU use and the RAM use of
    *  the whole device in whole percent, both or neither. The client shows the hub's `load` of the row, not these. */
   readonly cpu_use_pct?: number;
   readonly memory_use_pct?: number;
@@ -50,7 +50,7 @@ export const isCapacity = (value: unknown): value is Capacity =>
   isRecord(value) && CAPACITY_FIELDS.every((field) => count(value[field]));
 
 /** What the hub names as short (`capacity_reasons`, contracts/changes/CAPACITY-STATE.md; the reason `cpu` ended with
- *  E-68.md): the really free memory, the promise to the VMs, the VMs waiting in the device's queue, or an older
+ *  E-69.md): the really free memory, the promise to the VMs, the VMs waiting in the device's queue, or an older
  *  runner's VM slots. The warning shows room for a new VM, not load. */
 export type CapacityReason = 'memory' | 'promised' | 'queued' | 'slots';
 
@@ -88,7 +88,7 @@ export interface MemoryUse {
   readonly low_below_mib: number;
 }
 
-/** The load of a device (`load` of every device row, contracts/changes/E-68.md, ADR-819): its one load score in
+/** The load of a device (`load` of every device row, contracts/changes/E-69.md, ADR-819): its one load score in
  *  percent - the larger of the two figures, the number the hub places new sessions by -, the CPU use and the RAM use of
  *  the whole device it was computed from (null where the hub cannot read them), the hub's time of the measurement and
  *  whether the hub counts the score as fresh. A device without a fresh score takes no new session; the hub judges the

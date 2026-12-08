@@ -84,10 +84,10 @@ export function deviceLabel(input: string): string | null {
 
 export { type Capacity, type CapacityFigures, type DeviceLoad, isCapacity, type MemoryUse } from './capacity';
 
-/** The optional details of a capacity report that are present and well-formed, in display order. */
+/** The optional details of a capacity report that are present and well-formed, in display order (the installed memory
+ *  is none: it always stands beside the memory bar, `CapacityBars`, ADR-760). */
 export const DETAIL_FIELDS = [
   'cpus',
-  'memory_total_mib',
   'disk_free_mib',
   'vms_running',
   'sessions_active',
@@ -101,29 +101,15 @@ export const DETAIL_FIELDS = [
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
-/** `[field, value]` of every reported detail (malformed values are left out). The cores are always among them: the
- *  CPU bar of the card shows the use of the whole device in percent and names no cores (E-68). */
-export function capacityDetails(hub: Pick<HubDevice, 'capacity'>): [DetailField, number][] {
+/** `[field, value]` of every reported detail (malformed values are left out), each only where no bar of the device
+ *  card names it (one presentation per piece of information, 06-web.md section 12.3b, ADR-760): the free disk only
+ *  while there is no disk bar (`diskBar`, the measured use of the same volume). The cores are always among them: the
+ *  CPU bar of the card shows the use of the whole device in percent and names no cores (ADR-819). */
+export function capacityDetails(hub: Pick<HubDevice, 'capacity'>, diskBar = false): [DetailField, number][] {
   const record = hub.capacity as unknown as Record<string, unknown>;
-  return DETAIL_FIELDS.flatMap((field): [DetailField, number][] =>
-    count(record[field]) ? [[field, record[field]]] : [],
-  );
+  const shown = DETAIL_FIELDS.filter((field) => !(field === 'disk_free_mib' && diskBar));
+  return shown.flatMap((field): [DetailField, number][] => (count(record[field]) ? [[field, record[field]]] : []));
 }
-
-/** A live VM of a workgroup on a device with its occupying sessions (`GET /v1/orgs/{org}/devices`, `vms`). */
-export interface DeviceVm {
-  readonly vm_id: string;
-  readonly wg_id: string;
-  readonly state: string;
-  readonly sessions: number;
-}
-
-const isDeviceVm = (value: unknown): value is DeviceVm =>
-  isRecord(value) &&
-  typeof value.vm_id === 'string' &&
-  typeof value.wg_id === 'string' &&
-  typeof value.state === 'string' &&
-  count(value.sessions);
 
 /** One row of `GET /v1/orgs/{org}/devices`: what the device reports and the hub's figures of it (`CapacityFigures`). */
 export interface HubDevice extends CapacityFigures {
@@ -140,8 +126,8 @@ export interface HubDevice extends CapacityFigures {
   readonly assigned_wgs: readonly string[];
   /** Assigned to the whole organization (display data, ADR-075 section 5). */
   readonly assigned_org?: boolean;
-  /** Live VMs of the workgroups the user may read, with their sessions. */
-  readonly vms?: readonly DeviceVm[];
+  // the row's `vms` is not read here: the VMs of a device are the drill-down of its card, from the monitoring overview
+  // (ADR-760); the agent tool's `device list` still shows them
   /** The hardware name the device's runner proposed (`name-hint.ts`), absent while none is known. */
   readonly name_hint?: string;
   /** Platform devices (ADR-471, E-50): whom the device serves and how much runs on it (counts only). */
@@ -184,7 +170,6 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   Array.isArray(value.assigned_wgs) &&
   value.assigned_wgs.every((wg) => typeof wg === 'string') &&
   (value.assigned_org === undefined || typeof value.assigned_org === 'boolean') &&
-  (value.vms === undefined || (Array.isArray(value.vms) && value.vms.every(isDeviceVm))) &&
   (value.serves === undefined || isDeviceServes(value.serves));
 
 /**

@@ -174,7 +174,6 @@ describe('labels, the command and capacity', () => {
     } as Capacity;
     expect(capacityDetails({ capacity: full, cpu_use: null })).toEqual([
       ['cpus', 8],
-      ['memory_total_mib', 16384],
       ['vms_running', 2],
       ['sessions_active', 3],
       ['sessions_per_vm', 16],
@@ -184,6 +183,13 @@ describe('labels, the command and capacity', () => {
     const [busy, , percent] = FIGURE_ROWS;
     expect(capacityDetails(busy!)).toEqual([]);
     expect(capacityDetails({ ...percent!, capacity: { ...percent!.capacity, cpus: 4 } })).toEqual([['cpus', 4]]);
+  });
+
+  it('leaves out what a bar of the device card names: the installed memory always, the free disk with a disk bar', () => {
+    const capacity = { ...CAPACITY, memory_total_mib: 32_768, disk_free_mib: 10_240 } as Capacity;
+    // the memory bar names the installed 32 GiB beside itself (ADR-760): it is never a detail
+    expect(capacityDetails({ capacity, cpu_use: null })).toEqual([['disk_free_mib', 10_240]]);
+    expect(capacityDetails({ capacity, cpu_use: null }, true)).toEqual([]);
   });
 
   it('chooses the decimals of the hub’s load and bound in cores', () => {
@@ -284,13 +290,19 @@ describe('the hub list', () => {
   it('reads valid lists and refuses malformed ones', async () => {
     const { w } = await setup();
     const rows = [
-      hubRow('d1', { assigned_org: true, vms: [{ vm_id: 'vm-1a2b3c4d', wg_id: 'w', state: 'running', sessions: 2 }] }),
+      hubRow('d1', { assigned_org: true }),
       hubRow('d2', { kind: 'platform', last_seen_at: null }),
       // ADR-471: whom a platform device serves and how much runs on it
       hubRow('d3', { kind: 'platform', serves: { orgs: 3, joined_by_itself: true, sessions: 2, vms: 1 } }),
     ];
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: rows }));
     expect(await loadOrgDevices(w.context, w.org)).toEqual({ rows, nextBefore: null, truncated: false });
+    // the row's `vms` is not read (the VMs of a card come from the monitoring overview, ADR-760): any value is accepted
+    for (const vms of ['x', [{ vm_id: 1 }], [{ vm_id: 'vm-1a2b3c4d', wg_id: 'w', state: 'running', sessions: 2 }]]) {
+      const listed = [{ ...hubRow('d4'), vms }];
+      w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: listed }));
+      expect((await loadOrgDevices(w.context, w.org)).rows.map((row) => row.device_id)).toEqual(['d4']);
+    }
     const bad: unknown[] = [
       null,
       { devices: 'x' },
@@ -309,11 +321,6 @@ describe('the hub list', () => {
       { devices: [{ ...hubRow('d'), capacity_reasons: [1] }] },
       { devices: [{ ...hubRow('d'), memory_use: undefined }] },
       { devices: [{ ...hubRow('d'), assigned_org: 'yes' }] },
-      { devices: [{ ...hubRow('d'), vms: 'x' }] },
-      { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 'w', state: 'running', sessions: -1 }] }] },
-      { devices: [{ ...hubRow('d'), vms: [{ vm_id: 1, wg_id: 'w', state: 'running', sessions: 1 }] }] },
-      { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 1, state: 'running', sessions: 1 }] }] },
-      { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 'w', state: 1, sessions: 1 }] }] },
       { devices: [null] },
       { devices: [{ ...hubRow('d'), serves: null }] },
       { devices: [{ ...hubRow('d'), serves: { orgs: -1, joined_by_itself: true, sessions: 0, vms: 0 } }] },

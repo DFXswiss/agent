@@ -99,6 +99,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "local_unreachable",
         "local_session_removed",
         "device_short",
+        "skills_unavailable",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""

@@ -317,7 +317,8 @@
         "stalled",
         "local_unreachable",
         "local_session_removed",
-        "device_short"
+        "device_short",
+        "skills_unavailable"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -707,6 +708,7 @@
         "whiteboard.edit",
         "whiteboard.delete",
         "settings.workgroup",
+        "settings.skills",
         "rules.org",
         "rules.workgroup",
         "support.info",
@@ -865,19 +867,19 @@
         },
         "cpu_use_pct": {
           "$ref": "#/$defs/load_pct",
-          "description": "the load measurement of the device, first figure (contracts/changes/E-68.md, ADR-819): the busy share of all cores over the time since the previous heartbeat, about 15 seconds, in whole percent - the real use of the CPU, not the load average. Present together with memory_use_pct or not at all"
+          "description": "the load measurement of the device, first figure (contracts/changes/E-69.md, ADR-819): the busy share of all cores over the time since the previous heartbeat, about 15 seconds, in whole percent - the real use of the CPU, not the load average. Present together with memory_use_pct or not at all"
         },
         "memory_use_pct": {
           "$ref": "#/$defs/load_pct",
-          "description": "the load measurement of the device, second figure (E-68.md): the RAM in use of the whole host in whole percent, 100 x (total - available) / total. Present together with cpu_use_pct or not at all"
+          "description": "the load measurement of the device, second figure (E-69.md): the RAM in use of the whole host in whole percent, 100 x (total - available) / total. Present together with cpu_use_pct or not at all"
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",
-          "description": "tolerated in a heartbeat only (E-68.md, the one remaining old form of roll-out step 1): the load average per core a runner before ADR-819 still sends. The hub accepts it so that such a device stays connected and drops it - it is not stored, not served and not read, so no API answer carries it; it leaves this contract with step 2"
+          "description": "tolerated in a heartbeat only (E-69.md, the one remaining old form of roll-out step 1): the load average per core a runner before ADR-819 still sends. The hub accepts it so that such a device stays connected and drops it - it is not stored, not served and not read, so no API answer carries it; it leaves this contract with step 2"
         },
         "cpu_load_max_pct": {
           "$ref": "#/$defs/count",
-          "description": "tolerated in a heartbeat only, as cpu_load_pct (E-68.md): the bound of the admission a runner before ADR-819 still sends; accepted and dropped by the hub"
+          "description": "tolerated in a heartbeat only, as cpu_load_pct (E-69.md): the bound of the admission a runner before ADR-819 still sends; accepted and dropped by the hub"
         }
       },
       "required": [
@@ -932,12 +934,12 @@
     },
     "load_pct": {
       "type": "integer",
-      "description": "a figure of a device's load in whole percent of the whole device, from 0 to 100 (E-68.md)",
+      "description": "a figure of a device's load in whole percent of the whole device, from 0 to 100 (E-69.md)",
       "minimum": 0,
       "maximum": 100
     },
     "device_load": {
-      "description": "the load of a device in a device row of the API (E-68.md, ADR-819): null for a device that never reported a measurement, else its newest stored measurement - the score (the larger of the two figures, the one number the hub orders the devices by), the CPU use and the RAM use it was computed from (null only where the history row is not readable), the hub's time of the measurement and whether the hub counts it as fresh (measured at most 30 seconds ago; a device without a fresh score takes no new session)",
+      "description": "the load of a device in a device row of the API (E-69.md, ADR-819): null for a device that never reported a measurement, else its newest stored measurement - the score (the larger of the two figures, the one number the hub orders the devices by), the CPU use and the RAM use it was computed from (null only where the history row is not readable), the hub's time of the measurement and whether the hub counts it as fresh (measured at most 30 seconds ago; a device without a fresh score takes no new session)",
       "anyOf": [
         {
           "type": "null"
@@ -988,7 +990,7 @@
     },
     "capacity_reasons": {
       "type": "array",
-      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md; the reason cpu ended with E-68.md): memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short. The warning shows room, not load, and orders nothing.",
+      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md; the reason cpu ended with E-69.md): memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short. The warning shows room, not load, and orders nothing.",
       "items": {
         "type": "string",
         "enum": [
@@ -1328,6 +1330,7 @@
             "whiteboard.edit",
             "whiteboard.delete",
             "settings.workgroup",
+            "settings.skills",
             "rules.org",
             "rules.workgroup",
             "support.info",
@@ -4588,6 +4591,23 @@
         "driver"
       ],
       "additionalProperties": false
+    },
+    "skill_error": {
+      "type": "string",
+      "description": "why a session's organization skill set could not be used (ADR-433 section 5)",
+      "enum": [
+        "settings_unreadable",
+        "github_not_connected",
+        "source_unreachable",
+        "source_not_found",
+        "tree_truncated",
+        "manifest_invalid",
+        "path_invalid",
+        "symlink",
+        "skill_invalid",
+        "size_exceeded",
+        "guest_outdated"
+      ]
     },
     "ci_cancel_reason": {
       "type": "string",
