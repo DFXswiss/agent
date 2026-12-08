@@ -3061,8 +3061,12 @@ even part of the window (a session's own operation requests; background work for
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
 or waited by the pipeline, §12 step 3). The repository and the checks of a commit named by its SHA are answered from
 the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
-permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same token
-and URL is joined.
+permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same key and
+URL is joined; the key of the kept answers is the token's digest, for a GitHub App's installation tokens the App, the
+installation, the repository and the permission set every token of that key shares (ADR-809 section 1). The branch
+keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query
+per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
+section 3).
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message

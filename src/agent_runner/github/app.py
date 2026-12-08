@@ -37,7 +37,9 @@ never written, logged or passed on):
 - uses of one token key wait for each other while it is minted (`AppTokens.locks`, one lock per key); no other use
   waits, so a mint for one repository never holds up another.
 - every token of one key keeps its answers under that key (`Grant.cache_key`, `quota.installation_key`; ADR-809
-  section 1): the token renewed after an hour, or minted again after a `401`, finds the answers of the one before.
+  section 1): the token renewed after an hour, or minted again after a `401`, finds what the one before kept without
+  a request (objects named by their SHA, fresh answers, kept archives); its first conditional read is counted, because
+  GitHub's `ETag` follows the token.
 
 **The operation's scope.** Which repository and which permissions a client of an App record needs comes from the
 operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an

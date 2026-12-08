@@ -29,7 +29,7 @@ import httpx
 import pytest
 
 from agent_doubles.github.repos import CheckRun, CommitStatus, Repo
-from agent_runner.github import app, commit, gitobj, keeper, merge, merge_base, ops, pullbatch, pulls, quota
+from agent_runner.github import app, commit, gitobj, keeper, merge, merge_base, ops, pullbatch, pulls, quota, watch
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings, RateGate
 from agent_runner.operations.extensions import CheckFailed
 
@@ -39,6 +39,8 @@ from .test_app import APP_ID, BOT_ID, CLIENT, PEM, PUBLIC_PEM, SLUG
 from .test_client import Sleeps
 from .test_keeper import SIGNED, guest, item, ready
 from .test_keeper_review import clean_line_merge, two_sided_world
+from .test_merge_base import world as merge_world
+from .test_watch import Hub, assign, checked_out, with_hub
 
 A, B = "a" * 40, "b" * 40
 SECOND_TOKEN = "double-user-second-token"  # not a secret: the double only compares it
@@ -125,32 +127,48 @@ def test_a_client_keeps_its_answers_under_the_key_it_is_given(github: GitHub) ->
 
 
 def test_every_token_of_one_installation_key_finds_the_answers_of_the_one_before(start_github: Any) -> None:
-    """GitHub renews an installation token every hour and the daemon mints a new one after a `401`: the new token reads
-    with the `ETag` the token before kept (`304`, not counted); another permission set keeps its own answers."""
+    """GitHub renews an installation token every hour and the daemon mints a new one after a `401`: the new token
+    finds what the token before kept - an object named by its SHA is answered without a request, the repository while
+    its answer is fresh. GitHub's `ETag` follows the token, so a conditional read of the new token is counted (`200`);
+    another permission set keeps its own answers."""
     github = start_github(world=app_world())
     context = context_of(github)
     settings = context.github_settings
     found = the_app()
-    pulls_scope = app.Scope("github.get_pull_request", REPO)
-    path = f"/repos/{REPO}/pulls/1/files"
+    scope = app.Scope(keeper.MERGE_TYPE, REPO)  # `contents: write`, `pull_requests: read`
+    head = hello(github).refs["refs/heads/main"]
+    paths = (f"/repos/{REPO}/git/commits/{head}", f"/repos/{REPO}", f"/repos/{REPO}/pulls/1/files")
 
     async def read(scope: app.Scope) -> tuple[str, str]:
         async with ops.app_client(context, found, scope) as client:
-            await client.request("GET", path)
+            for path in paths:
+                await client.request("GET", path)
             return client.cache_key, client._token or ""  # which token read it
 
+    def seen() -> dict[str, dict[str, int]]:
+        return {
+            "commit": outcomes(settings, "GET /repos/{r}/git/commits/*"),
+            "repository": outcomes(settings, "GET /repos/{r}"),
+            "files": outcomes(settings, "GET /repos/{r}/pulls/*/files"),
+        }
+
     async def main() -> None:
-        first_key, first_token = await read(pulls_scope)
+        first_key, first_token = await read(scope)
         app.tokens_for(settings).drop(first_token)  # a `401` dropped it
-        second_key, second_token = await read(pulls_scope)
+        second_key, second_token = await read(scope)
+        assert (first_key, first_token != second_token) == (second_key, True)
+        assert seen() == {
+            "commit": {"counted": 1, "cached": 1},
+            "repository": {"counted": 1, "fresh": 1},
+            "files": {"counted": 2},
+        }
         github.clock.now += 3600 - app.TOKEN_MARGIN_S  # renewed five minutes before it expires
-        third_key, third_token = await read(pulls_scope)
-        assert len({first_token, second_token, third_token}) == 3
-        assert first_key == second_key == third_key
-        assert outcomes(settings, "GET /repos/{r}/pulls/*/files") == {"counted": 1, "not_modified": 2}
-        other_key, _ = await read(app.Scope("github.get_pull_request", REPO, reads=frozenset({"contents"})))
+        third_key, third_token = await read(scope)
+        assert (third_key, third_token not in (first_token, second_token)) == (first_key, True)
+        assert seen()["commit"] == {"counted": 1, "cached": 2}
+        other_key, _ = await read(app.Scope(keeper.MERGE_TYPE, REPO, reads=frozenset({"checks"})))
         assert other_key != first_key  # another permission set keeps its own answers
-        assert outcomes(settings, "GET /repos/{r}/pulls/*/files") == {"counted": 2, "not_modified": 2}
+        assert seen()["commit"] == {"counted": 2, "cached": 2}
 
     run(main)
 
@@ -613,6 +631,52 @@ def test_a_round_of_the_keeper_reads_its_pull_request_from_the_query(
         assert "POST /graphql" in made
         assert f"GET /repos/{REPO}/pulls/1" not in made
         assert f"GET /repos/{REPO}/git/ref/heads/main" not in made
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_read_that_does_not_use_mergeable_reads_once(start_github: Any) -> None:
+    """The keeper's read of a pull request (`settled` False) is one `GET`, also while GitHub computes `mergeable`; a
+    read that uses it is read again until GitHub has computed it."""
+    github = start_github(world=app_world(tasks=2))
+    settings = context_of(github).github_settings
+
+    async def main() -> None:
+        async with settings.client(TOKEN, "account:101") as client:
+            assert (await pulls.read_pull(client, REPO, 2, settled=False))["mergeable"] is None
+            assert (await pulls.read_pull(client, REPO, 3))["mergeable"] is not None
+        assert github.paths() == [
+            f"GET /repos/{REPO}/pulls/2",
+            f"GET /repos/{REPO}/pulls/3",
+            f"GET /repos/{REPO}/pulls/3",
+        ]
+
+    run(main)
+
+
+def test_a_round_of_the_watch_reads_a_settled_pull_request_from_the_query(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watch reads `mergeable`: its first round after a move reads the pull request with REST until GitHub computed
+    it (the query found it `UNKNOWN`); the next round takes it from the query without a REST read of it."""
+    github = start_github(world=merge_world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        first = r.journal()[before:]
+        assert ("POST /graphql", f"GET /repos/{REPO}/pulls/1") == (first[0], first[1])
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        second = r.journal()[before:]
+        assert "POST /graphql" in second
+        assert f"GET /repos/{REPO}/pulls/1" not in second
+        assert hub.reports[-1]["state"] == "clean"
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

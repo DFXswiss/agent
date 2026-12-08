@@ -28,7 +28,9 @@ asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered w
 digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to - except that the
 installation tokens of a GitHub App share one key per installation, repository and permission set
 (`installation_key`, ADR-809 section 1): GitHub renews them every hour, and each new token reaches exactly what the
-one before reached, so a token-keyed cache would start cold every hour.
+one before reached. What carries over to the next token is what needs no request - objects named by their SHA, fresh
+answers, reads on their way and kept archives; GitHub's `ETag` follows the token, so the first conditional read of a
+new token is counted (`200`) and keeps the new `ETag`.
 
 **Budget scheduler** (ADR-798 section 3, `Budget.hold`, asked by the client before every request): every request
 has a lane - `write` (every write method, and every further request of a step that sent a write to a repository or a

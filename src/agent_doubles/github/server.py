@@ -95,9 +95,9 @@ request that carries an ``Authorization`` header (a token forwarded across the r
 
 Every API answer carries the rate-limit headers (``x-ratelimit-limit``/``-remaining``/``-used``/``-reset``/
 ``-resource``) per user; faults (`agent_doubles.github.faults`) inject errors, rate limits, delays and disconnects.
-A ``200`` answer of a ``GET`` carries a weak ``ETag`` (a digest of the body, `etag`); a request whose
-``If-None-Match`` names it is answered ``304`` without a body and is not counted against the user's limit, as GitHub
-does (HOT-52).
+A ``200`` answer of a ``GET`` carries a weak ``ETag`` (a digest of the body and of the credential, `etag`: as at
+GitHub, another token gets another ``ETag``); a request whose ``If-None-Match`` names it is answered ``304`` without a
+body and is not counted against the user's limit, as GitHub does (HOT-52).
 
 Control routes (not journaled, not counted): ``GET /_double/state``, ``GET /_double/journal``,
 ``POST /_double/reset`` (empties the world, the plan, the device grants, the failures and the journal in memory),
@@ -431,10 +431,13 @@ def graphql_error(mutation: str | None, kind: str, message: str) -> dict[str, An
     return {"data": {mutation: None}, "errors": [{**error, "path": [mutation]}]}
 
 
-def etag(payload: Any) -> str:
-    """The weak `ETag` of a JSON answer, as GitHub sends one with every `GET` (a digest of the body)."""
+def etag(payload: Any, credential: str = "") -> str:
+    """The weak `ETag` of a JSON answer, as GitHub sends one with every `GET`: a digest of the body and of the
+    credential that asked, because GitHub's `ETag` follows the `Authorization` header (`Vary: Accept, Authorization`):
+    another token - also a renewed installation token of the same App - gets another `ETag` for the same body, so its
+    conditional request with the first token's `ETag` is a counted `200` (ADR-809 section 1)."""
     data = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    return f'W/"{hashlib.sha256(data).hexdigest()[:40]}"'
+    return f'W/"{hashlib.sha256(credential.encode() + b"\0" + data).hexdigest()[:40]}"'
 
 
 def match_route(method: str, path: str) -> tuple[Route, dict[str, str]] | None:
@@ -951,7 +954,7 @@ class _Handler(DoubleHandler):
             )
             return
         if call.route.method == "GET" and status == 200 and call.route.area == "api":
-            tag = etag(payload)
+            tag = etag(payload, call.token.token if call.token is not None else "")
             if call.headers.get("if-none-match") == tag:
                 # GitHub answers an unchanged resource of a conditional request with 304 and does not count it
                 self._send(

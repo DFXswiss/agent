@@ -4,7 +4,7 @@ Status: Accepted (2026-12-08)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
-- Summary: Carries out follow-ups 3, 4 and 5 of ADR-798. The kept answers of a GitHub App's installation tokens are keyed by the App, the installation, the repository and the permission set instead of the hourly token; the branch keeper's merge commit and `github.rebase` write merged texts inline in the tree, as `github.commit` does since ADR-798; and the keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query per repository and key, on GitHub's separate `graphql` budget, with REST as the fallback. Against the GitHub double the load of ADR-798 through the App - ten tasks waiting for CI for 20 minutes, with the keeper's rounds - costs 510 counted `core` requests instead of 741, and 10 GraphQL points.
+- Summary: Carries out follow-ups 3, 4 and 5 of ADR-798. The kept answers of a GitHub App's installation tokens are keyed by the App, the installation, the repository and the permission set instead of the hourly token; the branch keeper's merge commit and `github.rebase` write merged texts inline in the tree, as `github.commit` does since ADR-798; and the keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query per repository and key, on GitHub's separate `graphql` budget, with REST as the fallback. Against the GitHub double the load of ADR-798 through the App - ten tasks waiting for CI for 20 minutes, with the keeper's rounds - costs 511 counted `core` requests instead of 741, and 10 GraphQL points.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -18,8 +18,9 @@ as follow-ups. This decision carries out three of them:
 - **Follow-up 3.** Kept answers were keyed by the token's digest (ADR-370 section 2). The organization's GitHub App
   (ADR-681, ADR-798 section 7) acts through installation tokens narrowed per operation to one repository and a
   permission set; GitHub renews such a token every hour, and the daemon mints a new one after a `401`. Every new token
-  started with an empty cache: every read of something that had not changed was counted once more, every hour, for
-  every repository and permission set.
+  started with an empty cache: the objects named by their SHA were read again, the fresh windows of ADR-798 section 4
+  started empty, reads on their way were not joined across the old and the new token, and every kept archive was
+  downloaded again - every hour, for every repository and permission set.
 - **Follow-up 4.** `github.commit` wrote texts inline in `POST /git/trees` since ADR-798 section 2; the keeper's merge
   commit and `github.rebase` still posted every merged text as a blob of its own first - N + 2 writes for a merge of N
   texts.
@@ -50,6 +51,12 @@ of one key reaches exactly the same repository with exactly the same permissions
 operation type, a widening for workflows) is another key; a repository the installation no longer reaches makes the
 mint fail (`app.NotInstalled`) before any kept answer is given; a `401` drops only the token. Personal tokens stay keyed
 by their digest.
+
+What carries over to the next token is what needs no request: objects named by their SHA (`cached`), answers within
+their fresh window (`fresh`), reads on their way (`coalesced`) and kept archives. A conditional read does not carry
+over: GitHub's `ETag` follows the `Authorization` header (`Vary: Accept, Authorization`), so the new token's first
+read with the old `ETag` is a counted `200`, which keeps the new `ETag` for its later reads. The GitHub double does the
+same (`etag` digests the credential with the body).
 
 ### 2. Inline texts for the keeper's merge commit and for `github.rebase`
 
@@ -106,15 +113,19 @@ the App's own JWT requests):
 |---|---:|---:|
 | `GET /repos/{r}/commits/*/check-runs` (sessions) | 210 | 200 |
 | `GET /repos/{r}/commits/*/status` (sessions) | 210 | 200 |
-| `GET /repos/{r}` (pre-checks) | 11 | 10 |
+| `GET /repos/{r}` (pre-checks) | 11 | 11 |
 | `GET /repos/{r}/pulls/*` (keeper) | 200 | 0 |
 | `GET /repos/{r}/git/ref/heads/*` (keeper) | 10 | 0 |
 | `GET /repos/{r}/compare/*` (keeper, merge base after a move of the base) | 100 | 100 |
-| **`core`, all** | **741** | **510** |
+| **`core`, all** | **741** | **511** |
 | `POST /graphql` (`graphql` budget, one per round) | 0 | 10 |
 
 Per hour: about 2 220 `core` requests before, 1 530 after, and 30 GraphQL points of 5 000 for the keeper's rounds; the
-conflict watch's rounds (not part of this load) add one point per tick, repository and key as well, about 60 together. The 400 check reads that
+conflict watch's rounds (not part of this load) add one point per tick, repository and key as well, about 60 together.
+Of the 230 requests saved, 210 are the keeper's reads of section 3; the 20 of section 1 are check reads within their
+fresh window across the renewal of the tokens (the conditional reads of the new tokens, the repository's among them,
+are counted in both columns). Section 1 saves more where a renewal meets objects named by their SHA and archives:
+merges, rebases, checkouts and bundles, which this load does not run. The 400 check reads that
 remain are the sessions' own polls while CI runs: ADR-798 section 6 (follow-up 1, webhooks) removes them. The
 merge-base reads remain because a merge base is not part of GitHub's GraphQL schema; they are the keeper's actual work
 after a move of the base.
@@ -138,8 +149,13 @@ replayed commit of `github.rebase` with M merged texts M + 2 before, 2 after.
 
 ## Consequences
 
-- The App's installation tokens find the answers of the tokens before them; an hourly renewal costs no cold cache.
+- The App's installation tokens find what the tokens before them kept without a request (objects named by their SHA,
+  fresh answers, archives); only their first conditional reads are counted again, because GitHub's `ETag` follows the
+  token.
 - A merge or rebase of text files costs a fixed number of writes.
-- The keeper's and the watch's rounds read their pull requests on the `graphql` budget: one point per repository and
-  round instead of one to three counted `core` requests per pull request whenever the base moved.
+- The keeper's rounds read their pull requests on the `graphql` budget: one point per repository and round instead of
+  one to three counted `core` requests per pull request whenever the base moved. The watch reads `mergeable`: in its
+  first round after a move GitHub has not computed it yet, so that round reads the pull requests with REST as before
+  (plus the one point); its other rounds, and every read of a pull request whose answer changed for another reason,
+  come from the query.
 - Follow-ups 3, 4 and 5 of ADR-798 are done; ADR-798's follow-ups 1, 2 and 6 stay open.
