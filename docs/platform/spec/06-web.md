@@ -2344,7 +2344,10 @@ and `children`, which only lazily loaded screens use, are lazily added as well, 
 navigation tree of ADR-642 (categories, their sub-navigation and the new pages' entries and routes) took it to 225.6
 KiB (measured with `npm run build:check` on fd57121, develop at 224.0 KiB); the area `tasks`, which only lazily loaded
 screens use (the task overview and list, the task page, the task lines of the start page), is lazily added as well,
-which brings it to 223.9 KiB.
+which brings it to 223.9 KiB. The texts of the one device card (ADR-760: its memory line, disk, network, uptime,
+prepared VMs, the toggle of its VMs, the session limit of a VM row and the monitoring page's sentences around it) are
+the lazily added area `device-card`, used only by the lazily loaded device and monitoring screens: 224.6 KiB (measured
+with `npm run build:check` on the head of #760, develop at 224.7 KiB).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

@@ -97,13 +97,5 @@
   "list.top": "Zurück zum Anfang",
   "invites.truncated": "Der Hub hat nur die neuesten Geräte-Einladungen einer längeren Liste gesendet.",
   "truncated": "Der Hub hat nur den Status der neuesten Geräte gesendet; für die übrigen ist er unbekannt.",
-  "assign.truncated": "Der Hub hat nur einen Teil der verfügbaren Plattform-Geräte gesendet.",
-  "capacity.reserve": "{installed} GiB eingebaut; der Balken zählt den Arbeitsspeicher über der Reserve, die das System für sich behält",
-  "disk": "{used} von {total} Speicherplatz belegt",
-  "network.rate": "Netzwerk: ↓ {rx} ↑ {tx}",
-  "network.total": "Netzwerk: ↓ {rx} ↑ {tx} gesamt",
-  "uptime": "Läuft seit {value}",
-  "pool": "Vorbereitete VMs: {count}",
-  "state.sync_fatal": "Synchronisation gestoppt",
-  "vms.toggle": "VMs Ihrer Workgroups ({count})"
+  "assign.truncated": "Der Hub hat nur einen Teil der verfügbaren Plattform-Geräte gesendet."
 }

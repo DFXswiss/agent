@@ -5,6 +5,7 @@
 // capacity-low badge with what the hub found short (`capacity_reasons`) and its (i): the rule, with the device's
 // numbers. Every figure and verdict is the hub's (03-api.md section 4.5); the client only formats them. The texts of
 // the CPU, the reasons and the (i) are the lazily added area `capacity`.
+import '../../../core/i18n/lazy/device-card';
 import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
@@ -99,7 +100,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
         />
         {physical !== null && (
           <span className="text-sm text-gray-700 tabular-nums" data-testid="devices.item.memory.reserve">
-            {t('devices.capacity.reserve', { installed: wholeGib(physical) })}
+            {t('device-card.reserve', { installed: wholeGib(physical) })}
           </span>
         )}
         {(figures.promised !== null || queued !== null) && (

@@ -965,10 +965,20 @@ describe('monitoring tree volume', () => {
   it('greys an entity when its value turns stale, without a tick per second', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
     const timeouts = vi.spyOn(globalThis, 'setTimeout');
-    const t = await setup({ path: devicesPath });
+    const t = await setup({
+      path: devicesPath,
+      // a stopped synchronisation of the (unreachable) device: both are values of its sample
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const [first, second] = body.devices;
+        return { ...body, devices: [{ ...first, latest: { ...first!.latest, state: 'sync_fatal' } }, second] };
+      },
+    });
     await cards();
     expect(device(DEV)).toHaveAttribute('data-stale', 'false');
     expect(within(device(DEV)).getByTestId('devices.item.network')).not.toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.reachable')).not.toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveClass('text-red-900');
     // the device's sample is 5 s old: it turns stale 55 s later
     const timer = timeouts.mock.calls.find((call) => call[1] === 55_001)!;
     vi.setSystemTime(t.now + 55_001);
@@ -977,6 +987,9 @@ describe('monitoring tree volume', () => {
     expect(within(device(DEV)).getByTestId('devices.item.measured')).toHaveClass('text-gray-600');
     // what the sample measured is greyed, not what the hub's device list says (the prepared VMs)
     expect(within(device(DEV)).getByTestId('devices.item.network')).toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.reachable')).toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.state')).not.toHaveClass('text-red-900');
     expect(within(device(DEV)).getByTestId('devices.item.pool')).not.toHaveClass('text-gray-600');
   });
 

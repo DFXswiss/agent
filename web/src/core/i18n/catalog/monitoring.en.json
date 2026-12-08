@@ -76,8 +76,5 @@
   "tree.more": "{count} more rows – show",
   "tree.above": "{count} rows above – show",
   "tree.top": "Back to the top",
-  "chart.table.cut": "Showing the newest {shown} of {total} points.",
-  "sessions.of": "Sessions ({count} of {limit})",
-  "devices.link": "The devices with their measured values, VMs, sessions and charts: Devices",
-  "calm": "No warnings: no device is short of capacity and no VM has a memory alarm."
+  "chart.table.cut": "Showing the newest {shown} of {total} points."
 }

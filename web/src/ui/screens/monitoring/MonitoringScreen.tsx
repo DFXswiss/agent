@@ -5,6 +5,7 @@
 // measured values, their VMs, sessions and work VMs and the charts of each, are shown once, on the page "Devices"
 // (`devices/DeviceCard.tsx`, ADR-760, ADR-642): this page repeats none of them. The numbers of the warnings and of the
 // link are the hub's (`summary` of the overview, counted before the session cap). Live values and reads: `view.tsx`.
+import '../../../core/i18n/lazy/device-card';
 import '../../../core/i18n/lazy/vm-memory';
 import { Link } from 'react-router-dom';
 import { hostShort } from '../../../core/org/capacity';
@@ -68,7 +69,7 @@ export function MonitoringScreen() {
       )}
       {overview !== null && low === 0 && pressed === 0 && (
         <p className="text-gray-700" data-testid="monitoring.calm">
-          {t('monitoring.calm')}
+          {t('device-card.calm')}
         </p>
       )}
       <p className="text-sm text-gray-700">
@@ -77,7 +78,7 @@ export function MonitoringScreen() {
           to={devices}
           data-testid="monitoring.devices.link"
         >
-          {t('monitoring.devices.link')}
+          {t('device-card.monitoring-link')}
         </Link>
       </p>
     </section>

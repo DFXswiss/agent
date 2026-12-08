@@ -3,6 +3,7 @@
 // alike (a device itself is the card, `devices/DeviceCard.tsx`, ADR-760). A row renders only what its `TreeRow` carries
 // (memoized by `WindowedList` with `sameRow`); the screen gives the org and the toggle through `TreeContext`, the ages
 // count in their own cells (`Age`).
+import '../../../core/i18n/lazy/device-card';
 import '../../../core/i18n/lazy/vm-memory';
 import { createContext, type ReactNode, useContext, useId } from 'react';
 import { Link } from 'react-router-dom';
@@ -107,17 +108,23 @@ export function Charts(props: {
 }
 
 /** The reachability of a sampled entity; `onlyUnreachable` (a device card, where presence already says the device is
- *  there) shows it only while the entity is not reachable. */
+ *  there) shows it only while the entity is not reachable, greyed while its sample is `stale` (the card's other values
+ *  of the sample are greyed the same way; a tree row greys as a whole). */
 export function Reachable(props: {
   readonly sample: Sampled;
   readonly prefix: string;
   readonly onlyUnreachable?: boolean;
+  readonly stale?: boolean;
 }) {
   const { t } = useI18n();
   const reachable = props.sample.latest?.reachable ?? null;
   if (reachable === null || (reachable && props.onlyUnreachable === true)) return null;
   return (
-    <span className="text-sm" data-testid={`${props.prefix}.reachable`} data-reachable={String(reachable)}>
+    <span
+      className={props.stale === true ? 'text-sm text-gray-600' : 'text-sm'}
+      data-testid={`${props.prefix}.reachable`}
+      data-reachable={String(reachable)}
+    >
       {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
     </span>
   );
@@ -243,7 +250,7 @@ function VmView({ row }: { readonly row: VmRow }) {
         <Toggle open={row.open} onToggle={() => flip(sessionsKey(vm.vm_id))} testId="monitoring.vm.sessions-toggle">
           {row.limit === null
             ? t('monitoring.sessions', { count: row.count })
-            : t('monitoring.sessions.of', { count: row.count, limit: row.limit })}
+            : t('device-card.sessions-of', { count: row.count, limit: row.limit })}
         </Toggle>
         <Charts kind="vm" id={vm.vm_id} open={row.charts} />
       </div>

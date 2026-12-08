@@ -9,6 +9,7 @@
 // words, no computed reserve, E-58), the CPU
 // only as the bar of `cpu_use` (its measured series in the charts), the free disk only while no disk bar names it. The
 // admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
+import '../../../core/i18n/lazy/device-card';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';
 import { capacityDetails, type DeviceRow, type HubDevice } from '../../../core/org/devices';
@@ -99,7 +100,7 @@ function DiskBar({ device }: { readonly device: MonitoredDevice }) {
   return (
     <Bar
       testId="devices.item.disk"
-      text={t('devices.disk', { used: units.bytes(used), total: units.bytes(size) })}
+      text={t('device-card.disk', { used: units.bytes(used), total: units.bytes(size) })}
       share={share}
       short={false}
       now={Math.min(used, size)}
@@ -134,11 +135,15 @@ function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice 
   // [field, text, of the sample]
   const items: [string, string, boolean][] = [];
   if (rates !== null)
-    items.push(['network', t('devices.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) }), true]);
+    items.push([
+      'network',
+      t('device-card.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) }),
+      true,
+    ]);
   else if (rx !== null && tx !== null)
-    items.push(['network', t('devices.network.total', { rx: units.bytes(rx), tx: units.bytes(tx) }), true]);
-  if (uptime !== null) items.push(['uptime', t('devices.uptime', { value: units.duration(uptime) }), true]);
-  if (pool !== null) items.push(['pool', t('devices.pool', { count: pool }), false]);
+    items.push(['network', t('device-card.network.total', { rx: units.bytes(rx), tx: units.bytes(tx) }), true]);
+  if (uptime !== null) items.push(['uptime', t('device-card.uptime', { value: units.duration(uptime) }), true]);
+  if (pool !== null) items.push(['pool', t('device-card.pool', { count: pool }), false]);
   if (items.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
@@ -179,14 +184,17 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
         <span className="text-sm" data-testid="devices.item.online" data-online={String(hub?.online ?? false)}>
           {hub === null ? t('devices.presence.unknown') : hub.online ? t('devices.online') : t('devices.offline')}
         </span>
-        {monitored !== null && <Reachable sample={monitored} prefix="devices.item" onlyUnreachable />}
+        {monitored !== null && (
+          <Reachable sample={monitored} prefix="devices.item" onlyUnreachable stale={card.stale} />
+        )}
         {state === 'sync_fatal' && (
+          // a value of the sample: greyed with it while it is stale
           <span
-            className="rounded bg-red-100 px-2 text-sm text-red-900"
+            className={`rounded px-2 text-sm ${card.stale ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-900'}`}
             data-testid="devices.item.state"
             data-state={state}
           >
-            {t('devices.state.sync_fatal')}
+            {t('device-card.sync-fatal')}
           </span>
         )}
         {hub !== null && <CapacityLow hub={hub} />}
@@ -261,7 +269,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
       {card.count !== null && (
         <div className="flex flex-wrap gap-2">
           <Toggle open={card.open} onToggle={() => flip(vmsKey(row.id))} testId="devices.item.vms-toggle">
-            {t('devices.vms.toggle', { count: card.count })}
+            {t('device-card.vms', { count: card.count })}
           </Toggle>
           <Charts kind="device" id={row.id} open={card.charts} />
         </div>
