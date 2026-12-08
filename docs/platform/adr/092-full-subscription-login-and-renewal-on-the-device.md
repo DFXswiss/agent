@@ -150,7 +150,9 @@ token file the operator replaces from outside (the runner sees the file only aft
 owner's own subscription. The marks live in memory only: a daemon restarted between refusal and continuation leaves
 the session as before HOT-26 (the error is visible, the next prompt is delivered); writing them to
 `runner.model_pause` would replace the row of a quota pause of the same session and lose its `released` cause.
-Subagent sessions are not continued (their one turn ends with the error, like a used-up access ends them).
+Subagent sessions are not continued here: a turn that ends with this error fails the child as before. (Amended
+2026-12-08, FIX-02 later change; it read "like a used-up access ends them" before: a used-up access no longer ends a
+subagent, its turn is continued by `model.retry` once the access is free again, ADR-081 §4 point 4.)
 
 **Same class: a restarted session with an old token.** A session ended because of "Please run /login" and started
 again failed at once with "401 OAuth access token has expired", although every subscription token at the hub was

@@ -1,6 +1,10 @@
 {
-  "ceiling": 2,
+  "ceiling": 4,
   "names": {
+    "agent_runner.model.retry": {
+      "LIMIT_WAIT_S": "AD-01",
+      "backoff": "AD-01"
+    },
     "agent_runner.model.revocation": {
       "FRESH_S": "MQ-36",
       "WAIT_S": "MQ-36"

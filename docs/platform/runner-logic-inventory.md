@@ -3,7 +3,10 @@
 Status: working basis, 2026-12-08, read at `develop` c8fe593; the change of the device code up to `develop` d20d3fd
 (#797: a checkpoint leaves out the agent program's file history) was read as well and added (CT-08, GU-35). Line
 numbers in the items refer to c8fe593, except `HISTORY` (67) and `REBUILDABLE` (69) in CT-08 and `_transcript`
-(423) in GU-35, which refer to d20d3fd. Owner's decision [E-68](KONZEPT.md#e-68) (2026-12-08):
+(423) in GU-35, which refer to d20d3fd. The device modules `develop` added up to fc9d22e (the skill sets of
+ADR-433, the continuation after a model limit) were read and added as well
+([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
+that existed before were checked by the guard's scan. Owner's decision [E-69](KONZEPT.md#e-69) (2026-12-08):
 a device of the platform contains no logic beyond carrying out what the hub gives it. Every choice, ranking, estimate,
 fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and
 sent as a result; the device measures and reports, executes and reports back
@@ -47,11 +50,11 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 126 | 8 | 4 | 138 |
-| medium | 179 | 20 | 13 | 212 |
-| low | 67 | 17 | 79 | 163 |
-| total | 372 | 45 | 96 | 513 |
+| medium | 182 | 20 | 13 | 215 |
+| low | 67 | 17 | 80 | 164 |
+| total | 375 | 45 | 97 | 517 |
 
-513 items in 728 modules; 307 modules decide nothing (their line in the module table names why).
+517 items in 736 modules; 310 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -92,7 +95,7 @@ are their own tasks already and only referenced here.
 | [WP-19](runner-logic-inventory/work-packages.md) | Checks of work VM content: the declared size and the test-run holds are reported as metadata | 4 | WP-00, WP-03, ADR-538 P7 | planned |
 | [WP-20](runner-logic-inventory/work-packages.md) | CI: the central side holds the open heads and hands a device single jobs | 18 | WP-00, WP-LOAD, ADR-538 P4, ADR-538 P7 (MQ-03, MQ-04, MQ-05, MQ-07) | planned |
 | [WP-21](runner-logic-inventory/work-packages.md) | Model relay: one central table of limits, exhaustion, budget, catalogue and prices | 19 | WP-00, WP-22, WP-SUB, ADR-538 P3 | planned |
-| [WP-22](runner-logic-inventory/work-packages.md) | Pausing, continuing and retrying a session for model reasons is ordered by the hub | 3 | WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35) | planned |
+| [WP-22](runner-logic-inventory/work-packages.md) | Pausing, continuing and retrying a session for model reasons is ordered by the hub | 4 | WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35) | planned |
 | [WP-23](runner-logic-inventory/work-packages.md) | DFX keys: no device elects itself issuer | 5 | WP-00, ADR-538 P3 | planned |
 | [WP-24](runner-logic-inventory/work-packages.md) | Quota measurement, renewal and the credential caches: the hub names who measures and when | 11 | WP-00, WP-21, WP-26, ADR-538 P2, ADR-538 P5 (MQ-52, CR-12), ADR-538 P6 (CR-07, CR-09) | planned |
 | [WP-25](runner-logic-inventory/work-packages.md) | Logins: program, sandbox, mailbox, time limits and checks are parameters of the request | 15 | WP-00, WP-31, ADR-538 P2, ADR-538 P6 (CR-17, CR-21, CR-26) | planned |
@@ -103,6 +106,7 @@ are their own tasks already and only referenced here.
 | [WP-30](runner-logic-inventory/work-packages.md) | GitHub request budget and answer cache are held once per account | 7 | WP-00, WP-27, ADR-538 P4, ADR-538 P6 (GA-15) | planned |
 | [WP-31](runner-logic-inventory/work-packages.md) | Mail, debug sign-in, Pages deployments and released credentials: one central release check | 11 | WP-00, ADR-538 P4, ADR-538 P7 (CR-34, CR-46) | planned |
 | [WP-32](runner-logic-inventory/work-packages.md) | Key, wrap and setting remnants that leave the device with the strip | 8 | WP-00, ADR-538 P5 (CR-52), ADR-538 P6, ADR-538 P7 (CR-50, CR-57, SE-61) | planned |
+| [WP-33](runner-logic-inventory/work-packages.md) | Organization skill sets: the source, the pin and the read are decided centrally | 2 | WP-00, WP-26, ADR-538 P4, ADR-538 P7 | planned |
 | [WP-LOAD](runner-logic-inventory/work-packages.md) | One load score per device | 16 | - | own task, pull request #819 |
 | [WP-SUB](runner-logic-inventory/work-packages.md) | The hub chooses the subscription of a session | 11 | - | own task, pull request #818 |
 
@@ -119,11 +123,11 @@ lowers that file's `ceiling` in the same pull request.
   fallback, retry, admission, schedule, election or policy; a numeric module or class constant named after a time
   limit, interval, retry, hold, window, share or threshold, also one bound by tuple unpacking; a `min`/`max` with
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
-  611 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
+  618 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
   the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed";
 - a listed name the scan no longer finds fails (the lists shrink), and each package file holds exactly as many entries
-  as its `ceiling` (350 together today), which only goes down. Each package edits only its own file, so
+  as its `ceiling` (357 together today), which only goes down. Each package edits only its own file, so
   parallel packages never touch the same file or line of the guard; the figures of this document are those of its
   date and are not updated by the packages.
 
@@ -272,6 +276,9 @@ covers that.
 | CR-55 | high | stays | policy-check | `src/agent_runner/crypto/log/state.py` `OrgState` (153); `src/agent_runner/crypto/log/verify.py` `apply` (644), `_apply_type` (638), `platform_join` (537); `src/agent_runner/crypto/log/platform.py` `PlatformState` (94), `apply_platform` (367); `src/agent_runner/crypto/log/rotation.py` `required_set` (30) | who is an admin, who reads and writes which workgroup, which device is assigned, which org has platform access or the operator's subscriptions, who is support - as a state machine over signed entries. | - |
 | CR-56 | high | stays | policy-check, threshold | `src/agent_runner/crypto/log/events.py` `KIND_RULES` (117), `has_right` (262), `check_event` (316), `check_right_at_head` (341) | which event kind which kind of author may write with which right; what a support person may write; the 600 s epoch grace (hub only). | - |
 | CT-27 | high | stays | admit, local-state | `src/agent_runner/sync/push.py` `Pusher._fail` (338), `_prepare` (302), `run` (625); `src/agent_runner/sync/outbox.py` `sync_fatal` (383), `clear_fatal` (388) | that the device stops sending anything to the hub (stored flag, survives restarts) until an operator clears it on the device, while its sessions keep running. | - |
+| AD-01 | medium | moves | retry-policy, schedule, threshold | `src/agent_runner/model/retry.py` `backoff` (98), `align` (145) | that after the three continuations of MQ-37 a turn a rate limit ended is tried again every `limits.PROBE_S` until about eight days (`LIMIT_WAIT_S`) have passed, that the time of a waiting continuation follows the release of the used-up access, and when the device gives up and leaves the turn to the person (develop's extension of MQ-37). | WP-22 |
+| AD-02 | medium | moves | retry-policy, threshold, policy-check, local-state | `src/agent_runner/skills/fetch.py` `load` (280), `pin` (141), `_take` (175), `trim` (222); `src/agent_runner/skills/manifest.py` `plan` (225), `check_skill` (299), `fits_guest` (316) | that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit. | WP-33 |
+| AD-03 | medium | moves | choose, admit, threshold | `src/agent_runner/skills/session_request.py` `amend` (131), `_caught_up` (52); `src/agent_runner/skills/settings.py` `load` (86) | the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set. | WP-33 |
 | AS-01 | medium | moves | choose, fallback, threshold | `src/agent_runner/subagents/results.py` `final` (102), `_outputs` (76), `_same_message` (55), `drafts` (44) | that the result of an instruction is the newest message of a transcript turn at or above its `turn_floor` and below its `turn_ceiling`, else the child's newest message when the next prompt was accepted, else the newest message at all, joined from the records of that message and cut to 64 KiB; drafts older than the child's creation minus one minute are not read. | WP-07 |
 | CR-04 | medium | moves | local-state, choose | `src/agent_runner/credentials/acting.py` `attribution` (365), `instructors` (376) | the list and order of humans offered as co-authors and whether a person's account may be named. | WP-15 |
 | CR-06 | medium | moves | choose, retry-policy | `src/agent_runner/credentials/cache.py` `put` (387), `newest_epoch` (345), `current_slot` (352), `_transient` (371) | under which `CK` epoch a record is sealed (the newest this device holds), that an unverifiable current record may be replaced, and three attempts on `version_conflict`. | WP-24 |
@@ -568,6 +575,7 @@ covers that.
 | VM-37 | low | removed | schedule | `src/agent_runner/vm/tasks.py` `run_pool` (181), constants (50-52) | that refill, switch, clean-up, test-VM deletion, replace and rebuild run every 60 s and after each assignment, in this order. | WP-01 |
 | VM-57 | low | removed | threshold, measure-decide | `src/agent_runner/threads.py` `Watch.check` (125) | that an alert line is written above 2048 threads and re-armed below 1536. | WP-01 |
 | WV-37 | low | removed | choose | `src/agent_runner/workvm/manager.py` `WorkVms._start` (3691-3692) | which user an implicitly started VM is attributed to: the session's acting user at that moment, read on the device. | WP-03 |
+| AD-04 | low | stays | policy-check | `src/agent_guest/skills.py` `check` (106), `imitates` (89) | that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files or a set over the size bounds, or a `SKILL.md` that imitates a line only the platform writes. | - |
 | AG-02 | low | stays | retry-policy | `src/agent_guest/mcp.py` `McpServer.tools_listed` (339), `McpServer._report_again` (354) | that a report the control process could not take (`unavailable`) is repeated every second, at most 30 times, and then dropped; without the report the watcher of GU-16 counts the tools as missing and starts the agent again. | - |
 | AG-03 | low | stays | schedule | `src/agent_guest/control_routes/journal_checkpoint.py` `tick` (26), `startup` (36) | that the journal's write-ahead log is copied into the database every 5 s, which bounds the journal records (events and operation requests of the sessions) a crash of the VM's kernel can take with it. | - |
 | AG-04 | low | stays | choose | `src/agent_guest/transcript.py` `TranscriptFollower._candidates` (495), `TranscriptFollower._choose` (508), `TranscriptFollower.step` (539) | which conversation file of the session's project directory is read and reported as the session's conversation ID: at first the one of the stored ID, otherwise the regular file of the session user with the newest change time; a newer file replaces the current one after that was read to its end. | - |
@@ -662,6 +670,7 @@ covers that.
 | sessions, subagents, prompts and operations | [sessions.md](runner-logic-inventory/sessions.md) | 64 |
 | VMs, Macs, screens and host | [vm-host.md](runner-logic-inventory/vm-host.md) | 57 |
 | work VMs | [workvm.md](runner-logic-inventory/workvm.md) | 45 |
+| additions for device code develop brought after the inventory | [additions-develop.md](runner-logic-inventory/additions-develop.md) | 4 |
 | additions for the names the guard flags (guest) | [additions-guest.md](runner-logic-inventory/additions-guest.md) | 4 |
 | additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 4 |
 | additions of the sample check | [additions-sample.md](runner-logic-inventory/additions-sample.md) | 3 |
@@ -801,6 +810,7 @@ covers that.
 | `src/agent_guest/schema.py` | none - schema validator only |
 | `src/agent_guest/server.py` | GU-14 |
 | `src/agent_guest/sessions.py` | GU-15, GU-20, GU-24, GU-25, GU-30 |
+| `src/agent_guest/skills.py` | AD-04 |
 | `src/agent_guest/state.py` | none - carries out assignment |
 | `src/agent_guest/ticker.py` | none - thread scheduling mechanic |
 | `src/agent_guest/tmux.py` | none - tmux mechanics |
@@ -993,6 +1003,7 @@ covers that.
 | `src/agent_runner/github/pull_list.py` | GB-17 |
 | `src/agent_runner/github/pull_status.py` | GB-04, GB-21, GB-22 |
 | `src/agent_runner/github/pull_update.py` | none - carries out parameters |
+| `src/agent_runner/github/pullbatch.py` | none - batches the keeper's GitHub reads, transport |
 | `src/agent_runner/github/pulls.py` | GB-17, GB-23, GB-24, GB-25 |
 | `src/agent_runner/github/push.py` | GB-17, GB-26, GB-27 |
 | `src/agent_runner/github/quota.py` | GB-28, GB-29, GB-30 |
@@ -1110,7 +1121,7 @@ covers that.
 | `src/agent_runner/model/policy.py` | MQ-22, MQ-44 |
 | `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40 |
 | `src/agent_runner/model/reconcile.py` | MQ-34, MQ-38 |
-| `src/agent_runner/model/retry.py` | MQ-35, MQ-37 |
+| `src/agent_runner/model/retry.py` | AD-01, MQ-35, MQ-37 |
 | `src/agent_runner/model/revocation.py` | MQ-32, MQ-36 |
 | `src/agent_runner/model/selection.py` | MQ-21, MQ-30 |
 | `src/agent_runner/model/served.py` | MQ-46 |
@@ -1289,6 +1300,12 @@ covers that.
 | `src/agent_runner/sessions/start.py` | SE-08, SE-09, SE-10, SE-11, SE-12, SE-13, SE-24 |
 | `src/agent_runner/sessions/stop.py` | AS-02 |
 | `src/agent_runner/sessions/tasks.py` | none - task wiring only |
+| `src/agent_runner/skills/__init__.py` | none - package marker |
+| `src/agent_runner/skills/consumers.py` | none - verifies and keeps signed settings |
+| `src/agent_runner/skills/fetch.py` | AD-02 |
+| `src/agent_runner/skills/manifest.py` | AD-02 |
+| `src/agent_runner/skills/session_request.py` | AD-03 |
+| `src/agent_runner/skills/settings.py` | AD-03 |
 | `src/agent_runner/spawner.py` | none - process start mechanics |
 | `src/agent_runner/startguard/__init__.py` | none - docstring only |
 | `src/agent_runner/startguard/counts.py` | none - metric counter only |

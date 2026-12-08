@@ -4,7 +4,7 @@ Status: Accepted (2026-12-03; rule E-62 of the owner). Supersedes in part ADR-00
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-084, ADR-352, ADR-386 §3, ADR-497, ADR-504 §6, ADR-090 §2 and §4, ADR-092, ADR-099,
 ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, the final text and the forwarded reads), ADR-012 (the runner's formal checks), ADR-059, ADR-076 §3, ADR-080 §1 and §3, ADR-085 §4 and §6, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-094 §4, ADR-097, ADR-109 §5, ADR-544 ("Files into the window"), ADR-351 (§5 and the consequences), ADR-390, ADR-552, ADR-631 (§7 with addendum item 5, §8), ADR-640 §4.1, ADR-101, ADR-655 §3 and §4, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part. Amended by [ADR-820](820-a-device-decides-nothing.md)
-(2026-12-08, rule E-68): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that
+(2026-12-08, rule E-69): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that
 move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps
 after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to
 the hub as well).

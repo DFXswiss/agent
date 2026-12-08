@@ -38,7 +38,9 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   and instruction, `ref` = the child), and the child waits for the next instruction. Like a main session, an idle
   child is suspended after the device's idle time (`AGENT_RUNNER_SESSION_IDLE_SECONDS`, the existing idle rule) and
   resumed with its conversation by the next instruction. A turn that ends with `StopFailure` ends the child `failed`
-  `agent_exited` as before.
+  `agent_exited` as before. (Amended 2026-12-08, FIX-02 later change:) a `StopFailure` on a retryable model error
+  (a provider rate limit, an overload, a server error) does not end the instruction's turn; the platform continues it
+  (`model.retry`), and the child fails only when the platform gives up.
 - **Follow-up instruction** - operation `subagent.instruct {session_id, prompt}` (prompt 1-32768 characters, own
   record, audit and `operation.*` rows like every operation; duplicate protection through the idempotency key, the
   guest's `prompt_id` = the operation ID, so a repeated delivery never types twice). The runner checks locally that
