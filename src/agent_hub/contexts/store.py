@@ -82,12 +82,15 @@ any other workgroup the tag names nothing (`404 not_found`).
 Members read (`wg:read`, checked by the route) one tag with `pr_link` and the links of a workgroup or of one of its
 tasks with `list_links`: newest first by `created_at`, then epoch and tag descending, pages of at most `LIST_MAX`
 rows with an opaque cursor (the position of the last row; a malformed cursor is `400 request_invalid` at `/cursor`).
-A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at}`,
-exactly one of `session_id` and `linked_by` set; nothing about the pull request is in clear. `outcome` (`merged` or
-`closed`) and `outcome_at` (GitHub's time of it) are what the device that registered the link reported
-(`agent_hub.tasks.completion`), both null while the pull request is open or nothing was reported (a person's link
-always): a client shows a link with an outcome as it is and asks no device for its state (contracts/changes/PR-LINKS.md,
-rule E-58 of the concept, `KONZEPT.md#e-58`).
+A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at, watch}`,
+exactly one of `session_id` and `linked_by` set. `outcome` (`merged` or `closed`) and `outcome_at` (GitHub's time of
+it) are what the device that registered the link reported (`agent_hub.tasks.completion`), both null while the pull
+request is open or nothing was reported (a person's link always): a client shows a link with an outcome as it is and
+asks no device for its state (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`). `watch` is
+the merge state the conflict watch keeps for the link (ADR-608, `agent_hub.contexts.watch.watches`, null before its
+first report). These are the only things in clear about it; nothing about the pull request itself (repository,
+number, title, URL) is. The list and the single read carry `watch`; the row a person's link answers with
+(`link_by_user`) and the CI-02 device route's row do not (`watch` is optional in the contract).
 
 The task row carries the number of the task's links and of those without an outcome (`agent_hub.sessions.rows`,
 `pr_links`, `pr_open`), and the "no PR" mark (contracts/changes/DRAFT-PR.md, `no_pr_at`) is derived from the links as
@@ -108,6 +111,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, DetailValue, append_audit
+from agent_hub.contexts import watch
 from agent_hub.crypto import context, runlog
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
@@ -668,6 +672,10 @@ def link_pr(
             (session.task_id, session.session_id, sealed, now, session.wg_id, epoch, tag),
         )
         _device_audit(connection, session, device, now=now, action=LINKED, tag=tag, epoch=epoch, replaced=True)
+        if str(found[3]) != str(session.task_id):
+            # what the other task was told is not this task's; after the audit (audit lock before the watch row, the
+            # lock order of the conflict watch's report)
+            watch.forget_task(connection, session.wg_id, epoch, tag)
         from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
 
         attention.refresh(connection, session.task_id, now, effects or Effects())
@@ -738,9 +746,10 @@ def decode_cursor(text: str) -> tuple[datetime, int, str]:
 
 
 def list_links(
-    connection: Connection, wg_id: UUID, *, task_id: UUID | None, cursor: str | None, limit: int
+    connection: Connection, wg_id: UUID, *, task_id: UUID | None, cursor: str | None, limit: int, now: datetime
 ) -> dict[str, Any]:
-    """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring)."""
+    """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
+    `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`)."""
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
@@ -752,8 +761,9 @@ def list_links(
         f"SELECT {_LINK_COLUMNS} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s", (*params, limit + 1)
     ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
+    found = watch.watches(connection, wg_id, [(row[0], row[1]) for row in rows[:limit]], now=now)
     return {
-        "items": [_link_row(row) for row in rows[:limit]],
+        "items": [{**_link_row(row), "watch": found.get((row[0], row[1]))} for row in rows[:limit]],
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),
     }
 

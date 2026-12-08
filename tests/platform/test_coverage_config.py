@@ -19,6 +19,7 @@ EXPECTED = {
             "agent_doubles",
             "agent_platform",
             "scripts/probes/probelib",
+            "scripts/release",
             "deploy/monitoring/agent_monitoring",
         ],
         "branch": ["true"],

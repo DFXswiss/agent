@@ -143,7 +143,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
-| `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings and, apart, every subscription of another owner the user's sessions may use, without its owner (§4.0 "My subscriptions", ADR-091, ADR-703) | user |
+| `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
@@ -462,9 +462,13 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
   token-file subscriptions of the granted organizations (a token file named like an own record, ignoring case, is not
   listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
-  (`shared`, ADR-703: the operator's pool, an organization's share), named by a sentence ("Shared
-  subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
-  the own ones under "Used by your tasks, owned by others", their third level with a link to "Who used how much",
+  (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
+  "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
+  by a sentence ("Shared subscription"), each with its ID as a small second line (ADR-073 `NoName`), counted once in
+  the totals of "DFX Workspace" and listed apart below the own ones under "Used by your tasks, owned by others",
+  grouped by the organization they are usable through ("Shared with the organization <name>", the first organization
+  their use names, by organization ID) and the operator's pool last, without any action that changes them, their
+  third level with a link to "Who used how much",
   the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (at most the
   100 most recently changed; when the hub's bound left some out, a note under them says
   so); refreshed every minute. Every account names the source of its
@@ -570,8 +574,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   overview (`GET /v1/me/subscriptions/usage`), and only while it is open; the page itself reads only the hourly sums of
   its bar chart (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`). The sub-page loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
-  heading (an own one by its name as in the list, a further one of another owner as the list names the shared ones,
-  "Shared subscription" with its ID as a second line - ADR-703 §6, also one the list does not hold -, another person's
+  heading (an own one by its name as in the list, a further one of another owner
+  "Shared subscription" with its ID as a second line - ADR-703 §6, ADR-754 §9, also one the list does not hold -, another person's
   own one as "Subscription of <name>"), the
   span, the
   measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
@@ -724,7 +728,12 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - Free-text prompt field (multi-line; send with button; `Ctrl/⌘+Enter` on desktop).
 - **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
   workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
-  preselected with the workgroup's default. The choice goes into `POST /v1/tasks` as `placement`.
+  preselected with the workgroup's default as the hub applies it (`effective_placement` of `GET /v1/workgroups/{wg}`;
+  the client never checks a stored default itself, KONZEPT E-58). A device the person chose goes into
+  `POST /v1/tasks` as `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one
+  request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
+  itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
+  the `409 placement_invalid` of a new choice.
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
@@ -1296,9 +1305,8 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
   tokens, comparison value, CPU and memory per session, and the Claude subscriptions that served it
   (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
-  records are opened once, only when an own record served a session), a further one of another owner as "My
-  subscriptions" names the shared ones, "Shared subscription (ID: …)" (ADR-703 §6, by its `primary` flag, no list
-  read), another person's own one "Subscription of <person>", never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
+  records are opened once, only when an own record served a session), a further one of another owner
+  "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
   last use and "(in use now)" for the current one;
   "now on no subscription (<access>)" for a session on an API key, the platform or not started; the tokens no
   subscription holds; "not reported by the hub" from an older hub; measured runtime, CPU and memory per work VM; per
@@ -1747,14 +1755,15 @@ called "Default"/"Standard" gets the organization's name; for the founder only (
 no migration on the hub.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
-"moves as soon as its sessions are paused", "is switching" or one line per hold with its time; admins get "Switch now"
+"moves as soon as its sessions are paused", "is switching" or one line per hold with its time, as the hub's
+`upgrade.status` says (`moves`, `switching`, `held`; the client derives no status, KONZEPT E-58); admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`
 reads "Session … cannot be saved on this VM: its guest refuses to export the conversation and files, for example
 because it is older (since …).
 Without a switch by hand the VM stays on its version; a switch continues the session without the state of this VM."
-(`de`: "Sitzung … lässt sich auf dieser VM nicht sichern …"), and the confirmation lists those sessions under
-"Continue without the state of this VM (what happened there since their last save is lost)": each "from its save of
-…" (`checkpoint_at`) or "fresh – it reads the messages of its task".
+(`de`: "Sitzung … lässt sich auf dieser VM nicht sichern …"), and the confirmation lists those sessions – the hub's
+`upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
+lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 
 ### 7.3 Devices (`/o/:org/devices`)
 
@@ -1801,7 +1810,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
   it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
 - **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
-  optionally a VM; shown in the workgroup list.
+  optionally a VM; shown in the workgroup list as the hub's `effective_placement` (a default whose device is no
+  longer a candidate reads "Automatic", one whose VM is gone the device alone).
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - Rename (admin, `device.profile`).

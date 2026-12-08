@@ -7,14 +7,15 @@ otherwise). One transaction (03-api.md section 4.6.1 step 3): the events through
 decision (device and `estimate_ms` and the task `starting`, or the task stays `scheduling` with a waiting reason of
 03-api.md section 4.6.2), the audit row `task.create`. The task is always created (ADR-075 section 7): a workgroup
 without any active assigned device waits with `no_device` or `platform_access_required`. An optional `placement`
-(else the workgroup default) is checked and stored with the task (`agent_hub.placement.service`: `403
-placement_forbidden`, `409 placement_invalid`). The main session is triggered by the creating user (`triggered_by`,
-ADR-083 section 2). Creating a task notifies nobody: the creator sees the waiting reason with the task (a workgroup
-without devices may receive many tasks at once); `prompt.waiting_for_device` is only sent for follow-ups and when a
-device goes offline.
+(else the workgroup default; `"automatic"`: none, the scheduler chooses) is checked and stored with the task
+(`agent_hub.placement.service`: `403 placement_forbidden`, `409 placement_invalid`). The main session is triggered by
+the creating user (`triggered_by`, ADR-083 section 2). Creating a task notifies nobody: the creator sees the waiting
+reason with the task (a workgroup without devices may receive many tasks at once); `prompt.waiting_for_device` is only
+sent for follow-ups and when a device goes offline.
 After the commit: the event announcement, the hint `session.start`, the `task`/`session` frames and `task.state`.
 Idempotency over `task_id`: the same request again (same workgroup, owner, GitHub identity, byte-identical events and,
-when the request names one, the same stored `placement`; without one the stored workgroup default is not compared)
+when the request names one, the same stored `placement` - none for `"automatic"`; without one the stored workgroup
+default is not compared)
 answers the current state of the task with `replayed: true`; anything else under a known `task_id` is
 `409 id_conflict`. An optional `github_identity` (ADR-078 section 3) must be usable by the caller for a task of the
 workgroup - an own record, or a company record of the workgroup's organization enabled for the workgroup and never in a
@@ -154,7 +155,7 @@ class Given:
     """What a `POST /v1/tasks` chose besides its events: a repeat must choose the same (module docstring)."""
 
     github_identity: UUID | None
-    requested: tuple[UUID, str | None] | None
+    requested: placement.Requested
     analysis: dict[str, Any] | None = None
     """The analysis fields the request named (scope, and `since`/`until` when given; ADR-097 section 1): a repetition
     names the same values (an omitted time is not compared, its default moves with the hub's time)."""
@@ -201,7 +202,8 @@ def _replayed_create(
         found[5].get(name) != value for name, value in (given.analysis or {}).items()
     ):
         raise HubError("id_conflict")
-    if given.requested is not None and (found[3], found[4]) != given.requested:
+    chosen = (None, None) if isinstance(given.requested, str) else given.requested
+    if chosen is not None and (found[3], found[4]) != chosen:
         raise HubError("id_conflict")
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
         raise HubError("id_conflict")
@@ -304,7 +306,7 @@ def _placed(
     *,
     user: UUID,
     wg_id: UUID,
-    requested: tuple[UUID, str | None] | None,
+    requested: placement.Requested,
     now: datetime,
     captured: bool,
 ) -> tuple[Any, Decision | None]:
@@ -323,7 +325,7 @@ def create_task(
     wg_id: UUID,
     events: Sequence[dict[str, Any]],
     *,
-    requested: tuple[UUID, str | None] | None = None,
+    requested: placement.Requested = None,
     github_identity: UUID | None = None,
     author: str | None = None,
     analysis: Mapping[str, Any] | None = None,
@@ -334,7 +336,8 @@ def create_task(
     start: bool = False,
     imported: bool = False,
 ) -> Outcome:
-    """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
+    """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
+    `placement.AUTOMATIC`), `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
     analysis (ADR-097), `modes` the working modes the creating person chooses and `principal` the request's principal
     (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` one more
@@ -390,7 +393,12 @@ def create_task(
             context, connection, user=user, wg_id=wg_id, requested=requested, now=now, captured=captured
         )
         stored = append_events(
-            connection, list(events), author or str(user), now=now, root_key=context.config.platform_root_key
+            connection,
+            list(events),
+            author or str(user),
+            now=now,
+            root_key=context.config.platform_root_key,
+            created_tasks={str(task_id): str(wg_id)},
         )
         if any(item.replayed for item in stored):
             if not all(item.replayed for item in stored):
@@ -497,15 +505,16 @@ def task_for_write(connection: Connection, user: UUID, task_id: UUID) -> TaskRow
 def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> datetime:
     """Serialise the follow-up prompts of one task and give the receipt time (A-09).
 
-    A transaction-level advisory lock per task is taken before any other lock (only `add_prompt` takes it, so it
-    cannot invert the lock order of the tasks area), and the hub time is read only after it, always later than the
-    newest main session (by one tick of PostgreSQL's microsecond resolution at least, so the order of the sessions
-    never depends on their IDs). A prompt is thus never received before a main session that a concurrent follow-up
-    created first, and it belongs to the session it was routed to (`agent_hub.sessions.prompts`). The one main session
-    created outside this lock - by `prompts.carry_over` when the device ends a session (it holds the task lock, which
-    is taken after this one, so it cannot take this lock without inverting the order) - can be created after this
-    time was read; the prompt then belongs to the ended session and is carried over to that new one, so it is still
-    delivered once and in order (only a replay of the request answers the ended session's ID)."""
+    A transaction-level advisory lock per task is taken before any other lock (`add_prompt`, the withdrawal of a
+    prompt in `agent_hub.tasks.queue` and the conflict watch's report in `agent_hub.contexts.watch` take it, each
+    before any other lock, so it cannot invert the lock order of the tasks area), and the hub time is read only after
+    it, always later than the newest main session (by one tick of PostgreSQL's microsecond resolution at least, so the
+    order of the sessions never depends on their IDs). A prompt is thus never received before a main session that a
+    concurrent follow-up created first, and it belongs to the session it was routed to (`agent_hub.sessions.prompts`).
+    The one main session created outside this lock - by `prompts.carry_over` when the device ends a session (it holds
+    the task lock, which is taken after this one, so it cannot take this lock without inverting the order) - can be
+    created after this time was read; the prompt then belongs to the ended session and is carried over to that new
+    one, so it is still delivered once and in order (only a replay of the request answers the ended session's ID)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
     newest = cast(
         tuple[datetime | None],

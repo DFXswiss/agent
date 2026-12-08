@@ -16,7 +16,8 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   same holds for a session that failed `model_access_unavailable` and the attempt the hub creates once the owner
   connected model access (`agent_hub.sessions.model_retry`, ADR-079), for the successor after a device failure
   (first transition `requested` with `device_failed`, `agent_hub.sessions.failover`) and for the hub's attempt after a
-  failure the platform is responsible for (`platform_recovery`, `agent_hub.sessions.recovery`, HOT-51). **Device
+  failure the platform is responsible for (`platform_recovery`, `agent_hub.sessions.recovery`, HOT-51) and for the
+  session the conflict watch starts in its place (`platform_branch`, `agent_hub.contexts.watch`, ADR-608). **Device
   failure (ADR-087 section 3) and platform recovery:** a lost session whose turn was running hands on the prompt
   stored as its `redeliver_event_id` as well, first: the interrupted turn did not finish, so its successor gets that
   instruction again.
@@ -95,9 +96,15 @@ TYPED_TURN = "typed_prompt"
 """The reason of a `working` transition that text typed straight into the session's pane started (KONZEPT E-52, the
 person's window of E-56, `agent_runner.sessions.journal`): no prompt of the queue was delivered with it."""
 UNCOUNTED_TURNS = (PLATFORM_TURN, TYPED_TURN)
-RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON)
+BRANCH_REASON = "platform_branch"
+"""The reason of the first transition of the session the conflict watch starts for a failed or stopped main session
+(`agent_hub.contexts.watch`, ADR-608): after a failure it starts only where HOT-51 would start an attempt, after a stop
+only when no person stopped the session and the closing of the task did not end it; it takes over like HOT-51's
+attempt."""
+RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON, BRANCH_REASON)
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
-that one `failed`: the hub's attempts and the successor after a device failure (ADR-087 section 3)."""
+that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3) and the conflict
+watch's start (ADR-608; `agent_hub.sessions.recovery.attempt_number` counts on across it)."""
 
 
 @dataclass(frozen=True)
@@ -127,6 +134,7 @@ def task_prompts(connection: Connection, task_ids: Sequence[UUID | str]) -> dict
     found: dict[str, list[Prompt]] = {str(task): [] for task in task_ids}
     for row in connection.execute(
         "SELECT e.task_id, e.id, e.scope_id, e.scope_seq, e.received_at, e.author_id FROM hub.event e"
+        " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
         " WHERE e.task_id = ANY(%s) AND e.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w"
         " WHERE w.event_id = e.id AND w.withdrawn_at IS NOT NULL) ORDER BY e.task_id, e.scope_seq",
         ([UUID(str(task)) for task in task_ids],),

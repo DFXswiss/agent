@@ -1,20 +1,12 @@
 // U-WEB-core-vm-switch (KOR-70, ADR-093 sections 3 and 5; HOT-24): the switch status of an outdated workgroup VM as
-// `GET /v1/workgroups/{wg}` reports it, the outdated VMs of the devices, the status in words, the sessions a switch by
-// hand continues without the old VM's state and the request by hand.
+// `GET /v1/workgroups/{wg}` reports it with the hub's `status` and `without_state` (KONZEPT E-58: read, never
+// computed here), the outdated VMs of the devices and the request by hand.
 import { describe, expect, it } from 'vitest';
 import { actionErrorCode } from '../../../src/core/org/batch';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { loadWorkgroupDevices } from '../../../src/core/tasks/placement';
-import {
-  HOLD_REASONS,
-  outdatedVms,
-  requestVmSwitch,
-  shortId,
-  switchStatus,
-  upgradeOf,
-  type VmUpgrade,
-  withoutState,
-} from '../../../src/core/tasks/vmswitch';
+import { HOLD_REASONS, outdatedVms, requestVmSwitch, shortId, upgradeOf } from '../../../src/core/tasks/vmswitch';
+import derived from '../../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
 import { taskWorld } from './world';
 
 const SINCE = '2026-11-25T10:00:00.000Z';
@@ -27,6 +19,8 @@ const UPGRADE = {
   state: 'waiting',
   holds: [{ reason: 'session_active', session_id: S1, since: SINCE }],
   sessions: [S2],
+  status: 'held',
+  without_state: [],
 };
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
@@ -46,6 +40,8 @@ describe('upgradeOf', () => {
       state: 'waiting',
       holds: [{ reason: 'session_active', session_id: S1, since: SINCE, checkpoint_at: null }],
       sessions: [S2],
+      status: 'held',
+      without_state: [],
     });
     expect(
       upgradeOf({
@@ -54,6 +50,8 @@ describe('upgradeOf', () => {
         state: 'switching',
         holds: [{ reason: 'capacity', since: SINCE }, { reason: 'later_reason', since: SINCE }, { reason: 'x' }, null],
         sessions: [S1, 7],
+        status: 'switching',
+        without_state: [{ session_id: S1, checkpoint_at: SINCE }, { session_id: S2, checkpoint_at: 7 }, { x: 1 }, null],
       }),
     ).toEqual({
       golden_version: 'g3',
@@ -65,14 +63,34 @@ describe('upgradeOf', () => {
         { reason: 'unknown', session_id: null, since: SINCE, checkpoint_at: null },
       ],
       sessions: [S1],
+      status: 'switching',
+      without_state: [
+        { session_id: S1, checkpoint_at: SINCE },
+        { session_id: S2, checkpoint_at: null },
+      ],
     });
+    // the hub's `moves` as sent; a missing or unknown status never reads as "moves by itself"
+    expect(upgradeOf({ ...UPGRADE, status: 'moves' })?.status).toBe('moves');
     expect(upgradeOf({ golden_version: 'g', state: 'waiting', holds: 'x', sessions: 'y' })).toEqual({
       golden_version: 'g',
       golden_built_at: null,
       state: 'waiting',
       holds: [],
       sessions: [],
+      status: 'held',
+      without_state: [],
     });
+    expect(upgradeOf({ ...UPGRADE, status: 'later_status', without_state: 'x' })).toMatchObject({
+      status: 'held',
+      without_state: [],
+    });
+  });
+
+  it('reads the shared fixture as the hub serves it (the agent tool prints the same)', () => {
+    const vm = derived.devices[0]!.vms[0]!;
+    const upgrade = upgradeOf(vm.upgrade);
+    expect(upgrade?.status).toBe(vm.upgrade.status);
+    expect(upgrade?.without_state).toEqual(vm.upgrade.without_state);
   });
 
   it('is null when absent or malformed', () => {
@@ -123,33 +141,7 @@ describe('the outdated VMs of a workgroup', () => {
     ]);
     expect(vms[0]!.upgrade.sessions).toEqual([S2]);
     expect(outdatedVms([])).toEqual([]);
-  });
-
-  it('words the status: switching, moves without holds, else held', () => {
-    const upgrade = upgradeOf(UPGRADE) as VmUpgrade;
-    expect(switchStatus(upgrade)).toBe('held');
-    expect(switchStatus({ ...upgrade, holds: [] })).toBe('moves');
-    expect(switchStatus({ ...upgrade, state: 'switching' })).toBe('switching');
     expect(shortId(S1)).toBe('000000a1');
-  });
-});
-
-describe('sessions that continue without the state of the old VM (HOT-24)', () => {
-  it('are the never savable ones, with the save they continue from or fresh', () => {
-    const upgrade = upgradeOf({
-      ...UPGRADE,
-      holds: [
-        { reason: 'checkpoint_impossible', session_id: S1, since: SINCE, checkpoint_at: '2026-11-24T08:00:00.000Z' },
-        { reason: 'checkpoint_impossible', session_id: S2, since: SINCE, checkpoint_at: 7 },
-        { reason: 'checkpoint_impossible', since: SINCE },
-        { reason: 'session_active', session_id: S1, since: SINCE },
-      ],
-    }) as VmUpgrade;
-    expect(withoutState(upgrade)).toEqual([
-      { session_id: S1, checkpoint_at: '2026-11-24T08:00:00.000Z' },
-      { session_id: S2, checkpoint_at: null },
-    ]);
-    expect(withoutState(upgradeOf(UPGRADE) as VmUpgrade)).toEqual([]);
   });
 });
 

@@ -815,7 +815,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
   ([ADR-642](adr/642-every-view-in-one-place.md) §3). Die Abos fremder Inhaber (2026-12-03): gebaut –
   [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
-  `agent-platform subscriptions list`).
+  `agent-platform subscriptions list`). Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
+  Organisation geteiltes Abo nennt den Mitgliedern dieser Organisation seinen Besitzer, nach Organisation gruppiert;
+  der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
 
 <a id="e-31"></a>
 

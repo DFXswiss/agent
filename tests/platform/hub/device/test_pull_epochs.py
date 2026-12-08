@@ -62,7 +62,7 @@ class Epochs:
     def wg_event(self, epoch: int | None = None, kind: str = "settings.workgroup") -> int:
         """A workgroup event sealed with `epoch` (default the current one); its `scope_seq`."""
         scene = self.scene
-        extra: Json = {"task": new_id()} if kind == "prompt" else {}
+        extra: Json = {"task": scene.new_task()} if kind == "prompt" else {}
         event = scene.wg_event(scene.writer, kind, epoch=epoch or self.epoch["wg"], **extra)
         response = scene.post(scene.writer, event)
         assert response.status_code == 200, response.text
