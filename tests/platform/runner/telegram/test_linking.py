@@ -8,7 +8,6 @@ owner) and opened again with the owner's `CK`, independently of the code under t
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -114,6 +113,88 @@ def test_the_right_code_links_once(store_dsn: str, monkeypatch: pytest.MonkeyPat
         assert rig.hub.bodies(request_id) == [{"step": "done"}]
         assert [a["chat_id"] for a in accounts(rig) if a["user_id"] == NEW_USER] == [NEW_USER + 1]
         assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_failed_re_read_after_a_link_holds_the_poll_until_the_record_is_in(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 2 of Review 1: the re-read of the record after the link fails and the hub sends the writing device no
+    change notice; the next pass fetches the version the link wrote first, waits without a `getUpdates` while that fails
+    too, and the new account's first text is delivered once the record is in - never refused with the older record."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        original = rig.hub.put
+
+        def put(owner: str, kind: str, written: Any) -> tuple[int, dict[str, Any]]:
+            answer = original(owner, kind, written)
+            rig.hub.get_refusals = [(503, {"error": "unavailable"})]  # the re-read after the write fails
+            return answer
+
+        monkeypatch.setattr(rig.hub, "put", put)
+        rig.bot.updates = [
+            message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER),
+            message(2, "my first text", user=NEW_USER, chat=NEW_USER),
+        ]
+        assert await poll(rig) == 0.0
+        monkeypatch.setattr(rig.hub, "put", original)
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert await bot.version(rig.context, ALICE) == 1  # the cache still holds the version before the link
+        assert (await row(rig)).linked_version == 2
+        calls = len(rig.bot.calls)
+        rig.hub.get_refusals = [(503, {"error": "unavailable"})]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.calls[calls:] == []  # no `getUpdates`, nothing judged
+        assert "record_behind_link owner=" in rig.env.log()
+        assert 2 not in await states(rig)
+        assert await poll(rig) == 0.0
+        assert await bot.version(rig.context, ALICE) == 2
+        assert (await states(rig))[2] == store.ACCEPTED
+        assert delivery.env.handed == [(MAIN, "my first text")]
+        # the record is in: the next pass fetches nothing first
+        assert await poll(rig) == 0.0
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_newer_record_or_a_deleted_one_ends_the_wait_for_the_linked_version(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        async with rig.env.pool.connection() as conn:
+            await store.linked(conn, ALICE, 3)
+            await store.linked(conn, ALICE, 2)  # never moves back
+        assert (await row(rig)).linked_version == 3
+        found = await row(rig)
+        # the hub still names an older version: the pass waits
+        assert await bridge._behind_link(rig.context, ALICE, found) is True
+        # the record was deleted meanwhile: nothing to wait for
+        del rig.hub.records[(ALICE, bot.KIND)]
+        assert await bridge._behind_link(rig.context, ALICE, found) is False
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_start_is_linked_only_to_a_record_of_its_bot(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner stored another bot while the `/start` was on its way: the account is not added to that record."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        request_id = await open_link(rig)
+        text = f"/start {CODE}"
+        found = await linking.on_start(rig.context, ALICE, text, NEW_USER, NEW_USER, bot_id=bot_body()["bot_id"] + 1)
+        assert found == linking.FAILED
+        assert rig.hub.bodies(request_id) == FAILED
+        assert "code=bot_changed" in rig.env.log()
+        assert rig.hub.records[(ALICE, bot.KIND)]["header"]["version"] == 1
+        request_id = await open_link(rig)
+        found = await linking.on_start(rig.context, ALICE, text, NEW_USER, NEW_USER, bot_id=bot_body()["bot_id"])
+        assert found == linking.LINKED
 
     run(store_dsn, monkeypatch, body)
 
@@ -362,7 +443,7 @@ def test_an_unexpected_error_of_the_write_answers_the_request(store_dsn: str, mo
     async def body(rig: Rig) -> None:
         await ready(rig)
 
-        async def broken(*_args: object) -> int:
+        async def broken(*_args: object, **_kwargs: object) -> int:
             raise RuntimeError("unexpected")
 
         monkeypatch.setattr(linking, "add_account", broken)
@@ -489,35 +570,36 @@ def test_an_uncached_record_or_an_unsure_hub_keeps_the_request_open(
     """Only the hub's `404` proves that the owner has no record: a record the device has not cached yet is read and
     the request stays open; an unreachable hub or a refusal proves no absence and keeps it open as well."""
 
-    async def checked(done: Callable[[], Awaitable[bool]]) -> None:
-        """Wait for the request's record check (a fetch through the hub double: up to 5 s)."""
-        for _ in range(500):
-            if await done():
-                return
-            await asyncio.sleep(0.01)
-        raise AssertionError("the record check did not end")
-
     async def body(rig: Rig) -> None:
+        ended: list[bool] = []
+        check_ended = asyncio.Event()
+        real = linking._record_missing
+
+        async def watched(context: Any, owner: str) -> bool:
+            """The real record check; the test learns when it ended and what it found."""
+            try:
+                found = await real(context, owner)
+                ended.append(found)
+                return found
+            finally:
+                check_ended.set()
+
+        monkeypatch.setattr(linking, "_record_missing", watched)
         rig.hub.records[(ALICE, bot.KIND)] = make_record(bot_body(), kind=bot.KIND, version=1)
         rig.hub.bot_ids[ALICE] = bot_body()["bot_id"]
         request_id = await open_link(rig)
         assert ALICE in linking.links(rig.context)
-
-        async def cached() -> bool:
-            return await bot.version(rig.context, ALICE) == 1  # read into the cache by the request's check
-
-        await checked(cached)
+        await asyncio.wait_for(check_ended.wait(), 5)
+        assert ended == [False]
+        assert await bot.version(rig.context, ALICE) == 1  # read into the cache by the request's check
         assert rig.hub.bodies(request_id) == []
         async with rig.env.pool.connection() as conn:
             await conn.execute("DELETE FROM runner.credential_cache")
         rig.hub.get_refusals = [(503, {"error": "unavailable"})]
+        check_ended.clear()
         request_id = await open_link(rig)
-
-        async def refused() -> bool:
-            return rig.hub.get_refusals == []  # the check met the refusal
-
-        await checked(refused)
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(check_ended.wait(), 5)
+        assert (ended, rig.hub.get_refusals) == ([False, False], [])  # the check met the refusal
         assert linking.links(rig.context)[ALICE].flow.id == request_id
         assert rig.hub.bodies(request_id) == []
         assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER) == linking.LINKED
@@ -558,7 +640,7 @@ def test_a_cancelled_write_gives_the_request_back(store_dsn: str, monkeypatch: p
     async def body(rig: Rig) -> None:
         await ready(rig)
 
-        async def cancelled(*_args: object) -> int:
+        async def cancelled(*_args: object, **_kwargs: object) -> int:
             raise asyncio.CancelledError
 
         monkeypatch.setattr(linking, "add_account", cancelled)

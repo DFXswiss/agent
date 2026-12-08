@@ -54,7 +54,7 @@ from agent_runner.requests.service import RESPOND_DELAYS, Flow, RequestClosed
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot
+from agent_runner.telegram import bot, store
 from agent_runner.telegram.forms import code_hash
 
 KIND = "telegram.link"
@@ -161,11 +161,19 @@ async def _answer(link: Link, body: dict[str, object]) -> bool:
 
 
 async def on_start(
-    context: Any, owner: str, text: str, user_id: int, chat_id: int, *, username: str | None = None
+    context: Any,
+    owner: str,
+    text: str,
+    user_id: int,
+    chat_id: int,
+    *,
+    username: str | None = None,
+    bot_id: int | None = None,
 ) -> str:
     """Match a `/start` against the owner's open request (module docstring): `linked`, `missed`, `barred` (the sender
     has `MAX_MISSES` wrong codes), `failed` (the record could not be written), `no_request`, or `ignored` for a text
-    that is no `/start` addressed to the bot named `username` (`start_argument`; never a miss)."""
+    that is no `/start` addressed to the bot named `username` (`start_argument`; never a miss). `bot_id`: the bot that
+    received the `/start`; the account is added only to a record of that bot (`add_account`)."""
     argument = start_argument(text, username)
     if argument is None:
         return IGNORED
@@ -181,7 +189,7 @@ async def on_start(
         return MISSED
     link.taken = True
     try:
-        await add_account(context, link.flow, user_id, chat_id)
+        await add_account(context, link.flow, user_id, chat_id, bot_id=bot_id)
     except BaseException as exc:  # any end of the write (also a cancellation) gives the request back as failed
         code = exc.code if isinstance(exc, LinkFailed) else type(exc).__name__
         context.log.write(f"runner.telegram link_failed owner={owner} code={code}\n")
@@ -219,9 +227,13 @@ async def _send(context: Any, flow: Flow, target: str, body: dict[str, object]) 
             attempt += 1
 
 
-async def _prepared(context: Any, owner: str, account: bot.Account) -> tuple[int, str, bytes, int]:
+async def _prepared(
+    context: Any, owner: str, account: bot.Account, expected: int | None
+) -> tuple[int, str, bytes, int]:
     """`(version, record ID, plaintext of the next body, bot_id)` of the owner's current record; the `bot_id` of the
-    opened body, which the hub requires unchanged with the write (`require_stored`)."""
+    opened body, which the hub requires unchanged with the write (`require_stored`). A record of another bot than
+    `expected` (the bot that received the `/start`; the owner stored a new bot meanwhile) is `LinkFailed("bot_changed")`:
+    the account was never seen by that bot."""
     try:
         record = await cache.fetch(context, owner, bot.KIND)
     except HubRefusal as refusal:
@@ -235,6 +247,8 @@ async def _prepared(context: Any, owner: str, account: bot.Account) -> tuple[int
     try:  # the version of the very record the body was opened from (a fetch in between never pairs another one)
         async with cache.opened_version(context, owner, bot.KIND) as (version, body):
             _token, bot_id, accounts = bot.checked(body)
+            if expected is not None and bot_id != expected:
+                raise LinkFailed("bot_changed")
             changed = with_account(body, accounts, account)
             plaintext = body_json(changed)
             changed.clear()
@@ -243,8 +257,10 @@ async def _prepared(context: Any, owner: str, account: bot.Account) -> tuple[int
     return version, str(record["header"]["id"]), plaintext, bot_id
 
 
-async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> int:
-    """Write the record's next version with the account added (module docstring); the stored version."""
+async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int, *, bot_id: int | None = None) -> int:
+    """Write the record's next version with the account added (module docstring), only to a record of the bot
+    `bot_id` received the `/start` with (when named); the stored version, also kept as the poll row's
+    `linked_version`."""
     sync = runtime(context)
     if sync is None:
         raise LinkFailed("unenrolled")
@@ -252,7 +268,7 @@ async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> i
     account = bot.Account(user_id=user_id, chat_id=chat_id, linked_at=time_text(sync.wall()))
     target = f"/v1/device/credentials/{owner}/{bot.KIND}"
     for _attempt in range(cache.PUT_ATTEMPTS):
-        version, record_id, plaintext, bot_id = await _prepared(context, owner, account)
+        version, record_id, plaintext, stored_bot = await _prepared(context, owner, account, bot_id)
         epoch = await cache.newest_epoch(context, owner)
         async with session(context.pool) as conn:
             key = None if epoch is None else await load_scope_key(conn, sync.storage_key, CRED, owner, epoch)
@@ -272,7 +288,7 @@ async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> i
             "record": record,
             "expected_version": version,
             "request_id": flow.id,
-            "bot_id": bot_id,
+            "bot_id": stored_bot,
         }
         try:
             answer = await _send(context, flow, target, sent)
@@ -283,6 +299,8 @@ async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> i
         stored = answer.get("version")
         if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
             raise LinkFailed("response_invalid")
+        async with session(context.pool) as conn:
+            await store.linked(conn, owner, stored)  # the poller waits for this version (`bridge.poll_once`)
         with contextlib.suppress(Exception):
             await cache.fetch(context, owner, bot.KIND)  # the poller reads the new accounts at its next pass
         return stored

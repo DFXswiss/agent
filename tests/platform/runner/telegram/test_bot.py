@@ -3,12 +3,16 @@ token goes into the client only."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_runner.credentials.cache import CredentialUnavailable
-from agent_runner.telegram import bot
+from agent_hub.telegram import store as hub_store
+from agent_platform import credentials
+from agent_runner.telegram import bot, forms
 
 from ..credentials.kit import ALICE
 from .support import BOT_ID, CHAT, LINKED_AT, TOKEN, USER, Rig, bot_body, run
@@ -66,3 +70,14 @@ def test_the_record_for_one_block(store_dsn: str, monkeypatch: pytest.MonkeyPatc
             await client.get_me()
 
     run(store_dsn, monkeypatch, body)
+
+
+def test_the_states_and_the_account_limit_are_defined_once() -> None:
+    """`forms.STATES` and `forms.MAX_ACCOUNTS` serve the runner and the tool; the hub keeps its own list (it imports no
+    runner code), and both equal the contracts."""
+    contracts = Path(__file__).resolve().parents[4] / "contracts"
+    status = json.loads((contracts / "api" / "me-telegram-get.response.json").read_text())
+    record = json.loads((contracts / "credentials" / "telegram_bot.json").read_text())
+    assert forms.STATES == hub_store.STATES == tuple(status["$defs"]["telegram"]["properties"]["state"]["enum"])
+    assert forms.MAX_ACCOUNTS == bot.MAX_ACCOUNTS == credentials.MAX_TELEGRAM_ACCOUNTS
+    assert forms.MAX_ACCOUNTS == record["properties"]["accounts"]["maxItems"]

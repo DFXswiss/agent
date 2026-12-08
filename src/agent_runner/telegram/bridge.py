@@ -32,7 +32,9 @@ default): it gets no row and no task until the credential refresh brings its rec
   `ok`; then the hub's check (`serving`) and one long poll `getUpdates(offset, POLL_TIMEOUT_S)`. Every update is
   handled in order (`telegram.inbound.handle`) and its offset confirmed (`telegram_poll.update_offset`, the next
   `getUpdates` confirms it at Telegram) only after it is settled; an update that must wait stops the batch, and a link
-  ends it (the rest is judged at the next pass with the record that names the new account). Right after a batch that
+  ends it (the rest is judged at the next pass with the record that names the new account: while the cached record is
+  older than the version the link wrote, `telegram_poll.linked_version`, the pass fetches it first and waits without a
+  `getUpdates` when that fails, `_behind_link`). Right after a batch that
   settled an update, `getUpdates(offset, 0)` confirms the new offset at Telegram (`_acknowledge`), before the hub is
   asked again: a device that loses the owner then hands nothing it settled to the next one (and a prompt that still
   reaches a second device carries the same event ID, which the hub refuses: `inbound.prompt_id`). Telegram's
@@ -59,7 +61,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.model.hosted import orchestrator_profile
 from agent_runner.orgs.book import book_for, private_refusal
 from agent_runner.orgs.db import session
@@ -92,11 +94,6 @@ SENT, REFUSED, UNREACHABLE = "sent", "refused", "unreachable"
 """The outcomes of one status report to the hub (`_send_status`)."""
 
 
-def _line(context: Any, text: str) -> None:
-    context.log.write(f"runner.telegram {text}\n")
-    context.log.flush()
-
-
 async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession) -> bool:
     """The session is the owner's hosted orchestrator (module docstring): the profile test of `model.hosted`
     (`orchestrator_profile`) on the caller's connection, then the owner's private organization in the verified log."""
@@ -117,10 +114,12 @@ async def targets(context: Any) -> list[str]:
             owner = current.owner_id
             if current.depth != 0 or owner is None or owner in seen:
                 continue
+            if await cache.cached(conn, owner, bot.KIND) is None:  # no bot: no profile is read for the owner
+                seen.add(owner)
+                continue
             if await hosted(context, conn, current):
                 seen.add(owner)
-                if await cache.cached(conn, owner, bot.KIND) is not None:
-                    await store.serve(conn, owner, current.id, current.created_at)
+                await store.serve(conn, owner, current.id, current.created_at)
         return [
             found.owner_id
             for found in await store.polls(conn)
@@ -152,7 +151,7 @@ async def _set_state(context: Any, owner: str, state: str) -> None:
 
 async def _failed(context: Any, owner: str, error: TelegramError, backoff: Backoff) -> float:
     """The wait after a failed `getMe` or `getUpdates` (module docstring)."""
-    _line(context, f"poll_failed owner={owner} kind={error.kind}")
+    inbound.log_line(context, f"poll_failed owner={owner} kind={error.kind}")
     if error.kind == "unauthorized":
         await _set_state(context, owner, "token_revoked")
         return IDLE_S
@@ -190,7 +189,7 @@ async def _checked_bot(
     except TelegramError as error:
         return await _failed(context, owner, error, backoff)
     if me.id != found.bot_id:
-        _line(context, f"bot_mismatch owner={owner}")
+        inbound.log_line(context, f"bot_mismatch owner={owner}")
         await _set_state(context, owner, "mismatch")
         return IDLE_S
     async with session(context.pool) as conn:
@@ -228,7 +227,7 @@ async def _acknowledge(context: Any, owner: str, client: TelegramClient, offset:
     try:
         await client.get_updates(offset, 0)
     except TelegramError as error:
-        _line(context, f"acknowledge_failed owner={owner} kind={error.kind}")
+        inbound.log_line(context, f"acknowledge_failed owner={owner} kind={error.kind}")
 
 
 async def _pass(
@@ -273,6 +272,24 @@ async def _pass(
     return await _settle_updates(context, owner, current, found, client, updates=updates)
 
 
+async def _behind_link(context: Any, owner: str, poll: store.Poll) -> bool:
+    """The cached record is older than the version this device wrote with a linked account (`store.linked`) and a fetch
+    cannot bring it in (the hub sends the writing device no change notice of its own write): the pass waits without a
+    `getUpdates`, so a text of the new account is never judged with the record that does not name it."""
+    if poll.linked_version is None:
+        return False
+    current = await bot.version(context, owner)
+    if current is not None and current >= poll.linked_version:
+        return False
+    try:
+        record = await cache.fetch(context, owner, bot.KIND)
+    except (HubRefusal, HubTransportError, RecordRefused, CredentialUnavailable) as error:
+        inbound.log_line(context, f"record_behind_link owner={owner} error={type(error).__name__}")
+        return True
+    # a deleted record (None) is not waited for: the pass meets it as every missing record
+    return record is not None and int(record["header"]["version"]) < poll.linked_version
+
+
 async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[str, int]) -> float:
     """One pass of the poller (module docstring); the seconds until the next. `checked`: the record version whose
     `getMe` passed since this daemon started, per owner. A retired owner is asked of the hub first, without opening
@@ -288,6 +305,8 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
             poll = await store.poll(conn, owner)
     if poll is None:
         return IDLE_S
+    if await _behind_link(context, owner, poll):
+        return HOLD_S
     try:
         async with bot.opened(context, owner) as (found, client):
             return await _pass(context, owner, poll, found, client, backoff=backoff, checked=checked)
@@ -296,7 +315,7 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
         return IDLE_S
     except CredentialUnavailable as unavailable:
         if unavailable.reason != "missing":
-            _line(context, f"record_unavailable owner={owner} reason={unavailable.reason}")
+            inbound.log_line(context, f"record_unavailable owner={owner} reason={unavailable.reason}")
         return IDLE_S
 
 
@@ -312,7 +331,7 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
     try:
         await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
     except HubRefusal as refusal:
-        _line(context, f"status_refused owner={owner} code={refusal.code}")
+        inbound.log_line(context, f"status_refused owner={owner} code={refusal.code}")
         async with session(context.pool) as conn:
             if refusal.status in RETIRING:
                 found = await candidates(context, conn, owner)
@@ -321,7 +340,7 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
                 await store.unserve(conn, owner)
         return REFUSED
     except HubTransportError as error:
-        _line(context, f"status_unreachable owner={owner} reason={error.reason}")
+        inbound.log_line(context, f"status_unreachable owner={owner} reason={error.reason}")
         return UNREACHABLE
     async with session(context.pool) as conn:
         await store.reported(conn, owner, poll.status)
@@ -416,7 +435,7 @@ class Bridge:
             try:
                 delay = await step(owner, backoff)
             except Exception as exc:
-                _line(self.context, f"pass_failed owner={owner} error={type(exc).__name__}")
+                inbound.log_line(self.context, f"pass_failed owner={owner} error={type(exc).__name__}")
                 delay = backoff.next()
             with contextlib.suppress(Exception):
                 if await report(self.context, owner, force=owner not in self.reported):
@@ -439,7 +458,7 @@ class Bridge:
                 try:
                     await self.tick()
                 except Exception as exc:
-                    _line(self.context, f"align_failed error={type(exc).__name__}")
+                    inbound.log_line(self.context, f"align_failed error={type(exc).__name__}")
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stopping.wait(), timeout=TICK_S)
         finally:

@@ -19,7 +19,7 @@ import hmac
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 import httpx
@@ -28,9 +28,9 @@ from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.orgs.db import session
 from agent_runner.telegram import client as telegram_client
+from agent_runner.telegram.forms import MAX_ACCOUNTS
 
 KIND = "telegram_bot"
-MAX_ACCOUNTS = 10
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 """The contracts' `time` (`2026-11-21T12:00:00.000Z`): the form the mirror compares with the drafts' times."""
 TRANSPORT: httpx.AsyncBaseTransport | None = None
@@ -55,7 +55,7 @@ class Bot:
     accounts: tuple[Account, ...]
     username: str | None = None
     """The record's `bot_username` (None: the record names none); a `/start@<username>` is addressed to this bot."""
-    prompt_key: bytes = b""
+    prompt_key: bytes = field(default=b"", repr=False)
     """The key of the prompt IDs of this bot's updates (`prompt_key` of the token; in memory only, for the block)."""
 
     def account(self, user_id: object) -> Account | None:

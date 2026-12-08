@@ -180,13 +180,13 @@ def _redacted(description: object, token: str) -> str | None:
     return "".join(char for char in clean if char.isprintable())[:MAX_DESCRIPTION_CHARS]
 
 
-def _integer(value: object) -> int | None:
+def integer(value: object) -> int | None:
     """`value` when it is a JSON integer (not a boolean), else None."""
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _status_kind(code: object) -> str:
-    number = _integer(code)
+    number = integer(code)
     if number is None:
         return "invalid"
     if 500 <= number <= 599:
@@ -231,7 +231,7 @@ class TelegramClient:
         result = await self._call("getMe", None, self._options.timeout)
         if not isinstance(result, dict):
             raise TelegramError("invalid")
-        bot_id, username, is_bot = _integer(result.get("id")), result.get("username"), result.get("is_bot")
+        bot_id, username, is_bot = integer(result.get("id")), result.get("username"), result.get("is_bot")
         if bot_id is None or not isinstance(username, str) or not username or not isinstance(is_bot, bool):
             raise TelegramError("invalid")
         return Bot(id=bot_id, username=username, is_bot=is_bot)
@@ -249,7 +249,7 @@ class TelegramClient:
             raise TelegramError("invalid")
         updates: list[dict[str, Any]] = []
         for update in result:
-            if not isinstance(update, dict) or _integer(update.get("update_id")) is None:
+            if not isinstance(update, dict) or integer(update.get("update_id")) is None:
                 raise TelegramError("invalid")
             updates.append(update)
         return updates
@@ -261,7 +261,7 @@ class TelegramClient:
             raise ValueError(f"a message text has 1 to {TEXT_MAX_UNITS} UTF-16 code units")
         params = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
         result = await self._call("sendMessage", params, self._options.timeout)
-        message_id = _integer(result.get("message_id")) if isinstance(result, dict) else None
+        message_id = integer(result.get("message_id")) if isinstance(result, dict) else None
         if message_id is None:
             raise TelegramError("invalid")
         return message_id
@@ -319,7 +319,7 @@ class TelegramClient:
 
     def _retry_after(self, headers: httpx.Headers, body: dict[str, Any] | None) -> float:
         parameters = body.get("parameters") if body is not None else None
-        named = _integer(parameters.get("retry_after")) if isinstance(parameters, dict) else None
+        named = integer(parameters.get("retry_after")) if isinstance(parameters, dict) else None
         if named is not None and named > 0:
             seconds = float(named)
         else:

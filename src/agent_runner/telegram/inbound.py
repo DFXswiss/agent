@@ -50,7 +50,7 @@ import hashlib
 import hmac
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
@@ -65,7 +65,7 @@ from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
 from agent_runner.telegram import linking, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
-from agent_runner.telegram.client import TelegramClient, TelegramError
+from agent_runner.telegram.client import TelegramClient, TelegramError, integer
 from agent_runner.telegram.store import Poll
 from agent_runner.vm import records as vm_records
 
@@ -94,7 +94,8 @@ class Verdict:
     action: str
     user_id: int = 0
     chat_id: int = 0
-    text: str = ""
+    text: str = field(default="", repr=False)
+    """The message text of a `/start` (never in a `repr`)."""
 
 
 @dataclass(frozen=True)
@@ -117,10 +118,6 @@ class _Item:
         return self.poll.owner_id
 
 
-def _id(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
 def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
     """The event ID of the prompt of an update: a UUIDv7 whose millisecond part is the message's `date` (0 without one)
     and whose random part is an HMAC of the bot and the update ID under a key derived from the bot's token
@@ -130,7 +127,7 @@ def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
     this device. Another device derives the ID afresh: after a new token it differs (the residual risk of ADR-706
     section 4)."""
     found = _message(update)
-    date = _id(found[0].get("date")) if found is not None else None
+    date = integer(found[0].get("date")) if found is not None else None
     message = f"{found_bot.bot_id}:{int(update['update_id'])}".encode()
     digest = hmac.new(found_bot.prompt_key, message, hashlib.sha256).digest()
     return uuid7(max(date or 0, 0) * 1000, digest[:10])
@@ -153,7 +150,7 @@ def _private_person(message: Mapping[str, Any]) -> tuple[int, int] | None:
         return None
     if not isinstance(sender, Mapping) or sender.get("is_bot") is not False:
         return None
-    user_id, chat_id = _id(sender.get("id")), _id(chat.get("id"))
+    user_id, chat_id = integer(sender.get("id")), integer(chat.get("id"))
     if user_id is None or chat_id is None:
         return None
     return user_id, chat_id
@@ -179,7 +176,8 @@ def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
     return Verdict(PROMPT, user_id, chat_id, text)
 
 
-def _line(context: Any, text: str) -> None:
+def log_line(context: Any, text: str) -> None:
+    """One line of the bridge in the daemon log (`runner.telegram ...`; IDs, kinds and outcomes only, never a text)."""
     context.log.write(f"runner.telegram {text}\n")
     context.log.flush()
 
@@ -191,7 +189,7 @@ async def send_fixed(context: Any, owner: str, client: TelegramClient, chat_id: 
     except TelegramError as error:
         if error.kind == "unauthorized":
             raise Revoked from None
-        _line(context, f"fixed_text_failed owner={owner} kind={error.kind}")
+        log_line(context, f"fixed_text_failed owner={owner} kind={error.kind}")
         if error.kind == "forbidden":
             async with session(context.pool) as conn:
                 await store.count(conn, owner, blocked=1)
@@ -225,7 +223,7 @@ async def _final(item: _Item, text: str) -> bool:
 
 async def _uncertain(item: _Item) -> bool:
     await _mark(item.context, item.owner, item.update_id, store.UNCERTAIN)
-    _line(item.context, f"uncertain owner={item.owner} update_id={item.update_id}")
+    log_line(item.context, f"uncertain owner={item.owner} update_id={item.update_id}")
     await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, texts.MAY_NOT_HAVE_ARRIVED)
     return True
 
@@ -242,7 +240,7 @@ async def _start(item: _Item, bot: Bot) -> str:
     """A `/start` (`telegram.linking.on_start`): `LINKED` when it linked an account, else `SETTLED`."""
     context, owner, verdict = item.context, item.owner, item.verdict
     outcome = await linking.on_start(
-        context, owner, verdict.text, verdict.user_id, verdict.chat_id, username=bot.username
+        context, owner, verdict.text, verdict.user_id, verdict.chat_id, username=bot.username, bot_id=bot.bot_id
     )
     if outcome == linking.LINKED:
         await _mark(context, owner, item.update_id, store.ANSWERED)
@@ -284,7 +282,7 @@ async def _not_ready(
     if current.state == "suspended":
         async with deliverer.lock(item.poll.session_id):
             outcome = await deliverer.resumer.resume(current)
-        _line(item.context, f"resume owner={item.owner} session_id={item.poll.session_id} outcome={outcome}")
+        log_line(item.context, f"resume owner={item.owner} session_id={item.poll.session_id} outcome={outcome}")
         return await _hold(item)
     if current.state not in RUNNING:
         return await _hold(item)
@@ -303,10 +301,10 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     except GuestRefused as refused:
         return await _refused(item, refused)
     except (GuestError, RunnerError) as error:
-        _line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
+        log_line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
         return await _hold(item, unknown=True)
     except Exception as exc:  # an outcome nobody can tell: handed over again with the same event ID
-        _line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
+        log_line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
         return await _hold(item, unknown=True)
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
     return True

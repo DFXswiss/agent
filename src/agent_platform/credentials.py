@@ -27,7 +27,7 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app_form import app_of, is_app
-from agent_runner.telegram.forms import TOKEN_PATTERN
+from agent_runner.telegram.forms import MAX_ACCOUNTS, TOKEN_PATTERN
 
 KINDS = (
     "github",
@@ -222,7 +222,7 @@ TELEGRAM_TOKEN_RE = re.compile(TOKEN_PATTERN)
 TELEGRAM_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{4,31}")
 TELEGRAM_FIELDS = frozenset({"token", "bot_id", "bot_username", "accounts", "notice_confirmed_at"})
 TELEGRAM_ACCOUNT_FIELDS = frozenset({"user_id", "chat_id", "linked_at"})
-MAX_TELEGRAM_ACCOUNTS = 10
+MAX_TELEGRAM_ACCOUNTS = MAX_ACCOUNTS
 """The `accounts` bound of `contracts/credentials/telegram_bot.json` (ADR-706)."""
 
 

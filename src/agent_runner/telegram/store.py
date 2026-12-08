@@ -11,8 +11,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-STATES = ("unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch")
-"""The bridge's states; every one but `unchecked` is reported to the hub (`PUT /v1/device/telegram/{owner}`)."""
+from agent_runner.telegram.forms import STATES
+
 STOPPED = frozenset({"token_revoked", "mismatch"})
 """States that end polling and sending until the owner's record changes."""
 HELD, DELIVERING, ACCEPTED, UNCERTAIN, REFUSED, ANSWERED = (
@@ -46,6 +46,9 @@ class Poll:
     """The hub took a status of this device with `session_id` (the mirror sends only then)."""
     confirmed_version: int | None = None
     """The record version whose `getMe` named the record's bot (None until it did): `ok` is reported only for it."""
+    linked_version: int | None = None
+    """The newest record version this device wrote with a linked account (`linked`): no poll while the cached record is
+    older (`bridge.poll_once`)."""
 
     @property
     def status(self) -> tuple[str, int, int]:
@@ -55,7 +58,7 @@ class Poll:
 
 _POLL = (
     "owner_id::text, session_id::text, session_created_at, record_version, bot_id, update_offset, state, refused,"
-    " blocked, reported_state, reported_refused, reported_blocked, retired, served, confirmed_version"
+    " blocked, reported_state, reported_refused, reported_blocked, retired, served, confirmed_version, linked_version"
 )
 
 
@@ -74,6 +77,7 @@ def _poll(row: tuple[Any, ...]) -> Poll:
         retired=bool(row[12]),
         served=bool(row[13]),
         confirmed_version=row[14],
+        linked_version=row[15],
     )
 
 
@@ -123,6 +127,17 @@ async def confirm_bot(conn: AsyncConnection[Any], owner: str, version: int) -> N
     """`getMe` with the token of record version `version` named the record's bot: `ok` may be reported for it."""
     await conn.execute(
         "UPDATE runner.telegram_poll SET confirmed_version = %s, updated_at = now() WHERE owner_id = %s",
+        (version, owner),
+    )
+
+
+async def linked(conn: AsyncConnection[Any], owner: str, version: int) -> None:
+    """This device wrote record version `version` with a linked account (`linking.add_account`); never moves back. The
+    hub sends the writing device no change notice of its own write, so the poller fetches the record before it polls
+    while its cached version is older (`bridge.poll_once`)."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET linked_version = GREATEST(COALESCE(linked_version, 0), %s), updated_at = now()"
+        " WHERE owner_id = %s",
         (version, owner),
     )
 
