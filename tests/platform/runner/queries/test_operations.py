@@ -12,6 +12,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.operations import records as op_records
 from agent_runner.queries.tools import get_operation as get_operation_module
 from agent_runner.queries.tools.list_operations import ERROR_CODES
+from agent_runner.subagents import guest_features
 
 from ..reconcile.rig import Rig
 from .kit import ORG, TASK, TASK_B, WG, RKit, run
@@ -118,6 +119,52 @@ def test_a_guest_before_hot_33_reads_repo_read_only_as_repo_not_accessible(rig: 
         assert (await k.ok(sid, "list_operations"))["operations"][0]["error_code"] == "repo_not_accessible"
 
     run(rig, body)
+
+
+def test_a_guest_without_adr_631_reads_device_short_as_upstream_error(rig: Rig) -> None:
+    """ADR-631 (`subagents.guest_features.MOVES`): the start a cut withdrew ends `device_short`, which a guest without
+    the change refuses; it reads `upstream_error` with the same message, a guest with the change the code itself."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = await _received(k, sid, "workvm.request", error_code="device_short")
+        error = {"code": "device_short", "message": "The task moves to an execution device with room."}
+        async with k.env.pool.connection() as conn:
+            answer = {"operation_id": op_id, "status": "failed", "error": error}
+            await op_records.update(conn, op_id, answer=answer)
+        found: list[object] = []
+        for version, changes in (("0.33.0", []), ("0.33.0", ["ADR-631"]), ("0.7.0", [])):
+            async with k.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, changes)
+                )
+            found.append((await k.ok(sid, "get_operation", {"operation_id": op_id}))["error"])
+            found.append((await k.ok(sid, "list_operations"))["operations"][0]["error_code"])
+        older = {**error, "code": "upstream_error"}
+        assert found == [older, "upstream_error", error, "device_short", older, "upstream_error"]
+
+    run(rig, body)
+
+
+def test_the_older_forms_of_device_short() -> None:
+    """`without_move_codes`, `older_answer` and `code_for` name `device_short` `upstream_error` and leave the rest."""
+    failed = {"operation_id": "x", "status": "failed", "error": {"code": "device_short", "message": "m"}}
+    older = {**failed, "error": {"code": "upstream_error", "message": "m"}}
+    assert guest_features.without_move_codes(failed) == older
+    assert guest_features.older_answer(failed) == older
+    other = {"operation_id": "x", "status": "failed", "error": {"code": "timeout"}}
+    assert guest_features.without_move_codes(other) == other
+    assert guest_features.without_move_codes({"status": "pending"}) == {"status": "pending"}
+    assert [
+        guest_features.code_for(code, forks=forks, moves=moves)
+        for code, forks, moves in (
+            ("device_short", True, True),
+            ("device_short", True, False),
+            ("repo_read_only", False, True),
+            ("repo_read_only", True, False),
+            (None, False, False),
+        )
+    ] == ["device_short", "upstream_error", "repo_not_accessible", "repo_read_only", None]
 
 
 def test_get_operation_without_a_pipeline_is_unavailable(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

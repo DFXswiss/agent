@@ -47,6 +47,22 @@ def test_the_use_mirror_is_set_kept_and_removed(desk: Desk) -> None:
     assert _mirror(desk, record_id) == []
 
 
+def test_a_member_who_sees_the_owner_cannot_write_the_shared_record(desk: Desk) -> None:
+    """ADR-754: a member of the organization sees another member's released subscription with its owner, and a write of
+    the member's own record under its ID is `409 id_conflict`: the record, its version and its use stay the owner's."""
+    writer, reader, org = desk.scene.writer, desk.scene.reader, desk.scene.org
+    released = _put(desk, writer, pool=False, orgs=[org])
+    listed = reader.browser.get("/v1/me/subscriptions").json()["shared"]
+    assert [(row["id"], row["owner_id"]) for row in listed] == [(released, writer.id)]
+    before = desk.world.rows("SELECT owner_id::text, version FROM hub.credential WHERE id = %s", released)
+    record = desk.record(reader, KIND, record_id=released, version=2)
+    body = {"record": record, "expected_version": 1, "use": {"pool": False, "orgs": []}}
+    response = reader.browser.put(f"/v1/subscriptions/{released}", json=body)
+    assert (response.status_code, response.json()) == (409, {"error": "id_conflict"})
+    assert desk.world.rows("SELECT owner_id::text, version FROM hub.credential WHERE id = %s", released) == before
+    assert _mirror(desk, released) == [(False, [org])]
+
+
 def test_a_device_is_told_about_subscriptions_for_its_organizations(desk: Desk) -> None:
     writer, reader, device = desk.scene.writer, desk.scene.reader, desk.scene.device
     org = desk.scene.org

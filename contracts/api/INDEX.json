@@ -1968,61 +1968,38 @@
       "owner": "HOT-53"
     },
     {
-      "method": "POST",
-      "path": "/v1/device/pr-involvement",
-      "name": "device-pr-involvement-post",
+      "method": "GET",
+      "path": "/v1/device/pr-watch",
+      "name": "device-pr-watch",
       "section": "6.1",
       "auth": "device",
       "rights": [
-        "device:session"
+        "device:wg"
       ],
       "path_params": {},
-      "request_kind": "body",
-      "request": "api/device-pr-involvement-post.request.json",
-      "response": "api/device-pr-involvement-post.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-650"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
-      "name": "workgroup-pr-involvement",
-      "section": "4.6",
-      "auth": "browser",
-      "rights": [
-        "wg:read"
-      ],
-      "path_params": {
-        "wg": "uuid",
-        "epoch": "q_epoch",
-        "tag": "b64u_32"
-      },
       "request_kind": "query",
-      "request": "api/workgroup-pr-involvement.request.json",
-      "response": "api/workgroup-pr-involvement.response.json",
-      "read_resource": "workgroup.pr_involvement",
+      "request": "api/device-pr-watch.request.json",
+      "response": "api/device-pr-watch.response.json",
+      "read_resource": "device.pr_watch",
       "streaming": false,
-      "owner": "ADR-650"
+      "owner": "ADR-608"
     },
     {
       "method": "POST",
-      "path": "/v1/workgroups/{wg}/pr-involvement",
-      "name": "workgroup-pr-involvement-post",
-      "section": "4.6",
-      "auth": "browser",
+      "path": "/v1/device/pr-watch",
+      "name": "device-pr-watch-post",
+      "section": "6.1",
+      "auth": "device",
       "rights": [
-        "wg:write"
+        "device:wg"
       ],
-      "path_params": {
-        "wg": "uuid"
-      },
+      "path_params": {},
       "request_kind": "body",
-      "request": "api/workgroup-pr-involvement-post.request.json",
-      "response": "api/workgroup-pr-involvement-post.response.json",
+      "request": "api/device-pr-watch-post.request.json",
+      "response": "api/device-pr-watch-post.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "ADR-650"
+      "owner": "ADR-608"
     },
     {
       "method": "POST",
@@ -4322,6 +4299,63 @@
       "read_resource": "device.personal_rules",
       "streaming": false,
       "owner": "ADR-478"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/pr-involvement",
+      "name": "device-pr-involvement-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-pr-involvement-post.request.json",
+      "response": "api/device-pr-involvement-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-650"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
+      "name": "workgroup-pr-involvement",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "epoch": "q_epoch",
+        "tag": "b64u_32"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-pr-involvement.request.json",
+      "response": "api/workgroup-pr-involvement.response.json",
+      "read_resource": "workgroup.pr_involvement",
+      "streaming": false,
+      "owner": "ADR-650"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-involvement",
+      "name": "workgroup-pr-involvement-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-involvement-post.request.json",
+      "response": "api/workgroup-pr-involvement-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-650"
     },
     {
       "method": "POST",

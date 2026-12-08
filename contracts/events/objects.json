@@ -1317,7 +1317,7 @@
         },
         "separate_duties": {
           "type": "boolean",
-          "description": "a session that made or pushed a commit of the pull request may neither give a verdict on its head nor merge it, and its verdicts never count (KOR-51, ADR-094 section 6); default false"
+          "description": "a session that made, pushed or rebased a commit of the pull request may neither give a verdict on its head nor merge it, and its verdicts never count (KOR-51, ADR-094 section 6); default false"
         },
         "unsigned_commits": {
           "type": "boolean",

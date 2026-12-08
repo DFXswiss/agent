@@ -13,9 +13,7 @@
     },
     "minute": {
       "type": "integer",
-      "minimum": 0,
-      "maximum": 55,
-      "multipleOf": 5
+      "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
     },
     "hours": {
       "type": "array",

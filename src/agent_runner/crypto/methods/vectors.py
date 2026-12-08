@@ -464,6 +464,22 @@ def build_opaque() -> Json:
                 HEADER,
             ),
             negative(
+                "login_ke2_padded",
+                "client_login_finish",
+                {**login_args, "password": PASSWORD, "ke2": _e(_b(login["ke2"]) + b"\x00")},
+                HEADER,
+            ),
+            negative(
+                "registration_finish_response_padded",
+                "client_registration_finish",
+                {
+                    **client_steps["registration_finish"],
+                    "password": PASSWORD,
+                    "response": _e(_b(registration["response"]) + b"\x00"),
+                },
+                HEADER,
+            ),
+            negative(
                 "kek_password_short_export_key",
                 "kek_password",
                 {"export_key": _e(export_key[:32]), "user_id": USER},

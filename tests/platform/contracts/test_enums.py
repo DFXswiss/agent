@@ -206,6 +206,8 @@ ADR706_AUDIT = "telegram.status"
 INDEX.json."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
+# ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
+ADR608_AUDIT = "pr.conflict"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
 KOR47_AUDIT = "github.default github.primary task.github_identity runner.operator_github_users"
 # ADR-081 section 5 (contracts/changes/KOR-50.md): a session moved to another model access, a task's consent.

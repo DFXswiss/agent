@@ -3130,9 +3130,24 @@
       ],
       "additionalProperties": false
     },
+    "effective_placement": {
+      "description": "the workgroup default as new tasks get it (ADR-075 section 6, KONZEPT E-58: the hub's rule alone, clients show it): null (automatic) when there is none or its device is no longer a candidate of the workgroup, the device alone when its VM is no longer a live VM of the workgroup there, else the stored default",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/placement"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "default_stale": {
+      "type": "boolean",
+      "description": "the stored default no longer holds as stored (effective_placement differs from placement)"
+    },
     "vm_load": {
       "type": "object",
-      "description": "a live VM of a workgroup on a device with its occupying sessions (ADR-075 section 3); golden_version and upgrade (the switch status of an outdated VM, null when current) as the device reported them (ADR-093 section 3)",
+      "description": "a live VM of a workgroup on a device with its occupying sessions (ADR-075 section 3); golden_version and upgrade (the switch status of an outdated VM as the device reported it with the hub's status and without_state, null when current; ADR-093 section 3)",
       "properties": {
         "vm_id": {
           "$ref": "../common.json#/$defs/vm_id"
@@ -3156,7 +3171,7 @@
         "upgrade": {
           "anyOf": [
             {
-              "$ref": "../common.json#/$defs/vm_upgrade"
+              "$ref": "#/$defs/vm_upgrade_view"
             },
             {
               "type": "null"
@@ -3168,6 +3183,94 @@
         "vm_id",
         "state",
         "sessions"
+      ],
+      "additionalProperties": false
+    },
+    "vm_upgrade_view": {
+      "type": "object",
+      "description": "the switch status of an outdated workgroup VM as the hub serves it (ADR-093 section 3): the fields of vm_upgrade as the device reported them, and what the hub derives from them (KONZEPT E-58, clients compute nothing): status switching, moves (waiting without holds: it moves at the next pass) or held; without_state the sessions a switch by hand continues without the state of the old VM (checkpoint_impossible holds with their session, HOT-24) with the save each continues from (null: fresh)",
+      "properties": {
+        "golden_version": {
+          "$ref": "../common.json#/$defs/version_text"
+        },
+        "golden_built_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "switching"
+          ]
+        },
+        "holds": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/vm_upgrade_hold"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "switching",
+            "moves",
+            "held"
+          ]
+        },
+        "without_state": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "checkpoint_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "session_id",
+              "checkpoint_at"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "golden_version",
+        "golden_built_at",
+        "state",
+        "holds",
+        "sessions",
+        "status",
+        "without_state"
       ],
       "additionalProperties": false
     },
@@ -3513,6 +3616,9 @@
             "created_at": {
               "$ref": "../common.json#/$defs/time"
             },
+            "watch": {
+              "$ref": "#/$defs/pr_watch"
+            },
             "outcome": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -3573,6 +3679,9 @@
             "outcome_at": {
               "$ref": "../common.json#/$defs/time",
               "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+            },
+            "watch": {
+              "$ref": "#/$defs/pr_watch"
             }
           },
           "required": [
@@ -3611,6 +3720,9 @@
             },
             "created_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "watch": {
+              "$ref": "#/$defs/pr_watch"
             },
             "outcome": {
               "type": "null",
@@ -4122,6 +4234,17 @@
           ],
           "additionalProperties": false
         },
+        "owner_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-754: the owner's user ID when via.orgs names an organization (the caller and the owner are both active members of it; the client shows the owner's member name of that organization), null when only the operator's pool makes it usable; absent from an older hub"
+        },
         "reading": {
           "anyOf": [
             {
@@ -4217,7 +4340,7 @@
         "tasks"
       ],
       "additionalProperties": false,
-      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization of the caller, or the operator's pool for a granted organization): via - the pool and the caller's organizations its use names; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). No owner, no name, no address, no device, no other person's use."
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization of the caller, or the operator's pool for a granted organization): via - the pool and the caller's organizations its use names; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). The owner only as owner_id of an organization share (ADR-754); no name, no address, no device, no other person's use."
     },
     "subscription_need": {
       "type": "object",
@@ -4612,6 +4735,64 @@
       ],
       "additionalProperties": false,
       "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
+    },
+    "pr_watch": {
+      "description": "the merge state the device of the task's newest main session last read (ADR-608): state, the hub's time of that report, since when the link has been in a conflict without a break (also across newer conflicts) and when a session of the task was told of it; a pull request with an outcome (merged or closed) shows that outcome as its state; null before the first report",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "clean",
+                "conflict",
+                "checking",
+                "merged",
+                "closed"
+              ]
+            },
+            "checked_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "conflict_since": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "told_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "current": {
+              "type": "boolean",
+              "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them is at most 15 minutes old, checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
+            }
+          },
+          "required": [
+            "state",
+            "checked_at",
+            "conflict_since",
+            "told_at",
+            "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "attention_summary": {
       "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_paused, open_result, open_todo and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them); open_total is their sum (HOME-TOTALS).",

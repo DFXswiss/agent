@@ -57,6 +57,7 @@ def test_the_span_of_a_range_and_the_hours_of_the_hub(tool: Tool, hub: HubFake, 
         "minute": "0",
     }
     assert found == {
+        "ok": True,
         "range": "24h",
         "since": "2026-12-01T12:00:00.000Z",
         "until": "2026-12-02T12:07:30.000Z",

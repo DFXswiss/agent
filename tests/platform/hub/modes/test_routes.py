@@ -244,12 +244,23 @@ def test_the_creator_of_a_task_is_decided_by_the_hubs_receipt_order(ops: Ops) ->
     assert created.status_code == 200, created.text
     target = created.json()["task"]["task_id"]
     now = format_time(ops.hub.clock())
-    for ts, wg in ((now, None), ("2000-01-01T00:00:00.000Z", None), (now, other)):
-        posted = agent.post("/v1/events", json={"events": [{"event": _meta(ops, own.actor, target, ts, wg)}]})
+    for ts in (now, "2000-01-01T00:00:00.000Z"):
+        posted = agent.post("/v1/events", json={"events": [{"event": _meta(ops, own.actor, target, ts)}]})
         assert posted.status_code == 200, posted.text
         refused = _put(ops, target, client=agent)
         assert (refused.status_code, refused.json()["error"]) == (403, "mode_needs_instruction")
     query = "SELECT min(scope_seq) FROM hub.event WHERE task_id = %s AND kind = 'task.meta' AND scope_id = %s"
+    # the hub takes no `task.meta` of the task in another workgroup's scope (check 7 of `agent_hub.events.store`)
+    posted = agent.post("/v1/events", json={"events": [{"event": _meta(ops, own.actor, target, now, other)}]})
+    assert (posted.status_code, posted.json()["error"]) == (400, "header_invalid")
+    assert ops.desk.rows(query, target, other) == [(None,)]
+    # a row stored there while the task was in that workgroup still never decides the creator
+    ops.desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", other, target)
+    posted = agent.post("/v1/events", json={"events": [{"event": _meta(ops, own.actor, target, now, other)}]})
+    assert posted.status_code == 200, posted.text
+    ops.desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", scene.wg, target)
+    refused = _put(ops, target, client=agent)
+    assert (refused.status_code, refused.json()["error"]) == (403, "mode_needs_instruction")
     [(elsewhere,)] = ops.desk.rows(query, target, other)
     [(first,)] = ops.desk.rows(query, target, scene.wg)
     assert elsewhere < first  # lower in its own scope than the creation in the task's scope, and still not first
