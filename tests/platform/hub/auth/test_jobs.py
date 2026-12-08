@@ -88,9 +88,9 @@ def test_a_registration_without_accept_is_released_after_24_hours(
 def test_a_released_registration_keeps_its_telegram_bot_row_removed(
     browser: FakeBrowser, orphan: tuple[str, Account]
 ) -> None:
-    """S9 of Review 1 (ADR-706, E-66): the user's `telegram_bot` record goes with the registration, its plaintext
-    mirror row stays - marked `removed_at` and unclaimed, as when the record is deleted; another user's row is
-    untouched."""
+    """ADR-706 section 2 (the hub never deletes a row, E-66): the user's `telegram_bot` record goes with the released
+    registration, its plaintext mirror row stays - marked `removed_at` and unclaimed, as when the record is deleted;
+    another user's row is untouched."""
     hub = browser.hub
     _, account = orphan
     other = uuid.uuid4()
