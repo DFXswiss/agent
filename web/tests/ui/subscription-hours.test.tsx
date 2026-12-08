@@ -6,13 +6,14 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { historyRange } from '../../src/core/subscriptions/history';
+import { historyRange } from '../../src/core/subscriptions/summary';
 import { HOUR_MS, hoursTarget, hoursWindow, zoneMinute } from '../../src/core/subscriptions/hours';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { HoursChart } from '../../src/ui/subscriptions/HoursChart';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { account, answer, part, section, SUMMARY, variant } from '../core/subscriptions/answer';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
@@ -38,7 +39,6 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
 const HOURS = 'GET /v1/me/subscriptions/usage/hours';
-const HISTORY = 'GET /v1/me/subscriptions/history';
 const SUB = '0190f000-0000-7000-8000-000000000501';
 /** The span of the default range (24 h) at the app's clock (`NOW`, ten minutes into an hour: 24 hours and the one
  *  that holds now). */
@@ -78,7 +78,9 @@ async function world(): Promise<CredWorld> {
   const body = { ...SUBSCRIPTION, name: 'Team', use: { pool: true, orgs: [] } };
   const record = await storedRecord(t, KIND, body, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
-  t.client.on(HISTORY, () => ({ since: iso(T0), until: iso(T0), step: 300, subscriptions: [], operator: [] }));
+  // the hub's figures of the page: the one subscription, not measured yet
+  const figures = variant(NOW, [account(SUB)], { sections: [section('workspace', [part(SUB, null, 'unmeasured')])] });
+  t.client.on(SUMMARY, () => answer(NOW, figures));
   // the app's clock within an hour, so the span holds a started hour
   t.clock.now = NOW;
   return t;
@@ -154,6 +156,7 @@ describe('the token use per hour', () => {
   it('stands alone with its own range switch for a person without a subscription of their own', async () => {
     const t = await world();
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
     t.client.on(HOURS, (_body, target) => {
       const query = new URL(target, 'https://hub.invalid').searchParams;
       const since = Date.parse(query.get('since')!);
