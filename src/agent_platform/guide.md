@@ -504,6 +504,8 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
+agent-platform device pause --device <device_id> --reason "maintenance"  # no new sessions there; running ones go on (operators)
+agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
@@ -1043,8 +1045,9 @@ second since the sample before, null without one or after a restart), `mem_share
 the sample), each session its `vm_id` and `context_share`, the overview a `summary` (devices with low capacity, VMs
 with a fresh memory alarm, entries assigned to no device or VM), and a series of `--range` (`15m`, `1h`, `6h`, `24h`,
 `7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`, `rollup`). `platform fleet` gives each VM its
-`group` and `memory_share` (its footprint over its RAM), each device `group_counts` and `cpu_share`, and a `summary` of
-the whole platform counted before the lists are cut.
+`group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
+since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
+platform counted before the lists are cut.
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user. `subscriptions add` answers the authorization link in `next`: your

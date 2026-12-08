@@ -252,6 +252,9 @@ PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 DRAFT_PR_AUDIT = "session.pr_missing"
 ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
 """ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
+DEVICE_PAUSE_AUDIT = "device.pause device.resume"
+"""ADR-075 addendum 11 (contracts/changes/DEVICE-PAUSE.md): a platform operator closed a device for new
+sessions or opened it again."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

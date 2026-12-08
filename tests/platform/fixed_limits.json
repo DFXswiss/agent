@@ -500,6 +500,9 @@
   "src/agent_hub/platform/log.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
+  "src/agent_hub/platform/pause.py": {
+   "REASON_MAX": "size"
+  },
   "src/agent_hub/platform/routes.py": {
    "DEFAULT_LOG_LIMIT": "page",
    "MAX_LOG_ENTRIES": "page"
