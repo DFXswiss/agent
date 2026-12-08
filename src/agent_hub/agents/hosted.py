@@ -48,7 +48,6 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
-from psycopg.rows import dict_row
 
 from agent_hub.agents import orchestrator, store
 from agent_hub.agents.hosted_rows import ROWS
@@ -76,6 +75,21 @@ A user created after ADR-763 has exactly one, so the order decides only for user
 section 4: nothing of theirs is closed or deleted automatically; the owner decides what happens to the others)."""
 
 
+_HOSTED = f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
+"""The user's hosted orchestrators with their tasks (`h`, `t`), the rows `view` and `newest_main` choose from."""
+_NEWEST_MAIN = (
+    " FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
+)
+"""The newest main session of the task `t` (the end of a lateral subquery whose select list the caller names)."""
+_THE_ONE = f" WHERE h.user_id = %s ORDER BY {THE_ONE_ORDER} LIMIT 1"
+"""The one hosted orchestrator of the user `view` names."""
+_NEWEST_MAIN_SQL = (
+    f"SELECT s.id, s.device_id{_HOSTED} LEFT JOIN LATERAL (SELECT s.id, s.device_id{_NEWEST_MAIN}) s ON true{_THE_ONE}"
+)
+"""`newest_main`: the session and device of the row of `view` (`_view_sql`), built from the same parts, without the
+columns only `status` judges."""
+
+
 def _view_sql() -> str:
     """The row of `view`: the user's hosted orchestrator (`THE_ONE_ORDER`) with its task, the task's newest main session
     (with what `status` judges) and that session's newest orchestrator agent."""
@@ -87,13 +101,12 @@ def _view_sql() -> str:
         " s.id AS session_id, s.state, s.device_id AS session_device, s.state_reason, s.wait_until, s.since,"
         " s.interrupted,"
         " a.id, a.state, a.expires_at, a.last_used_at"
-        f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
+        f"{_HOSTED}"
         " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
-        f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted FROM hub.session s"
-        " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
+        f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted{_NEWEST_MAIN}) s ON true"
         " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
         " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
-        f" WHERE h.user_id = %s ORDER BY {THE_ONE_ORDER} LIMIT 1"
+        f"{_THE_ONE}"
     )
 
 
@@ -131,11 +144,12 @@ def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] 
     """`(session, device)` of the newest main session of the user's hosted orchestrator (the row of `view`, which
     `GET /v1/me/orchestrator` names as `orchestrator`, `THE_ONE_ORDER`; the device None before the session has one),
     None without a hosted orchestrator or without a main session. The Telegram channel runs in
-    that session (its status, `agent_hub.telegram`)."""
-    row = connection.cursor(row_factory=dict_row).execute(_view_sql(), (user,)).fetchone()
+    that session (its status, `agent_hub.telegram`). It reads only the session and its device (`_NEWEST_MAIN_SQL`, the
+    same parts as `_view_sql`), since every status report of a device asks it."""
+    row = connection.execute(_NEWEST_MAIN_SQL, (user,)).fetchone()
     if row is None:
         return None
-    session_id, device = row["session_id"], row["session_device"]  # named in `_view_sql`
+    session_id, device = row
     return None if session_id is None else (cast(UUID, session_id), cast(UUID | None, device))
 
 
