@@ -1,18 +1,26 @@
 """Where a handed test run or CI check runs (ADR-631 sections 1 and 8).
 
-- The source device is **short** (`short`) while its capacity warning `Capacity.low` is on (the CPU load over the
-  admission's bound, or less than 10 % of the RAM above the reserve free) and its VM start queue (VM-QUEUE,
-  `agent_hub.monitoring.vm_queue`, not stale) holds a work start (kind `work`) that waits longer than
-  `SLOW_QUEUE_SECONDS`.
+The terms short and room are those of ADR-626, as ADR-631 section 1 requires; this module reuses the scheduler's
+functions for them and repeats none of their bounds:
+
+- The source device is **short** (`short`) while it is over its bound in ADR-626's terms - its CPU load with its starts
+  in flight over the admission's bound (`agent_hub.scheduler.core.Candidate.cpu_over`, the starts from
+  `agent_hub.scheduler.load.starting`) or short of memory (`Capacity.memory_short`) - and its VM start queue (VM-QUEUE,
+  fresh by `agent_hub.scheduler.load.fresh_queues`) holds a start of the run's kinds that had waited longer than
+  `agent_hub.scheduler.core.WORK_WAIT_SECONDS` when the device sampled it (`agent_hub.scheduler.load.work_waits`; a test
+  run waits behind work starts, `load.WORK_KINDS`, a CI check behind work and CI starts, `CI_KINDS`).
 - A device **has room** for a run that needs `need_mib` (the RAM of the run's VM the runner named) when it is one of the
   scheduler's candidates for the task without the source device (`agent_hub.scheduler.load.elsewhere`: the pin, the
   keys of the task's workgroup scope, the owner's credential key, the credit, an organization's own devices only for a
-  task of such a device; each candidate is tested, in scheduler order), its capacity warning is off and its free RAM
-  (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers `need_mib` plus what is
-  **booked** on it (`booked_mib`): every test run handed to it that has not started (`hub.operation.handed_to`, state
-  `accepted`) and every CI check handed to it that has not started (`hub.ci_handover`, state `booked`) - and one that
-  started (`executing`, `running`) until a heartbeat or connect of the device came at least `SAMPLE` after its start
-  (`hub.device_presence.last_heartbeat_at`, which both write): before, its VM is in no capacity sample the hub has.
+  task of such a device; each candidate is tested, in scheduler order), it is not short of memory, its CPU headroom with
+  its starts in flight (`Candidate.cpu_headroom_pct`) is at least one headroom step of ADR-626
+  (`agent_hub.scheduler.core.CPU_STEP_PCT`) - a runner that reports no load counts as on its bound and has none - and
+  its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers `need_mib`
+  plus what is **booked** on it (`booked_mib`): every test run handed to it that has not started
+  (`hub.operation.handed_to`, state `accepted`) and every CI check handed to it that has not started
+  (`hub.ci_handover`, state `booked`) - and one that started (`executing`, `running`) until a heartbeat or connect of
+  the device came at least `SAMPLE` after its start (`hub.device_presence.last_heartbeat_at`, which both write):
+  before, its VM is in no capacity sample the hub has.
 - A CI check is handed only to a device that announced a CI area (feature `ci.checks` of `hub.device.features`,
   `agent_hub.device.features.CI_CHECKS`): a device without one would bounce it at once.
 
@@ -20,9 +28,9 @@
 the first candidate that still has room. The caller of `pick` holds the global audit lock (`AUDIT_LOCK`) and writes the
 booking in the same transaction, so no hub process books the same room twice (ADR-631 section 1).
 
-These are today's terms of ADR-631 section 1 (`Capacity.low`, the free RAM); the same two tests are the hub's
-`capacity.room` of implementation step 3 (#672), which also books the moved tasks there. Once both are merged, this
-module asks that one for `short` and the room and adds its two bookings to its `booked_mib`.
+The same two tests are the hub's `capacity.room` of implementation step 3 (#672), which also books the moved tasks
+there. Once both are merged, this module asks that one for `short` and the room and adds its two bookings to its
+`booked_mib`.
 """
 
 from __future__ import annotations
@@ -34,20 +42,15 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.crypto.encoding import parse_time
 from agent_hub.device.access import DeviceView
 from agent_hub.device.features import CI_CHECKS
-from agent_hub.monitoring.vm_queue import queues
 from agent_hub.placement import service as placement
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import Capacity, ranked
+from agent_hub.scheduler.core import CPU_STEP_PCT, Candidate, Capacity, ranked
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
-SLOW_QUEUE_SECONDS = 60
-"""A work start that waits this long makes its device short (the runner's alarm `workvm_start_wait`)."""
-WORK = "work"
-CI_KINDS = frozenset({WORK, "ci"})
+CI_KINDS = frozenset({load.WORK, "ci"})
 """The VM starts a CI check waits behind (VM-QUEUE kinds; a test run waits behind `work` only)."""
 HINT_MIB = 32768
 """The RAM of the largest CI size (`xlarge`, `agent_runner.workvm.manager.SIZES`): a device with room for the hint
@@ -66,20 +69,21 @@ class Plan:
 
 
 def short(
-    connection: Connection, device_id: UUID | str, now: datetime, *, kinds: frozenset[str] = frozenset({WORK})
+    connection: Connection, device_id: UUID | str, now: datetime, *, kinds: frozenset[str] = load.WORK_KINDS
 ) -> bool:
     """The device is short (module docstring); a device without a fresh queue is not. `kinds` are the starts that
     count: a test run waits behind work starts only; a CI check waits behind work and CI starts, since the admission
     admits both kinds from one budget (`CI_KINDS`)."""
-    row = connection.execute("SELECT capacity FROM hub.device WHERE id = %s", (device_id,)).fetchone()
-    if row is None or not Capacity.of(row[0]).low:
-        return False
     key = UUID(str(device_id))
-    queue = queues(connection, [key], now).get(key)
-    if queue is None or queue["stale"]:
+    queue = load.fresh_queues(connection, [key], now).get(key)
+    if queue is None or not load.work_waits(*queue, kinds=kinds):
         return False
-    limit = now - timedelta(seconds=SLOW_QUEUE_SECONDS)
-    return any(entry["kind"] in kinds and parse_time(entry["since"]) < limit for entry in queue["entries"])
+    row = cast(tuple[Any], connection.execute("SELECT capacity FROM hub.device WHERE id = %s", (key,)).fetchone())
+    capacity = Capacity.of(row[0])
+    if capacity.memory_short:
+        return True
+    starts = load.starting(connection, [str(key)]).get(str(key), 0)
+    return Candidate(str(key), online=True, capacity=capacity, starting=starts).cpu_over
 
 
 def _source(connection: Connection, device_id: UUID | str) -> load.Source:
@@ -93,12 +97,15 @@ def _source(connection: Connection, device_id: UUID | str) -> load.Source:
 def _with_room(
     connection: Connection, found: load.Inputs, need_mib: int, feature: str | None
 ) -> list[tuple[UUID, Capacity]]:
-    """The usable candidates in scheduler order whose warning is off and whose free RAM covers `need_mib` (before the
-    bookings, which `pick` reads); with `feature` only those that announced it (module docstring)."""
+    """The usable candidates in scheduler order that are not short of memory, have at least one headroom step of CPU
+    (`CPU_STEP_PCT`) and whose free RAM covers `need_mib` (before the bookings, which `pick` reads); with `feature` only
+    those that announced it (module docstring)."""
     rooms = [
         (UUID(item.device_id), item.capacity)
         for item, _fit in ranked(found.candidates)
-        if not item.capacity.low and item.capacity.host_free_mib >= need_mib
+        if not item.capacity.memory_short
+        and item.cpu_headroom_pct() >= CPU_STEP_PCT
+        and item.capacity.host_free_mib >= need_mib
     ]
     if feature is None or not rooms:
         return rooms
@@ -179,7 +186,7 @@ def plan(
     need_mib: int,
     now: datetime,
     online_seconds: int,
-    kinds: frozenset[str] = frozenset({WORK}),
+    kinds: frozenset[str] = load.WORK_KINDS,
     feature: str | None = None,
 ) -> Plan | None:
     """The candidates with room for the run before any booking (no lock); None when the source is not short. With

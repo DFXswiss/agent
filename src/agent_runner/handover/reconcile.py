@@ -18,7 +18,6 @@ from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 
 ATTRIBUTE = "handover_ci"
-AREA_ATTRIBUTE = "ci_area"
 
 
 def handover_for(context: Any) -> CiHandover | None:
@@ -70,6 +69,8 @@ async def step(run: Run) -> None:
     handover = handover_for(run.context)
     if handover is None:
         return
+    from agent_runner.ci.tasks import AREA_ATTRIBUTE  # noqa: PLC0415 - the CI area imports this package
+
     area = getattr(run.context, AREA_ATTRIBUTE, None)
     if area is None:
         for item in run.desired.get("ci_handovers") or []:

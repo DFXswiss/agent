@@ -34,6 +34,7 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.handover import target
+from agent_hub.scheduler import load
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -95,7 +96,7 @@ def plan(
     *,
     memory_mib: int,
     now: datetime,
-    kinds: frozenset[str] = frozenset({target.WORK}),
+    kinds: frozenset[str] = load.WORK_KINDS,
     feature: str | None = None,
 ) -> target.Plan | None:
     """Step 2 of the module docstring: before the audit lock; None while the gate is off or the device not short

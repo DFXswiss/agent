@@ -232,17 +232,48 @@ def _short(scene: Scene, device: Actor) -> bool:
 
 def test_short_needs_the_warning_and_a_slow_work_start(scene: Scene) -> None:
     assert _short(scene, scene.short)
-    assert not _short(scene, scene.room)  # no warning
+    assert not _short(scene, scene.room)  # no queue
+    scene.queue(scene.room)
+    assert not _short(scene, scene.room)  # neither over its CPU bound nor short of memory
     scene.queue(scene.short, waited=30)
     assert not _short(scene, scene.short)  # the start waits less than 60 s
     scene.queue(scene.short, kind="ci")
     assert not _short(scene, scene.short)  # no work start
+    with scene.desk.hub.pool.connection() as connection:
+        assert target.short(connection, scene.short.id, scene.now(), kinds=target.CI_KINDS)  # but for a CI check
     scene.queue(scene.short, stale=True)
     assert not _short(scene, scene.short)  # a stale queue says nothing
     scene.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id)
     assert not _short(scene, scene.short)  # no queue
     with scene.desk.hub.pool.connection() as connection:
         assert not target.short(connection, new_id(), scene.now())  # an unknown device
+
+
+def test_short_takes_the_terms_of_adr_626(scene: Scene) -> None:
+    """Short is `cpu_over` (with the starts in flight) or `Capacity.memory_short`, each alone."""
+    scene.desk.online(scene.short, {**ROOM, "cpu_load_pct": 101})
+    assert _short(scene, scene.short)  # over its CPU bound, the memory free
+    scene.desk.online(scene.short, {**SHORT, "cpu_load_pct": 20})
+    assert _short(scene, scene.short)  # short of memory, the CPU free
+    scene.desk.online(scene.short, {**ROOM, "cpu_load_pct": 100, "cpus": 4})
+    assert not _short(scene, scene.short)  # on its bound, not over it
+    task, _session = scene.session()
+    scene.desk.execute("UPDATE hub.session SET state = 'agent_starting' WHERE task_id = %s", task)
+    assert _short(scene, scene.short)  # a start in flight takes it over its bound
+
+
+def test_room_needs_a_headroom_step_and_no_memory_short(scene: Scene) -> None:
+    """A device has room with at least `CPU_STEP_PCT` of CPU headroom (its starts in flight counted) and its memory
+    not short (ADR-626's terms), besides the free RAM."""
+    task, session = scene.session()
+    scene.desk.online(scene.room, {**ROOM, "cpu_load_pct": 81})
+    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # 19 points: less than a step
+    scene.desk.online(scene.room, {**ROOM, "cpu_load_pct": 80})
+    assert scene.run(session, scene.copy(task, session))[1]["handed_to"] == scene.room.id  # one step
+    scene.desk.online(scene.room, {**ROOM, "cpu_load_pct": 80, "memory_measured_free_mib": 2000})
+    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # short of really free memory
+    scene.desk.online(scene.room, {key: value for key, value in ROOM.items() if not key.startswith("cpu_")})
+    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # no load reported: on its bound
 
 
 # -- the workspace object ---------------------------------------------------------------------------------------------
