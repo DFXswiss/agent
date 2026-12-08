@@ -1996,17 +1996,21 @@ all still shown, in these places:
   of a work VM "one session", each with the copy control of its ID. A failed read is a sentence; its code is a detail
   on request. Plurals come from the catalogs.
 
+The data behind these three pages, as the hub delivers it (where each value stands is said above):
+
 - Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
-  label where the admin reads the device's org, else the runner's hardware name, else the ID), kind, state other than
-  active, online/offline, reachable, capacity-low badge, version, uptime, last seen, CPU as cores used of the CPUs
-  present (with the hub's `cpu_share`), memory and disk as used of present, network (the hub's rate of the newest
-  sample, else totals), the owning org of an org device or the orgs a platform device serves. Above the list the
-  hub's `summary`: devices, online, VMs of the whole platform, counted before any cap.
-- Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`), each a disclosure open
-  while it has VMs: agent VMs, reserve / pool, work VMs, CI VMs
-  (empty until a runner reports them), stopped, set aside (`runner.vm_broken`). Per VM: ID, state, size (vCPU / RAM /
-  disk), actual CPU and memory (the host footprint against the configured RAM), uptime, org, workgroup, occupying
-  sessions or, for a work VM, its session ID.
+  label where the admin reads the device's org, else the runner's hardware name, else "Device without a readable
+  name" with the copy control of its ID), kind, state other than active, online/offline, reachable, capacity-low
+  badge, version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
+  disk as used of present, network (the hub's rate of the newest sample, else totals), the owning org of an org device
+  or the orgs a platform device serves. The hub's `summary`: devices, online, VMs of the whole platform, counted
+  before any cap; its figures stand at the top of `/platform/fleet`.
+- Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`): agent VMs, reserve /
+  pool, work VMs, CI VMs (empty until a runner reports them), stopped, set aside (`runner.vm_broken`). Each group is a
+  disclosure on the device page, closed unless it needs attention (above). Per VM: its kind in words with the copy
+  control of its ID, state, size (vCPU / RAM / disk), actual CPU and memory (the host footprint against the
+  configured RAM), uptime, org, workgroup, occupying sessions or, for a work VM, "one session" with the copy control
+  of its session ID.
 - Memory inside each workgroup VM and work VM (`08-monitoring.md` §1.1): the light "Enough reserve" / "Memory tight" /
   "Memory at the limit" with its reasons, MemAvailable as number and share of the RAM the VM's kernel sees (`MemTotal`, a little below the allocated RAM),
   the reserve, the memory
@@ -2020,12 +2024,13 @@ all still shown, in these places:
 - Names are end-to-end encrypted and the hub sends none. The client shows a name only where the admin decrypts it
   itself: for every org of the admin (`GET /v1/me`) it verifies the log and pulls the org scope's `org.profile`,
   `wg.profile`, `member.profile`, `member.name` and `device.profile` events once. An org the admin is not a member of
-  is its ID with "private" or "Team"; the private org of a member the admin knows from a shared org reads
-  "Private – <name>" (the hub names the founder of a private org). No task, no title and no text of another org is
-  read.
+  reads "a private organization of another person" or "an organization without a readable name", with the copy
+  control of its ID (no ID as visible text, ADR-796 C9); the private org of a member the admin knows from a shared org
+  reads "Private – <name>" (the hub names the founder of a private org). No task, no title and no text of another org
+  is read.
 - Every cut of the hub (ADR-086 §2) is said: a note for `devices_truncated`, `vms_truncated` and `orgs_truncated` (an
-  org the hub did not describe shows as a team with its ID), and "… and more" under a device's orgs for
-  `org_ids_truncated`.
+  org the hub did not describe reads "an organization without a readable name", with the copy control of its ID), and
+  "… and more" under a device's orgs for `org_ids_truncated`.
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
   visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
   age counted every second in its own cell.

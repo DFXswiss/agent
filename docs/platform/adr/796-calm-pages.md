@@ -260,7 +260,11 @@ work package:
 | WP-8 | the language pass over all catalogs (C10 everywhere) |
 
 The packages share no file and can run in parallel once this change is merged. Until a package is merged its routes
-are on the allow-list and an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen).
+are an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen), and those of them that do not pass the guard yet
+are on the allow-list. A route that already passes the guard is not on it (section 4: listing a passing route fails
+the run); nine routes pass today (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`,
+`/settings/preferences`, `/settings/connections`), and the criteria the guard does not check stay with their
+package.
 
 ### 7. Texts that stated the old time format
 
