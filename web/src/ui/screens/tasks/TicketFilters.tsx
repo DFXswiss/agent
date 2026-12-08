@@ -76,7 +76,7 @@ export function TicketFilters({
   readonly onChange: (values: TicketFilterValues) => void;
   /** Filters left out here: the table shows them in the header of their column (never the same filter twice). */
   readonly hidden?: ReadonlySet<HiddenFilter>;
-  /** The organization overview places this field in its primary filter card. */
+  /** The organization overview shows this select in its "More filters and figures" card; board mode leaves it out. */
   readonly includeOverview?: boolean;
   /** Hub counts shown beside overview options once the counter request has completed. */
   readonly overviewCounts?: Readonly<Record<Overview, number>> | undefined;

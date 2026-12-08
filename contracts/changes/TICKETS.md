@@ -31,8 +31,9 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     `orange`, `yellow`, `green`, `blue`, `purple`, `pink` (`label_color`).
   - `body_view_profile {name, shared, mode, filters, columns, sort, widths?, titles?, group_by?, collapsed?,
     deleted?}`: name 1-100 characters on one
-    line; `mode` `list`, `table` or `board`; an older web client reads `board` as `list`, and an older agent tool
-    leaves a board view out of its list as it does with any body it cannot read (`taskviews.py:155,202-206`);
+    line; `mode` `list`, `table` or `board`; an older web client reads `board` as `list`, and an older agent tool keeps
+    the newest body it can read: it leaves out a view whose only body is `board`, while a view with an earlier readable
+    `list` or `table` body stays listed as that older body with `locked: true` (`taskviews.py:155,202-206`);
     `columns` at most 100 column keys (`view_column`: `number`, `title`, `status`,
     `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels`, `workgroup`, `created`, `activity`,
     `field:<field ID>`); `sort {column, direction: asc|desc}`; `widths` column key → 20-2000 pixels;

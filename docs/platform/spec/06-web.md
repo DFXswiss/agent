@@ -838,7 +838,8 @@ has "Tasks", its introduction and "Capture task" (the form is collapsed initiall
 offers List, Table and Board; `?view=<id>` names an applied saved view, never a presentation mode. The first white card
 has title search, organization where applicable, workgroup, "Only my tasks" and reset. The closed
 "More filters and figures" card contains the counters, situation, task state and order plus status, urgency, person,
-topic, GitHub organization and repository. Every filter has one control on the page.
+topic, GitHub organization and repository. The counters are shortcuts for the situation, status and urgency filters,
+which also have their selects in the same card; every other filter has one control on the page.
 
 **List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,
 Workgroup, Status, Owner and Last activity. The title cell keeps every secondary fact of §5.1; Status is the mark
@@ -846,8 +847,9 @@ below. Below `md`, the shared table frame, header and separators are absent; eac
 a gray 1 px border, 12 px corners, a gap to the next card and those four facts as label/value lines. It is the same
 windowed `tasks.overview` list and has the same "Load more" as §5.1.
 
-**Board.** The same loaded rows, through the same bounded window and controls as the List and without a second request
-or list state, appear in four columns: "Needs a decision"
+**Board.** Except that Board suspends a chosen situation and loads the hub list once without it, the same loaded rows,
+through the same bounded window and controls as the List and without a second request or list state, appear in four
+columns: "Needs a decision"
 (`attention.overview = waiting`), "Running" (`working`), "No agent" (`no_agent`) and "Completed" (`overview =
 null`). A row without an attention record appears in no column until its record arrives. The client never derives a
 column from task or session state. Each card is one link with title, workgroup, owner, the status mark and activity;
@@ -862,13 +864,14 @@ amber half-ring and dot for answer/person/merge/decision, blue quarter-ring for 
 green outlined check for result, red filled cross for stuck, and dark filled check for closed. A missing attention
 record says "Loading…" without a mark. Empty state explains how to create a task. Details: `decisions/KOR-32.md`.
 
-**Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
-"Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
-value is ignored). The start page has no counters for them: its one overview (§4.0) lists a tile's tasks itself
+**Situation filter.** In the "More filters and figures" card, "Situation" offers four lists of the attention records
+("Waiting for me", "Stuck", "Running", "Finished today"); it is kept in the address
+(`?situation=mine|blocked|working|done`; an unknown value is ignored). The start page has no counters for them: its
+one overview (§4.0) lists a tile's tasks itself
 ("Finished today" there is the same list as here). Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
-it. "All tasks" returns to the full list. This situation view uses the new card surface but has no view switch.
+it. "All tasks" returns to the full list. This situation view keeps its row entries and has no view switch.
 
 **Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
@@ -894,9 +897,9 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one loaded set; with several organizations each row names "organization · workgroup", and the filters
-offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
-tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
-has no agent and counts as "No agent started"), then per status and per urgency
+offer the organization and the workgroups of all of them. The closed "More filters and figures" card contains the
+counters of the hub's situations (HOT-53: `by_situation` and filter `situation`; a captured task that was never
+started has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
 hub over every organization of the user but the ones not listed – unverified, or not chosen by a saved view –,
 `exclude_org`, at most 100; while more are not listed, the listed workgroups by `wg` when at most 100, else the

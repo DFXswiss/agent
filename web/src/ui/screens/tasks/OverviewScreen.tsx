@@ -5,8 +5,8 @@
 // waiting, working, no agent and closed. Filters: organization, workgroup (only those lists are loaded), state, the
 // hub's nine situations (HOT-53), status, urgency (the priority), person and topic (hub side), "only mine", the title
 // search and the GitHub organisation and repository (in the browser: sealed; bounded per request, `scan.ts`). Order:
-// latest activity, newest, or most urgent first. On top the counters per situation, status and urgency
-// (`TaskCounters.tsx`); a click on one filters. "Capture task"
+// latest activity, newest, or most urgent first. The closed "More filters and figures" card contains the counters per
+// situation, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
 // Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
 // The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,

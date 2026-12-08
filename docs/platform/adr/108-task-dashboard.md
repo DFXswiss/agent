@@ -68,8 +68,9 @@ KOR-32 applies to every order).
 The route stays `/o/:org/tasks` ("Tasks" in the menu, the bottom bar on a phone) and gains a link on Home ("Dashboard of
 all tasks"), one click each. It lists every task of every organization of `GET /v1/me` whose log is verified and every
 workgroup there the user can read – captured tasks and agent tasks in one loaded set – with "organization · workgroup" per
-row when there are several organizations. On top the counters of the hub's situations (§1a), per
-status and per urgency over exactly the organizations listed (of one its `…/tasks/counts`, of several
+row when there are several organizations. The closed "More filters and figures" card contains the counters of the
+hub's situations (§1a), per status and per urgency over exactly the organizations listed (of one its
+`…/tasks/counts`, of several
 `GET /v1/me/tasks/counts`, counted by the hub over every organization of the user but the ones named in
 `exclude_org`: an organization whose log is not verified, or that a saved view did not choose, is neither listed nor
 counted; one request names at most 100, so while more are not listed the hub counts the listed workgroups (`wg`, at
