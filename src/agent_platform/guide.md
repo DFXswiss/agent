@@ -1215,7 +1215,7 @@ the guest runs and which is not available to you or the model (neither on a comm
 hosted orchestrator itself runs none of the commands above:
 
 ```sh
-agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text}
+agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text, prompt_id}
 ```
 
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool

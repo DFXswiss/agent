@@ -5,10 +5,12 @@
   and should it still get it (the confirmation failed), the prompt carries the same event ID (`inbound.prompt_id`),
   which the hub refuses (`id_conflict` / `prompt_taken`): the second device records it as delivered, sends no prompt
   and no fixed text.
-- The runner serves only the session the hub names: the status names the session, and with two hosted orchestrator
-  sessions of the owner on this device a `403` moves the row to the next one (`bridge.candidates`, `bridge.following`).
+- The runner serves only the session the hub names (the newest main session of the user's hosted orchestrator,
+  ADR-763): the status names the session, and with two hosted orchestrator main sessions of the owner on this device (an
+  older main session, or rows from before ADR-763) a `403` moves the row to the next one (`bridge.candidates`,
+  `bridge.following`).
 - A retired owner keeps asking the hub every `IDLE_S` without opening the record, and serves again once the hub takes
-  its status (closing the newer orchestrator hands the channel back; a session that moved away comes back).
+  its status (the session the hub names comes back to this device).
 
 "Another device" is a second store of the same bot: the bridge's tables emptied, as a device that never saw the bot.
 """
@@ -44,7 +46,7 @@ from .support import (
 )
 
 DEVICE_B_SESSION = "0193000c-0000-7000-8000-0000000000d1"
-"""The owner's newest hosted orchestrator session on another device."""
+"""The session the hub names on another device (the newest main session of the user's hosted orchestrator)."""
 FORBIDDEN = (403, {"error": "device_not_assigned"})
 
 
@@ -162,9 +164,10 @@ def test_a_repeat_on_a_second_device_is_refused_by_the_hub(store_dsn: str, monke
 
 
 def test_two_hosted_orchestrator_sessions_on_one_device(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The newest local session is not the one the hub names (the owner's newest orchestrator has the older
-    session): the hub refuses the status of the newer one, the row moves to the next candidate, the poller asks with
-    it and serves it - polls, hands over and mirrors only that session; a refusal of every candidate cycles."""
+    """The newest local session is not the one the hub names (the hub names the older session as the newest main
+    session of the user's hosted orchestrator): the hub refuses the status of the newer one, the row moves to the next
+    candidate, the poller asks with it and serves it - polls, hands over and mirrors only that session; a refusal of
+    every candidate cycles."""
 
     async def body(rig: Rig) -> None:
         await rig.record()
@@ -205,16 +208,16 @@ def test_two_hosted_orchestrator_sessions_on_one_device(store_dsn: str, monkeypa
 
 
 def test_the_channel_comes_back(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Device A serves the owner's older orchestrator T1; T2 on device B is newer, so the hub refuses A, which stays
-    retired and asks every `IDLE_S` without opening the record (no `getMe`, no `getUpdates`). T2 closes: the hub takes
-    A's status again, and A serves - polls and mirrors. The session moves away again and comes back the same way; a
-    newer local session clears the retirement at once."""
+    """Device A serves the session the hub names; the hub then names a session on device B, so it refuses A, which
+    stays retired and asks every `IDLE_S` without opening the record (no `getMe`, no `getUpdates`). The hub names A's
+    session again: it takes A's status, and A serves - polls and mirrors. The session moves away again and comes back
+    the same way; a newer local session clears the retirement at once."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
         delivery = guest(rig, monkeypatch)
         assert await poll(rig) == 0.0  # served
-        rig.hub.serving = DEVICE_B_SESSION  # T2 on device B
+        rig.hub.serving = DEVICE_B_SESSION  # the hub names a session on device B
         assert await poll(rig) == bridge.IDLE_S  # refused before the poll: retired
         assert (await row(rig)).retired
         calls = len(rig.bot.calls)

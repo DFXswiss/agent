@@ -5,9 +5,10 @@ A user holds at most one `telegram_bot` credential record (`agent_hub.credential
 next to the record, and the hub keeps it in `hub.telegram_bot_use (credential_id, owner_id, bot_id, ..., claimed)` so
 that two users never use the same bot (one bot answers one `getUpdates` poller only). The hub sees no token and no text,
 so it cannot tell who owns a bot, and a bot's ID is no secret: a user's claim on a bot holds only once the serving
-device confirmed the user's token (`claimed`, set by a report `ok`: its `getMe` named the record's bot). An unconfirmed
-row blocks nobody, and a report `token_revoked` (`401`) or `mismatch` (another bot) releases the claim - so a `bot_id`
-named without its token never keeps the bot from its owner:
+device confirmed the user's token (`claimed`, set by a report `ok` that names the bot its `getMe` confirmed, which must
+be the row's `bot_id`: a write whose plaintext `bot_id` is not the sealed token's bot is refused there and its claim
+released). An unconfirmed row blocks nobody, and a report `token_revoked` (`401`) or `mismatch` (another bot) releases
+the claim - so a `bot_id` named without its token never keeps the bot from its owner:
 
 - `mirror(connection, record_id, owner, bot_id)`: in the transaction of the record's write - a new record inserts its
   row, an update with the same `bot_id` leaves it unchanged, another `bot_id` replaces it (the status of the old bot
@@ -20,7 +21,8 @@ named without its token never keeps the bot from its owner:
 - `report(...)`: `PUT /v1/device/telegram/{owner}` - `state`, `state_at` (when the state was last set), the counters,
   the reporting device and the claim (`CLAIMING`, `RELEASING`); True when something changed (an unchanged report
   writes nothing). A report `ok` while another owner's row claims the bot is `409 id_conflict` (`bot_in_use`) and
-  writes nothing.
+  writes nothing; a report whose confirmed `bot_id` is not the row's releases the claim and writes nothing else
+  (`MISMATCH`).
 - `status(connection, owner)`: `GET /v1/me/telegram` - `{bot_id, state, state_at, refused, blocked}` or None.
 
 The row goes with its record (foreign key `ON DELETE CASCADE`) and stays through a `CK` rotation (same record ID).

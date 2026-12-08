@@ -1,8 +1,8 @@
 """Test support of the Telegram suite (U-HUB-telegram).
 
-`Bot` is the owner of a hosted orchestrator (ADR-320; a user may hold any number, ADR-432 section 7, and the Telegram
-channel runs on the device of the newest one whose task is not closed) whose newest main session works on a platform
-device, built on
+`Bot` is the owner of a hosted orchestrator (ADR-320; one per user, ADR-763: the Telegram channel runs on the device of
+the user's hosted orchestrator, `GET /v1/me/orchestrator` `orchestrator`, also when closed; `hosted(...)` adds rows of
+a further one only as the rows from before ADR-763) whose newest main session works on a platform device, built on
 the scene of `tests/platform/hub/agents/test_orchestrator.py` (private organization, platform device, session); the
 device is assigned to the organization's default workgroup (as a platform device's own `device_assign_org` projects it,
 ADR-471), so it is eligible for the owner's `CK`, which is stored as epoch 1. It adds
@@ -327,7 +327,7 @@ class Bot:
         return self.client(device).put(f"/v1/device/telegram/{owner or self.user.id}", json=sent, **options)
 
     def serving_session(self) -> str | None:
-        """The newest main session of the owner's newest hosted orchestrator (`hosted.newest_main`), None without."""
+        """The newest main session of the user's hosted orchestrator (`hosted.newest_main`), None without."""
         with self.hub.pool.connection() as connection:
             found = hosted.newest_main(connection, uuid.UUID(self.user.id))
         return None if found is None else str(found[0])

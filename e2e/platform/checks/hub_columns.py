@@ -220,7 +220,7 @@ subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
 telegram_bot_use: credentials | credential_id:uuid owner_id:uuid bot_id:number state:code refused:number
-  blocked:number state_at:time device_id:uuid
+  blocked:number state_at:time device_id:uuid claimed:flag
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
 operator_quota: metrics | device_id:uuid at:time snapshot:json received_at:time

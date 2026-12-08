@@ -327,8 +327,8 @@ Decision:
   limits).
 - Telegram (ADR-706): the hosted orchestrator's conversation gets a second channel – the user's own bot
   (`telegram_bot` record, `hub.telegram_bot_use`), explicitly linked accounts, inbound texts as prompts its agent tool
-  signs, every assistant text mirrored by the runner. Its rights stay those of §3; of the user's hosted orchestrators
-  (any number, ADR-432 §7) the newest one whose task is not closed is the bot's one destination (ADR-706 §10).
+  signs, every assistant text mirrored by the runner. Its rights stay those of §3; the bot's one destination is the user's
+  hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed; ADR-706 §10).
 
 ## Alternatives considered
 - A checkpoint of the whole conversation sealed under `CK` and stored at the hub: the hub would hold an object only the

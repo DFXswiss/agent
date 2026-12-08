@@ -1,9 +1,9 @@
 """U-HUB-telegram (I4): the device request `telegram.link` - sent by the owner's browser or the owner's own agent to the
-device of the newest main session of the owner's newest hosted orchestrator whose task is not closed (any number per
-owner, ADR-432 section 7), stored with the owner as its slot (a new link replaces the open one), expiring after 10
-minutes, and the only request that lets a device write the owner's `telegram_bot` record. Refused: another device (also
-an eligible one or that of an older or closed hosted orchestrator), an owner without an open hosted orchestrator or
-whose session has no device yet, and the hosted orchestrator's agent."""
+device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
+`orchestrator`, also when closed), stored with the owner as its slot (a new link replaces the open one), expiring after
+10 minutes, and the only request that lets a device write the owner's `telegram_bot` record. Refused: another device
+(also an eligible one, or that of another hosted orchestrator row from before ADR-763 the hub does not name), an owner
+without a hosted orchestrator or whose session has no device yet, and the hosted orchestrator's agent."""
 
 from __future__ import annotations
 

@@ -25,8 +25,9 @@ gets the new chat; at most `bot.MAX_ACCOUNTS`; `bot_id`, token and every other f
 newest `CK` epoch at version + 1 with `expected_version` (`{record, expected_version, request_id, bot_id}`: the opened
 body's `bot_id`, which the hub requires equal to the stored one of `hub.telegram_bot_use`, 03-api.md section 6.1). A
 `version_conflict` reads the record again and adds the account to the new body (never a body of an older version); a
-write lost in transport is sent again with the same bytes. `credentials.cache.put` is not used: it seals one body for every attempt, and after a conflict that body would
-drop a change another writer (the browser removing an account) made in between.
+write lost in transport is sent again with the same bytes. `credentials.cache.put` is not used: it seals one body for
+every attempt, and after a conflict that body would drop a change another writer (the browser removing an account)
+made in between.
 """
 
 from __future__ import annotations

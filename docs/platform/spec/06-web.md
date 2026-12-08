@@ -2169,8 +2169,8 @@ and loaded lazily inside the page's `ChunkBoundary`:
   does not open is shown as not verifiable with its code, next to the form to connect the bot again and "Disconnect
   the bot".
 - **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters) and sends `telegram.link`
-  with its hash to the device of the user's newest hosted orchestrator (the first entry of `GET /v1/me/orchestrator`)
-  while it is running, connecting or paused (`03-api.md` §4.10); otherwise the section says that linking needs the
+  with its hash to the device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
+  also when closed) while it is running, connecting or paused (`03-api.md` §4.10); otherwise the section says that linking needs the
   orchestrator and links to the page "Orchestrator". It shows the code, the deep link `https://t.me/<bot>?start=<code>`
   (without a username: to send the code by hand) and the expiry the hub keeps for the request (`expires_at` of the
   request, once read). The request ends only when the code matches or it expires (the device counts wrong codes per

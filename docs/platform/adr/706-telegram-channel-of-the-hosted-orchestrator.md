@@ -4,7 +4,7 @@ Status: Accepted (2026-12-07; step 1, text only. Step 2 – voice messages and f
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no (none beyond ADR-001; see "Deviation from DESIGN.md")
-- Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's newest hosted orchestrator polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
+- Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
 
 ## Context
 
@@ -81,7 +81,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes, one open request per user; the
   user's own agent sends the same request with `agent-platform telegram link`, §7, while the hosted orchestrator's
   agent never reaches the route: `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
-  the device of the newest main session of the user's newest hosted orchestrator (§10), sealed to that device (`04-crypto.md` §4.5) with
+  the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10), sealed to that device (`04-crypto.md` §4.5) with
   `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser except in the deep
   link the user opens.
 - The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
@@ -100,7 +100,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   answering that account.
 
 ### 4. Inbound: the user's agent signs the prompt
-- The runner of the device that runs the newest main session of the user's newest hosted orchestrator (§10) talks to
+- The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10) talks to
   Telegram by long polling
   (`getUpdates`); it never registers a webhook (the runner has no inbound port, and a webhook to the hub would put the
   text at the hub). It takes only `message` updates with text from a private chat whose sender is a linked account
@@ -109,11 +109,12 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   handles the updates a long poll returned, the runner sends its status with the session it serves (`PUT
   /v1/device/telegram/{owner}` `{session_id, ...}`, §6; an unchanged status writes nothing) and goes on only when the
   hub took it; the mirror (§5) sends only for a session the hub took. The hub answers `403 device_not_assigned` unless
-  device and session are the newest main session of the user's newest hosted orchestrator (`agents.hosted.newest_main`)
-  and its device, `404` when no device serves; then nothing is polled, handled or confirmed, and Telegram keeps the
-  updates for the device that serves. So a device whose orchestrator session moved stops at its next pass, whatever its
-  own state, and a device with several hosted orchestrator sessions of the user serves only the one the hub names
-  (after a `403` it asks with its next such session). A device the hub refused keeps asking every 30 seconds, without
+  device and session are the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (`agents.hosted.newest_main`)
+  and its device - also when the user has no such session on a device, so the route tells no device whether a user
+  has a hosted orchestrator; then nothing is polled, handled or confirmed, and Telegram keeps the updates for the
+  device that serves. So a device whose orchestrator session moved stops at its next pass, whatever its own state, and
+  a device with several main sessions of the orchestrator (or of rows from before ADR-763) serves only the one the hub
+  names (after a `403` it asks with its next such session). A device the hub refused keeps asking every 30 seconds, without
   opening the token, and serves again once the hub takes its status (§10). The rule stays the same for any executor
   that runs the bridge.
 - Right after it settled updates, the runner confirms the new offset at Telegram (`getUpdates` with that offset and no
@@ -129,7 +130,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   only for the claimed, running orchestrator session). An ended orchestrator gets the fixed "not running" text instead:
   the bridge never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as
   `agent-orch` with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it). The tool checks with
-  `GET /v1/me/orchestrator` that the hub names this task as `orchestrator` (the user's newest hosted orchestrator,
+  `GET /v1/me/orchestrator` that the hub names this task as `orchestrator` (the user's hosted orchestrator, ADR-763,
   §10), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (else `not_orchestrator`,
   nothing written: in the phases `ended`, `stopping`, `closed`, `waiting` and `starting` a prompt could start a new
   session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task
@@ -145,12 +146,15 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `answered`) and confirms its `getUpdates` offset only once it is settled – for a prompt, after the hub accepted it.
   An update that waits for the orchestrator (`held`: a resume, a start, a guest not ready yet) stops the batch and is
   offered again a few seconds later; after 60 passes the chat gets the fixed text that the message was not delivered.
-  An uncertain outcome (a timeout, a lost answer, the guest's `503 unavailable`, or an update found `delivering` after
-  a restart) is never sent again by itself: the runner confirms the offset and sends the fixed text that the message
-  may not have arrived and should be checked in the web.
+  An unknown outcome (a timeout, a lost answer, the guest's `503 unavailable`, or an update found `delivering` after
+  a restart) is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so the text
+  arrives at most once; after 60 such passes the runner settles it `uncertain` and sends the fixed text that the
+  message may not have arrived and should be checked in the web.
 - The session sees the prompt with the platform's sender line of its user; when the verified body carries
   `channel: "telegram"` the qualifier `speaker.VIA_TELEGRAM` ("; it came over Telegram from their linked account, as
-  the signed instruction says") replaces "through their agent" (`VIA_AGENT`). For the session it is the user's
+  the signed instruction says") replaces "through their agent" (`VIA_AGENT`) - only when the hub reports the prompt
+  came through the user's agent (`via_agent`): the body's channel is the author's word, and a prompt the person signed
+  in the web that names it gets no qualifier. For the session it is the user's
   instruction like any other.
 
 ### 5. Outbound: the mirror, and the end-to-end notice
@@ -186,11 +190,13 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`
   answer whose ID is not `bot_id` – state `mismatch`.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
-  /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}` – only for the newest main session of the
-  user's newest hosted orchestrator, from its device (§10; else `403 device_not_assigned`, the code the link request
+  /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}` (with `ok` the `bot_id` its `getMe` confirmed for the
+  current record version) – only for the newest main session of the
+  user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), from its device (§10; else `403 device_not_assigned`, the code the link request
   of §3 gets from a device that does not serve); states `ok`, `token_revoked`, `conflict`, `unreachable`,
-  `mismatch` (the hub shows `unchecked` until a device reports); `ok` claims the bot, `token_revoked` and `mismatch`
-  release the claim (§2). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
+  `mismatch` (the hub shows `unchecked` until a device reports); `ok` claims the bot when its `bot_id` is the stored one (another
+  one is refused and releases the claim: the owner's write named another bot than its token's), `token_revoked` and
+  `mismatch` release the claim (§2). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
   refused, blocked}}` (read audit `read.me.telegram`).
 
 ### 7. The web
