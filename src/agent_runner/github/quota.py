@@ -27,10 +27,11 @@ asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered w
 digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to.
 
 **Budget scheduler** (ADR-798 section 3, `Budget.hold`, asked by the client before every request): every request
-has a lane - `write` (every write method, and every further request of a step that sent one: a step that began
-writing finishes), `background` (the types of work of `BACKGROUND_KINDS`: nobody waits for
-them at the moment) or `read` (a step a person waits for). Writes always go. Background work never uses the last
-`RESERVE_SHARE` (30 %) of the budget, reads never the last `FLOOR_READ` (5 %), which is left to writes. Below
+has a lane - `write` (every write method, and every further request of a step that sent a write to a repository or a
+GraphQL mutation, not the mint of an App token: a step that began writing finishes), `background` (the types of work
+of `BACKGROUND_KINDS`: nobody waits for them at the moment) or `read` (a step a person waits for). Writes always go.
+Background work never uses the last `RESERVE_SHARE` (30 %) of the budget, reads never the last `FLOOR_READ` (5 %),
+which is left to writes. Below
 `FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
 than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
 last 5 %, split between the sessions that spent a request of their own in it - background work done for a session is
@@ -280,8 +281,9 @@ class Note:
     """How many seconds from the time it was noted a quota of the running step's account stays used up (`noted`; the
     longest wait noted). Seconds, not a time: the pipeline's clock need not be the client's. `transient`: a request
     of the step found GitHub unreachable or answering with a server error (`unavailable`), which a later try may not
-    meet (after a quota's reset many waiting steps ask GitHub at once). `wrote`: the step sent a write (`wrote`), so
-    its further reads are in the write lane (`lane_of`): a step that began writing finishes, never held halfway."""
+    meet (after a quota's reset many waiting steps ask GitHub at once). `wrote`: the step sent a write to a repository
+    or a GraphQL mutation (`wrote`; not the mint of an App token), so its further reads are in the write lane
+    (`lane_of`): a step that began writing finishes, never held halfway."""
 
     seconds: float | None = None
     transient: bool = False
@@ -294,7 +296,8 @@ CALLER: ContextVar[tuple[str, str | None]] = ContextVar("github_caller", default
 
 
 def wrote() -> None:
-    """Mark the running step's note: it sent a write (`Note.wrote`)."""
+    """Mark the running step's note: it sent a write (`Note.wrote`). The client calls it only for a write to a
+    repository or a GraphQL mutation, not for the mint of an App token."""
     note = NOTE.get()
     if note is not None:
         note.wrote = True
