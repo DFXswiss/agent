@@ -194,6 +194,8 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
 | reads: own workgroup only, an analysis too | `tests/platform/runner/queries/test_cross_workgroup.py`, `test_analysis.py`; end to end E2E-68 and E2E-73 (`e2e/platform/specs/e2e-73-process-analysis.spec.ts`: another workgroup of the organization and one of another organization are refused alike) |
 | a continuation of a typed turn keeps its writer for the audit and stays typed (`actor_typed`, migration `0078_continuation_actor_typed`) | `tests/platform/runner/credentials/test_continuations.py`, `tests/platform/runner/billing/test_pause.py`, `tests/platform/runner/model/test_fallback.py` |
 | DFX debug with the release, whoever instructs | `tests/platform/runner/dfxdebug/test_executors.py` |
+| the Cloudflare Pages token with the release, whoever instructs; refused only without a known owner | `tests/platform/runner/cfpages/test_executors.py` |
+| no turn reads the organization level while the workgroup is released to support, a member's included | `tests/platform/runner/queries/test_cross_workgroup.py` |
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
 | the web release, `release_wg` of a connect from a waiting card | `web/tests/core/github/release.test.ts`, `web/tests/ui/github.test.tsx`, `tests/platform/runner/github/test_connect_identities.py` |
 | a commit of a typed turn never names its writer as a co-author but the task owner, also when checked in a later turn (`actor_typed`, migration `0077_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |

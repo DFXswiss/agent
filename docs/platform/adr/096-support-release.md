@@ -138,7 +138,7 @@ support person's prompt changes neither the reads nor the GitHub identity of the
   event of a person granted after its last platform-log refresh with the next refresh. A prompt of support runs in the task with
   the task owner's model access and is billed to the organization; the prompt's human (ADR-083) is the
   support person, named in the audit only: since ADR-636 ([E-65](../KONZEPT.md#e-65)) the session reads its own
-  workgroup and the organization level and acts with the task's GitHub identity (the task owner's released records),
+  workgroup (not the organization level while the release is active, ADR-636 point 3) and acts with the task's GitHub identity (the task owner's released records),
   whoever instructs it - the support person's own identities are never used.
 
 ### 5. Audit, notifications, history

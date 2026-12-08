@@ -3,7 +3,8 @@ ADR-524 section 3).
 
 A deployment or rollback is rejected before it is registered as accepted - nothing reaches Cloudflare and no file
 leaves the work VM - when the task owner did not release a Cloudflare Pages token to the session's workgroup, the
-project is not on the owner's list, or someone else than the task owner instructed the turn (`access.token_for`:
+project is not on the owner's list, or the task owner is not known (`access.token_for`; who started the turn plays
+no part, ADR-636:
 `rights_denied`, `not_found`, `hub_unreachable`). The executor checks again: the release may end in between.
 """
 

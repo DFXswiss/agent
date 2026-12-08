@@ -564,7 +564,7 @@ the workgroup, the operator's account, and the task owner's own GitHub connectio
 released it to (`agent-platform credentials release-github --wg <wg_id>`, or the checkboxes in the web's GitHub
 settings; `--none` takes the release back; a connection made in a task's waiting card is released to that workgroup).
 The person who instructs is named in the audit only. A session reads only its own workgroup and the organization level,
-a process analysis too.
+a process analysis too; while its workgroup is released to support, the organization level is refused as well.
 
 When an operation of a session needs GitHub and the task owner has no usable GitHub connection, or the connection does
 not reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
