@@ -3,10 +3,12 @@
 // the join wins the race against loading the org directory, which depends on the machine; this covers it on every one.
 import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { noteCredentialRotation } from '../../src/core/store/slices/credentials';
 import { noteJoined } from '../../src/core/store/slices/joined';
 import { receive } from '../../src/core/store/slices/notifications';
 import { Header } from '../../src/ui/shell/Header';
 import { headerItem as bellItem } from '../../src/ui/shell/header/bell';
+import { headerItem as credentialsItem } from '../../src/ui/shell/header/credentials';
 import { headerItem as joinedItem, JoinedNotice } from '../../src/ui/shell/header/joined';
 import { notification } from '../core/notifications/rows';
 import { boardWorld } from '../core/whiteboards/world';
@@ -59,5 +61,19 @@ describe('joined notice', () => {
     expect(notices).toContainElement(screen.getByTestId('shell.joined'));
     expect(notices).toContainElement(screen.getByTestId('bell.toasts'));
     expect(notices).toHaveClass('col-span-2', 'lg:col-span-1', 'lg:col-start-2');
+  });
+
+  it('puts the credential rotation toast in the notice row below the bar', async () => {
+    const w = await boardWorld();
+    w.store.update('session', (session) => ({ ...session, phase: 'unlocked' }));
+    act(() => noteCredentialRotation(w.store, { result: { status: 'blocked', kinds: ['mailbox'] }, at: 0 }));
+    mount(w, [{ path: '/', element: <Header items={[credentialsItem]} /> }], '/');
+    const actions = screen.getByTestId('shell.header.items');
+    const notices = screen.getByTestId('shell.header.notices');
+    const rotation = screen.getByTestId('credential-rotation');
+    expect(notices).toContainElement(screen.getByTestId('credential-rotation.item'));
+    expect(actions).not.toContainElement(rotation);
+    expect(rotation).toHaveClass('w-full', 'empty:hidden');
+    expect(rotation).not.toHaveClass('fixed');
   });
 });
