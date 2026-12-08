@@ -117,7 +117,9 @@ own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.w
 and adds what the release needs; its pf reload
 pauses the work VMs' internet for seconds, work-vms.md §3), and `npm install -g @anthropic-ai/claude-code@<V>` as
 the administrator the release command signs in as (`sudo` names them), into the daemon's `PATH`, when the `claude`
-there is not the pin `<V>` of the release's `images/versions.json`. A changed `EXTRAS` takes effect with the next
+there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
+browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
+alone; a stripped device without it stays without (`claude=absent`, rule E-62). A changed `EXTRAS` takes effect with the next
 release that switches the runner. Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
 after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again, the way
 back failed or a fault left the switch's state unknown, 4 an image build or a host part failed (the new runner runs,

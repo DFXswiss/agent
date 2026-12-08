@@ -122,6 +122,12 @@ def test_only_devices_that_announced_subscriptions_are_used(tool: Tool, hub: Hub
     assert tool.run("subscriptions", "add", "--name", "x")[1]["reason"] == "device_outdated"
     assert tool.run("subscriptions", "add", "--name", "x", "--device", device)[1]["reason"] == "device_outdated"
     state_of(hub).outdated.clear()
+    # the device of 2026-12-07: its login program is missing, so it is not chosen and the answer names the cause
+    state_of(hub).cli_missing.add(device)
+    for argv in (("add", "--name", "x"), ("add", "--name", "x", "--device", device)):
+        refused = tool.run("subscriptions", *argv)[1]
+        assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing"), argv
+    state_of(hub).cli_missing.clear()
     relay(hub).script["claude.login"] = [[({"step": "failed", "code": "login_cli_failed"}, True)]]
     failed = tool.run("subscriptions", "add", "--name", "x", "--wait", "5")[1]
     assert (failed["error"], failed["failure"]) == ("device_request_failed", "login_cli_failed")

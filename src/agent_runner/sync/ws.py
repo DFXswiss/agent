@@ -107,6 +107,36 @@ session, counting the week of its model's family (ADR-641 sections 2, 3 and 6)."
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
+LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
+"""The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
+`subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`)."""
+LOGIN_CLI_MISSING = "login.cli_missing"
+"""Announced instead of `LOGIN_FEATURES` while the login program is missing (`login_ready`): the hub then chooses
+another device for a login, and the clients name the cause (`login_cli_missing`) when no device can serve it."""
+
+
+def login_ready(context: Any) -> bool:
+    """Whether the login programs (`LOGIN_ARGV` and `SUBSCRIPTION_LOGIN_ARGV`, 05-runner.md section 11.2) resolve in
+    the daemon's `PATH` exactly as a login would start them (`login.relay.resolve`, the lookup of the doctor check
+    `login_cli` as well). Production 2026-12-07: a device without Claude Code on its host announced `subscriptions`,
+    the hub chose it, and every login there ended at once with `login_cli_failed`. A context without the login
+    settings (no `config`) has nothing to check."""
+    config = getattr(context, "config", None)
+    wanted = [
+        argv for argv in (getattr(config, "login_argv", None), getattr(config, "subscription_login_argv", None)) if argv
+    ]
+    if not wanted:
+        return True
+    from agent_runner.login import relay  # noqa: PLC0415 - the login area is loaded only when a check is due
+
+    env = getattr(getattr(context, "host", None), "env", None) or {}
+    path = str(env.get("PATH", ""))
+    try:
+        for argv in wanted:
+            relay.resolve(tuple(argv), path)
+    except relay.LoginFailed:
+        return False
+    return True
 
 
 def features(context: Any) -> tuple[str, ...]:
@@ -114,9 +144,13 @@ def features(context: Any) -> tuple[str, ...]:
     App or the GitHub App) has its client ID; `github.oauth_app` - the OAuth App's (its token reaches every
     repository of the account; the web sends the step "connect" of a held operation only to such a device);
     `github.operator` - the operator's GitHub account is configured (users approved for it connect without a device
-    flow, ADR-053)."""
+    flow, ADR-053). While the login program is missing (`login_ready`) `LOGIN_FEATURES` give way to
+    `LOGIN_CLI_MISSING`; the check runs at every connection, so a device announces the logins again at the first
+    connection after the program was installed (the release restarts the daemon, else restart it)."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
+    if not login_ready(context):
+        found = [name for name in found if name not in LOGIN_FEATURES] + [LOGIN_CLI_MISSING]
     oauth = getattr(config, "github_oauth_client_id", None)
     if oauth or getattr(config, "github_client_id", None):
         found.append(DEVICE_FLOW)
@@ -246,6 +280,8 @@ class WsClient:
         self.connects = 0
         # True while a socket is open (metric `agent_runner_device_hub_connected`, RUN-15).
         self.connected = False
+        self.announced: tuple[str, ...] = ()
+        """The features the current connection announced (`run`, `_heartbeats`)."""
         self._beat = asyncio.Event()
 
     def beat_soon(self) -> None:
@@ -277,11 +313,16 @@ class WsClient:
         return frame
 
     async def _heartbeats(self, socket: Socket) -> None:
+        """Heartbeats until the announcement of this connection no longer holds (`features`, for example the login
+        program was installed or removed): then the session ends, and the next connection announces the new set."""
         while True:
             self._beat.clear()
             for frame in split_heartbeat(await self.heartbeat_frame()):
                 await socket.send(frame)
             await self._next_beat()
+            if features(self.context) != self.announced:
+                self.line("features_changed")
+                return
 
     async def _next_beat(self) -> None:
         period = asyncio.ensure_future(self.sleep(HEARTBEAT_S))
@@ -363,7 +404,8 @@ class WsClient:
             named = await self.name_headers()
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
-                headers = {**signed.headers, FEATURES_HEADER: ",".join(features(self.context)), **named}
+                self.announced = features(self.context)
+                headers = {**signed.headers, FEATURES_HEADER: ",".join(self.announced), **named}
                 async with self.connect(self.url, headers) as socket:
                     started = self.clock()
                     self.connects += 1

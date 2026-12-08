@@ -49,7 +49,9 @@
   a device (`agent_platform.githubapp`); `--private-key`, `--client-id` and `--installation` only go with `--app-id`.
 - `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
   the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
-  subscription record itself.
+  subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
+  chooses it; `devicereq.serving_device`): a device whose login program is missing is never chosen, and without
+  another one the answer is `no_device` with `login_cli_missing`.
 """
 
 from __future__ import annotations
@@ -81,9 +83,11 @@ from agent_platform.devicereq import (
     GITHUB_OAUTH_APP,
     GITHUB_SIGN_IN,
     REQUEST,
+    SUBSCRIPTION_LOGIN,
     choose_device,
     finish,
     resume,
+    serving_device,
     show_in_browser,
     submit,
     wait,
@@ -480,7 +484,9 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
         return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
     if args.code:
         raise PlatformError("invalid_argument")
-    prepared = submit(account, choose_device(account, args.device), "claude.login", {"mode": args.mode})
+    # only a device whose login program is there (`subscription_login`, as the web chooses it), never any device
+    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True)
+    prepared = submit(account, (device, keys), "claude.login", {"mode": args.mode})
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], "authorize the Claude login at")
