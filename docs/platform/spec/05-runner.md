@@ -2908,7 +2908,8 @@ Pipeline for every `request_operation`:
    the ping `operation.finished`). At `until` it is rejected with the original code and the message "…not connected
    within 15 minutes" (audited like every rejection). Flood limits: at most 3 held operations per session at a time
    (more are rejected at once as before) and at most one `waiting` event per session and reason per
-   60 s. The registration expiry (10 min in `received`) counts for a held operation from the end of the hold.
+   60 s. The registration expiry (10 min in `received`) counts for a held operation from the end of the hold, and so
+   do the 29 min after which an `accepted` operation is no longer executed (ADR-798 §5).
    A held operation whose session ended meanwhile (`stopping`, `stopped`, `failed`; closing a task stops its sessions)
    is rejected with `not_found` without running its checks.
    **Held for access (KOR-65, ADR-077).** A repository-level pre-check that GitHub refuses for access (`404`; `403`
