@@ -52,6 +52,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
   TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
   TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
+  // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there
+  DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
+  DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
+  TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -59,10 +63,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   TaskTable: {
     modules: ['src/ui/screens/tasks/OverviewScreen.tsx', 'src/ui/screens/tasks/TaskListScreen.tsx'],
     reason: 'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`)',
-  },
-  TreeList: {
-    modules: ['src/ui/screens/monitoring/MonitoringScreen.tsx', 'src/ui/screens/monitoring/UnassignedScreen.tsx'],
-    reason: 'the monitoring and its subpage of the entries it does not list – one navigation entry (`nested`)',
   },
   AttentionGroup: {
     modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
@@ -220,6 +220,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/ProviderList.tsx',
   ],
   '/settings/connections': ['src/ui/screens/home/Actions.tsx'],
+  '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
   '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
   // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],

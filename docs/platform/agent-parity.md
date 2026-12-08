@@ -217,7 +217,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | whiteboard-write | screens/whiteboard | `whiteboard add\|edit\|delete --notify` | done |
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
 | notifications-read | screens/notifications | `notifications read --id --all` | done |
-| monitoring | screens/monitoring (devices, VMs, sessions, work VMs) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
+| monitoring | screens/devices (the one card of a device with its VMs, sessions and work VMs below it, ADR-760), screens/monitoring (warnings, the unassigned VMs and sessions) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
 | audit | screens/audit (filters, the time window applied by the hub, rule E-58) | `audit --org --verify --action --actor --wg --task --session --from --to --before` | done |
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |

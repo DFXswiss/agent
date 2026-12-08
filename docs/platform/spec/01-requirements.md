@@ -125,7 +125,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 | ID | Ref | Requirement | Decision / interpretation | Comp | Spec | Tests |
 |---|---|---|---|---|---|---|
 | R-7.1 | [§7 b1](../KONZEPT.md#k-7-b1) | Full resource monitoring on the levels device → Lima VM → AI session. | | RUN, GST, HUB, MON | 08 | E2E-17 |
-| R-7.2 | [§7 b2](../KONZEPT.md#k-7-b2) | CPU, RAM, storage, network, runtime, reachability, state and free capacity are visible. | | RUN, HUB, WEB | 08, 02 §2.8 | E2E-17, E2E-47 |
+| R-7.2 | [§7 b2](../KONZEPT.md#k-7-b2) | CPU, RAM, storage, network, runtime, reachability, state and free capacity are visible. | The device level on its one card on the page Devices, VM and session below it (ADR-760 §7). | RUN, HUB, WEB | 08, 02 §2.8 | E2E-17, E2E-47 |
 | R-7.3 | [§7 b2](../KONZEPT.md#k-7-b2) | … and historised. | Raw 48 h, 5-min rollups 90 d at the hub; Prometheus retention as in the existing stack. | HUB, MON | 02 §2.8 | E2E-17 |
 | R-7.4 | [§7 b3](../KONZEPT.md#k-7-b3) | Reuse the monitoring stack of `DFXswiss/server`, in particular Grafana and proven components. | node_exporter textfile collector, Alloy push, Grafana provisioning files. ADR-018. | MON | 08 | E2E-17 |
 | R-7.5 | [§7 b4](../KONZEPT.md#k-7-b4) | Monitoring systems may run separately but must be technologically consistent. | Same exposition format, label and file conventions; patch for the infrastructure repo prepared, not pushed. | MON | 08 | E2E-17 |

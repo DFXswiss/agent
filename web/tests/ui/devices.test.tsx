@@ -12,12 +12,24 @@ import { HubError } from '../../src/core/net/signedFetch';
 import type { HubDevice } from '../../src/core/org/devices';
 import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry, setLog, setPlatform } from '../../src/core/store/slices/orgs';
-import { DevicesScreen, POLL_MS } from '../../src/ui/screens/devices/DevicesScreen';
+import { deviceListRows, DevicesScreen, POLL_MS, sameListRow } from '../../src/ui/screens/devices/DevicesScreen';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
-import { mount, names } from './org-world';
+import { mount as mountWorld, names } from './org-world';
 
 afterEach(() => vi.useRealTimers());
+
+/** The screen as `mountWorld` mounts it, with the live monitoring view and an overview that lists no device (the
+ *  measured values of a card and its VMs: `monitoring.test.tsx`). */
+function mount(w: OrgWorld, routes: Parameters<typeof mountWorld>[1], path: string, extra: object = {}) {
+  w.client.on('GET /v1/monitoring/overview', () => ({
+    devices: [],
+    vms: [],
+    sessions: [],
+    summary: { capacity_low: 0, memory_alarms: 0, unassigned: 0 },
+  }));
+  return mountWorld(w, routes, path, { watchMonitoring: () => () => undefined, ...extra });
+}
 
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
@@ -308,6 +320,13 @@ describe('hub paging', () => {
     mount(w, at, `/o/${w.org}/devices`);
     await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(1));
     // the size of the list is every device of the log
+    expect(item(dev2.id)).toHaveAttribute('aria-setsize', '2');
+    // an open card adds its rows to the entries of the list (the overview lists no VM of it: "No VMs")
+    await waitFor(() => expect(within(item(dev2.id)).getByTestId('devices.item.vms-toggle')).toBeVisible());
+    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.vms-toggle'));
+    expect(screen.getByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', dev2.id);
+    expect(item(dev2.id)).toHaveAttribute('aria-setsize', '3');
+    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.vms-toggle'));
     expect(item(dev2.id)).toHaveAttribute('aria-setsize', '2');
     fireEvent.click(screen.getByTestId('devices.list.load-more'));
     await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(2));
@@ -891,10 +910,13 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
       'devices.item.cpu',
     ]);
     expect(within(row).getByTestId('devices.item.memory.block').firstElementChild).toBe(memory);
-    // the cores stand in the CPU bar, not a second time in the details (06-web.md section 12.3b)
-    const details = within(row).getByTestId('devices.item.details');
-    expect(details).not.toHaveTextContent('CPUs');
-    expect(details).toHaveTextContent('Memory: 512 GiB');
+    // the cores stand in the CPU bar and the installed memory beside the memory bar with the reserve that makes its
+    // total smaller, not a second time in the details (06-web.md section 12.3b, ADR-760)
+    // (the busy device reports nothing else: no details at all)
+    expect(within(row).queryByTestId('devices.item.details')).toBeNull();
+    expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
+      '512 GiB installed; the bar counts the memory above the reserve the system keeps for itself',
+    );
     const badge = within(row).getByTestId('devices.item.capacity-low');
     expect(badge).toHaveTextContent('Capacity low: CPU');
     expect(badge).toHaveAttribute('data-reasons', 'cpu');
@@ -1362,8 +1384,8 @@ describe('whom a platform device serves (ADR-471)', () => {
 });
 
 describe('the whole organization (ADR-075)', () => {
-  it('shows the capacity details, the VMs with workgroup and sessions, and "Whole organization"', async () => {
-    const { w, one, devices } = await deviceWorld({ as: 'bob' });
+  it('shows the capacity details, each once, and "Whole organization"', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
     const dev1 = w.others.dev1;
     devices[0] = hubRow(dev1.id, {
       capacity: {
@@ -1378,14 +1400,9 @@ describe('the whole organization (ADR-075)', () => {
       },
       // the hub's session limit per VM of that capacity
       session_limit: 16,
-      vms: [
-        { vm_id: 'vm-1a2b3c4d', wg_id: one, state: 'running', sessions: 3 },
-        { vm_id: 'vm-5e6f7a8b', wg_id: 'unknown-wg', state: 'stopped', sessions: 0 },
-      ],
     });
     devices[1] = hubRow(w.others.dev2.id, {
       capacity: { ...CAPACITY, sessions_per_vm: 0, vms_max: 4 },
-      vms: [{ vm_id: 'vm-9c9c9c9c', wg_id: one, state: 'running', sessions: 5 }],
     });
     await w.world.batch(w.others.ada, [{ type: 'device_assign_org', device: dev1.id }]);
     await w.sync();
@@ -1398,7 +1415,6 @@ describe('the whole organization (ADR-075)', () => {
     const details = within(row).getByTestId('devices.item.details');
     for (const text of [
       'CPUs: 8',
-      'Memory: 16 GiB',
       'Free disk: 100.5 GiB',
       'Running VMs: 2',
       'Active sessions: 4',
@@ -1407,15 +1423,18 @@ describe('the whole organization (ADR-075)', () => {
     ]) {
       expect(details).toHaveTextContent(text);
     }
-    const vms = within(row).getAllByTestId('devices.vm');
-    expect(vms[0]).toHaveTextContent('vm-1a2b3c4d · One · 3 of 16 sessions');
-    expect(vms[0]).toHaveAttribute('data-wg', one);
-    expect(vms[0]).toHaveAttribute('data-sessions', '3');
-    expect(vms[1]).toHaveTextContent('vm-5e6f7a8b · Workgroup · 0 of 16 sessions');
+    // the installed memory stands beside the memory bar (8 of its 16 GiB above the reserve), not in the details
+    expect(details).not.toHaveTextContent('Memory');
+    expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
+      '16 GiB installed; the bar counts the memory above the reserve the system keeps for itself',
+    );
+    // the VMs of the user's workgroups are the drill-down of the card (the overview's, none here)
+    expect(within(row).getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
+    expect(screen.queryByTestId('devices.vm')).toBeNull();
     const other = item(w.others.dev2.id);
     expect(within(other).getByTestId('devices.item.details')).toHaveTextContent('Sessions per VM: no limit');
     expect(within(other).getByTestId('devices.item.details')).toHaveTextContent('VMs: up to 4');
-    expect(within(other).getByTestId('devices.vm')).toHaveTextContent('vm-9c9c9c9c · One · 5 sessions');
+    expect(within(other).queryByTestId('devices.item.memory.reserve')).toBeNull();
     expect(screen.queryByTestId('devices.unassign-org')).toBeNull();
     expect(screen.queryByTestId('devices.item.assign-org')).toBeNull();
   });
@@ -1530,6 +1549,37 @@ describe('unassign, unpair, rename', () => {
     expect(event.header).toMatchObject({ kind: 'device.profile', ref: dev2.id });
     fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.rename'));
     expect(screen.getByTestId('devices.rename.input')).toHaveValue('');
+  });
+});
+
+describe('the rows of the list', () => {
+  it('re-renders a card only when its content changed, a VM row by its fields', async () => {
+    const { w } = await deviceWorld({ as: 'bob' });
+    const row = (online: boolean) => ({
+      id: w.others.dev1.id,
+      label: null,
+      hint: null,
+      kind: 'org' as const,
+      platformSeq: null,
+      decertified: false,
+      workgroups: [],
+      explicit: [],
+      org: false,
+      selfJoined: false,
+      // a presence poll reads every hub row anew: a new object with the same content
+      hub: hubRow(w.others.dev1.id, { online }),
+    });
+    const context = { admin: false, toOrg: false, names: new Map<string, string>(), onOpen: () => undefined };
+    const [first] = deviceListRows([row(true)], context, null);
+    const [again] = deviceListRows([row(true)], context, null);
+    const [offline] = deviceListRows([row(false)], context, null);
+    expect(first).not.toBe(again);
+    expect(sameListRow(first!, again!)).toBe(true);
+    expect(sameListRow(first!, offline!)).toBe(false);
+    const none = { kind: 'none' as const, key: 'nv d', level: 1, of: 'device' as const, id: 'd' };
+    expect(sameListRow(none, { ...none })).toBe(true);
+    expect(sameListRow(none, { ...none, id: 'e' })).toBe(false);
+    expect(sameListRow(first!, none)).toBe(false);
   });
 });
 
