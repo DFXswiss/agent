@@ -502,10 +502,16 @@ def progress(view: dict[str, Any]) -> dict[str, Any]:
     return body if body is not None else {"step": "waiting"}
 
 
-def wait(account: Account, prepared: dict[str, Any], seconds: int, steps: frozenset[str]) -> dict[str, Any]:
-    """Read the request until its progress reaches one of `steps` or `seconds` passed; the last progress."""
+def check_wait(seconds: int) -> None:
+    """`invalid_argument` unless `seconds` is a wait `wait` takes (0 to `WAIT_MAX_S`); a command checks it before it
+    sends anything."""
     if not 0 <= seconds <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
+
+
+def wait(account: Account, prepared: dict[str, Any], seconds: int, steps: frozenset[str]) -> dict[str, Any]:
+    """Read the request until its progress reaches one of `steps` or `seconds` passed; the last progress."""
+    check_wait(seconds)
     deadline = time.monotonic() + seconds
     while True:
         found = progress(read(account, prepared))

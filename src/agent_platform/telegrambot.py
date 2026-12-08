@@ -251,6 +251,8 @@ def followed(account: Account, prepared: dict[str, Any], seconds: int) -> dict[s
 
 
 def link(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    # before anything is sent: a new request would replace the open link, whose code then never reaches the user
+    devicereq.check_wait(args.wait)
     if args.request is not None:
         return followed(account, devicereq.resume(account, args.request, (LINK_KIND,)), args.wait)
     _record, body = read_record(account, KIND)

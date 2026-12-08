@@ -125,8 +125,8 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox
 from agent_platform.devicereq import (
-    WAIT_MAX_S,
     Keys,
+    check_wait,
     device_keys,
     finish,
     progress,
@@ -657,8 +657,7 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
 
 
 def _wait_option(args: Any) -> None:
-    if not 0 <= args.wait <= WAIT_MAX_S:
-        raise PlatformError("invalid_argument")
+    check_wait(args.wait)
 
 
 def needs_screen(account: Account, prepared: dict[str, Any]) -> bool:

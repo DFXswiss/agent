@@ -476,6 +476,24 @@ def test_link_waits_for_the_device_and_names_the_code_on_stderr(
     no_token_anywhere(hub, done)
 
 
+def test_a_wait_out_of_range_sends_nothing(tool: Tool, hub: HubFake, account: User) -> None:
+    """`--wait` is checked before the request is sent: a new request would replace the open link."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hosted(hub, account, device)
+    code, started = tool.run("telegram", "link")
+    assert code == 0, started
+    sent = len(hub.requests)
+    before = json.dumps(relay_of(hub).requests, sort_keys=True, default=str)
+    for seconds in (-1, devicereq.WAIT_MAX_S + 1):
+        code, refused = tool.run("telegram", "link", f"--wait={seconds}")
+        assert (code, refused["error"]) == (1, "invalid_argument"), seconds
+        code, refused = tool.run("telegram", "link", "--request", started["request_id"], f"--wait={seconds}")
+        assert (code, refused["error"]) == (1, "invalid_argument"), seconds
+    assert json.dumps(relay_of(hub).requests, sort_keys=True, default=str) == before
+    assert [found.path for found in hub.requests[sent:] if found.method != "GET"] == []  # nothing was written
+
+
 def test_link_needs_the_bot_room_and_the_hosted_orchestrator_on_a_known_device(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
