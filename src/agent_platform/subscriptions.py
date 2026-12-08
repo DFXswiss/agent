@@ -150,7 +150,7 @@ from agent_platform.devicereq import (
 )
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import segment
+from agent_platform.hub import rate_pause, segment
 from agent_platform.orgs import find_org
 from agent_platform.resign import Resigner, left
 from agent_platform.sessions import metas
@@ -197,10 +197,6 @@ allows an agent or a browser session (`agent_hub.http.limits.SESSION_PER_MINUTE`
 second), so 200 logins started and followed leave room for the rest."""
 START_REQUESTS = 2
 """The requests of one start at most: the record written first (`PUT /v1/subscriptions/{id}`) and the login."""
-RATE_RETRY_FALLBACK_S = 1.0
-"""The wait after a read refused `rate_limited` without a usable `Retry-After`: the session bucket refills 10 requests
-a second, so one second frees more than a read needs (`community.RETRY_FALLBACK_S` waits 6 s for the community bucket,
-which refills one post every 6 s, ADR-069)."""
 MAX_FILE = 1024 * 1024
 STEPS = frozenset({"authorize", "verify", "done", "failed"})
 Target = tuple[str, Keys, bool]
@@ -923,10 +919,10 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
                 with account.rate_refusals():  # the rounds pace their reads themselves (docstring)
                     found = progress(read(account, prepared))
             except PlatformError as error:
-                if error.fields.get("hub_error") != "rate_limited":
+                pause = rate_pause(error)  # `Retry-After`, else the signed client's fallback
+                if pause is None:
                     raise
-                wait = error.fields.get("retry_after")
-                time.sleep(float(wait) if isinstance(wait, int) else RATE_RETRY_FALLBACK_S)
+                time.sleep(pause)
                 results.setdefault(record_id, _followed(record_id, prepared, {"step": "waiting"}))
                 open_ones += 1
                 continue

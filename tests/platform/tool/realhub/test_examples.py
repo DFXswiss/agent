@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.http import limits
 from agent_platform import cli, creds, lookup
 from agent_runner.crypto.ids import uuid7
 from tests.platform.tool.conftest import Tool, make_tool
@@ -196,6 +197,10 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
 def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
     # a device request the device double never answers (`credentials check`) waits one second, not its default 60
     monkeypatch.setattr(creds, "DEFAULT_WAIT_S", 1)
+    # the examples run back to back, far faster than any person: without the limit of an agent's key each one is judged
+    # on its merits (the tool waits out a `429 rate_limited`, `agent_platform.hub`, so at 600 a minute the run would
+    # take minutes; a refusal for the rate is no answer of an example)
+    monkeypatch.setitem(limits.PER_MINUTE, "agent", 1_000_000)
     values, ada = account(real)
     found = commands()
     order = [name for name in found if name not in EXCEPTIONS and name not in LAST] + list(LAST)
