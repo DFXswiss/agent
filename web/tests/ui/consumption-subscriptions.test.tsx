@@ -1,9 +1,10 @@
 // U-WEB-consumption (ADR-103 section 5, the owner's bug of 2026-12-04): every session row of the tab "Consumption"
 // names the Claude subscriptions that served it - an own record as "My subscriptions" names it (opened in the browser,
-// only when an own record served a session), another person's as "Subscription of <person>" - with its tokens, its
+// only when an own record served a session), another owner's further one as "Shared subscription (ID: …)" (ADR-703),
+// another person's own one as "Subscription of <person>" - with its tokens, its
 // share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
 // with its access; the tokens no subscription holds; an older hub's answer says "not reported".
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionSubscriptions, taskConsumption } from '../../src/core/consumption/consumption';
 import { setPhase } from '../../src/core/store/slices/session';
@@ -101,8 +102,8 @@ describe('the subscriptions of every session', () => {
     );
     expect(line(MAIN)).not.toHaveTextContent(SUB);
     expect(line(MAIN)).toHaveAttribute('data-current', SUB);
-    expect(line(MAIN)).toHaveTextContent('Subscription of');
-    expect(line(MAIN)).toHaveTextContent('2,000 tokens (30%;');
+    // another owner's further subscription: by its ID, never by its owner (ADR-703)
+    expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER}): 2,000 tokens (30%;`);
     expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
     expect(line(MAIN)).not.toHaveTextContent('now on no subscription');
     expect(line(CHILD)).toHaveTextContent(
@@ -121,7 +122,48 @@ describe('the subscriptions of every session', () => {
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('now on no subscription (API key)'));
     expect(line(MAIN)).not.toHaveTextContent('in use now');
     expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
+    expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`);
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
+  });
+
+  it('opens the own records once an own record served', async () => {
+    let own = false;
+    const t = await world((w) =>
+      body(
+        {
+          access: 'subscription',
+          current: null,
+          served: [served(OTHER, STRANGER, 10, 0.5), ...(own ? [served(SUB, w.me.id, 10, 0.5)] : [])],
+          unattributed_tokens: 0,
+        },
+        undefined,
+      ),
+    );
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
+    expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
+    own = true;
+    fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Team: 10 tokens'));
+    expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(1);
+  });
+
+  it('names another owner’s further subscription by its ID, never by its owner, and another person’s own one by them', async () => {
+    const PRIMARY = '0190f000-0000-7000-8000-000000000603';
+    await world(() =>
+      body(
+        {
+          access: 'subscription',
+          current: null,
+          served: [served(OTHER, STRANGER, 10, 0.5), served(PRIMARY, STRANGER, 10, 0.5, true)],
+          unattributed_tokens: 0,
+        },
+        undefined,
+      ),
+    );
+    // ADR-703: also one the list does not hold (cut by its bound, or no longer shared); ADR-103 section 3: the owner's
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
+    expect(line(MAIN)).toHaveTextContent('Subscription of');
+    expect(line(MAIN)).not.toHaveTextContent(PRIMARY);
   });
 
   it('names an own record it cannot read "subscription" and a session that never started', async () => {

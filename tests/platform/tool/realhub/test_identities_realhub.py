@@ -16,7 +16,7 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.orgs.support import Actor
 
-from .support import Person, RealHub, pair, person, run_ok
+from .support import Person, RealHub, online, pair, person, run_ok
 
 COMPANY = {
     "token": "ghp_company",
@@ -87,6 +87,7 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     device, _seq = real.fleet.platform_device()
     real.fleet.platform.post({"type": "org_platform_access", "org": org, "granted": True})
     run_ok(ada.tool, "device", "assign", "--wg", wg)
+    online(real, device)  # a connection goes to the device the hub prefers, an online one (#656)
     # connected through the device, sealed here for the org's device, stored by the hub's checks
     connected = connect(real, ada, device, org)
     identity = connected["identity_id"]
@@ -110,7 +111,9 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     code, refused = ada.tool.run("github", "default", "set", "--org", org, "--identity", identity)
     assert (code, refused["hub_error"], refused["devices"]) == (1, "peer_outdated", [device.id])
     real.fleet.execute(
-        "UPDATE hub.device SET features = %s WHERE id = %s", ["github.identities", "github.enablement"], device.id
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        ["log.agents_alongside", "github.identities", "github.enablement"],
+        device.id,
     )
     run_ok(ada.tool, "github", "default", "set", "--org", org, "--identity", identity)
     # a workgroup's default and a task's choice need the account enabled for the workgroup (ADR-113)
@@ -138,4 +141,11 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     # removed with its defaults
     removed = run_ok(ada.tool, "github", "remove", "--identity", identity)
     assert (removed["status"], removed["owner_kind"]) == ("removed", "org")
-    assert run_ok(ada.tool, "github", "accounts") == {"ok": True, "identities": [], "defaults": [], "enablement": []}
+    left = run_ok(ada.tool, "github", "accounts")
+    # the hub's choice of every workgroup (#656, with the accounts of other people since #628): no account is usable
+    # or automatic any more
+    choices = left.pop("choices")
+    assert left == {"ok": True, "identities": [], "defaults": [], "enablement": []}
+    assert wg in {choice["wg_id"] for choice in choices}
+    nothing: dict[str, Any] = {"usable": [], "usable_others": [], "automatic": None}
+    assert all(choice == {"wg_id": choice["wg_id"], **nothing} for choice in choices)

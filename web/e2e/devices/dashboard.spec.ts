@@ -7,12 +7,13 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { freshUser } from '../helpers/tasks.ts';
+import { openPage } from '../helpers/nav.ts';
 
 /** Opens the dashboard from the menu: the bottom bar on a phone, else the main navigation. */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
-  else await page.getByTestId('shell.nav.tasks').click();
+  else await openPage(page, 'tasks');
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
@@ -76,14 +77,15 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await expect(count(page, 'urgency.high')).toHaveAttribute('data-count', '1');
   await expect(count(page, 'urgency.normal')).toHaveAttribute('data-count', '1');
   await expect(page.getByTestId('dashboard.counts.total')).toHaveText('Tasks: 3');
-  // the start page's tiles of the open tasks (HOT-53): captured and never started, so no agent works on any of them -
-  // nobody booked them done, their "result" is up to a person
-  await expect(count(page, 'overview.result')).toHaveAttribute('data-count', '3');
+  // the start page's tiles of the open tasks (HOT-53, 06-web.md section 4.0): captured and never started, so nobody
+  // started an agent on any of them - "No agent started" (`done/unstarted`), not "Result ready"
+  await expect(count(page, 'overview.todo')).toHaveAttribute('data-count', '3');
+  await expect(count(page, 'overview.result')).toHaveAttribute('data-count', '0');
   await expect(count(page, 'overview.working')).toHaveAttribute('data-count', '0');
   await expect(count(page, 'overview.answer')).toHaveAttribute('data-count', '0');
-  await count(page, 'overview.result').click();
+  await count(page, 'overview.todo').click();
   await expect(rows).toHaveCount(3);
-  await expect(page.getByTestId('tickets.filter.overview')).toHaveValue('result');
+  await expect(page.getByTestId('tickets.filter.overview')).toHaveValue('todo');
   await count(page, 'overview.working').click();
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await count(page, 'overview.working').click();
@@ -130,7 +132,10 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
 
   // a changed status moves the counters (the row frame reaches the dashboard)
   await page.getByTestId('tickets.filter.status').selectOption('');
-  await rows.filter({ hasText: 'Weekly report' }).click();
+  // the row's link, as a person taps it: a row below the fold renders its content (`content-visibility: auto`) only
+  // once scrolled into view, and a click on the bare row before that follows no link (the views, grouping and labels
+  // controls of ADR-455 put this row below the fold of a phone)
+  await rows.filter({ hasText: 'Weekly report' }).getByRole('link').first().click();
   // the task's fields are in the header of every tab but "Claude Code", the first one (KONZEPT E-43)
   await page.getByTestId('task.tabs.chat').click();
   await page.getByTestId('task.fields.status').selectOption('inProgress');
@@ -138,6 +143,6 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await openTasks(page);
   await expect(count(page, 'status.inProgress')).toHaveAttribute('data-count', '1');
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '2');
-  // a status set by hand starts no agent: still no agent works on it
-  await expect(count(page, 'overview.result')).toHaveAttribute('data-count', '3');
+  // a status set by hand starts no agent: still nobody started an agent on any of them
+  await expect(count(page, 'overview.todo')).toHaveAttribute('data-count', '3');
 });

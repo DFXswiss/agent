@@ -48,7 +48,26 @@
               "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
             },
             "minItems": 0,
-            "maxItems": 16
+            "maxItems": 32
+          },
+          "can": {
+            "type": "array",
+            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc)",
+            "items": {
+              "enum": [
+                "github_sign_in",
+                "github_oauth_app",
+                "subscription_login",
+                "subscription_parallel",
+                "subscription_screen"
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 5
+          },
+          "in_wg": {
+            "type": "boolean",
+            "description": "with the query wg: the device is assigned to that workgroup for the caller"
           }
         },
         "required": [
@@ -57,12 +76,24 @@
           "org_id",
           "wg_ids",
           "online",
-          "last_seen_at"
+          "last_seen_at",
+          "can"
         ],
         "additionalProperties": false
       },
       "minItems": 0,
       "maxItems": 1000
+    },
+    "preferred": {
+      "description": "with the query purpose: the device the purpose goes to by default (the first one that serves it and is online; for pull_status the first one that serves it), null without one",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

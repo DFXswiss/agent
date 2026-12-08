@@ -22,7 +22,7 @@ import {
   removeRunner,
 } from '../fixtures/identity.ts';
 import { anonymous, uuid } from '../fixtures/platform.ts';
-import { inviteSecrets, parseCode } from '../../../web/src/core/crypto/invite';
+import { inviteSecrets, parseCode, signLookup } from '../../../web/src/core/crypto/invite';
 
 const ID = /^[A-Za-z0-9_-]+$/;
 
@@ -30,6 +30,12 @@ async function idOf(code: string): Promise<string> {
   const id = (await inviteSecrets(parseCode(code))).inviteId;
   if (!ID.test(id)) throw new Error(`not an invite ID: ${id}`);
   return id;
+}
+
+/** The lookup body of a code with its proof `lookup_sig` (an org invitation requires it). */
+async function lookupOf(code: string): Promise<{ invite_id: string; lookup_sig: string }> {
+  const secrets = await inviteSecrets(parseCode(code));
+  return { invite_id: await idOf(code), lookup_sig: await signLookup(secrets) };
 }
 
 test('@E2E-03 @R-1.4 @R-1.10 @R-1.11 @R-1.12 @R-P.5 used, expired and revoked invitation codes are unknown and their packages deleted', async ({
@@ -48,7 +54,7 @@ test('@E2E-03 @R-1.4 @R-1.10 @R-1.11 @R-1.12 @R-P.5 used, expired and revoked in
     await openInvite(stranger.page, code);
     await expect(stranger.page.getByTestId('invite.invalid')).toHaveAttribute('data-code', 'invite_unknown');
     await anonymousBudget(COST.lookup);
-    const lookup = await anonymous(stranger.page, 'POST', '/v1/invites/lookup', { invite_id: await idOf(code) });
+    const lookup = await anonymous(stranger.page, 'POST', '/v1/invites/lookup', await lookupOf(code));
     expect(lookup).toMatchObject({ status: 404, body: { error: 'invite_unknown' } });
   };
   const packageOf = async (code: string) =>
@@ -82,8 +88,12 @@ test('@E2E-03 @R-1.4 @R-1.10 @R-1.11 @R-1.12 @R-P.5 used, expired and revoked in
   // Expired: an invitation valid for 5 s; the hub refuses it once the time has passed, the expiry job deletes it.
   const expiring = await inviteByApi(ada.user, org, 5_000);
   await anonymousBudget(COST.lookup);
-  const lookup = await anonymous(stranger.page, 'POST', '/v1/invites/lookup', { invite_id: expiring.inviteId });
+  const lookup = await anonymous(stranger.page, 'POST', '/v1/invites/lookup', await lookupOf(expiring.code));
   expect(lookup.status).toBe(200);
+  // without the proof of the code the org invitation is not answered
+  await anonymousBudget(COST.lookup);
+  const unproven = await anonymous(stranger.page, 'POST', '/v1/invites/lookup', { invite_id: expiring.inviteId });
+  expect(unproven).toMatchObject({ status: 404, body: { error: 'invite_unknown' } });
   await stranger.page.waitForTimeout(6_000);
   await unknown(expiring.code);
   await expect

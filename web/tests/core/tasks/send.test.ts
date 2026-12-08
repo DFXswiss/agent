@@ -33,6 +33,7 @@ import {
   wrapCredentialKey,
   writableWorkgroups,
 } from '../../../src/core/tasks/send';
+import { record as attentionRecord } from '../attention/rows';
 import { candidate, sessionRow, taskRow, type TaskWorld, taskWorld } from './world';
 
 const WG_PATH = (t: TaskWorld) => `GET /v1/workgroups/${t.wg}`;
@@ -130,6 +131,14 @@ describe('prepareTask', () => {
     expect(chosen.body.github_identity).toBe(id);
     const automatic = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x' });
     expect(automatic.body).not.toHaveProperty('github_identity');
+  });
+
+  it("sends the chosen model with the task, none for the person's default (ADR-641)", async () => {
+    const t = await taskWorld();
+    const chosen = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x', modelId: 'claude-opus-5-5' });
+    expect(chosen.body.model_id).toBe('claude-opus-5-5');
+    const fallback = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x' });
+    expect(fallback.body).not.toHaveProperty('model_id');
   });
 
   it('refuses without write access, without text, above the size limit and in a blocked org', async () => {
@@ -562,6 +571,24 @@ describe('loadTask', () => {
     expect((await loadTask(t.context, 'x')).task_id).toBe(taskRow(t).task_id);
     expect(t.store.getState().tasks.tasks).toEqual({});
     expect(t.store.getState().tasks.sessions).toEqual({});
+  });
+
+  it('keeps the model switch the hub names and never takes an older attention record back', async () => {
+    const t = await taskWorld();
+    const task = taskRow(t).task_id;
+    const served = { at: '2026-11-24T13:05:00.000Z', cause: 'exhausted' };
+    const record = (seq: number) =>
+      attentionRecord(task, { category: 'working', reason: 'working', ref_kind: null, ref_id: null, seq });
+    let answer: Record<string, unknown> = { model_switch: served, attention: record(2) };
+    t.client.on(`GET /v1/tasks/${task}`, () => ({ task: taskRow(t), sessions: [], transitions: [], ...answer }));
+    await loadTask(t.context, task);
+    expect(t.store.getState().tasks.modelSwitches[task]).toEqual(served);
+    expect(t.store.getState().attention.rows[task]?.seq).toBe(2);
+    // an older answer: its attention record does not go back; an older hub names no switch (none is kept)
+    answer = { attention: record(1) };
+    await loadTask(t.context, task);
+    expect(t.store.getState().attention.rows[task]?.seq).toBe(2);
+    expect(t.store.getState().tasks.modelSwitches[task]).toBeNull();
   });
 });
 

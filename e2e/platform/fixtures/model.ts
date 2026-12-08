@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { formatMoney, formatNumber } from '../../../web/src/core/i18n/format';
 import { formatPercent } from '../../../web/src/core/monitoring/units';
+import { navTo } from './nav.ts';
 import type { Orchestrator } from './orchestrator.ts';
 import { uuid } from './platform.ts';
 
@@ -84,7 +85,9 @@ export const loadModelScenario = (orchestrator: Orchestrator, scenario: unknown,
 export const connectedDevices = async (orchestrator: Orchestrator, since?: string): Promise<string[]> =>
   (
     await orchestrator.hubQuery<{ id: string }>(
-      `SELECT device_id::text AS id FROM hub.device_presence${since ? ` WHERE connected_at > '${since}'` : ''}`,
+      `SELECT device_id::text AS id FROM hub.device_presence WHERE disconnected_at IS NULL${
+        since ? ` AND connected_at > '${since}'` : ''
+      }`,
     )
   ).map((row) => row.id);
 
@@ -231,10 +234,16 @@ export async function usageScenario(orchestrator: Orchestrator, scenario: Record
   if (answer.restarted.length > 0) await devicesOnline(orchestrator, before);
 }
 
-/** The settings screen through the header link (a reload would ask for the passkey again). */
-export async function openSettings(page: Page): Promise<void> {
-  await page.getByTestId('shell.settings').click();
-  await expect(page.getByTestId('credentials.section')).toBeVisible({ timeout: 30_000 });
+/** A page of the former settings through the navigation tree (a reload would ask for the passkey again): by default
+ *  "Model access" of the category "AI subscriptions" (`/subscriptions/access`: model access, credentials, the
+ *  subscription login and its mailbox, ADR-642), waiting for the section `ready`. */
+export async function openSettings(
+  page: Page,
+  id = 'subscriptions-access',
+  ready = 'credentials.section',
+): Promise<void> {
+  await navTo(page, id);
+  await expect(page.getByTestId(ready)).toBeVisible({ timeout: 30_000 });
 }
 
 /** Saves the model access preference (and model: null = the default of the access kind) in the settings. */

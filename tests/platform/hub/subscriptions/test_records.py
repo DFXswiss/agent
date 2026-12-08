@@ -206,7 +206,8 @@ def test_delete_removes_a_further_or_the_primary_record_and_notices_the_devices(
     assert _changed(client) == [writer.id]
     assert writer.browser.delete(f"/v1/subscriptions/{legacy['header']['id']}").status_code == 200
     assert writer.browser.get(f"/v1/me/credentials/{KIND}").status_code == 404
-    assert writer.browser.get("/v1/me/subscriptions").json() == {"subscriptions": []}
+    empty = {"subscriptions": [], "shared": [], "shared_truncated": False}
+    assert writer.browser.get("/v1/me/subscriptions").json() == empty
     assert [row[5]["kind"] for row in desk.audit("credential.delete")] == [KIND, KIND]
 
 
@@ -286,10 +287,20 @@ def _online(desk: Desk, device: Actor) -> None:
     now = desk.hub.clock()
     desk.world.rows(
         "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
-        " VALUES (%s, 'test', %s, %s) RETURNING device_id",
+        " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id) DO UPDATE SET connected_at = EXCLUDED.connected_at,"
+        " last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL RETURNING device_id",
         device.id,
         now,
         now,
+    )
+
+
+def _offline(desk: Desk, device: Actor) -> None:
+    """The device's connection ends: the hub keeps the row with its last contact time (agent_hub.stream.presence)."""
+    desk.world.rows(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s RETURNING device_id",
+        desk.hub.clock(),
+        device.id,
     )
 
 
@@ -317,11 +328,11 @@ def test_the_measuring_device_renews_a_further_subscription(desk: Desk) -> None:
     # device that wrote the stored version may (it finishes its renewal)
     by_owner = desk.record(writer, KIND, record_id=record_id, version=3)
     assert _put(writer, by_owner, 2).json() == {"version": 3}
-    desk.world.rows("DELETE FROM hub.device_presence WHERE device_id = %s RETURNING device_id", device.id)
+    _offline(desk, device)
     late = desk.record(writer, KIND, record_id=record_id, version=4, author=device)
     assert _device_put(client, writer, late, 3, None).status_code == 403
     _online(desk, device)
     assert _device_put(client, writer, late, 3, None).json() == {"version": 4}
-    desk.world.rows("DELETE FROM hub.device_presence WHERE device_id = %s RETURNING device_id", device.id)
+    _offline(desk, device)
     again = desk.record(writer, KIND, record_id=record_id, version=5, author=device)
     assert _device_put(client, writer, again, 4, None).json() == {"version": 5}

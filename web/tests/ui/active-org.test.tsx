@@ -1,5 +1,6 @@
 // U-WEB-settings (KOR-68): the organization of the settings sections of the active org – its name, the choice in
-// place (active and last used), the names read from the logs, and the line without any org.
+// place (active and last used; on a page of an organization also its address, ADR-642), the names read from the logs,
+// and the line without any org.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,11 +13,18 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { ActiveOrg } from '../../src/ui/settings/ActiveOrg';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 
-function mountPicker(t: TaskWorld, locale: 'en' | 'de' = 'en') {
+function mountPicker(t: TaskWorld, locale: 'en' | 'de' = 'en', path = '/') {
   const activate = vi.fn((org: string) => setActiveOrg(t.store, org));
   const rememberOrg = vi.fn();
   const app = { store: t.store, tasks: t.context, activate, rememberOrg } as never;
-  const router = createMemoryRouter([{ path: '/', element: <ActiveOrg testId="x.org" /> }], { initialEntries: ['/'] });
+  const element = <ActiveOrg testId="x.org" />;
+  const router = createMemoryRouter(
+    [
+      { path: '/', element },
+      { path: '/o/:org/billing', element },
+    ],
+    { initialEntries: [path] },
+  );
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
@@ -24,7 +32,7 @@ function mountPicker(t: TaskWorld, locale: 'en' | 'de' = 'en') {
       </I18nProvider>
     </AppEnvProvider>,
   );
-  return { activate, rememberOrg };
+  return { activate, rememberOrg, router };
 }
 
 describe('active org of the settings', () => {
@@ -74,6 +82,24 @@ describe('active org of the settings', () => {
     expect(rememberOrg).toHaveBeenCalledWith(t.org);
     expect(select).toHaveValue(t.org);
     expect(select).not.toHaveTextContent('Organisation wählen');
+  });
+
+  it('opens the same page of the chosen organization on a page of an organization (ADR-642)', async () => {
+    const t = await taskWorld();
+    const other = '0190f000-0000-7000-8000-0000000000fd';
+    setProfile(t.store, {
+      orgs: [
+        { org_id: t.org, role: 'admin', private: false, default_wg: t.wg },
+        { org_id: other, role: 'member', private: false, default_wg: t.wg },
+      ],
+    });
+    setActiveOrg(t.store, t.org);
+    const { activate, router } = mountPicker(t, 'en', `/o/${t.org}/billing`);
+    act(() => {
+      fireEvent.change(screen.getByTestId('x.org.select'), { target: { value: other } });
+    });
+    expect(activate).toHaveBeenCalledWith(other);
+    expect(router.state.location.pathname).toBe(`/o/${other}/billing`);
   });
 
   it('survives a log that cannot be read', async () => {

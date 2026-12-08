@@ -7,11 +7,18 @@ commit), the reads in `agent_hub.tasks.read` and `agent_hub.tasks.queue`. Reads 
 malformed and forbidden IDs alike; writes `403 forbidden` on a known task without `task:write` (03-api.md section 1).
 There is no project level anywhere (R-2.10): organization → workgroup → task. The task's GitHub identity
 (`github_identity` of `POST /v1/tasks`, ADR-078) is checked by the service; `PUT /v1/tasks/{task}/github-identity`
-lives in `agent_hub.github.routes`. The ticket fields (ADR-107, E-41): `POST /v1/tasks` with only the `task.meta`
-captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, urgency, person and topic
-(`agent_hub.tasks.fields`), and the task list filters by them. `POST /v1/device/pr-outcomes` (`device:session`,
-HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
-pull requests all ended as completed (`agent_hub.tasks.completion`).
+lives in `agent_hub.github.routes`. The task's model (`model_id` of `POST /v1/tasks`, KONZEPT E-65, ADR-641) is
+checked by the service; `PUT /v1/tasks/{task}/model` lives in `agent_hub.models.routes`. The ticket fields (ADR-107,
+E-41): `POST /v1/tasks` with only the `task.meta` captures a task without an agent, `PUT /v1/tasks/{task}/fields`
+changes status, urgency, person and topic (`agent_hub.tasks.fields`), and the task list filters by them.
+`POST /v1/device/pr-outcomes` (`device:session`, HOT-53): the device reports what became of the pull requests its
+sessions opened, and the system books a task whose pull requests all ended as completed (`agent_hub.tasks.completion`).
+Links between two tasks (ADR-455 section 4): `POST`/`GET /v1/tasks/{task}/links` and
+`DELETE /v1/tasks/{task}/links/{link}` (`agent_hub.tasks.links`); a captured task may come from a bulk import
+(`imported`, ADR-455 section 7). The counters of the task
+dashboard (ADR-108 section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller but the
+ones it leaves out (`GET /v1/me/tasks/counts?exclude_org=…`) or over the workgroups it chose (`?wg=…`), rule E-58:
+counted once by the hub.
 """
 
 from __future__ import annotations
@@ -23,25 +30,31 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from agent_hub.agents.identity import actor
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS
 from agent_hub.attention.read import readable_workgroups
+from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
+from agent_hub.crypto.ids import is_uuid7
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
+from agent_hub.orgs.logs import member_orgs
+from agent_hub.placement.service import AUTOMATIC, Requested
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, fields, queue, read, service
+from agent_hub.tasks import completion, fields, links, queue, read, service
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -67,7 +80,8 @@ class CreateTaskRequest(BaseModel):
     task_id: str
     wg_id: str
     events: list[dict[str, Any]] = Field(min_length=1, max_length=2)
-    placement: Placement | None = None
+    placement: Placement | Literal["automatic"] | None = None
+    """A device (and VM), or `"automatic"`: the scheduler chooses and the workgroup default does not apply."""
     github_identity: str | None = None
     analysis: dict[str, Any] | None = None
     modes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]] = Field(
@@ -80,6 +94,20 @@ class CreateTaskRequest(BaseModel):
     """The user's hosted orchestrator (ADR-320 section 1)."""
     start: StrictBool = False
     """Start the main session without a first prompt (only `task.meta`; KONZEPT E-56, ADR-544)."""
+    model_id: ModelId | None = None
+    """The task's model (KONZEPT E-65, ADR-641 section 1); omitted: the owner's default. Null is no model ID."""
+    imported: StrictBool = False
+    """A captured task from a bulk import (ADR-455 section 7)."""
+
+
+class LinkRequest(BaseModel):
+    """Body of `POST /v1/tasks/{task}/links` (ADR-455 section 4, `agent_hub.tasks.links`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    link_id: str
+    to_task_id: str
+    kind: str
+    direction: str = links.OUT
 
 
 class FieldsRequest(BaseModel):
@@ -145,11 +173,13 @@ def body_id(text: str, pointer: str) -> UUID:
 
 
 def _run(context: HubContext, write: Any, *args: Any) -> dict[str, Any]:
-    """Run a write of the service, then announce its effects (after the commit)."""
+    """Run a write of the service, then announce its effects and publish its notification rows with their recipients'
+    unread counts (after the commit, on this worker thread: `agent_hub.notifications.rules.publish_rows`)."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
     outcome: service.Outcome = write(context, *args)
     outcome.announce()
+    publish_rows(outcome.notices, context.pool)
     return outcome.body
 
 
@@ -157,13 +187,17 @@ def _run(context: HubContext, write: Any, *args: Any) -> dict[str, Any]:
 async def create_task(context: Context, principal: CurrentPrincipal, body: CreateTaskRequest) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     task_id, wg_id = body_id(body.task_id, "/task_id"), body_id(body.wg_id, "/wg_id")
-    requested = None
-    if body.placement is not None:
+    requested: Requested = None
+    if isinstance(body.placement, str):
+        requested = AUTOMATIC
+    elif body.placement is not None:
         vm = body.placement.vm_id
         if vm is not None and VM_ID.fullmatch(vm) is None:
             raise HubError("request_invalid", detail={"pointers": ["/placement/vm_id"]})
         requested = (body_id(body.placement.device_id, "/placement/device_id"), vm)
     identity = None if body.github_identity is None else body_id(body.github_identity, "/github_identity")
+    if "model_id" in body.model_fields_set and body.model_id is None:
+        raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
     ticket = service.Ticket(
         urgency=fields.URGENCIES[1]
         if body.urgency is None
@@ -182,6 +216,8 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         ticket=ticket,
         orchestrator=body.orchestrator,
         start=body.start,
+        model_id=body.model_id,
+        imported=body.imported,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
@@ -209,6 +245,36 @@ async def put_fields(context: Context, principal: CurrentPrincipal, task: str, b
     answer, effects = await asyncio.to_thread(fields.put_fields, context, user, path_id(task), changes)
     effects.flush()
     return answer
+
+
+@router.post("/v1/tasks/{task}/links", auth="browser", right=("task:read", "task:write"))
+async def post_link(context: Context, principal: CurrentPrincipal, task: str, body: LinkRequest) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    task_id = path_id(task)
+    link_id, to_task_id = body_id(body.link_id, "/link_id"), body_id(body.to_task_id, "/to_task_id")
+    if not is_uuid7(str(link_id)):  # the client draws a UUIDv7 (contracts/common.json#/$defs/uuid)
+        raise HubError("request_invalid", detail={"pointers": ["/link_id"]})
+    kind = fields.check_code(body.kind, links.KINDS, "/kind")
+    direction = fields.check_code(body.direction, (links.OUT, links.IN), "/direction")
+    write = functools.partial(links.create, link_id=link_id, to_task_id=to_task_id, kind=kind, direction=direction)
+    return await asyncio.to_thread(write, context, user, task_id)
+
+
+def _links(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return links.list_links(connection, user, task)
+
+
+@router.get("/v1/tasks/{task}/links", auth="browser", right="task:read", read_resource="task.links")
+async def get_links(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_links, context, user, path_id(task))
+
+
+@router.delete("/v1/tasks/{task}/links/{link}", auth="browser", right=("task:read", "task:write"))
+async def delete_link(context: Context, principal: CurrentPrincipal, task: str, link: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(links.delete, context, user, path_id(task), path_id(link))
 
 
 def _list(context: HubContext, user: UUID, wg: UUID, **options: Any) -> dict[str, Any]:
@@ -321,6 +387,85 @@ async def task_counts(
     user = cast(UUID, principal.principal_id)
     work = functools.partial(_counts, wg=chosen, state=state, ticket=ticket)
     return await asyncio.to_thread(work, context, user, path_id(org))
+
+
+EXCLUDED_MAX = 100
+"""The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, repeated): the ones a client
+does not list (an unverified log, or one a saved view did not choose); a client that lists every org of the user
+names none."""
+
+
+def _excluded(exclude_org: list[str] | None) -> set[UUID]:
+    """The organizations of the repeated `exclude_org` (`request_invalid` at `/exclude_org` for a malformed ID or more
+    than `EXCLUDED_MAX`)."""
+    found = exclude_org or []
+    if len(found) > EXCLUDED_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/exclude_org"]})
+    return {body_id(value, "/exclude_org") for value in found}
+
+
+WG_MAX = 100
+"""The workgroups one `GET /v1/me/tasks/counts` counts at most (`wg`, repeated): the workgroups a dashboard view chose,
+of one or several orgs (ADR-455 section 6)."""
+
+
+def _chosen(wg: list[str] | None, excluded: set[UUID]) -> set[UUID] | None:
+    """The workgroups of the repeated `wg`, None without (`request_invalid` at `/wg` for a malformed ID, more than
+    `WG_MAX` or together with `exclude_org`)."""
+    if wg is None:
+        return None
+    if len(wg) > WG_MAX or excluded:
+        raise HubError("request_invalid", detail={"pointers": ["/wg"]})
+    return {body_id(value, "/wg") for value in wg}
+
+
+def _counts_across(
+    context: HubContext,
+    user: UUID,
+    *,
+    excluded: set[UUID],
+    chosen: set[UUID] | None,
+    state: str | None,
+    ticket: read.TicketFilter,
+) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        members = [found.id for found in member_orgs(connection, user) if found.id not in excluded]
+        readable = [wg for org in members for wg in readable_workgroups(connection, org, user)]
+        if chosen is None:
+            return read.count_tasks(connection, readable, state=state, ticket=ticket)
+        # a chosen workgroup the caller cannot read (or of an org it is no member of) is not found, as on the org route
+        if not chosen <= set(readable):
+            raise HubError("not_found")
+        return read.count_tasks(connection, [wg for wg in readable if wg in chosen], state=state, ticket=ticket)
+
+
+@router.get("/v1/me/tasks/counts", auth="browser", right="user", read_resource="me.tasks.counts")
+async def task_counts_across(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    exclude_org: Annotated[list[str] | None, Query()] = None,
+    wg: Annotated[list[str] | None, Query()] = None,
+    state: str | None = None,
+    status: str | None = None,
+    urgency: str | None = None,
+    assignee: str | None = None,
+    topic: str | None = None,
+    overview: str | None = None,
+    situation: str | None = None,
+) -> dict[str, Any]:
+    """The counters of the task dashboard over the readable workgroups of every org of the caller except those
+    `exclude_org` names (the orgs a client does not list), or over the readable workgroups `wg` names (the ones a
+    dashboard view chose) - E-58: the hub counts them once instead of each client summing one answer per org or
+    workgroup."""
+    excluded = _excluded(exclude_org)
+    chosen = _chosen(wg, excluded)
+    if state is not None and state not in TASK_STATES:
+        raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
+    user = cast(UUID, principal.principal_id)
+    work = functools.partial(_counts_across, excluded=excluded, chosen=chosen, state=state, ticket=ticket)
+    return await asyncio.to_thread(work, context, user)
 
 
 def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch-post.request.json",
+  "title": "POST /v1/device/pr-watch request",
+  "description": "Body of POST /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the merge state the watching device read per link - clean, conflict with its opaque conflict_key, checking (GitHub has not computed it, or the device could not read the link this round), merged or closed -, the session it told of the conflict, or the sealed notice for a conflict no live session could take (04-crypto.md section 4.11b). conflict_key is present exactly for a conflict; told_session_id and notice only with a conflict.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "epoch": {
+            "$ref": "../common.json#/$defs/epoch"
+          },
+          "tag": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "clean",
+              "conflict",
+              "checking",
+              "merged",
+              "closed"
+            ]
+          },
+          "conflict_key": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/b64u_32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "told_session_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,24000}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "wg_id",
+          "epoch",
+          "tag",
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "additionalProperties": false
+}

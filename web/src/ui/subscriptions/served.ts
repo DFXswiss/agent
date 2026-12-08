@@ -1,9 +1,12 @@
 // Which Claude subscriptions served a session (ADR-103 section 5), as text: shared by every session row of the tab
 // "Consumption" and the session detail. Each subscription is named as the reader may read it - an own record as "My
-// subscriptions" names it (the records are opened once, only when an own record served a session), another person's as
-// "Subscription of <person>" - with its tokens (and the four counts), requests, its share of the session's tokens and
-// its first and last use (a record is named, never shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in use now is marked; a session on no subscription says so with its
-// access (the names the notifications use); the tokens no subscription holds; an older hub's answer "not reported".
+// subscriptions" names it (the records are opened once, only when an own record served a session), a further one of
+// another owner - which the reader's sessions may only use as a shared one - "Shared subscription" with its ID, never
+// by its owner (ADR-703 §6, ADR-754 §9), another person's own one as "Subscription of
+// <person>" - with its tokens (and the four counts), requests, its share of the session's tokens and its first and
+// last use (any other record is named, never shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in
+// use now is marked; a session on no subscription says so with its access (the names the notifications use); the
+// tokens no subscription holds; an older hub's answer "not reported".
 import { useCallback, useEffect, useState } from 'react';
 import type { ServedBy, SessionSubscriptions } from '../../core/consumption/consumption';
 import { formatEventTime, formatNumber, localTimeZone } from '../../core/i18n';
@@ -73,7 +76,7 @@ export function servedText(
 /** The names of the subscriptions that served the given sessions as the reader may read them (module comment). */
 export function useServedName(orgId: string, blocks: readonly (SessionSubscriptions | null)[]): ServedName {
   const { app } = useAppEnv();
-  const { t, rowName, locale } = useTexts();
+  const { t, rowName, sharedName, locale } = useTexts();
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(orgId), app.store);
   const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
@@ -92,11 +95,17 @@ export function useServedName(orgId: string, blocks: readonly (SessionSubscripti
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {
-      if (served.ownerId !== me) return t('subusage.foreign', { name: personName(t, directory, served.ownerId) });
+      if (served.ownerId !== me) {
+        // a further subscription of another owner is never named by its owner here (ADR-703 §6, ADR-754 §9): the
+        // sentence "Shared subscription" with its ID; another person's own one by its owner (ADR-103 section 3)
+        return served.primary
+          ? t('subusage.foreign', { name: personName(t, directory, served.ownerId) })
+          : sharedName(served.subscriptionId);
+      }
       const row = rows?.get(served.subscriptionId);
       return row === undefined ? t('subscriptions.unnamed') : rowName(row);
     },
-    // `t` and `rowName` are new functions on every render and change only with the locale
+    // `t`, `rowName` and `sharedName` are new functions on every render and change only with the locale
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [me, directory, rows, locale],
   );

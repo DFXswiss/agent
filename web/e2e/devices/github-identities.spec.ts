@@ -44,7 +44,7 @@ async function storeOwn(api: PageUser): Promise<string> {
 test('lists own accounts, makes a further one primary and disconnects it', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  await navigateInApp(page, '/settings');
+  await navigateInApp(page, '/settings/connections');
   await page.getByTestId('github.connect').click();
   await expect(page.getByTestId('github.devices.select')).toHaveValue(user.device);
   await page.getByTestId('github.start').click();
@@ -77,12 +77,22 @@ test('shows the registration of a GitHub App as company account, no connection o
   page,
   baseURL,
 }) => {
-  // ADR-681: a company account is a GitHub App the agent tool registers; the browser connects none
+  // ADR-681: a company account is a GitHub App the agent tool registers; the browser connects none. Company accounts
+  // belong to a team organization: the new user's own organization is private, where every action uses the own account
+  // of the person (#379), so the admin founds a team organization first
   const user = await freshUser(page, baseURL!);
   await navigateInApp(page, `/o/${user.org}/github`);
+  await expect(page.getByTestId('company-github.private')).toBeVisible();
+  await page.getByTestId('org-switcher.current').click();
+  await page.getByTestId('org-switcher.create.open').click();
+  await page.getByTestId('org-switcher.create.name').fill('Acme AG');
+  await page.getByTestId('org-switcher.create.confirm').click();
+  await expect(page.getByTestId('org-switcher.current')).toHaveText('Acme AG');
+  const team = /\/o\/([0-9a-f-]{36})/.exec(page.url())![1]!;
+  await navigateInApp(page, `/o/${team}/github`);
   await expect(page.getByTestId('company-github.empty')).toBeVisible();
   await expect(page.getByTestId('company-github.register.command')).toHaveText(
-    `agent-platform github connect --org ${user.org} --app-id <app_id> --private-key <file>`,
+    `agent-platform github connect --org ${team} --app-id <app_id> --private-key <file>`,
   );
   await expect(page.getByTestId('company-github.register.guide')).toHaveAttribute(
     'href',

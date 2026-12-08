@@ -11,7 +11,9 @@
     "last_activity_at": "2026-11-21T12:00:00.000Z",
     "closed_at": null,
     "main_session_id": null,
-    "title_event_id": "01930029-0000-7000-8000-000000000029"
+    "title_event_id": "01930029-0000-7000-8000-000000000029",
+    "pr_links": 0,
+    "pr_open": 0
   },
   "sessions": [],
   "transitions": [],
@@ -32,5 +34,14 @@
     "situation": "result",
     "next_action": null,
     "waits_for": "0193000a-0000-7000-8000-00000000000a"
+  },
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_tokens": 0,
+    "value_micro_usd": 0,
+    "value_bases": [],
+    "context_share": null,
+    "updated_at": null
   }
 }

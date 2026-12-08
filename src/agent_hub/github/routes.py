@@ -31,8 +31,9 @@ change notice of `(owner, github)` (up to the time it read): it shows every reco
 each changed or deleted one; a read of one record leaves the notice, which may stand for other records too.
 
 The task choice (`PUT /v1/tasks/{task}/github-identity`, also `github_identity` of `POST /v1/tasks`) must be usable
-by the caller (`403 identity_forbidden`) and passes the feature gate unless it is cleared; it appends
-`task.github_identity`, sends the `task` frame and the hint `reconcile {}` to the devices of the task's live
+by the caller and, for the `PUT` of an existing task, by the task owner as well (ADR-628: a task acts only with an
+identity of the task or of its owner; `403 identity_forbidden`) and passes the feature gate unless it is cleared; it
+appends `task.github_identity`, sends the `task` frame and the hint `reconcile {}` to the devices of the task's live
 sessions. A changed default or enablement sends `reconcile {}` to the reader devices of the organization. After a
 committed record
 change the noticed devices get `credentials {owner_id}`, the recipients of a new org credential key epoch `wraps {}`.
@@ -57,7 +58,7 @@ from agent_hub.errors import HubError
 from agent_hub.github import identities
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, request_org
@@ -156,11 +157,11 @@ def _owner(connection: Any, owner_id: UUID, user: UUID) -> records.Owner:
     return records.Owner(owner_id, records.ORG)
 
 
-def _after_change(change: records.Change, owner: UUID, account: list[Notification]) -> None:
+async def _after_change(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
     for recipient in sorted(change.recipients):
         publish(Audience("device", UUID(recipient)), "wraps", {})
-    publish_rows(account)
+    await publish_rows_async(context, account)
 
 
 @router.get("/v1/me/github-identities", auth="browser", right="user", read_resource="me.github_identities")
@@ -201,7 +202,7 @@ async def put_identity(context: Context, principal: CurrentPrincipal, id: str, b
         return change, owner, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, owner, account = await _in_transaction(context, work)
-    _after_change(change, owner.id, account)
+    await _after_change(context, change, owner.id, account)
     return {"version": change.version}
 
 
@@ -228,7 +229,7 @@ async def delete_identity(context: Context, principal: CurrentPrincipal, id: str
         return change, identity, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, identity, account = await _in_transaction(context, work)
-    _after_change(change, identity.owner.id, account)
+    await _after_change(context, change, identity.owner.id, account)
     return {}
 
 
@@ -247,7 +248,7 @@ async def put_primary(context: Context, principal: CurrentPrincipal, id: str, bo
         return change, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, account = await _in_transaction(context, work)
-    _after_change(change, user, account)
+    await _after_change(context, change, user, account)
     return {}
 
 
@@ -307,6 +308,8 @@ def set_task_identity(
     effects = Effects()
     if identity is not None:
         identities.require_usable(connection, identity, user, org_id=task.org_id, wg_id=task.wg_id)
+        # ADR-628: a task acts only with an identity its owner may use
+        identities.require_usable(connection, identity, task.owner_id, org_id=task.org_id, wg_id=task.wg_id)
         identities.require_feature(connection, task.org_id, root_key)
     current = connection.execute("SELECT github_identity FROM hub.task WHERE id = %s", (task.id,)).fetchone()
     if current[0] == identity:

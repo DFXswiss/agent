@@ -1,6 +1,7 @@
 # ADR-110: Sessions query the DFX production database through the debug endpoint with the platform's operation `dfx.debug` – the owner's sealed debug sign-in, released to workgroups, used by the device itself, read only
 
 Status: Proposed (2026-11-27)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `dfx.debug` is executed by the central executor, not by the runner on a platform device (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
@@ -41,7 +42,7 @@ signature nor the address nor the token reaches a session, a VM, an event, a log
   `--release` the stored release stays. `agent-platform credentials release-dfx-debug --wg <wg>... | --none` changes only the release.
   `credentials list` shows the API URL and the released workgroups, never the address or the signature;
   `credentials delete --kind dfx_debug` removes it. The hub's change notices learn the kind (migration 0046); a `CK`
-  rotation carries up to five records now.
+  rotation carries one primary record of every credential kind (`agent_hub.credentials.routes.ROTATION_RECORDS`).
 - Deviation from an existing control: `credentials release-dfx-debug` does the job of `agent-platform mailbox release`
   (release a sealed credential to exactly these workgroups, or to none with `--none`) for the one `dfx_debug` record of
   the user. It is a command of its own because `mailbox release` addresses one of several `mailbox` records by `--id`

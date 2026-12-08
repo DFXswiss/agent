@@ -254,11 +254,14 @@ def test_retryable_failures_are_retried_with_2_8_30_seconds_then_fail_retryable(
         ]
         final = items[-1][1]
         assert (final["error_code"], final["retryable"]) == ("upstream_error", True)
-        # the executor ran with the acting user's connection (HOT-14): the result event names it
+        # the executor ran with the acting user's connection (HOT-14): the result event names it, and it carries the
+        # operation's dedupe tag
+        assert op.dedupe_tag == kit_.hub.requests[0]["dedupe"]["tag"]
         assert items[-2][1]["body"] == {
             "operation_id": op.id,
             "status": "failed",
             "connection_of": OWNER,
+            "dedupe_tag": op.dedupe_tag,
             "error": error,
         }
         await kit_.kit.pushed_events()  # contract-valid
@@ -763,6 +766,32 @@ def test_an_operation_interrupted_while_executing_fails_timeout_and_is_never_run
         assert (op.state, op.error_code, op.retryable) == ("failed", "timeout", True)
         assert runs == []
         assert [b["state"] for k, b in await kit_.outbox() if k == "operation_transition"] == ["failed"]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("op_type", "action"), [("cloudflare.pages_deploy", "deploy"), ("cloudflare.pages_rollback", "roll back")]
+)
+def test_an_interrupted_pages_operation_is_not_retryable_and_says_to_check_first(
+    rig: Rig, op_type: str, action: str
+) -> None:
+    """ADR-524 section 6: the daemon may have stopped after the request left the device, so a retry could deploy
+    twice; the answer says to check the project's deployments first."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', type = %s WHERE id = %s", (op_type, op_id)
+            )
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert (op.state, op.error_code, op.retryable) == ("failed", "timeout", False)
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == pipeline_module.INTERRUPTED.format(action=action)
 
     run(rig, body)
 

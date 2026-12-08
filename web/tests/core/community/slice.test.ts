@@ -1,20 +1,18 @@
-// The `community` slice (14-community.md section 6): unread count from the hub's count and the loaded messages,
-// message order, removal (by frame `delete`, by ID) that never brings content back, and the frame handlers.
+// The `community` slice (14-community.md section 6): the hub's reader figures taken as they are (older ones left out),
+// message order, removal (by frame `delete`, by ID) that never brings content or actions back, and the frame handlers.
 import { describe, expect, it } from 'vitest';
 import { createStore } from '../../../src/core/store';
 import {
+  applyFigures,
   type CommunityMessage,
-  countUnread,
   frameData,
   frames,
-  initialCommunity,
   onCommunityFrame,
   patchCommunity,
   putMessages,
   removeMessage,
 } from '../../../src/core/store/slices/community';
 
-const ME = 'me';
 const message = (seq: number, author = 'other', extra: Partial<CommunityMessage> = {}): CommunityMessage => ({
   seq,
   id: `id-${seq}`,
@@ -25,27 +23,28 @@ const message = (seq: number, author = 'other', extra: Partial<CommunityMessage>
   name: 'N',
   text: `t${seq}`,
   moderator: false,
+  actions: ['remove', 'mute'],
   ...extra,
 });
 
-describe('unread count', () => {
-  it('starts from the hub count and follows reading, new and removed messages', () => {
+describe('reader figures', () => {
+  it('shows the hub count as it is, whatever is loaded, and leaves older figures out', () => {
     const store = createStore();
-    patchCommunity(store, { me: ME, unreadBase: 3, baseRead: 1, baseHead: 4, lastRead: 1 });
-    expect(store.getState().community.unread).toBe(3);
-    putMessages(store, [message(2), message(3, ME), message(4), message(5), message(6, ME)]);
-    expect(store.getState().community.unread).toBe(4);
-    patchCommunity(store, { lastRead: 2 });
-    expect(store.getState().community.unread).toBe(3);
-    removeMessage(store, { seq: 4 });
-    expect(store.getState().community.unread).toBe(2);
-    removeMessage(store, { id: 'id-2' });
-    expect(store.getState().community.unread).toBe(2);
-    removeMessage(store, { seq: 5 });
-    expect(store.getState().community.unread).toBe(1);
-    patchCommunity(store, { lastRead: 6 });
+    putMessages(store, [message(2), message(3), message(4)]);
+    applyFigures(store, { unread: 7, head: 4, lastRead: 1, posted: false });
+    expect(store.getState().community).toMatchObject({ unread: 7, head: 4, lastRead: 1, posted: false });
+    removeMessage(store, { seq: 3 });
+    expect(store.getState().community.unread).toBe(7); // the hub counts, not the removal
+    applyFigures(store, { unread: 1, head: 4, lastRead: 3, posted: true });
+    expect(store.getState().community).toMatchObject({ unread: 1, lastRead: 3, posted: true });
+    const held = store.getState().community;
+    applyFigures(store, { unread: 5, head: 4, lastRead: 2, posted: true }); // an answer to an earlier read
+    applyFigures(store, { unread: 5, head: 3, lastRead: 3, posted: true }); // an answer from before a post
+    expect(store.getState().community).toBe(held);
+    applyFigures(store, { unread: 0, head: 4, lastRead: 3, posted: true }); // a deletion: same position, new count
     expect(store.getState().community.unread).toBe(0);
-    expect(countUnread({ ...initialCommunity(), unreadBase: 1, baseHead: 5, lastRead: 3, baseRead: 0 })).toBe(1);
+    patchCommunity(store, { muted: true });
+    expect(store.getState().community).toMatchObject({ muted: true, unread: 0 });
   });
 
   it('keeps the order by seq, ignores unknown removals and never restores a removed message', () => {
@@ -62,7 +61,7 @@ describe('unread count', () => {
     expect(store.getState().community.messages).toMatchObject([
       { seq: 1, text: 't1' },
       { seq: 2, text: 't2' },
-      { seq: 3, removed: true, text: null, name: null, status: 'verified' },
+      { seq: 3, removed: true, text: null, name: null, status: 'verified', actions: [] },
     ]);
     patchCommunity(store, { loaded: true });
   });

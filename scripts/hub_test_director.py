@@ -3,9 +3,10 @@
 The runner (and its outbox, HUB-10) is not part of the web suite, so this process plays the device side next to the
 test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writer database and origin):
 
-- `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_load_pct"?: int, "cores"?: bool}`: a new
-  platform device with real keys (with `cpu_load_pct` it reports its CPU load and free memory as a current runner
-  does, DEVICE-CPU; `cores` false leaves its cores out) -
+- `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_load_pct"?: int, "cores"?: bool, "queued"?:
+  int, "promised_full"?: bool}`: a new platform device with real keys (with `cpu_load_pct` it reports its CPU load,
+  free, measured, promised and queued memory as a current runner does, DEVICE-CPU and CAPACITY-STATE; `cores` false
+  leaves its cores out, `queued` VMs wait in its queue, `promised_full` has every VM place promised) -
   `device_invite` in the platform log (root-signed requests with the public test root key, decision WEB-01 12), the
   enrollment signed by the device (`POST /v1/device/enroll`), `device_certify` (with retries on `seq_conflict`) - so
   that the browser verifies its certification against the compiled root key. Every device created before is set
@@ -150,6 +151,7 @@ FEATURES = (
     "github.identities",
     "subscriptions",
     "subscriptions.parallel",
+    "task.model",
 )
 
 
@@ -216,10 +218,22 @@ class Director:
 
     # --- devices ---
 
-    def capacity(self, free: int, pool_ready: int, cpu_load_pct: int | None = None, cores: bool = True) -> Json:
+    def capacity(
+        self,
+        free: int,
+        pool_ready: int,
+        cpu_load_pct: int | None = None,
+        cores: bool = True,
+        *,
+        queued: int = 0,
+        promised_full: bool = False,
+    ) -> Json:
         """The capacity of a device with `free` VMs of room; with `cpu_load_pct` as a current runner reports it
-        (contracts/changes/DEVICE-CPU.md): its cores (not with `cores` False, a runner that cannot read them), the free
-        memory and the load with the bound of 7 of 8 cores - a load over the bound leaves no VM slot free."""
+        (contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md): its cores (not with `cores` False, a runner that cannot
+        read them), the memory free for a new VM, the measured free memory, the promise with its bound (twice the RAM
+        above the reserve), `queued` VMs of the default size waiting in its queue, and the load with the bound of 7 of
+        8 cores - a load over the bound leaves no VM slot free. `promised_full`: every VM place is promised while the
+        RAM stays free (no room for a new VM, no free slot)."""
         found = {
             "vm_memory_budget_mib": SLOTS * VM_MIB,
             "vm_memory_used_mib": (SLOTS - free) * VM_MIB,
@@ -230,10 +244,17 @@ class Director:
         if cpu_load_pct is None:
             return found
         short = cpu_load_pct > CPU_LOAD_MAX_PCT
+        promise_max = 2 * SLOTS * VM_MIB
+        room = 0 if promised_full else free * VM_MIB
         return found | {
-            "vm_slots_free": 0 if short else free,
+            "vm_slots_free": 0 if short or promised_full else free,
             **({"cpus": CPUS} if cores else {}),
-            "memory_free_mib": free * VM_MIB,
+            "memory_free_mib": room,
+            "memory_measured_free_mib": free * VM_MIB,
+            "memory_promised_mib": promise_max if promised_full else (SLOTS - free) * VM_MIB,
+            "memory_promise_max_mib": promise_max,
+            "memory_queued_mib": queued * VM_MIB,
+            "vms_queued": queued,
             "cpu_load_pct": cpu_load_pct,
             "cpu_load_max_pct": CPU_LOAD_MAX_PCT,
         }
@@ -247,6 +268,8 @@ class Director:
         *,
         cpu_load_pct: int | None = None,
         cores: bool = True,
+        queued: int = 0,
+        promised_full: bool = False,
     ) -> str:
         """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring)."""
         identity = Identity.generate()
@@ -282,7 +305,8 @@ class Director:
         for other in earlier:
             self.set_online(other, False)
             self.set_capacity(other, self.capacity(0, 0))
-        self.set_capacity(device_id, self.capacity(free, pool_ready, cpu_load_pct, cores))
+        reported = self.capacity(free, pool_ready, cpu_load_pct, cores, queued=queued, promised_full=promised_full)
+        self.set_capacity(device_id, reported)
         # what a current runner announces on its live channel (`agent_runner.sync.ws.FEATURES`): the hub holds back
         # platform-log entries an older runner could not verify (ADR-060, ADR-079, ADR-096)
         with self.pool.connection() as connection, connection.transaction():
@@ -308,7 +332,7 @@ class Director:
             connection.execute(
                 "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
                 " VALUES (%s, 'web-test-director', %s, %s) ON CONFLICT (device_id) DO UPDATE SET"
-                " last_heartbeat_at = EXCLUDED.last_heartbeat_at",
+                " last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL",
                 (device_id, moment, moment),
             )
 
@@ -330,7 +354,12 @@ class Director:
             reschedule(self.context, wgs)
         else:
             with self.pool.connection() as connection, connection.transaction():
-                connection.execute("DELETE FROM hub.device_presence WHERE device_id = %s", (device_id,))
+                # the hub keeps the row with the last contact time and ends its connection (agent_hub.stream.presence)
+                connection.execute(
+                    "UPDATE hub.device_presence SET disconnected_at = %s"
+                    " WHERE device_id = %s AND disconnected_at IS NULL",
+                    (now(), device_id),
+                )
 
     def beat_forever(self) -> None:
         while True:
@@ -562,6 +591,8 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                         int(body.get("free", SLOTS)),
                         cpu_load_pct=None if load is None else int(load),
                         cores=bool(body.get("cores", True)),
+                        queued=int(body.get("queued", 0)),
+                        promised_full=bool(body.get("promised_full", False)),
                     )
                     return self._send(200, {"device_id": device})
                 if (match := ONLINE_RE.match(self.path)) is not None:

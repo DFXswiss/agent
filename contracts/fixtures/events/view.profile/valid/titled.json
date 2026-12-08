@@ -1,0 +1,23 @@
+{
+  "name": "Security-Liste",
+  "shared": true,
+  "mode": "table",
+  "filters": {
+    "title": "Login",
+    "not_unique": true
+  },
+  "columns": [
+    "github_repo",
+    "title",
+    "assignee"
+  ],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  },
+  "titles": {
+    "github_repo": "Repo",
+    "title": "Name",
+    "assignee": "Zuständig"
+  }
+}

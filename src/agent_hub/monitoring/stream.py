@@ -11,7 +11,8 @@ workgroup filter. The rights are those of the overview (`agent_hub.monitoring.re
   readers of the workgroup receive them (a frame with VM or session samples and no `wg_id=` would reach nobody);
 - work VM samples (KOR-29) go like the samples of the session their newest sample names.
 
-A frame holds `{samples:[{entity_kind, entity_id, sample}]}` (`contracts/ws/sse/metrics.json`) and is split so that
+A frame holds `{samples:[{entity_kind, entity_id, sample}]}` (`contracts/ws/sse/metrics.json`; each sample with its
+network rates `net_rx_rate`/`net_tx_rate`, as in the overview) and is split so that
 its JSON stays within `FRAME_BYTES`: the bus between hub processes carries a frame in one PostgreSQL notification
 (< 7900 bytes, `agent_hub.stream.bus`), a larger one would turn into a resync. Each hub process runs the job; with
 several processes a stream can receive a sample more than once, which the client tolerates (it keeps the newest
@@ -29,7 +30,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.monitoring.read import LATEST_COLUMNS, sample_json
+from agent_hub.monitoring.read import LATEST_COLUMNS, PREVIOUS, sample_json
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -64,14 +65,28 @@ def frames_of(items: Iterable[Item], limit: int = FRAME_BYTES) -> list[dict[str,
 
 
 def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str, Item]]:
-    """`(entity_kind, entity_id, item)` of the newest sample of every entity sampled within `FRESH_SECONDS`."""
+    """`(entity_kind, entity_id, item)` of the newest sample of every entity sampled within `FRESH_SECONDS`, with its
+    network rates since the sample before it (`agent_hub.monitoring.read.net_rates`)."""
+    width = len(LATEST_COLUMNS)
     rows = connection.execute(
-        f"SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, {', '.join(LATEST_COLUMNS)}"
-        " FROM hub.metric_sample WHERE ts > %s ORDER BY entity_kind, entity_id, ts DESC",
+        f"SELECT n.entity_kind, n.entity_id, n.ts, {', '.join(f'n.{name}' for name in LATEST_COLUMNS)},"
+        " prev.ts, prev.net_rx_bytes, prev.net_tx_bytes FROM (SELECT DISTINCT ON (entity_kind, entity_id)"
+        f" entity_kind, entity_id, ts, {', '.join(LATEST_COLUMNS)} FROM hub.metric_sample WHERE ts > %s"
+        " ORDER BY entity_kind, entity_id, ts DESC) n"
+        + PREVIOUS.format(kind="n.entity_kind", id="n.entity_id", ts="n.ts")
+        + " ORDER BY n.entity_kind, n.entity_id",
         (now - timedelta(seconds=FRESH_SECONDS),),
     ).fetchall()
     return [
-        (str(row[0]), str(row[1]), {"entity_kind": row[0], "entity_id": row[1], "sample": sample_json(row[2], row[3:])})
+        (
+            str(row[0]),
+            str(row[1]),
+            {
+                "entity_kind": row[0],
+                "entity_id": row[1],
+                "sample": sample_json(row[2], row[3 : 3 + width], row[3 + width :]),
+            },
+        )
         for row in rows
     ]
 

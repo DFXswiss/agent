@@ -1,9 +1,12 @@
-// The hosted orchestrator behind the menu entry "Orchestrator" (ADR-320) against the real hub, the session's device
-// played by the device double: one click creates the task in the private organization, the session starts, the device
-// registers its keys and the page approves them in the background (no dialog, no passkey gesture), hands over and
-// waits for the claim, then opens the orchestrator's task (Claude Code view); a second click opens the same task without
-// a new pairing; a pause of the session keeps the orchestrator; the task's profile `orchestrator` withholds the
-// development types and can never be changed; a failed start offers "Try again".
+// The user's one hosted orchestrator behind the menu entry "Orchestrator" (ADR-320, ADR-763) against the real hub, the
+// session's device played by the device double: opening the menu entry creates it in the private organization on first
+// use, the session starts, the device registers its keys and the page approves them in the background (no dialog, no
+// passkey gesture), hands over and waits for the claim, then opens the orchestrator's task (Claude Code view); opening
+// the menu entry again opens the same task without a new pairing; a pause of the session keeps the orchestrator;
+// closing its task keeps it the same one, and the next opening reopens it; the task's profile `orchestrator` withholds
+// the development types and can never be changed; a failed read offers "Try again". (The hub's refusal of a second one
+// is tested in tests/platform/hub/agents/test_hosted.py and against the real hub in
+// tests/platform/tool/realhub/test_hosted_realhub.py: the page offers no way to create one.)
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { TestAgent } from '../helpers/agent.ts';
@@ -15,18 +18,31 @@ import { PageUser } from '../helpers/user.ts';
 interface Hosted {
   readonly task_id: string;
   readonly org_id: string;
+  readonly task_state: string;
   readonly session: { readonly session_id: string; readonly state: string } | null;
   readonly agent: { readonly agent_id: string; readonly state: string } | null;
 }
 
-async function hosted(user: PageUser): Promise<Hosted | null> {
+async function named(user: PageUser): Promise<Hosted | null> {
   return ((await user.request('GET', '/v1/me/orchestrator')) as { orchestrator: Hosted | null }).orchestrator;
 }
 
-/** The hosted orchestrator once its main session exists. */
-async function created(user: PageUser): Promise<Hosted & { session: NonNullable<Hosted['session']> }> {
+/** The user's hosted orchestrator once its newest main session is not `skip` (null: any session). */
+async function withSession(
+  user: PageUser,
+  skip: string | null = null,
+): Promise<Hosted & { session: NonNullable<Hosted['session']> }> {
   let found: Hosted | null = null;
-  await expect.poll(async () => (found = await hosted(user))?.session ?? null, { timeout: 20_000 }).not.toBeNull();
+  await expect
+    .poll(
+      async () => {
+        found = await named(user);
+        const session = found?.session ?? null;
+        return session !== null && session.session_id !== skip;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(true);
   return found! as Hosted & { session: NonNullable<Hosted['session']> };
 }
 
@@ -50,18 +66,21 @@ async function openFromMenu(page: Page): Promise<void> {
   await page.getByTestId('shell.nav.orchestrator').click();
 }
 
-test('the menu entry creates, approves and opens the hosted orchestrator in the background, and opens it again', async ({
+test('the menu entry always opens the same hosted orchestrator, created on first use and reopened after a close', async ({
   page,
   baseURL,
 }) => {
   const origin = baseURL!;
   const ada = await freshUser(page, origin, { poolReady: 2 });
   const user = await PageUser.open(page, ada.recoveryCode);
-  expect(await hosted(user)).toBeNull();
+  expect(await named(user)).toBeNull();
 
-  // one click: only the progress, no dialog; the page shows the state the hub computes (ADR-320 section 1a)
+  // opening the menu entry creates it in the background: only the progress, no dialog, no list
   await openFromMenu(page);
-  const found = await created(user);
+  await expect(page.getByTestId('hosted.progress')).toBeVisible();
+  await expect(page.getByTestId('hosted.about')).toContainText('There is exactly one');
+  await expect(page.getByTestId('hosted.new')).toHaveCount(0);
+  const found = await withSession(user);
   expect(found.org_id).toBe(ada.org);
   await expect(page.getByTestId('hosted.phase')).toHaveAttribute('data-phase', 'starting');
   await expect(page.getByTestId('hosted.progress')).toContainText('Starting the orchestrator…');
@@ -72,8 +91,8 @@ test('the menu entry creates, approves and opens the hosted orchestrator in the 
   // starting an agent opens its tab "Claude Code" (ADR-105 addendum "The plain link opens the task")
   await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('orchestrator.dialog')).toHaveCount(0);
-  expect((await hosted(user))?.agent).toEqual({ agent_id: agent.id, state: 'active' });
-  // the session's agent is Ada's main orchestrator, acting with its own key
+  expect((await named(user))?.agent).toMatchObject({ agent_id: agent.id, state: 'active' });
+  // the session's agent is one of Ada's orchestrators, acting with its own key
   expect((await agent.request('GET', `/v1/orgs/${ada.org}`)).status).toBe(200);
 
   // it orchestrates only: the fixed profile withholds the development types and never changes
@@ -92,11 +111,23 @@ test('the menu entry creates, approves and opens the hosted orchestrator in the 
   await walk(found.session.session_id, ['idle', 'suspended', 'resuming', 'working']);
   expect((await agent.request('GET', '/v1/agent/me')).status).toBe(200);
 
-  // a second click opens the same orchestrator directly
+  // the menu entry opens the same orchestrator again, directly
   await navigateInApp(page, `/o/${ada.org}`);
   await openFromMenu(page);
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
-  expect(await hosted(user)).toMatchObject({ task_id: found.task_id, agent: { agent_id: agent.id, state: 'active' } });
+  expect(await named(user)).toMatchObject({ task_id: found.task_id, agent: { agent_id: agent.id, state: 'active' } });
+
+  // closing its task ends its session; the next opening reopens the same task with a new main session
+  await user.request('POST', `/v1/tasks/${found.task_id}/close`, {});
+  expect(await named(user)).toMatchObject({ task_id: found.task_id, task_state: 'closed' });
+  await navigateInApp(page, `/o/${ada.org}`);
+  await openFromMenu(page);
+  const reopened = await withSession(user, found.session.session_id);
+  expect(reopened.task_id).toBe(found.task_id);
+  await walk(reopened.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  await approve(origin, user, reopened.session.session_id);
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
+  expect((await named(user))?.task_id).toBe(found.task_id);
 });
 
 test('a paused orchestrator is never shown as starting: the page says why and goes on once it continues', async ({
@@ -107,7 +138,7 @@ test('a paused orchestrator is never shown as starting: the page says why and go
   const ada = await freshUser(page, origin, { poolReady: 2 });
   const user = await PageUser.open(page, ada.recoveryCode);
   await openFromMenu(page);
-  const found = await created(user);
+  const found = await withSession(user);
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await approve(origin, user, found.session.session_id);
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
@@ -126,7 +157,7 @@ test('a paused orchestrator is never shown as starting: the page says why and go
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`), { timeout: 30_000 });
 });
 
-test('a failed start says why and starts again', async ({ page, baseURL }) => {
+test('a failed read says so; "Try again" then starts the one orchestrator', async ({ page, baseURL }) => {
   const origin = baseURL!;
   const ada = await freshUser(page, origin, { poolReady: 2 });
   const user = await PageUser.open(page, ada.recoveryCode);
@@ -137,9 +168,10 @@ test('a failed start says why and starts again', async ({ page, baseURL }) => {
   });
   await openFromMenu(page);
   await expect(page.getByTestId('hosted.error')).toBeVisible();
+  expect(await named(user)).toBeNull(); // nothing was created
   await page.getByTestId('hosted.retry').click();
   await expect(page.getByTestId('hosted.progress')).toBeVisible();
-  const found = await created(user);
+  const found = await withSession(user);
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await approve(origin, user, found.session.session_id);
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));

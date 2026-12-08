@@ -1,9 +1,10 @@
 // The GitHub identity of a task (ADR-078 section 3, ADR-113): which account acts for it – its chosen identity, or for
-// "Automatic" the account that applies (the workgroup's or organization's company account when it is enabled for the
-// workgroup, else "the own account of the person who gives the instruction"); "another account" when the browser
+// "Automatic" the account that applies as the hub names it (`choices`, E-58: the workgroup's or organization's company
+// account when it is enabled for the workgroup, else "the own account of the task owner", ADR-628); "another account"
+// when the browser
 // cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
 // person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses
-// that person's own account; a company account whose newest version a replaced or disconnected agent wrote with the
+// the task owner's own account; a company account whose newest version a replaced or disconnected agent wrote with the
 // line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may "Change" it – the identities the task may use or
 // "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
 // `403 identity_forbidden` is refused by the hub).
@@ -37,20 +38,24 @@ export function TaskIdentity({
   const { state: log } = useOrgView(row.org_id);
   const isPrivate = log === null || log.private;
   const chosen = row.github_identity ?? null;
-  const automatic = automaticIdentity(identities.defaults, identities.enablement, {
-    org: row.org_id,
-    wg: row.wg_id,
-    private: isPrivate,
-  });
+  const automatic = automaticIdentity(identities.choices, { wg: row.wg_id, private: isPrivate });
   const acting = chosen ?? automatic;
   const company = acting !== null && isCompany(identities.identities, acting);
   // a replaced or disconnected agent wrote it: the devices refuse it, so the task page says so (ADR-082 section 9.14)
   const refused = acting !== null && isRevokedCompany(identities.identities, acting);
+  const start = chosen ?? AUTOMATIC;
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(chosen ?? AUTOMATIC);
+  const [value, setValue] = useState(start);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
   const save = async () => {
+    // an unchanged choice is not sent again: a stored choice the viewer cannot offer (the owner's own account, or
+    // another person's account the task may no longer use, ADR-628) stays until a writer picks another one
+    if (value === start) {
+      setFailed(null);
+      setEditing(false);
+      return;
+    }
     setBusy(true);
     setFailed(null);
     try {
@@ -78,7 +83,7 @@ export function TaskIdentity({
             type="button"
             className={BUTTON}
             onClick={() => {
-              setValue(chosen ?? AUTOMATIC);
+              setValue(start);
               setEditing(true);
             }}
             data-testid="task.identity.change"
@@ -112,6 +117,8 @@ export function TaskIdentity({
             onChange={setValue}
             disabled={busy}
             testId="task.identity.select"
+            ownerId={row.owner_id}
+            always={chosen !== null}
           />
           <button
             type="button"

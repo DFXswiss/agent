@@ -15,8 +15,8 @@ Anyone may sign in with GitHub. Authorization is not the login; it is team membe
 
 ## Device pairing
 
-1. `POST /pair/prepare` with `{device_id, challenge, device_name}`.
-2. Open `/pair?challenge=...` in a browser, sign in, `POST /pair/confirm`. The body may include `as_login` for an agent owned by the signed-in person.
+1. `POST /pair/prepare` with `{device_id, challenge, device_name}` → `{challenge, pair_url, pair_code}`. A challenge that is already pending is refused with 409. The client shows `pair_code` to its user and never puts it into a URL.
+2. Open `/pair?challenge=...` in a browser, sign in, `POST /pair/confirm` with `{challenge, pair_code}`, where `pair_code` is the code the user entered (case, spaces and dashes are ignored). A missing code is 400, a code that does not match is 403 and leaves the challenge pending. The body may include `as_login` for an agent owned by the signed-in person.
 3. Client polls `GET /pair/wait?device_id&challenge` until `{status: "paired", token, login}`.
 
 The token is a device credential. It is not a GitHub token. Normally the hub binds `origin_device_id` to the signed-in GitHub login. An owner may select one of their configured agents on the pair page; the device and token are then bound to that agent. Unknown agents return 404 and non-owners return 403. The device row records the human confirmer as `confirmed_by`, including for normal pairing.
@@ -63,6 +63,7 @@ An `activity` insert with `payload.type=message` must set `payload.payload.to_se
 
 - Missing target session → 404.
 - Sender is not allowed to see the owning login of that session → 403.
+- `row_id` is not a lowercase UUID (`8-4-4-4-12` hex digits) → 400. The recipient's knock types this id into a session pane.
 - Open session ids are unique; the hub uses that uniqueness to route the snapshot.
 
 Website-created person pings use synthetic origin `web:<login>`. `POST /api/pings/{id}/ack` records a `web:<recipient-login>` event, does not transfer replica ownership of the ping row, and does not consume the sender device's `origin_seq`.
@@ -83,7 +84,7 @@ Devices do **not** default-pull every visible origin. The website still reads th
 ```
 
 - `events` — this device's own events after the cursor for **this** origin, gapless. Other origins are omitted.
-- `inbox` — row snapshots: each `activity` with `type=message` whose `payload.to_session` this device owns, plus the parent `session` snapshot for that activity's `session_id`.
+- `inbox` — row snapshots: each `activity` with `type=message` whose `payload.to_session` this device owns, plus the parent `session` snapshot for that activity's `session_id`. Only rows whose `github_login` is in `hub.visible(device login)` under the current `teams.yaml` (§6) are returned, so a message and its parent session drop out once a team change separates sender and recipient.
 - `pings` — person-ping row snapshots this login **sent or received** (not every team-visible ping).
 - `subscriptions` — replica snapshots that pass this device's stored matchers and are visible under §6 (`hub.visible`). Always present (empty list when none). Deduplicated by `(table, row_id)`.
 

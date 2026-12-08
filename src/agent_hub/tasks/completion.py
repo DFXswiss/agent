@@ -11,8 +11,9 @@ outcome, GitHub's time and its own time (`outcome_seen_at`) with the link. An it
 run on the calling device or lies in a workgroup the device does not serve, or whose link is unknown, a person's or
 another session's, answers `found: false` and changes nothing. The same outcome again changes nothing; a change is
 audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
-request does not complete gets its `task` frame when it carries a "no PR" mark (`contexts.store.mark_frame`,
-contracts/changes/DRAFT-PR.md): a pull request closed without a merge can bring the mark back.
+request does not complete gets its `task` frame (`contexts.store.mark_frame`): the row carries the number of the
+task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
+merge can bring the "no PR" mark back (contracts/changes/DRAFT-PR.md).
 
 **The rule** (`complete_if_done`, for every task of the request after its items, under the task lock): the system books
 a task as completed when
@@ -264,6 +265,7 @@ def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID |
         " JOIN hub.session s ON s.id = o.session_id AND s.depth = 0"
         " WHERE o.task_id = %(task)s AND o.type = %(type)s AND o.state = ANY(%(states)s)"
         " AND COALESCE(o.decided_at, o.created_at) > COALESCE((SELECT max(e.received_at) FROM hub.event e"
+        " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
         " WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
         " AND o.created_at > COALESCE((SELECT max(i.at) FROM hub.session_transition i WHERE i.session_id = s.id"
         " AND i.state = 'idle' AND i.seq < (SELECT max(w.seq) FROM hub.session_transition w WHERE w.session_id = s.id"
@@ -282,7 +284,8 @@ def _asked(connection: Connection, task_id: UUID) -> bool:
     found = connection.execute(
         "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = ANY(%(questions)s)"
         " AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) > COALESCE((SELECT max(e.received_at)"
-        " FROM hub.event e WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
+        " FROM hub.event e JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
+        " WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
         " UNION ALL SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
         " WHERE o.task_id = %(task)s AND r.state <> 'closed' LIMIT 1",
         {"task": task_id, "questions": sorted(HUMAN_TYPES - {PERSON_REQUEST}), "states": list(REPORTED)},
@@ -356,7 +359,7 @@ def report(
             if scope is not None and scope[2] == task_id and _record(connection, device, item, scope, now):
                 moved.add(task_id)
     verdicts = {task_id: complete_if_done(connection, task_id, now, effects) for task_id in tasks}
-    for task_id in sorted(moved):  # a closed link may bring the "no PR" mark back (DRAFT-PR); a completed task framed
+    for task_id in sorted(moved):  # new link counts and maybe the "no PR" mark (PR-LINKS); a completed task framed
         if verdicts[task_id].state != COMPLETED:
             mark_frame(connection, effects, task_id)
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
@@ -376,8 +379,8 @@ def pending_reports(connection: Connection) -> list[UUID]:
     found = connection.execute(
         "SELECT DISTINCT o.task_id FROM hub.operation o JOIN hub.task t ON t.id = o.task_id AND t.state = %(idle)s"
         " WHERE o.type = %(type)s AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) >"
-        " COALESCE((SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = o.task_id AND e.kind = 'prompt'),"
-        " '-infinity'::timestamptz) ORDER BY o.task_id",
+        " COALESCE((SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = o.task_id AND e.scope_id = t.wg_id"
+        " AND e.kind = 'prompt'), '-infinity'::timestamptz) ORDER BY o.task_id",
         {"idle": IDLE, "type": COMPLETE_TYPE, "states": list(REPORTED)},
     ).fetchall()
     return [cast(UUID, row[0]) for row in found]

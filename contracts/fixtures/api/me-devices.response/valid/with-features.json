@@ -13,6 +13,9 @@
         "github.device_flow",
         "github.ways",
         "log.admit"
+      ],
+      "can": [
+        "github_sign_in"
       ]
     }
   ]

@@ -28,6 +28,13 @@ columns and tables stay unused.
 
 ## 2. The provider's management key (DFX access on own hardware)
 
+**Central procedure (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
+management key and the platform key of the provider do not belong on a runner device: they become records sealed to
+the central executor (ADR-538 §1, never to the platform key of ADR-470, which every runner device holds until P6), the DFX key issuer runs in the central executor, and no key file and no setting exists on any device.
+The steps below are the **legacy path** until the central executor runs the issuer (ADR-538 P3); a device installed
+from the release of step P6 on refuses them, and the strip
+([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)) removes the files and settings.
+
 Billing must be active (a price list in force, [credit.md](credit.md)), so that every key's spend can be booked.
 
 1. In the model provider's account of the **organization** kind (a personal account's management key is refused by
@@ -44,7 +51,14 @@ Billing must be active (a price list in force, [credit.md](credit.md)), so that 
 
    and set in the runner's environment `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE=<that path>`. Optional:
    `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5) – the most any key may spend beyond its reported spend, a cap
-   the hub cannot raise. Restart the runner. An organization device refuses to start with this variable.
+   the hub cannot raise; `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) – the room this device grants
+   all its keys together per UTC day (set it above the expected daily spend on own hardware; when it is used up, the
+   log shows `day_limit` and the keys get no more room until the next day; each device with the management key has
+   its own); `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default 1000) and `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (default 50) – the
+   keys in total and the live keys per organization. Restart the runner. A `day_limit` at the start of a day with
+   nothing granted means the day's record in the runner's store is unreadable: delete the row
+   `dfx_key_granted` of `runner.sync_state`. An organization device refuses to start with
+   `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`.
 3. On the hub, optional: `AGENT_HUB_DFX_KEY_HEADROOM_USD` (default 5) – the headroom per key; the hub divides each
    organization's balance over its keys and never gives a key more than this. Restart the hub after a change.
 
@@ -62,9 +76,10 @@ then answer `402` and their sessions wait for model access.
 
 ## 3. Checks
 
-- `agent-platform quotas --org <org_id>` (or the settings section "Model access and quotas") shows the own and the
-  operator's subscriptions with state and next release, "not readable" with the last observed limit, and whether DFX
-  access is available.
+- `agent-platform quotas --org <org_id>` shows the own and the operator's subscriptions with state and next release,
+  "not readable" with the last observed limit, and whether DFX access is available. In the web the own subscription's
+  windows are on the page "My subscriptions" (`/subscriptions`); its last observed limit, the operator's and DFX
+  access are in the section "Model access and quotas" of the page "Model access" (`/subscriptions/access`, ADR-642).
 - A used-up operator subscription: running sessions move to the next file within one reconcile (about 5 s); with every
   file used up and `operator_to_platform` on, they continue on DFX access; the task view shows "Model switched".
 - A used-up own subscription without the setting: the situation view shows "Your subscription is used up until

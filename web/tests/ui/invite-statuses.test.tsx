@@ -1,6 +1,6 @@
-// U-WEB-ui-members (ADR-086 sections 1 and 2, KOR-36): the inviter's invitation list at volume – the statuses of the
-// verified log's invitations with the hints of the hub's list read page by page, rendered as a window (two pages at
-// first, at most `MAX_ROWS`); rows below the oldest invitation the read pages name wait for "Load more".
+// U-WEB-ui-members (ADR-086 sections 1 and 2, KOR-36): the inviter's invitation list at volume – the hub's status of
+// each invitation, read page by page and checked against the verified log, rendered as a window (two pages at first,
+// at most `MAX_ROWS`); rows of hub pages not read yet wait for "Load more".
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
@@ -32,6 +32,8 @@ function logState(): OrgState {
     seq,
     revokedSeq: null,
     acceptedSeq,
+    createdBy: 'alice',
+    creatorEnded: false,
   });
   invites.set('acc-a', invite('acc-a', 1, 3));
   invites.set('acc-b', invite('acc-b', 2, 4));
@@ -44,11 +46,17 @@ const hint = (inviteId: string, extra: Partial<InviteRow> = {}): InviteRow => ({
   invite_id: inviteId,
   kind: 'user',
   state: 'open',
+  status: 'open',
+  accepted_by: null,
   created_at: formatTime(NOW),
   expires_at: formatTime(NOW + 3_600_000),
   created_by: 'ada',
   ...extra,
 });
+
+/** The accepted ones as the hub lists them: acc-a by Bob (the log's accept admitted him), acc-b by someone unnamed. */
+const ACC_A = hint('acc-a', { state: 'used', status: 'accepted', accepted_by: 'bob' });
+const ACC_B = hint('acc-b', { state: 'used', status: 'accepted', accepted_by: null });
 
 /** The hub's list newest first in pages of `size`, `next_before` the index of the next page. */
 function paged(client: FakeClient, rows: InviteRow[], size: number, extra: object = {}) {
@@ -91,9 +99,9 @@ describe('the inviter’s invitation list at volume', () => {
   it('windows 600 invitations and shows older ones only after their hub page was read', async () => {
     const client = new FakeClient();
     // newest first; the accepted ones are the oldest rows of the hub's list
-    const all = [...Array.from({ length: COUNT }, (_, n) => hint(id(COUNT - 1 - n))), hint('acc-b'), hint('acc-a')];
-    all[0] = hint(id(COUNT - 1), { opened_at: '2026-11-24T11:00:00.000Z' });
-    all[1] = hint(id(COUNT - 2), { registered: true });
+    const all = [...Array.from({ length: COUNT }, (_, n) => hint(id(COUNT - 1 - n))), ACC_B, ACC_A];
+    all[0] = hint(id(COUNT - 1), { status: 'opened', opened_at: '2026-11-24T11:00:00.000Z' });
+    all[1] = hint(id(COUNT - 2), { status: 'registered' });
     paged(client, all, 100);
     show(client);
     await waitFor(() => expect(rows()).toHaveLength(2 * PAGE));
@@ -129,7 +137,7 @@ describe('the inviter’s invitation list at volume', () => {
   it('offers "Load more" while the read pages name no invitation of the log, and says when the hub cut its list', async () => {
     const client = new FakeClient();
     // the newest page names only invitations the log does not know (device invitations of another kind, forged)
-    paged(client, [hint('forged'), hint(id(5)), hint('acc-a')], 1, { truncated: true });
+    paged(client, [hint('forged'), hint(id(5)), ACC_A], 1, { truncated: true });
     show(client);
     const more = await screen.findByTestId('members.invites.rows.load-more');
     expect(screen.getByTestId('members.invites.truncated')).toBeInTheDocument();
@@ -141,7 +149,7 @@ describe('the inviter’s invitation list at volume', () => {
 
   it('says "no open invitations" when every listed one is accepted and keeps the rows after a failed revocation', async () => {
     const client = new FakeClient();
-    paged(client, [hint('acc-b'), hint('acc-a')], 100);
+    paged(client, [ACC_B, ACC_A], 100);
     const view = show(client);
     expect(await screen.findByTestId('members.invites.empty')).toBeInTheDocument();
     expect(screen.getAllByTestId('members.invites.accepted')).toHaveLength(2);

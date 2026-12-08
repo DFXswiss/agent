@@ -27,6 +27,7 @@ HUB_ERROR_CODES = frozenset(
         "community_muted",
         "community_no_key",
         "community_not_member",
+        "conflict",
         "counter_regressed",
         "credential_invalid",
         "decrypt_failed",
@@ -125,6 +126,8 @@ ITEM_KINDS = (
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "session_release",
+    "child_prompt",
 )
 """Outbox item kinds in the order of `contracts/enums/outbox-item-kinds.json` (= the CHECK of `runner.outbox`)."""
 

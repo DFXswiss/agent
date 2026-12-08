@@ -17,7 +17,7 @@ import {
   searchText,
   selectOverview,
 } from '../../../src/core/tasks/overview';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { actor, idOf } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
 
@@ -162,7 +162,8 @@ describe('merge', () => {
     // a task of the user's agent is the user's own (ADR-082)
     const bot = await actor('overview bot');
     const pub = bot.identity.public();
-    const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: t.me.id, gen: 1 });
+    const certified = { agent: bot.id, pub, user: t.me.id, gen: 1 };
+    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     t.world.add(bot);
     await t.world.batch(bot, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }], {
       keys: t.world.ring(t.ada.id),
@@ -205,6 +206,12 @@ describe('merge', () => {
     expect(view({ githubOrg: '', githubRepo: '' })).toEqual(['t1', 't2', 't3']);
     expect(clientFiltered(query(t, []))).toBe(false);
     expect(clientFiltered(query(t, [], { githubOrg: ' ' }))).toBe(false);
+    // the agent tool's strip(): U+0085 is white space, U+FEFF is not (JavaScript's trim() does the opposite)
+    expect(clientFiltered(query(t, [], { githubOrg: '\u0085', githubRepo: '\u0085', search: '\u0085' }))).toBe(false);
+    expect(clientFiltered(query(t, [], { githubOrg: '\uFEFF' }))).toBe(true);
+    expect(clientFiltered(query(t, [], { githubRepo: '\uFEFF' }))).toBe(true);
+    expect(clientFiltered(query(t, [], { search: '\uFEFF' }))).toBe(true);
+    expect(view({ githubOrg: '\u0085dfxswiss\u0085' })).toEqual(['t1']);
     expect(clientFiltered(query(t, [], { githubOrg: 'a' }))).toBe(true);
     expect(clientFiltered(query(t, [], { githubRepo: 'a/b' }))).toBe(true);
     expect(clientFiltered(query(t, [], { search: 'a' }))).toBe(true);

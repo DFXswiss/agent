@@ -11,7 +11,8 @@
 //   ADR-082 section 9.14).
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
-//   (a fresh organization gets a device first) that announced `subscriptions`; the online one first.
+//   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
+//   preselected (E-58).
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
 //   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
 // - `changeSubscription`: an own further subscription opened, changed and sealed again under the newest own `CK`
@@ -35,13 +36,14 @@ import { bodyJson, parseJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
-import { currentKey, type OwnKey, ownKeys } from './records';
+import { currentKey, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
 import {
-  eligibleDevices,
+  type Capability,
+  devicesFor,
   type PreparedRequest,
   prepareRequest,
   RequestError,
@@ -54,9 +56,10 @@ import { meOrgs } from '../account/session';
 import type { LoginMode } from './login';
 
 export const KIND = 'claude_subscription';
-export const FEATURE = 'subscriptions';
+/** A device that runs the login of a subscription (`can`, which the hub computes from `subscriptions`). */
+export const LOGIN: Capability = 'subscription_login';
 /** A device that runs logins side by side, each with the subscription's own mailbox (KOR-73, ADR-100). */
-export const PARALLEL_FEATURE = 'subscriptions.parallel';
+export const PARALLEL: Capability = 'subscription_parallel';
 export const MAX_ORGS = 50;
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
@@ -335,26 +338,19 @@ export async function subscriptionDevices(context: TasksContext): Promise<{
   /** The preselected device runs logins side by side with the subscription's own mailbox (KOR-73). */
   readonly parallel: boolean;
 }> {
-  const found = await connectDevices(context);
-  const eligible = await eligibleDevices(context);
-  const having = (feature: string) =>
-    new Set(eligible.filter((item) => (item.features ?? []).includes(feature)).map((item) => item.device_id));
-  const able = having(FEATURE);
-  const parallel = having(PARALLEL_FEATURE);
-  const devices = found.devices.filter((item) => able.has(item.device));
-  const preselected = devices.find((item) => item.online)?.device ?? null;
-  return { devices, preselected, parallel: preselected !== null && parallel.has(preselected) };
+  const found = await connectDevices(context, LOGIN);
+  const devices = found.devices.filter((item) => item.can.includes(LOGIN));
+  const chosen = devices.find((item) => item.device === found.preselected);
+  return { devices, preselected: found.preselected, parallel: chosen?.can.includes(PARALLEL) === true };
 }
 
-/** Whether an online eligible device runs logins side by side (KOR-73), read without assigning a device: the forms of
- * the settings and of "My subscriptions" ask it when they open, which must not place a device (`subscriptionDevices`
- * may, at the start of a login). `null`: no device serves the user yet – the start places one and finds out. */
+/** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read
+ * without assigning a device: the forms of the settings and of "My subscriptions" ask it when they open, which must not
+ * place a device (`subscriptionDevices` may, at the start of a login). `null`: no device serves the user yet – the
+ * start places one and finds out. */
 export async function parallelAvailable(context: RequestsContext): Promise<boolean | null> {
-  const eligible = await eligibleDevices(context);
-  if (eligible.length === 0) return null;
-  return eligible.some(
-    (item) => item.online && [FEATURE, PARALLEL_FEATURE].every((name) => (item.features ?? []).includes(name)),
-  );
+  const found = await devicesFor(context, PARALLEL);
+  return found.devices.length === 0 ? null : found.preferred !== null;
 }
 
 export const newSubscriptionId = (): string => uuid7();
@@ -572,12 +568,12 @@ async function changeOnce(
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id)) ?? refuse('not_found');
-  const keys = await ownKeys(context, userId, identity);
-  const opened = await openSubscription(context, id, answer, keys);
+  const owned = await listOwnKeys(context, userId, identity);
+  const opened = await openSubscription(context, id, answer, owned.keys);
   if (opened.primary || (answer as Record<string, unknown>).primary !== false) refuse('invalid_argument');
   const body = { ...opened.body };
   edit(body);
-  const latest = keys[0]!; // the key that opened the record is one of them
+  const latest = sealingKey(context.store, owned);
 
   const version = opened.header.version as number;
   const header = newHeader({

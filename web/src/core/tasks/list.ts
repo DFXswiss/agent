@@ -131,32 +131,48 @@ export const titleList = (org: string, wg: string): PagedList => ({ org, scope: 
 /**
  * Pulls the title events of tasks whose title is not in the store, once per list (ADR-086 section 1): per workgroup
  * the `task.meta` pages newest first, continuing where the previous call stopped, while a wanted title is missing –
- * at most `TITLE_PAGES` pages per call, never a pull per row. Where the next read goes on is the list's `before` in the
- * `pages` slice: the event store raises it above an evicted title (`slices/events.ts`), so an evicted title is read
- * again. Later titles arrive over the live channel. Failed pulls only leave titles missing (the deterministic title is
- * shown).
+ * at most `TITLE_PAGES` pages per call, never the same page twice in a row, never a pull per row. Where the next read
+ * goes on is the list's `before` in the `pages` slice: the event store raises it above an evicted title
+ * (`slices/events.ts`), so an evicted title is read again. Later titles arrive over the live channel. Failed pulls only
+ * leave titles missing (the deterministic title is shown).
  */
-export async function titles(context: TasksContext, rows: readonly TitleTarget[]): Promise<void> {
+export function titles(context: TasksContext, rows: readonly TitleTarget[]): Promise<void> {
+  return pullMissing(
+    context,
+    rows,
+    titleList,
+    (row, state) => selectTitle(row.wg_id, row.task_id, row.title_event_id)(state).status === 'missing',
+    TITLE_PAGES,
+  );
+}
+
+/**
+ * The reading of `titles` for any task-level kind: per workgroup the pages of the list `listOf(org, wg)` newest first,
+ * continuing where the previous call stopped, while `missing` is true for a row of the workgroup – at most `pages`
+ * pages per call. Reads of one list run one after another.
+ */
+export async function pullMissing(
+  context: TasksContext,
+  rows: readonly TitleTarget[],
+  listOf: (org: string, wg: string) => PagedList,
+  isMissing: (row: TitleTarget, state: StoreState) => boolean,
+  pages: number,
+): Promise<void> {
   const { store } = context;
-  const missing = (wg: string) =>
-    rows.some(
-      (row) =>
-        row.wg_id === wg &&
-        selectTitle(row.wg_id, row.task_id, row.title_event_id)(store.getState()).status === 'missing',
-    );
+  const missing = (wg: string) => rows.some((row) => row.wg_id === wg && isMissing(row, store.getState()));
   const scopes = new Map(rows.filter((row) => missing(row.wg_id)).map((row) => [row.wg_id, row.org_id]));
   const queues = titleQueues.get(store) ?? new Map<string, TitleQueue>();
   titleQueues.set(store, queues);
   await Promise.all(
     [...scopes].map(([wg, org]) => {
-      let queue = queues.get(wg);
+      const list = listOf(org, wg);
+      const key = pagesKey(list);
+      let queue = queues.get(key);
       if (queue === undefined || queue.generation !== store.generation) {
         queue = { generation: store.generation, tail: Promise.resolve() };
-        queues.set(wg, queue);
+        queues.set(key, queue);
       }
       const current = queue;
-      const list = titleList(org, wg);
-      const key = pagesKey(list);
       // where the next read goes on: NEWEST before the first, null when every page was read
       const next = (): number | null => {
         const page = store.getState().pages[key];
@@ -164,8 +180,13 @@ export async function titles(context: TasksContext, rows: readonly TitleTarget[]
       };
       current.tail = current.tail
         .then(async () => {
-          for (let page = 0; page < TITLE_PAGES && next() !== null && missing(wg); page += 1) {
+          let last: number | null = null;
+          for (let page = 0; page < pages && next() !== null && missing(wg); page += 1) {
             const before = next()!;
+            // back at the page this call just read: the store evicted that page's own events again (it cannot hold
+            // them with what it holds), so a further read makes no progress; a later call reads them again
+            if (before === last) break;
+            last = before;
             const read = await eventsBefore(context.client, wg, list.query, before, PAGE_MAX);
             if (store.generation !== current.generation) return;
             // the cursor moves on before the events arrive (an eviction meanwhile raises it again)

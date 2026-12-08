@@ -1,20 +1,68 @@
-// The app's own navigation in both Playwright projects (SCN-08; 06-web.md section 12.1): from `md` (768 px) the
-// navigation row/sidebar `shell.nav.<id>`, below it the bottom bar `shell.bottom.<id>` (home, tasks, notifications,
-// monitoring) and the "More" sheet `shell.more.<id>` for every other entry. Specs name the entry; the viewport of the
-// project decides which control is used (the only difference between the desktop and the mobile project).
-import type { Page } from '@playwright/test';
+// The app's own navigation in both Playwright projects (SCN-08; 06-web.md section 12.1; the navigation tree of
+// ADR-642): from `md` (768 px) the navigation row/sidebar `shell.nav.<id>`, below it the bottom bar `shell.bottom.<id>`
+// (home, orchestrator, tasks, notifications) and the "More" sheet `shell.more.<id>` for every other item. The main
+// navigation shows each category once (`shell.nav.<category>`, `shell.more.<category>`; the category "Tasks" is the
+// bottom bar's Tasks); its pages are the sub-navigation `shell.subnav.<id>` of every page of it. The pages of the
+// account are reached through the header's account entry (`shell.settings`, on every width, ADR-765). Specs
+// name the page; the viewport of the project decides which control is used (the only difference between the desktop
+// and the mobile project).
+import { expect, type Page } from '@playwright/test';
 
 export const MD = 768;
-const BOTTOM = new Set(['home', 'tasks', 'notifications', 'monitoring']);
+const BOTTOM = new Set(['home', 'orchestrator', 'tasks', 'notifications']);
 
-/** Opens the navigation entry `id` (e.g. `home`, `whiteboard`, `audit`) the way a user of this viewport does. */
-export async function navTo(page: Page, id: string): Promise<void> {
-  if (page.viewportSize()!.width >= MD) {
-    await page.getByTestId(`shell.nav.${id}`).click();
-  } else if (BOTTOM.has(id)) {
-    await page.getByTestId(`shell.bottom.${id}`).click();
-  } else {
-    await page.getByTestId('shell.bottom.more').click();
-    await page.getByTestId(`shell.more.${id}`).click();
+/** The category of each page of the navigation tree that belongs to one (`NavEntry.category` of the web client). */
+const CATEGORY: Readonly<Record<string, string>> = {
+  tasks: 'work',
+  pulls: 'work',
+  whiteboard: 'work',
+  subscriptions: 'ai',
+  'subscriptions-usage': 'ai',
+  'subscriptions-manage': 'ai',
+  'subscriptions-access': 'ai',
+  members: 'org',
+  workgroups: 'org',
+  devices: 'org',
+  github: 'org',
+  billing: 'org',
+  monitoring: 'watch',
+  audit: 'watch',
+  settings: 'account',
+  'settings-preferences': 'account',
+  'settings-connections': 'account',
+};
+
+/** Opens the item of the main navigation that leads to `id` (its category, or the item itself). */
+async function openItem(page: Page, id: string, category: string | undefined): Promise<void> {
+  if (category === 'account') {
+    await page.getByTestId('shell.settings').click();
+    return;
   }
+  const desktop = page.viewportSize()!.width >= MD;
+  const item = category ?? id;
+  // on a phone the category "Tasks" is the bottom bar's Tasks
+  const bar = category === 'work' ? 'tasks' : id;
+  if (desktop) await page.getByTestId(`shell.nav.${item}`).click();
+  else if (BOTTOM.has(bar)) await page.getByTestId(`shell.bottom.${bar}`).click();
+  else {
+    await page.getByTestId('shell.bottom.more').click();
+    await page.getByTestId(`shell.more.${item}`).click();
+  }
+}
+
+/** Opens the page `id` (the id of its navigation entry, e.g. `home`, `whiteboard`, `audit`, `subscriptions-access`) the
+ *  way a user of this viewport does: the item of the main navigation, then the page in the category's sub-navigation. */
+export async function navTo(page: Page, id: string): Promise<void> {
+  const category = CATEGORY[id];
+  await openItem(page, id, category);
+  if (category === undefined) return;
+  // the first page of a category opens with it; a category with a single page the user may see has no sub-navigation
+  const link = page.getByTestId(`shell.subnav.${id}`);
+  try {
+    await link.waitFor({ state: 'visible', timeout: 15_000 });
+  } catch {
+    return;
+  }
+  if ((await link.getAttribute('aria-current')) !== 'page') await link.click();
+  await expect(link).toHaveAttribute('aria-current', 'page');
 }

@@ -20,9 +20,9 @@ The agent cannot reach a listener on the user's computer, so the pairing runs in
    (`GET /v1/agent/handover`), opens it with its key and checks the return code **before** it claims or stores
    anything: a hub that forged the handover does not know the code the page derived from the browser's secret. One
    mismatch or a handover that does not open ends the pairing (`pairing_failed`). Then it claims, opens and checks the
-   identity like the loopback pairing, stores the state (replacing a previous one) and returns like `pair`. A pairing
-   started without `--replace` that finds a paired state here (another pairing completed meanwhile) has been confirmed
-   by the person and has replaced that agent at the hub already: it is stored and journaled with
+   identity like the loopback pairing, stores the state (in place of an earlier local state; the earlier agent stays
+   connected, ADR-432) and returns like `pair`. A pairing started without `--replace` that finds a paired state here
+   (another pairing completed meanwhile) has been confirmed by the person already: it is stored and journaled with
    `state.PARALLEL_REASON` (`Home.replace_state`, ADR-082 section 9.14).
 
 A malformed `--return-code` is `invalid_argument` and keeps the pairing (no attempt is used); a return code given
@@ -48,7 +48,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_platform.errors import PlatformError
-from agent_platform.hub import AgentClient, anon_request, refused, segment
+from agent_platform.hub import AgentClient, anon_request, lookup_body, refused, segment
 from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, Handover, Pairing, parse_invite
 from agent_platform.state import KEYCHAIN, Home
 from agent_runner.crypto import agent as agent_crypto
@@ -157,9 +157,7 @@ def start_register(
     member = display_name.strip(JS_TRIM)
     if not 1 <= len(member) <= DISPLAY_NAME_MAX:
         raise PlatformError("invalid_argument")
-    lookup = anon_request(
-        origin, "POST", "/v1/invites/lookup", {"invite_id": invite_format.invite_secrets(code).invite_id}
-    )
+    lookup = anon_request(origin, "POST", "/v1/invites/lookup", lookup_body(invite_format.invite_secrets(code)))
     if lookup.get("registered") is True:
         raise refused("invite_registered", 409)
     pairing = Pairing(home, origin, name, host, remote=True, message=message, reason=reason)

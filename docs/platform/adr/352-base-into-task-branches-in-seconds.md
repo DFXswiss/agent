@@ -1,6 +1,7 @@
 # ADR-352: Bringing the base into task branches in seconds, and keeping them current
 
-Status: Accepted (2026-12-01); amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
+Status: Accepted (2026-12-01); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the
+keeper acts with the identity of the task owner; amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
 (2026-12-02): the keeper's merge commit may renumber the branch's own new migrations and update the references to them
 in the branch's own lines; amended by [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (2026-12-02):
 the keeper no longer merges a clean base nor tells a session about it - only a conflict or a migration number the base
@@ -8,7 +9,13 @@ took gives a merge or a notice - and §5 runs the tests a new head needs at once
 in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-without-conflicts.md) (2026-12-02): section
 4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them;
 amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a GitHub App company record's merge commit is
-signed by GitHub, and a merge its installation may not write for `workflows` ends `behind` (amendment "Signed").
+signed by GitHub, and a merge its installation may not write for `workflows` ends `behind` (amendment "Signed");
+amended by [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub assigns
+every linked pull request of an open task to the device of the task's newest main session, whatever opened it, and
+a conflict is told to that session in any state - held for the next step of a turn, relayed through the hub for a
+session that failed or stopped - once per conflict state instead of once per base tip (amendment "2026-12-04,
+ADR-608").
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -85,11 +92,11 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 - Every 120 s the runner looks at the open pull requests its tasks opened (`github.create_pull_request`, not from a
   fork) whose task still has a live main session. A base tip seen before costs one ref read.
 - It acts only while that session is `idle` or `suspended`, never during a turn, with the identity the task's
-  operations would use for the person of the session's last turn (ADR-078 resolution, the acting user of HOT-28's
-  continuations), within the workgroup's repository list and never on a protected branch. That person counts only
-  while the device's verified log still gives them `wg:write` on the session's workgroup
-  (`credentials.acting.still_acting`); otherwise the round does nothing (`actor_gone`) and no personal connection is
-  used.
+  operations would use (ADR-078 resolution for the task owner, ADR-628; the person of the session's last turn must
+  still be known, the acting user of HOT-28's continuations), within the workgroup's repository list and never on a
+  protected branch. That person counts only while the device's verified log still gives them `wg:write` on the
+  session's workgroup (`credentials.acting.still_acting`); otherwise the round does nothing (`actor_gone`) and no
+  personal connection is used. The same holds for the task owner, whose identities the round uses (`owner_gone`).
 - The merge is computed as `github.merge_base` computes it, from the three trees and the contents of the files both
   sides changed only.
   - **Conflicts**: the task is told at once, with the list of conflicting files (up to 50 named).
@@ -100,9 +107,10 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   - **Clean, but the workspace holds work that is not on the branch** (or the session is suspended): nothing is merged
     over it; the task is told to merge once its work is pushed.
 - The notice is a platform prompt with its own sender line (`speaker.PLATFORM_BRANCH`: the platform, not a person, a
-  notice and no new instruction), stored with the person of the last turn (cause `branch`, runner migration
-  `0048_branch_keeper`) like the continuations - with nobody when that person no longer writes in the workgroup; a
-  suspended session is resumed for it.
+  notice and no new instruction; with the imitation sentence of ADR-083 when its text holds a look-alike of a sender
+  line), stored with the person of the last turn (cause `branch`, runner migration `0048_branch_keeper`) like the
+  continuations - with nobody when that person no longer writes in the workgroup; a suspended session is resumed for
+  it. The branch names, paths and file names it quotes stand on one line, escaped as ADR-083 section 1 says.
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
 - The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
   renumbering of the branch's own migrations of ADR-386 section 3).
@@ -119,9 +127,11 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 
 ### 5. The merge lane
 
-After a merge of the base into a branch the lane runs `make platform-test-affected` (the tests of the areas the merge
-changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cannot place selects all of
-`tests/platform`); the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
+After a merge of the base into a branch the lane runs `make platform-test-affected` (`scripts/affected_tests.py`: the
+tests of every package the merge changed and every test that uses a changed module directly or through other modules,
+read from the imports, plus the top-level tests; anything it cannot place selects all of `tests/platform`; since #621
+the same selection as the CI of a pull request, 07-testing.md section 8, so it is wider than the areas it named before);
+the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
 moved base is never a reason to defer it: "finished" is the state of the task's own change (ADR-497).
 
 ## Consequences
@@ -199,3 +209,18 @@ between every two pull requests that changed guest contracts, because each picke
 `CONTRACTS_DIGEST` and `--bump` are gone; each change is one file `src/agent_guest/contract_changes/<NAME>.json`
 (`scripts/guest_version.py --record`), the version is derived from these files, the check compares a pull request with
 its base, and a later gate names the change.
+
+## Amendment (2026-12-04, ADR-608)
+
+§3, first bullet: the keeper no longer looks only at the open pull requests its tasks opened. Its candidates are also
+every linked pull request of an open task the hub assigns to the device of the task's newest main session, whatever
+opened it (`github.watch.extra`), and a conflict of one is told to that session in any state: held for the next step
+of a turn, handed over by the watch for a working session the keeper never tells, relayed through the hub for a
+session that failed or stopped ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)).
+
+§3, bullet "Every base tip is one action and one notice per session and pull request": a conflict is told once per
+conflict state, not once per base tip. A later head whose conflicting files differ on the same tip renews the row of
+that tip (new head, files and time, so a new notice ID) and is told again; the same named files on a new head are the
+same conflict and are not told again - unless the pull request was read `clean` in between: a fixed conflict that
+comes back is a new one, also in files the session was told before; a conflict without a file list (a fork's, or one too large to compute) is new on
+every new head (ADR-608 section 2).

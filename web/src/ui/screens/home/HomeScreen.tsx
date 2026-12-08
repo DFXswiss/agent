@@ -1,5 +1,5 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`): one overview of all
-// tasks, then the composer, then the subscriptions.
+// tasks, then the composer, then the link to the user's AI subscriptions.
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
 //   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
@@ -19,9 +19,8 @@
 //   access anywhere sees a short note instead (controls the rights do not allow are not rendered, section 1). Next to
 //   it "Optimize processes" (ADR-097 section 6): an analysis of the organization, in the default workgroup unless
 //   chosen otherwise.
-// - Last the card "My subscriptions" with every subscription of the user (KOR-68, `ui/subscriptions/`): its provider
-//   line is the one count of the subscriptions on the platform (ADR-091 section 3b); the counter "Subscriptions: n
-//   available · m used up" above it counted other subscriptions under the same name and is gone.
+// - Last the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
+//   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
 import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -29,6 +28,7 @@ import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../cor
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
+import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -39,11 +39,10 @@ import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
-import { type GroupBy, Overview, useOrgs } from './Overview';
+import { type GroupBy, Overview } from './Overview';
 import { PeopleView } from './people/PeopleView';
-import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
-import { useSubscriptions } from '../../subscriptions/useSubscriptions';
+import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 
 /** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
 /** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
@@ -59,15 +58,20 @@ export function HomeScreen() {
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   const { app } = useAppEnv();
-  const orgs = useOrgs(org);
-  const summaries = useStore((store) => store.attention.summaries, app.store);
+  const across = useStore((store) => store.attention.across, app.store);
   const empty = useStore(
     useMemo(() => selectNoTask(org), [org]),
     app.store,
   );
   const now = useNow(true, 30_000);
-  // loaded once for the card "My subscriptions" and for "Needs a decision"
+  // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
+  // summary, the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
+  const summary = useSummary(subscriptions.rows, null);
+  const owned = useMemo(
+    () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
+    [subscriptions.rows, summary.summary],
+  );
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -101,10 +105,10 @@ export function HomeScreen() {
     directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
   const list = tileList(show, userId, now);
   // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile
-  const requests = subscriptions.rows === null ? 0 : ownerRequests(subscriptions.rows).length;
+  const requests = owned === null ? 0 : ownerRequests(owned).length;
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
-  const split = tileSplit(show, org, orgs, summaries, show === 'decision' ? requests : 0);
+  const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);
   const scope =
     split !== null && split.total > split.here
       ? t('attention.overview.list.scope', {
@@ -142,7 +146,7 @@ export function HomeScreen() {
           scope={scope}
           {...(show === 'done' && { extra: allTasks })}
           {...(show === 'decision' && {
-            lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
+            lead: <SubscriptionRequests rows={owned} now={now} />,
             leading: requests,
           })}
         />
@@ -192,7 +196,13 @@ export function HomeScreen() {
           <Composer org={org} wg={wg} suggestions={empty || chips} />
         )}
       </section>
-      <SubscriptionsCard state={subscriptions} />
+      <Link
+        className="flex min-h-11 items-center self-start text-sm underline"
+        to="/subscriptions"
+        data-testid="home.subscriptions"
+      >
+        {t('shell.link.subscriptions')}
+      </Link>
     </main>
   );
 }

@@ -1,7 +1,7 @@
 // "My subscriptions" with readings (KOR-68, ADR-091, rule E-30) against the real hub and the device double: the device
 // logs the user's subscription in (relay, it stores the record) and reports its windows; the card on the home page
 // and the page show what is left in three levels – the total, a click the subscription with its one line, a click its
-// 5 hours and week with their resets –, "Fable" on and off and "least free first" – on the desktop
+// 5 hours and week with their resets –, "Fable" on and off and "Sorted by" – on the desktop
 // and on both phones (layout, touch targets and accessibility). The page shows every subscription once (06-web.md
 // section 12.3b): in its category ("DFX Workspace" by its use), with what the former table showed on its third level and
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
@@ -12,12 +12,18 @@
 // the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
 // "Fable" – checked as text only (E-46); with the preview as long as the range (ADR-091 §3d, "now" in the middle of the
 // axis): its switch, its sentence, its milestones of the next 7 days, its marked values in the tooltip, the legend and
-// the data table, and its value at now equal to the figure of the list.
+// the data table, and its value at now equal to the figure of the list. The token use per hour (SUB-HOURS): below the
+// course, the bar of the hour of the reported tokens with its exact value under the mouse, on the keyboard and in the
+// data table, the hours without use, and the range of the course's switch.
 import { expect, test } from '../fixtures/test.ts';
+import { addAuthenticator } from '../helpers/authenticator.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
-import { mainSession, walk } from '../helpers/director.ts';
+import { mainSession, newDevice, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { joinWithCode } from '../helpers/members.ts';
 import { seedUsage } from '../helpers/monitoring.ts';
+import { openPage } from '../helpers/nav.ts';
+import { onboard } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -27,7 +33,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
 }, info) => {
   const user = await freshUser(page, baseURL!, { poolReady: 2 });
   const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
@@ -84,7 +90,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   // the only person used all tokens: the estimated share is the whole measured use of the window
   await expect(person.getByTestId('subusage.estimated')).toHaveText('≈ 40%');
   await expect(section.getByTestId('subusage.estimate-note')).toContainText('estimate');
-  await expect(section.getByTestId('subusage.dfx.link')).toHaveAttribute('href', '/settings#billing');
+  await expect(section.getByTestId('subusage.dfx.link')).toHaveAttribute('href', `/o/${user.org}/billing`);
   await page.screenshot({ path: info.outputPath('usage.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   await section.getByTestId('subusage.period.week').check();
@@ -106,13 +112,106 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await expect(page.getByTestId('subscriptions.page')).toBeVisible();
 });
 
+test('the token use per hour: a bar per hour below "net free", its value under the mouse, the keyboard and the table', async ({
+  page,
+  baseURL,
+}, info) => {
+  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const api = await PageUser.open(page, user.recoveryCode);
+  await page.goto('/subscriptions/access');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('claude.connect').click();
+  await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.start').click();
+  await expect(page.getByTestId('claude.waiting')).toBeVisible();
+  await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
+  await expect(page.getByTestId('claude.authorize.open')).toBeVisible();
+  await page.getByTestId('claude.code').fill('the-code#state');
+  await page.getByTestId('claude.code.send').click();
+  await expect(page.getByTestId('claude.code.send')).toHaveText('Code sent');
+  await answer(user.device, [
+    {
+      body: { step: 'done', email: 'seat-4@example.com' },
+      final: true,
+      store: { kind: 'claude_subscription', email: 'seat-4@example.com' },
+    },
+  ]);
+  await expect(page.getByTestId('claude.connected')).toBeVisible();
+  await reportQuotas(user.device, api.userId, [
+    { window: 'five_hour', used_percent: 40, resets_in_s: 2 * 3600 },
+    { window: 'seven_day', used_percent: 10, resets_in_s: 5 * 86400 },
+  ]);
+  const listed = (await api.request('GET', '/v1/me/subscriptions')) as { subscriptions: { id: string }[] };
+  await page.goto(`/o/${user.org}`);
+  await page.getByTestId('login.submit').click();
+  const task = await sendPrompt(page, 'Use the subscription');
+  const main = await mainSession(task);
+  await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  // 12 000 + 800 + 4 000 + 200 tokens in the hour that holds now
+  await seedUsage(user.device, main.session_id, {
+    input_tokens: 12_000,
+    output_tokens: 800,
+    cache_read_tokens: 4_000,
+    cache_write_tokens: 200,
+    subscription_id: listed.subscriptions[0]!.id,
+    triggered_by: api.userId,
+  });
+  await page.goto('/subscriptions');
+  await page.getByTestId('login.submit').click();
+  const hours = page.getByTestId('subscriptions.hours');
+  await expect(hours.getByTestId('monitoring.chart')).toContainText('Token use per hour');
+  // below the course of "net free", whose range it follows
+  const history = page.getByTestId('subscriptions.history');
+  const below = await history.evaluate(
+    (chart) =>
+      chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.hours"]')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(below).toBeTruthy();
+  await expect(hours).toHaveAttribute('data-range', '24h');
+  if (!info.project.name.startsWith('mobile')) {
+    // the uPlot chart: the newest bar under the mouse and on the keyboard, with its hour and its exact value
+    const canvas = hours.getByTestId('monitoring.chart.canvas');
+    const over = canvas.locator('.u-over');
+    const box = (await over.boundingBox())!;
+    const tooltip = hours.getByTestId('monitoring.chart.tooltip');
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+    await expect(tooltip).toContainText('Tokens: 17,000');
+    await page.mouse.move(box.x - 20, box.y - 20);
+    await canvas.focus();
+    await expect(hours.getByTestId('monitoring.chart.live')).toContainText('Tokens: 17,000');
+    await page.keyboard.press('ArrowLeft');
+    await expect(hours.getByTestId('monitoring.chart.live')).toContainText('Tokens: 0');
+    await page.screenshot({ path: info.outputPath('hours.png'), fullPage: true });
+  } else {
+    await expect(hours.getByTestId('monitoring.chart.sparkline')).toContainText('Tokens: 17,000');
+  }
+  // the data table: 25 hours (24 when now is a full hour), newest first, the hour that holds now with the tokens, the
+  // hours before without use
+  await hours.getByTestId('monitoring.chart.table-toggle').click();
+  const rows = hours.getByTestId('monitoring.chart.table.row');
+  await expect(rows.first()).toContainText('17,000');
+  expect([24, 25]).toContain(await rows.count());
+  await expect(rows.nth(1).locator('td')).toHaveText('0');
+  expect(await layoutProblems(page)).toEqual([]);
+  // the range switch of the course: a week of hours
+  await page.getByTestId('subscriptions.history.range.7d').click();
+  await expect(hours).toHaveAttribute('data-range', '7d');
+  await hours.getByTestId('monitoring.chart.table-toggle').click();
+  await expect(rows.first()).toContainText('17,000');
+  expect([168, 169]).toContain(await rows.count());
+  await page.emulateMedia({ colorScheme: 'dark' });
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.emulateMedia({ colorScheme: 'light' });
+});
+
 test('"net free" over time stands at the top: a line per category and provider, its values, ranges and "Fable"', async ({
   page,
   baseURL,
 }, info) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
@@ -232,7 +331,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await history.getByTestId('monitoring.chart.table-toggle').click();
     await expect(rows).toHaveCount(steps);
     await expect(rows.first()).toContainText('%');
-    await expect(history.getByTestId('subscriptions.history.failed')).toHaveCount(0);
+    // the summary with the course of the range was read without a refusal
+    await expect(page.getByTestId('subscriptions.load-failed')).toHaveCount(0);
   }
   // the range switch: the week in half-hour steps
   await history.getByTestId('subscriptions.history.range.7d').click();
@@ -260,7 +360,7 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
 }, info) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
@@ -359,7 +459,7 @@ test('the readings show once, in their category on three levels, sorted, with an
 }, info) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
@@ -385,16 +485,18 @@ test('the readings show once, in their category on three levels, sorted, with an
   ]);
   await page.goto(`/o/${user.org}`);
   await page.getByTestId('login.submit').click();
-  const card = page.getByTestId('subscriptions.card');
+  // the home page links the one place of the subscriptions (ADR-642)
+  await page.getByTestId('home.subscriptions').click();
+  const card = page.getByTestId('subscriptions.section');
   // level 1: the total – one subscription, net its product 5 hours 59 % × week 18 % = 10.6 %
-  await expect(card.getByTestId('subscriptions.provider.total')).toHaveText('1 subscription');
-  await expect(card.getByTestId('subscriptions.provider.usable')).toHaveText('usable now: 1 of 1');
-  await expect(card.getByTestId('subscriptions.provider.free')).toHaveText('net 10.6% free');
-  await expect(card.getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'warn');
-  await expect(card.getByTestId('subscriptions.provider.release')).toHaveCount(0);
+  await expect(card.getByTestId('subscriptions.section.total')).toHaveText('1 subscription');
+  await expect(card.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 1 of 1');
+  await expect(card.getByTestId('subscriptions.section.free')).toHaveText('net 10.6% free');
+  await expect(card.getByTestId('subscriptions.section.bar')).toHaveAttribute('data-level', 'warn');
+  await expect(card.getByTestId('subscriptions.section.release')).toHaveCount(0);
   await expect(card.getByTestId('subscriptions.account')).toHaveCount(0);
   // level 2: a click lists the subscription with its one line
-  await card.getByTestId('subscriptions.provider.toggle').click();
+  await card.getByTestId('subscriptions.section.toggle').click();
   const account = card.getByTestId('subscriptions.account');
   await expect(account).toContainText('seat-1@example.com');
   await expect(account).toHaveAttribute('data-usable', 'yes');
@@ -416,8 +518,10 @@ test('the readings show once, in their category on three levels, sorted, with an
   await expect(windows.nth(1)).toHaveAttribute('data-window', 'seven_day');
   await expect(windows.nth(1).getByTestId('subscriptions.account.window.free')).toHaveText('18% free');
   await expect(account.getByTestId('subscriptions.account.age')).toContainText('platform device');
-  await card.screenshot({ path: info.outputPath('card.png') });
-  await card.getByTestId('subscriptions.card.all').click();
+  await card.screenshot({ path: info.outputPath('category.png') });
+  // closed again: the page below starts from its first level
+  await account.getByTestId('subscriptions.account.toggle').click();
+  await card.getByTestId('subscriptions.section.toggle').click();
   await expect(page.getByTestId('subscriptions.page')).toBeVisible();
   // the switch "detailed" is gone: the clicks replace it; the table is gone: every subscription is shown once
   await expect(page.getByTestId('subscriptions.detailed')).toHaveCount(0);
@@ -441,8 +545,16 @@ test('the readings show once, in their category on three levels, sorted, with an
   // what the table showed: its status and its facts on the third level
   await expect(page.getByTestId('subscriptions.account.fact.status')).toHaveText('logged in');
   await expect(page.getByTestId('subscriptions.account.fact.use')).toHaveText('own sessions');
-  await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/settings#credentials');
-  await page.getByTestId('subscriptions.sort').check();
+  await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute(
+    'href',
+    '/subscriptions/access#settings-credentials',
+  );
+  // "Sorted by" (2026-12-04): alphabetical by default, then the hub's order "least free"
+  const sort = page.getByRole('combobox', { name: 'Sorted by' });
+  await expect(sort).toHaveValue('name');
+  await sort.selectOption('least-free');
+  await expect(sort).toHaveValue('least-free');
+  await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);
   await page.screenshot({ path: info.outputPath('page.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   // the (i) of the subscription: the product of its two windows with the numbers, the week per model not counted
@@ -526,4 +638,78 @@ test('the readings show once, in their category on three levels, sorted, with an
     await expect(used).toHaveAttribute('data-usable', 'yes');
     await expect(used.getByTestId('subscriptions.account.free')).toHaveText(free);
   }
+});
+
+test('a member sees the subscription another member released for the organization, with its owner, until it is withdrawn', async ({
+  page,
+  baseURL,
+  newContext,
+}) => {
+  // ADR-754: the owner releases a further subscription for the organization; a member of that organization sees it on
+  // "My subscriptions" under the organization, named by the owner's member name, without anything to change
+  test.setTimeout(180_000); // two users with passkeys, a login started and withdrawn
+  const origin = baseURL!;
+  await addAuthenticator(page);
+  const device = await newDevice();
+  const owner = await onboard(page, { origin, name: 'Owner Example' });
+  const api = await PageUser.open(page, owner.recoveryCode);
+  await page.goto('/subscriptions/manage');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('submanage.add-several').click();
+  await page.getByTestId('subbatch.entry.0.name').fill('Team seat');
+  await page.getByTestId('subbatch.entry.1.remove').click(); // one subscription: the form starts with two rows
+  await page.getByTestId(`subbatch.orgs.${owner.org}`).check();
+  await page.getByTestId('subbatch.start').click();
+  await expect(page.getByTestId('subbatch.progress')).toBeVisible();
+  // the record and the mirror of its use are written before the login (ADR-100 section 1)
+  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const record = (login.body as { subscription_id: string }).subscription_id;
+  await expect
+    .poll(
+      async () => ((await api.request('GET', '/v1/me/subscriptions')) as { subscriptions: unknown[] }).subscriptions,
+    )
+    .toHaveLength(1);
+
+  await openPage(page, 'members');
+  await page.getByTestId('members.invite.open').click();
+  await page.getByTestId('members.invite.name').fill('Invited person');
+  await page.getByTestId('members.invite.submit').click();
+  const code = (await page.getByTestId('members.invite.code').textContent())!;
+  const memberPage = await (await newContext()).newPage();
+  await addAuthenticator(memberPage);
+  const joined = await onboard(memberPage, { origin, name: 'Member Example' });
+  await joinWithCode(await PageUser.open(memberPage, joined.recoveryCode), origin, code, 'Member Example');
+
+  await memberPage.goto('/subscriptions');
+  await memberPage.getByTestId('login.submit').click();
+  const workspace = memberPage.getByTestId('subscriptions.section');
+  await workspace.getByTestId('subscriptions.section.toggle').click();
+  const group = memberPage.getByTestId('subscriptions.shared.group');
+  await expect(group).toHaveAttribute('data-org', owner.org);
+  await expect(group.getByTestId('subscriptions.shared.group.title')).toContainText('Shared with the organization');
+  const shared = group.getByTestId('subscriptions.account');
+  await expect(shared).toHaveAttribute('data-key', record);
+  await expect(shared.getByTestId('subscriptions.account.shared')).toContainText('Subscription of Owner Example');
+  await expect(shared.getByTestId('subscriptions.account.shared')).toContainText(record);
+  // its own name stays sealed: the member never reads it
+  await expect(memberPage.getByTestId('subscriptions.page')).not.toContainText('Team seat');
+  await shared.getByTestId('subscriptions.account.toggle').click();
+  await expect(shared.getByTestId('subscriptions.account.fact.listed')).toHaveText('shared with you');
+  await expect(shared.getByTestId('subscriptions.account.manage')).toHaveCount(0);
+  await expect(shared.getByTestId('subscriptions.account.login')).toHaveCount(0);
+  expect(await layoutProblems(memberPage)).toEqual([]);
+
+  // the owner withdraws the release (measure only): the member no longer sees it
+  await page.goto('/subscriptions/manage');
+  await page.getByTestId('login.submit').click();
+  const card = page.getByTestId(`subcard.${record}`);
+  await card.getByTestId('subcard.use').click();
+  await card.getByTestId('subuse.measure').check();
+  await card.getByTestId('subuse.save').click();
+  await expect(card.getByTestId('subuse.saved')).toBeVisible();
+  await memberPage.goto('/subscriptions');
+  await memberPage.getByTestId('login.submit').click();
+  await expect(memberPage.getByTestId('subscriptions.page')).toBeVisible();
+  await expect(memberPage.getByTestId('subscriptions.shared')).toHaveCount(0);
+  await expect(memberPage.locator(`[data-key="${record}"]`)).toHaveCount(0);
 });

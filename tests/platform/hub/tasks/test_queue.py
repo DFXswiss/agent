@@ -17,9 +17,10 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.sessions import prompts
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import queue as task_queue
+from tests.platform.contracts.harness import ID_BASE, StrictValidator
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.agents.support import agent_client
-from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.conftest import SignedClient, contracts_registry
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item
@@ -378,6 +379,30 @@ def test_who_may_withdraw_which_prompt(desk: Desk) -> None:
     assert (response.status_code, response.json()) == (200, {"state": "withdrawing"})
 
 
+def test_a_prompt_row_of_another_workgroup_is_not_withdrawn(desk: Desk) -> None:
+    """A prompt row stored in the scope of another workgroup than its task's is no prompt of the task: its withdrawal
+    is `not_found` and writes nothing (check 7 of `agent_hub.events.store`)."""
+    scene = desk.scene
+    task, _session = desk.started()
+    announce(desk, scene.device, scene.other_device)
+    prompt = follow(desk, task)
+    other = new_id()
+    scene.draft.add("wg_create", scene.admin, wg=other, epoch=1)
+    scene.draft.add("grant", scene.admin, subject=scene.writer.id, wg=other, access="write")
+    wraps = scene.draft.wraps(scene.admin, "wg", other, 1, [scene.admin, scene.writer])
+    response = scene.draft.post(scene.admin, wraps)
+    assert response.status_code == 200, response.text
+    # the same rows as a stored prompt of another workgroup's scope that names this task
+    desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", other, task)
+    response = withdraw(scene.writer.browser, task, prompt)
+    assert (response.status_code, response.json()["error"]) == (404, "not_found")
+    assert desk.rows("SELECT count(*) FROM hub.prompt_withdrawal WHERE event_id = %s", prompt) == [(0,)]
+    assert audit_rows(desk, "prompt.withdraw") == []
+    desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", scene.wg, task)
+    response = withdraw(scene.writer.browser, task, prompt)
+    assert (response.status_code, response.json()) == (200, {"state": "withdrawing"})
+
+
 def test_only_a_prompt_in_the_queue_can_be_withdrawn(desk: Desk) -> None:
     writer = desk.scene.writer.browser
     task, session = desk.started()
@@ -505,6 +530,11 @@ def test_a_prompt_for_a_session_without_an_online_device_notifies_its_author(
     sent = [entry for entry in published.items() if entry.audience.kind == "user" and entry.frame == "notification"]
     assert [(str(entry.audience.id), entry.data["ref"]) for entry in sent] == [(writer.id, second)]
     assert sent[0].data["kind"] == "prompt.waiting_for_device"
+    # the frame is published after the commit with the author's unread count, the number the bell shows as it is
+    contracts = contracts_registry()
+    frame = {"$ref": f"{ID_BASE}ws/sse/objects.json#/$defs/data_notification"}
+    StrictValidator(frame, registry=contracts.registry).validate(sent[0].data)
+    assert sent[0].data["unread"] == writer.browser.get("/v1/me").json()["unread_notifications"] >= 1
     # a session that ended: the follow-up's new session finds no device either
     desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     third = follow(desk, task)

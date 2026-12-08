@@ -53,6 +53,9 @@ BROWSER_FRAMES = frozenset(
 # An internal frame that is never sent to a browser: it ends the open streams of the keys in `data["key_ids"]` of the
 # user (a revoked agent, an ended browser session; KOR-24), in every hub process.
 CLOSE_KEYS = "close_keys"
+# Key IDs per `close_keys` frame: 100 key IDs of about 40 characters keep the frame far below the bus limit
+# (`agent_hub.stream.bus.NOTIFY_LIMIT`), so the other hub processes receive the keys, not only a resync.
+CLOSE_KEYS_BATCH = 100
 # An internal frame that is never sent to a browser: `{session_id, seq}` names the new latest live frame of a session's
 # platform browser (`hub.browser_live`, KOR-44); every hub process reads it and sends `browser_live` to its streams.
 BROWSER_LIVE_REF = "browser_live_ref"
@@ -183,9 +186,11 @@ def publish(audience: Audience, frame: str, data: Mapping[str, Any], *, wg_id: U
 
 
 def close_keys(user_id: UUID, key_ids: Sequence[str]) -> None:
-    """End the open streams of `user_id` signed with one of `key_ids` in every hub process (after the commit)."""
-    if key_ids:
-        publish(Audience("user", user_id), CLOSE_KEYS, {"key_ids": list(key_ids)})
+    """End the open streams of `user_id` signed with one of `key_ids` in every hub process (after the commit). The
+    keys travel in frames of at most `CLOSE_KEYS_BATCH` keys, so every frame fits a bus notification with its keys."""
+    keys = list(key_ids)
+    for start in range(0, len(keys), CLOSE_KEYS_BATCH):
+        publish(Audience("user", user_id), CLOSE_KEYS, {"key_ids": keys[start : start + CLOSE_KEYS_BATCH]})
 
 
 def hint(device_id: UUID, hint_type: str, body: Mapping[str, Any] | None = None) -> None:

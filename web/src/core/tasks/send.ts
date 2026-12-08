@@ -6,7 +6,8 @@
 //    identity chosen for the task goes along as `github_identity` (ADR-078 section 3; without it: automatic). An
 //    analysis task (ADR-097, `core/analysis/`) brings its fixed `title` instead of the derived one and its plaintext
 //    `analysis` (scope and period) for the body. The working modes the person chose go along as `modes` (ADR-098
-//    section 3); the field is left out when none was chosen.
+//    section 3); the field is left out when none was chosen. A model chosen for the task goes along as `model_id`
+//    (ADR-641 section 1; without it: the person's default, `settings.model_id`).
 // 2. `ensureDevice` (step 1 of the first-task flow): if the workgroup has no assigned device, an admin of an org with
 //    platform access (ADR-026; in a private org the single member is the admin) assigns the first platform candidate
 //    that the verified platform log certifies with the same keys (`GET …/device-candidates`, compiled root key): one
@@ -15,8 +16,9 @@
 //    for the device (`POST /v1/wraps`: the hub stores `cred` wraps only there, decision WEB-04). Anyone else, or no
 //    candidate: nothing is assigned and the task is created anyway – it waits for a device (ADR-075 section 7) and the
 //    countdown offers "Assign a device" (`assignFirstCandidate`, which refuses with `no_device_available`).
-// 3. `sendTask`: `POST /v1/tasks` with the chosen `placement` (device and optionally VM; without one the workgroup's
-//    default applies, ADR-075 section 6). The answer's rows enter the `tasks` slice, the sealed events the reader
+// 3. `sendTask`: `POST /v1/tasks` with the chosen `placement` (device and optionally VM, or `"automatic"`: the
+//    scheduler chooses; without one the workgroup's default applies, ADR-075 section 6). The answer's rows enter the
+//    `tasks` slice, the sealed events the reader
 //    (title and prompt are readable at once), and the launch is recorded for the countdown.
 //
 // `sendFollowUp` seals another `prompt` of a task (`POST /v1/tasks/{task}/prompts`, section 4.6.3); `retryPrompt` is
@@ -42,12 +44,13 @@ import { isRecord } from '../registry';
 import { isAttentionRow, putAttention } from '../store/slices/attention';
 import { findEvents } from '../store/slices/events';
 import { orgEntry, setLog } from '../store/slices/orgs';
-import { putTaskUsage } from '../store/slices/usage';
+import { putTaskTotals, putTaskUsage } from '../store/slices/usage';
 import {
   isSessionRow,
   isTaskRow,
   isTransition,
   putLaunch,
+  putModelSwitch,
   putSession,
   putTasks,
   type TaskRow,
@@ -55,7 +58,7 @@ import {
 import type { Store } from '../store/store';
 import type { TasksContext } from './pull';
 import { pullEvents } from './pull';
-import type { Placement } from './placement';
+import type { PlacementChoice } from './placement';
 import { deriveTitle } from './title';
 
 /** Prompts are 1–65 536 characters (`contracts/events/prompt.json`). */
@@ -128,13 +131,16 @@ function fail(code: string): never {
   throw new SendError(code);
 }
 
-/** A sealed task-level event of the user (`task.meta`, `prompt`, `task.agent_name`) of a task in workgroup `wg`. */
+/**
+ * A sealed task-level event of the user (`task.meta`, `task.fields`, `prompt`, `task.agent_name`) of a task in
+ * workgroup `wg`.
+ */
 export async function sealWg(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
-  kind: 'task.meta' | 'prompt' | 'task.agent_name',
+  kind: 'task.meta' | 'task.fields' | 'prompt' | 'task.agent_name',
   body: unknown,
 ): Promise<unknown> {
   const { userId, identity, log } = writer(context.store, org);
@@ -172,13 +178,13 @@ export interface PreparedTask {
   /** The files the prompt names (ADR-109; committed at the hub before the prompt was sealed). */
   readonly attachments: readonly AttachmentRef[];
   readonly title: string;
-  /** The chosen device and VM (null: the workgroup default, else automatic). */
-  readonly placement: Placement | null;
+  /** The chosen device and VM, or `"automatic"` (null: the workgroup default as the hub applies it). */
+  readonly placement: PlacementChoice;
   readonly body: {
     readonly task_id: string;
     readonly wg_id: string;
     readonly events: readonly unknown[];
-    readonly placement?: { readonly device_id: string; readonly vm_id?: string };
+    readonly placement?: { readonly device_id: string; readonly vm_id?: string } | 'automatic';
     /** The GitHub identity chosen for the task (ADR-078 section 3); absent for "automatic". */
     readonly github_identity?: string;
     /** Scope and period of an analysis task (ADR-097 section 1); absent for every other task. */
@@ -187,12 +193,14 @@ export interface PreparedTask {
     readonly modes?: readonly string[];
     /** The user's hosted orchestrator (ADR-320, `core/agents/hosted.ts`); absent for every other task. */
     readonly orchestrator?: boolean;
+    /** The model chosen for the task (ADR-641 section 1); absent for the person's default. */
+    readonly model_id?: string;
   };
 }
 
 /**
  * Step 1: title, sealed `task.meta` and `prompt`, a fresh task ID (`forbidden` without `wg:write`); `placement` is the
- * chosen device and VM (null or absent: the workgroup default, else automatic); `title` replaces the derived title
+ * chosen device and VM or `"automatic"` (null or absent: the workgroup default); `title` replaces the derived title
  * (an analysis task's fixed title) and `analysis` goes into the body.
  */
 export async function prepareTask(
@@ -202,11 +210,12 @@ export async function prepareTask(
     readonly wg: string;
     readonly prompt: string;
     readonly attachments?: readonly AttachmentRef[];
-    readonly placement?: Placement | null;
+    readonly placement?: PlacementChoice;
     readonly githubIdentity?: string;
     readonly title?: string;
     readonly analysis?: TaskAnalysis;
     readonly modes?: readonly string[];
+    readonly modelId?: string;
   },
 ): Promise<PreparedTask> {
   const { userId, log } = writer(context.store, input.org);
@@ -230,14 +239,18 @@ export async function prepareTask(
       wg_id: input.wg,
       events: [meta, prompt],
       ...(input.placement && {
-        placement: {
-          device_id: input.placement.device_id,
-          ...(input.placement.vm_id !== null && { vm_id: input.placement.vm_id }),
-        },
+        placement:
+          typeof input.placement === 'string'
+            ? input.placement
+            : {
+                device_id: input.placement.device_id,
+                ...(input.placement.vm_id !== null && { vm_id: input.placement.vm_id }),
+              },
       }),
       ...(input.githubIdentity !== undefined && { github_identity: input.githubIdentity }),
       ...(input.analysis !== undefined && { analysis: input.analysis }),
       ...(input.modes !== undefined && input.modes.length > 0 && { modes: [...input.modes] }),
+      ...(input.modelId !== undefined && { model_id: input.modelId }),
     },
   };
 }
@@ -493,8 +506,9 @@ export async function sendTask(
 }
 
 /**
- * Loads a task with its sessions and transitions (`GET /v1/tasks/{task}`) into the `tasks` slice, and its attention
- * record (the state of its agent; absent from an older hub, null before the hub derived it) into `attention`.
+ * Loads a task with its sessions and transitions (`GET /v1/tasks/{task}`) into the `tasks` slice, its attention
+ * record (the state of its agent; absent from an older hub, null before the hub derived it) into `attention`, and the
+ * usage counters per session and the task totals of the chat's usage strip into `usage`.
  */
 export async function loadTask(context: TasksContext, task: string): Promise<TaskRow> {
   const generation = context.store.generation;
@@ -503,11 +517,15 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)
   if (context.store.generation !== generation) return body.task;
   putTasks(context.store, [body.task]);
+  // the task's newest model switch (an older hub names none; `core/credentials/switches.ts` checks its form)
+  putModelSwitch(context.store, body.task.task_id, body.model_switch ?? null);
   // a malformed record, or one of another task, is ignored (never half-applied)
   if (isAttentionRow(body.attention) && body.attention.task_id === body.task.task_id) {
     putAttention(context.store, body.task.org_id, body.attention);
   }
   putTaskUsage(context.store, body.task.task_id, body.sessions);
+  // the task totals of the chat's usage strip, computed by the hub (a malformed or absent object stores nothing)
+  putTaskTotals(context.store, body.task.task_id, body.usage);
   for (const item of body.sessions) {
     if (!isRecord(item) || !isSessionRow(item.session)) continue;
     const transitions = Array.isArray(item.transitions) ? item.transitions.filter(isTransition) : [];

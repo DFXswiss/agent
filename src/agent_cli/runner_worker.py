@@ -1184,7 +1184,7 @@ def _run_worker_body(
         if not body:
             raise _WorkerError(FAILED_REVIEW_EMPTY)
         final_body = (
-            f"Review at `{head[:12]}` ({vendor}, {result.model}): "
+            f"Review at `{head[:12]}`: "
             f"{result.protocol_result}\n\n{body}"
         )
         if len(final_body) > MAX_REVIEW_CHARS:
@@ -1227,7 +1227,7 @@ def _run_worker_body(
     if not body:
         raise _WorkerError(FAILED_ANALYSIS_EMPTY)
     final_body = (
-        f"Analysis at `{head[:12]}` ({vendor}, {result.model}): "
+        f"Analysis at `{head[:12]}`: "
         f"{result.protocol_result}\n\n{body}"
     )
     if len(final_body) > MAX_REVIEW_CHARS:

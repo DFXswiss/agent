@@ -68,6 +68,21 @@ def test_frames_carry_fresh_samples_to_the_orgs_that_see_them(watch: Watch, publ
     assert own["sample"]["cpu_ratio"] == 2.5
 
 
+def test_frames_carry_the_rates_since_the_sample_before(watch: Watch, published: MemoryPublisher) -> None:
+    """M6: a live sample carries the network rates the hub computes on read (`read.net_rates`), checked against the
+    frame contract: bytes per second since the entity's sample before."""
+    watch.sample("device", watch.own.id, watch.own, age=40, net_rx_bytes=1000, net_tx_bytes=1000)
+    watch.sample("device", watch.own.id, watch.own, age=20, net_rx_bytes=1200, net_tx_bytes=3000)
+    publish_metrics(watch.hub.app.state.hub)
+    [own] = {
+        str(item.audience.id): sample["sample"]
+        for item in metrics(published)
+        for sample in item.data["samples"]
+        if sample["entity_id"] == watch.own.id and str(item.audience.id) == watch.mine.id
+    }.values()
+    assert (own["net_rx_rate"], own["net_tx_rate"]) == (10.0, 100.0)
+
+
 MEMORY = {
     "guest_mem_total_bytes": 8 * 2**30,
     "guest_mem_available_bytes": 2**30,

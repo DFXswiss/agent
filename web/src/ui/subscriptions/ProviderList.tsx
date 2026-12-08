@@ -2,45 +2,64 @@
 // total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf und ich sehe die info pro abo / dann
 // klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"). Everything shows what is LEFT ("free"),
 // coloured by it.
-// 1. A total ONE line: on the card per provider, on the page per category (`SectionList`, 2026-12-02: "DFX Workspace"
-//    and "View only", by the use) – how many subscriptions ("10 subscriptions"), "net 30% free" with a bar – the mean of
-//    the one figure of its subscriptions (`providerGroups`, `sections`, `accountFree`: per subscription the product of
-//    its counted windows; unreadable ones counted apart; on the card and in "DFX Workspace" one only to look at not
-//    counted) –, "usable now: x of y" and the next release (both without the ones only to look at, which the card counts
-//    apart as "n view only"). A category with more than one provider lists a line per provider inside.
-// 2. A click opens the list of its subscriptions: per subscription ONE line – its name, "usable" or "not usable", when
-//    it is usable again (not usable) or its tightest window resets (usable) as time of day and time to it, a bar and
-//    "net x% free" (0 % while it cannot be used). One only to look at ("measure only", `viewOnly`) carries the mark
-//    "view only" on the card in place of "usable", with what is left and when it resets; it is never red. One that does
-//    not verify (`unverifiable`, ADR-082 section 9.14) is named "not verifiable" with its code and why – never a nameless
-//    usable subscription – and is in no total of the first level (counted apart as "n not verifiable").
-// 3. A click on a subscription opens its details: the counted windows one by one (5 hours, week; a token file its
-//    binding one), each with what is left, a bar and its reset as time of day and time to it, and the source and age of
-//    its measurement; on the page also what the table showed before it was removed (2026-12-02: every piece of
-//    information once): status, note, use, listed, plan and changed, and the way to the settings where it is renamed,
-//    noted, its use set, logged out and removed.
+// Every figure is the hub's (`core/subscriptions/summary.ts`, ADR-091 sections 3b-3d as of 2026-12-04): this view joins
+// it with what the browser knows of each subscription (`Entry`: name, status, use, …) by its key and shows it as it is.
+// 1. A total ONE line per category (`SectionList`, 2026-12-02: "DFX Workspace" and "View only", by the use) – how many
+//    subscriptions ("10 subscriptions"), "net 30% free" with a bar – the mean of the one figure of its subscriptions
+//    (unreadable ones counted apart; in "DFX Workspace" one only to look at not counted) –, "usable now: x of y" and
+//    the next release (both without the ones only to look at). A category with more than one provider lists a line
+//    per provider inside.
+// 2. A click opens the list of its subscriptions, in the order of "Sorted by" (`sorted`): per subscription ONE line –
+//    its name, "usable" or "not usable", when it is usable again (not usable) or its tightest window resets (usable) as
+//    time of day and time to it, a bar and "net x% free" (0 % while it cannot be used). One only to look at (category
+//    `view`, "measure only") shows what is left and when it resets in place of "usable"; it is never red. One that does
+//    not verify (`unverifiable`, ADR-082 section 9.14) is named "not verifiable" with its code and why – never a
+//    nameless usable subscription – and is in no total of the first level (counted apart as "n not verifiable").
+//    The subscriptions of other owners the user's sessions may use (ADR-703, `source` `shared`) follow the own ones
+//    apart, under "Used by your tasks, owned by others", grouped by the organization they are usable through and the
+//    operator's pool last (ADR-754, `sharedGroups`): one shared with an organization is "Subscription of <owner>" with
+//    the owner's member name of that organization, one of the pool "Shared subscription", each with its ID; they offer
+//    no change (no login, no link to "Manage subscriptions"); their third level links to "Who used how much", the one
+//    place of the user's own use and tasks on them (rule E-61).
+// 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
+//    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
+//    and age of its measurement; also what the table showed before it was removed (2026-12-02: every piece of
+//    information once): status, note, use, listed, plan and changed, and the way to the page where it is renamed,
+//    noted, its use set, logged out and removed ("Manage subscriptions", ADR-642).
 // Every figure has its (i) (`Why`): how exactly it is computed, with the numbers of its line. The lines open and close
 // with a button (`aria-expanded`), so the buttons of a line – its (i), its login – are not nested in another control.
-// Nothing missing is shown as 0 %. Used by the card of the home page (`ProviderList`) and by the full page
-// (`SectionList`, `full`).
-import { type ReactNode, useId, useState } from 'react';
+// Nothing missing is shown as 0 %. Used by the overview `/subscriptions` only (`SectionList`; rule E-61, ADR-642: the
+// card of the home page that repeated it is a link now).
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  accountFree,
   asksOwner,
-  factors,
-  type Factor,
   freeLevel,
   loginPath,
-  type ProviderGroup,
-  type Section,
+  providerName,
+  sharedGroups,
+  sharedOrg,
   type SubscriptionRow,
-  type Totals,
   unverifiable,
-  viewOnly,
 } from '../../core/subscriptions/subscriptions';
+import { orgEntry } from '../../core/store/slices/orgs';
+import { PROFILE_KINDS, selectDirectory } from '../../core/tasks/directory';
+import { pullOnce } from '../../core/tasks/pull';
+import { useStore } from '../hooks/useStore';
+import {
+  type Entry,
+  type Factor,
+  type Group,
+  type Ordering,
+  type Section,
+  sorted,
+  type Totals,
+} from '../../core/subscriptions/summary';
 import { useI18n } from '../i18n';
-import { OLD_MS, useTexts, useWhen } from './texts';
+import { NoName, personName } from '../names/names';
+import { useAppEnv } from '../shell/context';
+import { OLD_MS, OwnerNames, useTexts, useWhen } from './texts';
+import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
 
@@ -91,7 +110,7 @@ function Triangle({ open }: { readonly open: boolean }) {
 /**
  * What a subscription that needs something shows instead of "not readable" (2026-12-01): what is to be done, the button
  * to it and since when – "Login needed – log in now · for 13 h" – and below why (the cause, what stops the platform).
- * The platform at work (`renewing`) has no button. Used by the provider list (card and page) and the home page's
+ * The platform at work (`renewing`) has no button. Used by the overview's subscriptions and the home page's
  * "Needs your decision".
  */
 export function NeedLine({
@@ -200,28 +219,14 @@ export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
   );
 }
 
-/** The mark of a subscription only to look at ("measure only", `viewOnly`): shown, never used, never counted. */
-export function ViewOnlyMark({ testId }: { readonly testId: string }) {
-  const { t } = useTexts();
-  return (
-    <span
-      className="inline-block rounded border border-gray-500 bg-gray-100 px-1.5 text-xs font-semibold whitespace-nowrap text-gray-800"
-      title={t('subscriptions.view-only.hint')}
-      data-testid={testId}
-    >
-      {t('subscriptions.view-only')}
-    </span>
-  );
-}
-
 /** Level 3: one counted window of a subscription with what is left, its reset and its (i). */
 function AccountWindow({
-  row,
+  entry,
   account,
   factor,
   now,
 }: {
-  readonly row: SubscriptionRow;
+  readonly entry: Entry;
   readonly account: string;
   readonly factor: Factor;
   readonly now: number;
@@ -248,7 +253,7 @@ function AccountWindow({
       <Bar free={factor.free} label={`${account} – ${name}`} testId="subscriptions.account.window.bar" minor />
       <span className={FREE}>
         <span data-testid="subscriptions.account.window.free">{freeText(factor.free)}</span>
-        <WhyWindow row={row} factor={factor} now={now} />
+        <WhyWindow entry={entry} factor={factor} now={now} />
       </span>
     </div>
   );
@@ -280,31 +285,30 @@ function Fact({ name, children }: { readonly name: string; readonly children: Re
 
 /** Level 2: one subscription – its line, and opened (level 3) its windows, its measurement and (page) its facts. */
 function Account({
-  row,
+  entry,
   now,
   onLogin,
-  full,
   fable,
 }: {
-  readonly row: SubscriptionRow;
+  readonly entry: Entry;
   readonly now: number;
-  readonly onLogin?: OnLogin;
-  readonly full: boolean;
+  readonly onLogin: OnLogin;
   /** The switch "Fable" (its (i) names the windows the figure combines). */
   readonly fable: boolean;
 }) {
-  const { t, age, rowName, netText } = useTexts();
+  const { t, age, rowName, sharedText, netText } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
-  const figure = accountFree(row, now);
-  const windows = factors(row.reading?.windows ?? [], now);
-  const read = row.reading?.fetchedAt ?? null;
+  const { row, account } = entry;
+  const figure = account.figure;
+  const windows = account.factors;
+  // the reading the hub computed the figure from (a record measured by a token file of its name: the file's)
+  const read = account.measuredAt;
   const name = rowName(row);
   // a subscription that needs something says since when itself (`NeedLine`), never "old"
   const old = read !== null && now - read > OLD_MS && row.need === null;
-  // one only to look at is never "usable" and never red: it shows what is left and when it resets; on the page its
-  // category says so, the card marks it
-  const only = viewOnly(row);
+  // one only to look at is never "usable" and never red: it shows what is left and when it resets; its category says so
+  const only = account.category === 'view';
   // one that does not verify is never usable either: it says so, with why (ADR-082 section 9.14)
   const notVerifiable = unverifiable(row);
   // what stands in place of bar and share: the status itself only when there is nothing else to say
@@ -324,7 +328,7 @@ function Account({
       data-usable={
         only ? 'view-only' : notVerifiable ? 'unverifiable' : figure === null ? 'unknown' : figure.usable ? 'yes' : 'no'
       }
-      data-exhausted={row.usage?.state === 'exhausted' ? 'yes' : 'no'}
+      data-exhausted={account.state === 'exhausted' ? 'yes' : 'no'}
       data-view-only={only ? 'yes' : 'no'}
     >
       <div data-testid="subscriptions.account.details" data-open={open ? 'yes' : 'no'}>
@@ -337,12 +341,19 @@ function Account({
               <button {...button} className={TOGGLE} data-testid="subscriptions.account.toggle">
                 <Triangle open={open} />
                 <span className="min-w-0">
-                  <span className="font-medium">{name}</span>
+                  <span className="font-medium">
+                    {/* another owner's subscription: its owner or a sentence, its ID as a small second line to tell
+                        them apart (ADR-073 `NoName`, ADR-703, ADR-754) */}
+                    {row.source === 'shared' ? (
+                      <NoName t={t} text={sharedText(row)} id={row.key} showId testId="subscriptions.account.shared" />
+                    ) : (
+                      name
+                    )}
+                  </span>
                   {/* the address once: an unnamed subscription is named by it already */}
                   {row.email !== null && row.email !== name && <span className="text-gray-600"> {row.email}</span>}
                 </span>
               </button>
-              {only && !full && <ViewOnlyMark testId="subscriptions.account.view-only" />}
               {/* the mark only: the age of the measurement is on the third level */}
               {old && (
                 <span className="font-semibold text-red-800" data-testid="subscriptions.account.old">
@@ -372,11 +383,10 @@ function Account({
                   </span>
                 </span>
               )}
-              <NeedLine row={row} now={now} {...(onLogin !== undefined && { onLogin })} />
+              <NeedLine row={row} now={now} onLogin={onLogin} />
               <UnverifiableLine row={row} />
-              {/* a further subscription without a token logs in again (on the page), also one that keeps its last
-                  measurement */}
-              {onLogin !== undefined && row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
+              {/* a further subscription without a token logs in again, also one that keeps its last measurement */}
+              {row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
                 <button
                   type="button"
                   className="inline-flex min-h-11 items-center self-start font-semibold text-blue-800 underline"
@@ -399,7 +409,7 @@ function Account({
               <Bar free={figure!.freePercent} label={name} testId="subscriptions.account.bar" />
               <span className={`${FREE} font-semibold`}>
                 <span data-testid="subscriptions.account.free">{netText(figure!.freePercent)}</span>
-                <WhyAccount row={row} figure={figure!} fable={fable} now={now} />
+                <WhyAccount entry={entry} figure={figure!} fable={fable} now={now} />
               </span>
             </>
           )}
@@ -407,7 +417,7 @@ function Account({
         {open && (
           <div id={id} className="flex flex-col pb-2" data-testid="subscriptions.account.windows">
             {windows.map((factor) => (
-              <AccountWindow key={factor.window} row={row} account={name} factor={factor} now={now} />
+              <AccountWindow key={factor.window} entry={entry} account={name} factor={factor} now={now} />
             ))}
             {read !== null && (
               <span
@@ -419,34 +429,40 @@ function Account({
                 {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
               </span>
             )}
-            {full && (
-              <>
-                <dl
-                  className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 pt-1 pl-10 text-xs"
-                  data-testid="subscriptions.account.facts"
-                >
-                  {/* the status where the line does not say it already (its need, or in place of the figure) */}
-                  {row.need === null && none !== 'status' && (
-                    <Fact name="status">{t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })}</Fact>
-                  )}
-                  <Fact name="note">{row.note ?? '—'}</Fact>
-                  <Fact name="use">{sharing(t, row)}</Fact>
-                  <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
-                  <Fact name="plan">{row.state ?? '—'}</Fact>
-                  <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
-                </dl>
-                {row.source === 'record' && (
-                  <Link
-                    // the own subscription where its login lives (`loginPath`), a further one in its section, the
-                    // same form of address
-                    to={row.primary ? loginPath(row) : '/settings#subscription-logins'}
-                    className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
-                    data-testid="subscriptions.account.manage"
-                  >
-                    {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
-                  </Link>
-                )}
-              </>
+            <dl
+              className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 pt-1 pl-10 text-xs"
+              data-testid="subscriptions.account.facts"
+            >
+              {/* the status where the line does not say it already (its need, or in place of the figure) */}
+              {row.need === null && none !== 'status' && (
+                <Fact name="status">{t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })}</Fact>
+              )}
+              <Fact name="note">{row.note ?? '—'}</Fact>
+              <Fact name="use">{sharing(t, row)}</Fact>
+              <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
+              <Fact name="plan">{row.state ?? '—'}</Fact>
+              <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
+            </dl>
+            {row.source === 'shared' && (
+              <Link
+                // the user's own use of it and tasks on it: their one place (rule E-61, ADR-642)
+                to="/subscriptions/usage"
+                className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
+                data-testid="subscriptions.account.mine"
+              >
+                {t('subscriptions.mine.link')}
+              </Link>
+            )}
+            {row.source === 'record' && (
+              <Link
+                // the own subscription where its login lives (`loginPath`), a further one on the page "Manage
+                // subscriptions" of the category (ADR-642)
+                to={row.primary ? loginPath(row) : '/subscriptions/manage'}
+                className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
+                data-testid="subscriptions.account.manage"
+              >
+                {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+              </Link>
             )}
           </div>
         )}
@@ -455,39 +471,153 @@ function Account({
   );
 }
 
-/** The subscriptions of a total (level 2). */
+/** What a list of subscriptions shows: every subscription of the summary joined with its row (`entries`), and the order
+ *  of "Sorted by". */
+export interface Shown extends Ordering {
+  readonly entries: ReadonlyMap<string, Entry>;
+}
+
+/** The subscriptions of a total (level 2), in the order of "Sorted by": the user's own first, then apart those of
+ *  other owners the user's sessions may use (ADR-703, "Used by your tasks, owned by others") – the hub counts them in
+ *  the same total. */
 function Accounts({
-  rows,
+  totals,
+  shown,
   now,
   onLogin,
-  full,
   fable,
   id,
   testId,
 }: {
-  readonly rows: readonly SubscriptionRow[];
+  readonly totals: Totals;
+  readonly shown: Shown;
   readonly now: number;
-  readonly onLogin?: OnLogin;
-  readonly full: boolean;
+  readonly onLogin: OnLogin;
   readonly fable: boolean;
   readonly id: string;
   readonly testId: string;
 }) {
+  const { t } = useTexts();
+  const label = useId();
+  const keys = totals.parts.map((part) => part.key);
+  const found = sorted(shown.entries, keys, shown.order, shown.orders);
+  const items = (entries: readonly Entry[]) =>
+    entries.map((entry) => <Account key={entry.row.key} entry={entry} now={now} fable={fable} onLogin={onLogin} />);
+  const own = found.filter((entry) => entry.row.source !== 'shared');
+  const shared = found.filter((entry) => entry.row.source === 'shared');
+  const byKey = new Map(shared.map((entry) => [entry.row.key, entry]));
+  if (shared.length === 0)
+    return (
+      <ul id={id} className="flex flex-col divide-y divide-gray-100 pb-2" data-testid={testId}>
+        {items(own)}
+      </ul>
+    );
   return (
-    <ul id={id} className="flex flex-col divide-y divide-gray-100 pb-2" data-testid={testId}>
-      {rows.map((row) => (
-        <Account
-          key={row.key}
-          row={row}
-          now={now}
-          full={full}
-          fable={fable}
-          {...(onLogin !== undefined && { onLogin })}
-        />
-      ))}
-    </ul>
+    <div id={id} className="flex flex-col pb-2" data-testid={testId}>
+      {own.length > 0 && <ul className="flex flex-col divide-y divide-gray-100">{items(own)}</ul>}
+      <div className="border-t border-gray-200 pt-1" data-testid="subscriptions.shared">
+        <span id={label} className="block text-sm font-semibold" data-testid="subscriptions.shared.title">
+          {t('subscriptions.shared.title')}
+        </span>
+        <span className="block text-xs text-gray-600">{t('subscriptions.shared.hint')}</span>
+        {/* every shared row carries `shared` (`sharedRows`) */}
+        {shared.some((entry) => entry.row.shared!.truncated) && (
+          <span className="block text-xs font-semibold text-amber-900" data-testid="subscriptions.shared.truncated">
+            {t('subscriptions.shared.truncated')}
+          </span>
+        )}
+        {/* by the organization they are usable through, the operator's pool last; each once (ADR-754) */}
+        {sharedGroups(shared.map((entry) => entry.row)).map((group) => {
+          const entries = group.rows.map((row) => byKey.get(row.key)!);
+          return group.org === null ? (
+            <SharedGroup key="pool" title={t('subscriptions.shared.group.pool')} entries={entries} items={items} />
+          ) : (
+            <SharedGroup
+              key={group.org}
+              title={
+                <>
+                  {t('subscriptions.shared.group.org')} <OrgName org={group.org} />
+                </>
+              }
+              entries={entries}
+              items={items}
+              org={group.org}
+            />
+          );
+        })}
+      </div>
+    </div>
   );
 }
+
+/** One group of the subscriptions of other owners (`Accounts`): its heading and its list, named by the heading. */
+function SharedGroup({
+  title,
+  entries,
+  items,
+  org,
+}: {
+  readonly title: ReactNode;
+  readonly entries: readonly Entry[];
+  readonly items: (entries: readonly Entry[]) => ReactNode;
+  /** The organization of the group, none for the operator's pool. */
+  readonly org?: string;
+}) {
+  const label = useId();
+  return (
+    <div className="pt-1" data-testid="subscriptions.shared.group" data-org={org ?? 'pool'}>
+      <span
+        id={label}
+        className="block pt-1 text-xs font-semibold text-gray-700"
+        data-testid="subscriptions.shared.group.title"
+      >
+        {title}
+      </span>
+      <ul aria-labelledby={label} className="flex flex-col divide-y divide-gray-100">
+        {items(entries)}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The owners of the shared subscriptions of `rows` by record ID (ADR-754): of one shared with an organization the
+ * member name that organization's member list shows (`personName` over its verified names, `selectDirectory`); the
+ * names of those organizations are pulled as `useDirectory` pulls them, once their log is verified. One name per row,
+ * so its line, its bars and every (i) of the page name it alike (`OwnerNames`, `useTexts`).
+ */
+function useOwnerNames(rows: readonly SubscriptionRow[]): ReadonlyMap<string, string> {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const owned = rows.flatMap((row) => {
+    const org = sharedOrg(row);
+    const owner = row.shared?.owner ?? null;
+    return org === null || owner === null ? [] : [{ key: row.key, org, owner }];
+  });
+  const verified = useStore(
+    (state) =>
+      [...new Set(owned.map((item) => item.org))].filter((org) => orgEntry(state.orgs, org).log !== null).join(' '),
+    app.store,
+  );
+  useEffect(() => {
+    for (const org of verified.split(' ').filter((found) => found !== ''))
+      pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
+  }, [app, verified]);
+  // one text, so the store's equality check keeps it while nothing changes
+  const named = useStore(
+    (state) =>
+      JSON.stringify(owned.map((item) => [item.key, personName(t, selectDirectory(item.org)(state), item.owner)])),
+    app.store,
+  );
+  return useMemo(() => new Map(JSON.parse(named) as [string, string][]), [named]);
+}
+
+/** The subscriptions of a total that the page lists (a key the browser has not listed yet is left out). */
+const members = (totals: Totals, shown: Shown): Entry[] =>
+  totals.parts.flatMap((part) => {
+    const entry = shown.entries.get(part.key);
+    return entry === undefined ? [] : [entry];
+  });
 
 /**
  * Level 1: one total – a provider (`subscriptions.provider`) or a category of the page (`subscriptions.section`, its
@@ -500,9 +630,9 @@ function TotalLine({
   label,
   heading,
   totals,
+  shown,
   view,
   fable,
-  full,
   now,
   attributes,
   children,
@@ -514,10 +644,10 @@ function TotalLine({
   readonly label: string;
   readonly heading: boolean;
   readonly totals: Totals;
+  readonly shown: Shown;
   readonly view: boolean;
   /** The switch "Fable" (its (i) names the windows every figure combines). */
   readonly fable: boolean;
-  readonly full: boolean;
   readonly now: number;
   readonly attributes: Readonly<Record<`data-${string}`, string>>;
   /** What it holds, rendered while it is open, with the ID its button controls. */
@@ -525,10 +655,13 @@ function TotalLine({
 }) {
   const { t, age, release, netText } = useTexts();
   const { open, button, id } = useOpen();
-  const measured = totals.rows.some((row) => row.reading !== null);
+  const held = members(totals, shown);
+  const measured = held.some((entry) => entry.account.measuredAt !== null);
+  // what the browser knows: how many of them ask their owner to act (a login or a check for humans)
+  const asking = held.filter((entry) => asksOwner(entry.row.status)).length;
+  const headlineAt = totals.headline?.measuredAt ?? null;
   // the line stands for every subscription it holds, never for one of them (one may carry its name)
-  const total =
-    totals.rows.length === 1 ? t('subscriptions.total.one') : t('subscriptions.total.many', { n: totals.rows.length });
+  const total = held.length === 1 ? t('subscriptions.total.one') : t('subscriptions.total.many', { n: held.length });
   const toggle = (
     <button {...button} className={TOGGLE} data-testid={`${prefix}.toggle`}>
       <Triangle open={open} />
@@ -558,21 +691,15 @@ function TotalLine({
               {t('subscriptions.usable', { n: totals.usable, total: totals.counted })}
             </span>
           )}
-          {/* the page names them by their category instead */}
-          {totals.viewOnly > 0 && !full && (
-            <span className="shrink-0 text-xs text-gray-700" data-testid={`${prefix}.view-only`}>
-              {t('subscriptions.view-only.count', { n: totals.viewOnly })}
-            </span>
-          )}
           {/* subscriptions that do not verify are never "usable" and in no count: named apart (ADR-082 §9.14) */}
           {totals.unverifiable > 0 && (
             <span className="shrink-0 text-xs font-semibold text-red-800" data-testid={`${prefix}.unverifiable`}>
               {t('subscriptions.unverifiable.count', { n: totals.unverifiable })}
             </span>
           )}
-          {totals.asking > 0 && (
+          {asking > 0 && (
             <span className="shrink-0 text-xs font-semibold text-red-800" data-testid={`${prefix}.asking`}>
-              {t('subscriptions.asking', { n: totals.asking })}
+              {t('subscriptions.asking', { n: asking })}
             </span>
           )}
           {totals.nextRelease !== null && (
@@ -584,9 +711,9 @@ function TotalLine({
               {release('subscriptions.next-release', totals.nextRelease, now)}
             </span>
           )}
-          {totals.headlineAt !== null && now - totals.headlineAt > OLD_MS && (
+          {headlineAt !== null && now - headlineAt > OLD_MS && (
             <span className="shrink-0 text-xs font-semibold text-red-800" data-testid={`${prefix}.old`}>
-              {t('subscriptions.old', { age: age(totals.headlineAt, now) })}
+              {t('subscriptions.old', { age: age(headlineAt, now) })}
             </span>
           )}
         </span>
@@ -601,11 +728,11 @@ function TotalLine({
               <span data-testid={`${prefix}.free`}>{netText(totals.headline.freePercent)}</span>
               <WhyTotal
                 name={label}
-                rows={totals.rows}
+                totals={totals}
+                entries={shown.entries}
                 free={totals.headline.freePercent}
                 view={view}
                 fable={fable}
-                now={now}
                 testId={`${prefix}.why`}
               />
             </span>
@@ -617,62 +744,48 @@ function TotalLine({
   );
 }
 
-/** Level 1 of the card (and of a category with more than one provider): one provider and its subscriptions. */
+/** Level 1 of a category with more than one provider: one provider and its subscriptions. */
 function Provider({
   group,
+  shown,
   now,
   onLogin,
   view,
   fable,
-  full,
 }: {
-  readonly group: ProviderGroup;
+  readonly group: Group;
+  readonly shown: Shown;
   readonly now: number;
-  readonly onLogin?: OnLogin;
+  readonly onLogin: OnLogin;
   readonly view: boolean;
   readonly fable: boolean;
-  readonly full: boolean;
 }) {
+  const name = providerName(group.provider);
   return (
     <TotalLine
       prefix="subscriptions.provider"
-      title={group.name}
-      label={group.name}
+      title={name}
+      label={name}
       heading={false}
       totals={group}
+      shown={shown}
       view={view}
       fable={fable}
-      full={full}
       now={now}
       attributes={{ 'data-provider': group.provider }}
     >
       {(id) => (
         <Accounts
-          rows={group.rows}
+          totals={group}
+          shown={shown}
           now={now}
-          full={full}
           fable={fable}
           id={id}
           testId="subscriptions.provider.details"
-          {...(onLogin !== undefined && { onLogin })}
+          onLogin={onLogin}
         />
       )}
     </TotalLine>
-  );
-}
-
-/** The card of the home page: a line per provider; a login links to the page (`NeedLine`). */
-export function ProviderList({ groups, now }: { readonly groups: readonly ProviderGroup[]; readonly now: number }) {
-  return (
-    <div
-      className="flex min-w-0 flex-col rounded border border-gray-200 bg-white px-2 sm:px-3"
-      data-testid="subscriptions.providers"
-    >
-      {groups.map((group) => (
-        // the card has no switch "Fable": it counts as the page with it off (ADR-091 section 3a)
-        <Provider key={group.provider} group={group} now={now} view={false} fable={false} full={false} />
-      ))}
-    </div>
   );
 }
 
@@ -680,11 +793,13 @@ export function ProviderList({ groups, now }: { readonly groups: readonly Provid
  *  directly, several each get their line. */
 function SectionBlock({
   section,
+  shown,
   now,
   fable,
   onLogin,
 }: {
   readonly section: Section;
+  readonly shown: Shown;
   readonly now: number;
   readonly fable: boolean;
   readonly onLogin: OnLogin;
@@ -705,24 +820,24 @@ function SectionBlock({
         title={
           <>
             {name}
-            {single !== null && <span className="font-normal text-gray-700"> · {single.name}</span>}
+            {single !== null && <span className="font-normal text-gray-700"> · {providerName(single.provider)}</span>}
           </>
         }
         label={name}
         heading
         totals={section}
+        shown={shown}
         view={view}
         fable={fable}
-        full
         now={now}
         attributes={{ 'data-category': section.category }}
       >
         {(id) =>
           single !== null ? (
             <Accounts
-              rows={single.rows}
+              totals={single}
+              shown={shown}
               now={now}
-              full
               fable={fable}
               id={id}
               testId="subscriptions.section.details"
@@ -734,10 +849,10 @@ function SectionBlock({
                 <Provider
                   key={group.provider}
                   group={group}
+                  shown={shown}
                   now={now}
                   view={view}
                   fable={fable}
-                  full
                   onLogin={onLogin}
                 />
               ))}
@@ -752,24 +867,36 @@ function SectionBlock({
   );
 }
 
-/** The page: the categories (`sections`), "DFX Workspace" first, each with its own total. */
+/** The page: the categories of the summary (`sections`), "DFX Workspace" first, each with its own total. */
 export function SectionList({
   sections,
+  shown,
   now,
   fable,
   onLogin,
 }: {
   readonly sections: readonly Section[];
+  readonly shown: Shown;
   readonly now: number;
-  /** The switch "Fable" the sections were computed with (`forFable`). */
+  /** The switch "Fable" of the variant the sections come from. */
   readonly fable: boolean;
   readonly onLogin: OnLogin;
 }) {
+  const owners = useOwnerNames([...shown.entries.values()].map((entry) => entry.row));
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-testid="subscriptions.sections">
-      {sections.map((section) => (
-        <SectionBlock key={section.category} section={section} now={now} fable={fable} onLogin={onLogin} />
-      ))}
-    </div>
+    <OwnerNames.Provider value={owners}>
+      <div className="flex min-w-0 flex-col gap-3" data-testid="subscriptions.sections">
+        {sections.map((section) => (
+          <SectionBlock
+            key={section.category}
+            section={section}
+            shown={shown}
+            now={now}
+            fable={fable}
+            onLogin={onLogin}
+          />
+        ))}
+      </div>
+    </OwnerNames.Provider>
   );
 }

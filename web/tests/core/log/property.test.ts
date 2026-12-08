@@ -12,11 +12,11 @@
 // platform device makes owed (`decertificationBatch`'s entries), and agents as sub-principals of their users (ADR-082):
 // added and replaced by a higher generation (`agent_add`), removed by their user or by themselves, acting for an admin
 // user, and their users' rights changing under them (grants, roles, removals). The shortcuts of KOR-35
-// (`epochHolders`, `credentialLosses`, `mayWrap`, `activeAgent`/`agentsOf`) are compared with reference
+// (`epochHolders`, `credentialLosses`, `mayWrap`, `activeAgents`/`agentsOf`) are compared with reference
 // implementations written here from the current definitions without them (they share none of its indexes or
 // `changedPrincipals`).
 import { describe, expect, it } from 'vitest';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION, CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { ed25519KeyPair } from '../../../src/core/crypto/keys';
 import { buildPlatformEntries, entryHash, type Entry, type LogFields } from '../../../src/core/log/entries';
@@ -147,7 +147,8 @@ async function randomWorld(seed: number, steps: number): Promise<Run> {
       1 + Math.max(0, ...[...state.principals.values()].filter((p) => p.parent === user).map((p) => p.gen!));
     const solo: (() => Promise<null>)[] = [
       async () => {
-        // a user adds an agent (replacing its active one), or the agent adds itself with the user's certificate
+        // a user adds an agent – every other one next to its active ones (`alongside`, ADR-432), the others replacing
+        // them – or the agent adds itself with the user's certificate
         if (users.length === 0) return null;
         const user = world.actors.get(pick(users).id)!;
         counter += 1;
@@ -155,8 +156,23 @@ async function randomWorld(seed: number, steps: number): Promise<Run> {
         world.add(agent);
         const gen = nextGen(user.id);
         const pub = agent.identity.public();
-        const cert = await signCert(user.identity.sig.privateKey, { agent: agent.id, pub, user: user.id, gen });
-        const fields: LogFields = { type: 'agent_add', subject: agent.id, user: user.id, pub, gen, cert };
+        // ADR-432: the current certificate form only with `alongside`, the form of ADR-082 in either form
+        const alongside = counter % 2 === 0;
+        const version = alongside && counter % 4 === 0 ? CERT_VERSION : CERT_VERSION_REPLACING;
+        const cert = await signCert(
+          user.identity.sig.privateKey,
+          { agent: agent.id, pub, user: user.id, gen },
+          version,
+        );
+        const fields: LogFields = {
+          type: 'agent_add',
+          subject: agent.id,
+          user: user.id,
+          pub,
+          gen,
+          cert,
+          ...(alongside ? { alongside: true as const } : {}),
+        };
         await world.batch(user, [fields]);
         agentEntries += 1;
         return null;
@@ -379,17 +395,24 @@ function agentsOfDef(state: OrgState, user: string): Principal[] {
   return [...state.principals.values()].filter((p) => p.parent === user);
 }
 
-/** `OrgState.activeAgent` without the index: the first active agent of the user in the principals. */
-function activeAgentDef(state: OrgState, user: string): Principal | null {
-  return [...state.principals.values()].find((p) => p.parent === user && state.member(p.id) !== null) ?? null;
+/** `OrgState.activeAgents` without the index: the active agents of the user in the principals, by generation. */
+function activeAgentsDef(state: OrgState, user: string): Principal[] {
+  return [...state.principals.values()]
+    .filter((p) => p.parent === user && state.member(p.id) !== null)
+    .sort((a, b) => a.gen! - b.gen!);
 }
 
-/** `wraps.revokedAgents`: superseded by a higher generation of the same user, or removed by its owner. */
+/** `wraps.revokedAgents`: superseded by a higher generation of the same user added without `alongside` (ADR-432), or
+ *  removed by its owner. */
 function revokedAgentsDef(states: Iterable<OrgState>): Set<string> {
   const agents = [...states].flatMap((state) => [...state.principals.values()].filter((p) => p.kind === 'agent'));
   return new Set(
     agents
-      .filter((a) => a.removedByOwner || agents.some((other) => other.parent === a.parent && other.gen! > a.gen!))
+      .filter(
+        (a) =>
+          a.removedByOwner ||
+          agents.some((other) => other.parent === a.parent && !other.alongside && other.gen! > a.gen!),
+      )
       .map((a) => a.id),
   );
 }
@@ -472,8 +495,7 @@ function credReadersDef(states: Iterable<OrgState>, owner: string, excluded: Ite
   for (const state of list) {
     const user = state.member(owner);
     if (user === null) continue;
-    const agent = activeAgentDef(state, owner);
-    if (agent !== null && !revoked.has(agent.id)) found.add(agent.id);
+    for (const agent of activeAgentsDef(state, owner)) if (!revoked.has(agent.id)) found.add(agent.id);
     if (!user.consented || (user.joinAgent !== null && revoked.has(user.joinAgent))) continue;
     for (const device of state.principals.values()) {
       const eligible = deviceWgsDef(state, device.id).some((wg) => state.explicitAccess(owner, wg) !== null);
@@ -562,7 +584,7 @@ describe('property: incremental verification equals a rebuild', () => {
       for (const state of full.states) {
         for (const user of full.state.principals.keys()) {
           expect(state.agentsOf(user)).toEqual(agentsOfDef(state, user));
-          expect(state.activeAgent(user)).toEqual(activeAgentDef(state, user));
+          expect(state.activeAgents(user)).toEqual(activeAgentsDef(state, user));
         }
       }
       // an agent whose own entry stayed while what it reads changed (its user's rights changed under it); and the

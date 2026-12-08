@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from agent_core.record.connection import ConnectionString, ConnectionStringError, parse_connection_string
@@ -189,6 +189,8 @@ _BYTES_RE = re.compile(r"[0-9]{1,16}")
 _BUDGET_RE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?")
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 _LABEL_TEXT_RE = re.compile(r"[ -~]{1,64}")
+_DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+WITHHELD_REASONS = ("verified_organizations_only", "retired")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_HOST_NAME = 253
 ACCESS_KINDS = ("platform", "api_key", "subscription")
@@ -220,11 +222,26 @@ class PublicOrigin:
 
 @dataclass(frozen=True)
 class ModelCatalog:
-    """The model allow-lists per access kind and the platform default (source of `/v1/config.models`)."""
+    """The model allow-lists per access kind and the platform default (source of `/v1/config.models`); `withheld` the
+    models the provider does not offer at all, with their label and reason (ADR-641 section 5)."""
 
     platform_default: str
     allowed: Mapping[str, tuple[str, ...]]
     document: Mapping[str, Any] = field(repr=False)
+
+    def models(self) -> Mapping[str, Mapping[str, Any]]:
+        """Every model of the catalog in catalog order with its entry (context window, output limit, prices and,
+        when the catalog names them, `label` and `retires`)."""
+        return cast(Mapping[str, Mapping[str, Any]], self.document["models"])
+
+    def withheld(self) -> Mapping[str, Mapping[str, str]]:
+        """The models the provider does not offer at all (`withheld` of the catalog; empty without it)."""
+        return cast(Mapping[str, Mapping[str, str]], self.document.get("withheld", {}))
+
+    def offered(self, model_id: str) -> bool:
+        """The catalog allows `model_id` for at least one access kind (the check of `PUT /v1/me/settings` with `auto`
+        and of the model of a task, ADR-641 section 1)."""
+        return any(model_id in models for models in self.allowed.values())
 
 
 DEFAULT_SUBAGENT_LIMITS = SubagentLimits()
@@ -465,10 +482,29 @@ def _refuse_constant(_name: str) -> Any:
     raise CatalogInvalid("the catalog contains NaN or Infinity")
 
 
-def _object(value: object, where: str, keys: frozenset[str]) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != keys:
-        raise CatalogInvalid(f"{where} must be an object with exactly the keys {', '.join(sorted(keys))}")
+def _object(value: object, where: str, keys: frozenset[str], optional: frozenset[str] = frozenset()) -> dict[str, Any]:
+    if not isinstance(value, dict) or not keys <= set(value) <= keys | optional:
+        named = ", ".join(sorted(keys))
+        more = f" (and optionally {', '.join(sorted(optional))})" if optional else ""
+        raise CatalogInvalid(f"{where} must be an object with exactly the keys {named}{more}")
     return value
+
+
+def _label(value: object, where: str) -> None:
+    if not isinstance(value, str) or _LABEL_TEXT_RE.fullmatch(value) is None:
+        raise CatalogInvalid(f"{where} must be a label of 1 to 64 printable characters")
+
+
+def _withheld(value: object) -> None:
+    """`withheld` of the catalog (ADR-641 section 5): model ID -> `{label, reason}`; never an allowed model."""
+    if not isinstance(value, dict):
+        raise CatalogInvalid("withheld must be an object")
+    for entry in value.values():
+        # keys are not checked beyond the schema, as those of `models`
+        found = _object(entry, "a withheld entry", frozenset({"label", "reason"}))
+        _label(found["label"], "withheld.label")
+        if found["reason"] not in WITHHELD_REASONS:
+            raise CatalogInvalid(f"withheld.reason must be one of {', '.join(WITHHELD_REASONS)}")
 
 
 def _model_id(value: object, where: str) -> str:
@@ -499,7 +535,7 @@ def _price(value: object, where: str) -> None:
 def parse_model_catalog(document: object) -> ModelCatalog:
     """Validate a decoded catalog against `contracts/model-catalog.json` and the catalog rules (every default and
     allowed model is listed under `models`; the platform default is allowed for platform access)."""
-    top = _object(document, "the catalog", frozenset({"version", "access", "models"}))
+    top = _object(document, "the catalog", frozenset({"version", "access", "models"}), frozenset({"withheld"}))
     if type(top["version"]) is not int or top["version"] != 1:
         raise CatalogInvalid("version must be the integer 1")
     access = _object(top["access"], "access", frozenset(ACCESS_KINDS))
@@ -519,7 +555,16 @@ def parse_model_catalog(document: object) -> ModelCatalog:
     for spec in models.values():
         # Keys are not checked beyond the schema (it has no `propertyNames`): a key that is no model ID can never be
         # named by a default or an allowed list.
-        entry = _object(spec, "a model entry", frozenset({"context_window", "max_output", "price_per_mtok"}))
+        entry = _object(
+            spec,
+            "a model entry",
+            frozenset({"context_window", "max_output", "price_per_mtok"}),
+            frozenset({"label", "retires"}),
+        )
+        if "label" in entry:
+            _label(entry["label"], "label")
+        if "retires" in entry and (not isinstance(entry["retires"], str) or not _DAY_RE.fullmatch(entry["retires"])):
+            raise CatalogInvalid("retires must be a day YYYY-MM-DD")
         _token_count(entry["context_window"], "context_window")
         _token_count(entry["max_output"], "max_output")
         prices = _object(entry["price_per_mtok"], "price_per_mtok", PRICE_KEYS)
@@ -530,6 +575,10 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         raise CatalogInvalid("every default and allowed model must be listed under models")
     if platform_default not in allowed["platform"]:
         raise CatalogInvalid("the platform default must be an allowed platform model")
+    if "withheld" in top:
+        _withheld(top["withheld"])
+        if set(top["withheld"]) & listed:
+            raise CatalogInvalid("a withheld model must not be a default or an allowed model")
     return ModelCatalog(
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),

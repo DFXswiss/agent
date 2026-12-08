@@ -89,6 +89,7 @@ export function CredentialsSection() {
 
 export const section: SettingsSection = {
   id: 'credentials',
+  page: 'access',
   order: 62,
   titleKey: 'credentials.title',
   Component: CredentialsSection,

@@ -10,6 +10,7 @@ import base64
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,8 +21,9 @@ from agent_runner.github import access, commit, gitobj, rebase, signing
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
-from agent_runner.operations import results
+from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
+from agent_runner.operations.settings import DEFAULTS, WorkgroupSettings
 
 FORK = "example-user/hello"
 UPSTREAM = "example-org/hello"
@@ -224,7 +226,12 @@ def world() -> tuple[Git, dict[str, str]]:
 
 
 def context(git: Git, params: dict[str, Any], data: dict[str, Any] | None = None) -> OperationContext:
-    found = {"head_sha": git.refs[(FORK, "feat")], "upstream": UPSTREAM, "html_url": git.fork["html_url"]}
+    found = {
+        "head_sha": git.refs[(FORK, "feat")],
+        "upstream": UPSTREAM,
+        "html_url": git.fork["html_url"],
+        "tip": git.refs[(UPSTREAM, "develop")],
+    }
     return OperationContext(
         context=SimpleNamespace(),
         operation=SimpleNamespace(id="op", type="github.rebase"),  # type: ignore[arg-type]
@@ -370,6 +377,32 @@ def test_a_retry_after_a_lost_answer_of_the_moved_branch_succeeds() -> None:
     assert git.commits[moved]["signature"] is not None
 
 
+def test_a_retry_after_a_lost_answer_replays_onto_the_tip_of_the_precheck() -> None:
+    """The update reached GitHub, its answer did not, and the upstream moved before the next attempt: that attempt
+    replays onto the tip the pre-check fixed, so it writes the same commits, finds the branch at them and succeeds -
+    the commits on the branch are the ones its result names."""
+    git, c = world()
+    git.patch_error = 502
+    original = git._patch
+
+    def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
+        git.moved_by_patch = body["sha"]
+        return original(repo, branch, body)
+
+    git._patch = patch  # type: ignore[method-assign]
+    fixed = {"head_sha": c["c2"], "tip": c["u1"]}
+    with pytest.raises(GitHubError):
+        run(git, data=fixed)
+    moved = git.refs[(FORK, "feat")]
+    git.refs[(UPSTREAM, "develop")] = git.commit({"a": "1\n2\n3\n", "b": "z\n"}, [c["u1"]], "Upstream again.")
+    patches = len(git.patches)
+    again = run(git, data=fixed)
+    assert (again["new_sha"], again["base_sha"], again["commits"]) == (moved, c["u1"], 2)
+    assert again["new_sha"] == git.refs[(FORK, "feat")]
+    assert {item["sha"] for item in again["written"]} == {moved, git.commits[moved]["parents"][0]}
+    assert len(git.patches) == patches  # not moved a second time
+
+
 @pytest.mark.parametrize("kind", ["text", "binary"])
 def test_a_conflict_stops_and_moves_nothing(kind: str) -> None:
     git, c = world()
@@ -468,11 +501,7 @@ def test_line_checks_the_compare_answer() -> None:
         rebase._line({"commits": [], "ahead_by": 1}, "a" * 40)
 
 
-def test_a_missing_onto_branch_and_too_many_blob_reads() -> None:
-    git, _c = world()
-    del git.refs[(UPSTREAM, "develop")]
-    assert fails(git).code == "not_found"
-
+def test_too_many_blob_reads() -> None:
     async def main() -> None:
         git2, _ = world()
         async with client_for(git2) as github:
@@ -537,7 +566,13 @@ def test_a_message_that_is_no_text_is_refused() -> None:
 # -- the pre-check ---------------------------------------------------------------------------------------------------
 
 
-def precheck(git: Git, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any], own: set[str]) -> Any:
+def precheck(
+    git: Git,
+    monkeypatch: pytest.MonkeyPatch,
+    params: dict[str, Any],
+    own: set[str],
+    settings: WorkgroupSettings = DEFAULTS,
+) -> Any:
     async def identity(_request: Any) -> dict[str, Any]:
         return ATTRIBUTION
 
@@ -562,7 +597,7 @@ def precheck(git: Git, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any], 
         context=SimpleNamespace(pool="pool"),
         operation=SimpleNamespace(id="op"),  # type: ignore[arg-type]
         session=SimpleNamespace(task_id="t", wg_id="w"),  # type: ignore[arg-type]
-        settings=None,  # type: ignore[arg-type]
+        settings=settings,
         params={"repo": FORK, "branch": "feat", "onto": "develop", **params},
     )
     return asyncio.run(rebase.check(request))
@@ -577,6 +612,7 @@ def test_the_precheck_names_the_head_the_upstream_and_the_attribution(monkeypatc
         "html_url": f"https://github.example/{FORK}",
         "commit": ATTRIBUTION,
         "when": WHEN,  # the committer time of every attempt
+        "tip": c["u1"],  # the upstream tip of every attempt
     }
 
 
@@ -588,6 +624,7 @@ def test_the_precheck_names_the_head_the_upstream_and_the_attribution(monkeypatc
         ("no_branch", "not_found"),
         ("lease", "non_fast_forward"),
         ("not_own", "not_found"),
+        ("no_onto", "not_found"),
     ],
 )
 def test_every_refusal_of_the_precheck(monkeypatch: pytest.MonkeyPatch, change: str, code: str) -> None:
@@ -602,11 +639,27 @@ def test_every_refusal_of_the_precheck(monkeypatch: pytest.MonkeyPatch, change: 
         del git.refs[(FORK, "feat")]
     elif change == "lease":
         params["expected_sha"] = c["c1"]
+    elif change == "no_onto":
+        del git.refs[(UPSTREAM, "develop")]
     else:
         own = {c["c1"]}
     with pytest.raises(CheckFailed) as failed:
         precheck(git, monkeypatch, params, own)
     assert failed.value.code == code
+    if change == "no_onto":
+        assert failed.value.message == rebase.NO_ONTO
+
+
+def test_the_upstream_is_on_the_repository_list_when_the_list_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ADR-054: a non-empty list allows exactly its repositories - the fork's parent, given or not, is one of them
+    git, c = world()
+    only_fork = WorkgroupSettings(repositories=frozenset({FORK}), protected_branches=(), pr_draft_default=True)
+    for params in ({}, {"upstream": UPSTREAM}):
+        with pytest.raises(CheckFailed) as failed:
+            precheck(git, monkeypatch, params, {c["c2"]}, only_fork)
+        assert (failed.value.code, failed.value.message) == ("repo_not_allowed", checks.NOT_ALLOWED)
+    both = replace(only_fork, repositories=frozenset({FORK, UPSTREAM}))
+    assert precheck(git, monkeypatch, {}, {c["c2"]}, both).data["upstream"] == UPSTREAM
 
 
 def test_the_type_is_registered() -> None:

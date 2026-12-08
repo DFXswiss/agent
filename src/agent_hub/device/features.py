@@ -44,6 +44,11 @@ profile to a task while an active device assigned to a workgroup of the org has 
 platform role `support` (the hub refuses to append them while an active device - of the org, or for the platform log
 of any kind - has not announced it: an older runner would stop at the unknown type or value).
 
+`log.agents_alongside` (ADR-432): the runner verifies agents added `alongside` (several agents per user). The hub
+refuses a batch with such an entry while an active device of the org has not announced it, and a batch that adds a
+device (other than by its own `accept`) to an org whose log already holds one (`agent_hub.orgs.append`,
+`409 peer_outdated`): an older runner would stop at the unknown member.
+
 `log.trust` (ADR-082 section 9.1 as amended): the runner verifies the membership-log entry `trust` (a user's explicit
 confirmation of its membership); the hub refuses to append it while an active device of the org has not announced it,
 like `log.support`.
@@ -52,6 +57,11 @@ like `log.support`.
 `list_workgroup_operations` and `get_metrics` from the device routes of the workgroup. The hub creates an analysis task
 only while every active device assigned to a workgroup of the org has announced it and `agent.profiles`
 (`agent_hub.analysis.request`, `409 peer_outdated`).
+
+`task.model` (KONZEPT E-65, ADR-641 section 2): the runner reads `model_required` of a session in the device state and
+runs the task's model as a required model (never the access default instead). The hub refuses to store a task's model
+(`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`) while an active device assigned to a workgroup of the org
+has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outdated`); clearing it is always allowed.
 
 `prompt.withdraw` (KOR-46, ADR-083 section 3): the runner withdraws a pending prompt listed in `prompt_queue.withdrawn`
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
@@ -78,6 +88,8 @@ LOG_POLICY = "log.policy"
 (ADR-079)."""
 LOG_SUPPORT = "log.support"
 """The runner verifies the support release (ADR-096): `support_grant`/`support_revoke` and the role `support`."""
+LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
+"""The runner verifies `agent_add` and the `agent` member with `alongside: true` (ADR-432)."""
 LOG_TRUST = "log.trust"
 """The runner verifies `trust` and the consent it gives (ADR-082 section 9.1 as amended)."""
 VM_CHOICE = "vm.choice"
@@ -90,8 +102,12 @@ GITHUB_APP = "github.app"
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
-MAX_FEATURES = 24
-"""Room for every token a runner announces (17 with every GitHub way since ADR-113) and some more."""
+TASK_MODEL = "task.model"
+"""The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
+MAX_FEATURES = 32
+"""Room for every token a runner announces (at most 24 since `log.agents_alongside` and `task.model`, ADR-432 and
+ADR-641: the 21 of `agent_runner.sync.ws.FEATURES` and the three GitHub ways) and some more; a token cut off here
+would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

@@ -1,7 +1,10 @@
 # ADR-320: The hosted orchestrator – one menu entry, set up in the background, kept across a pause and a VM switch; it only captures tasks and manages other sessions
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01; §1 model access and §1a by the owner's
-decision of 2026-12-04, see "Change of 2026-12-04")
+decision of 2026-12-04, see "Change of 2026-12-04"). §1 ("exactly one" and the replacement of another orchestrator)
+superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02); "exactly one per user" of the hosted
+orchestrator itself restored by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the owner).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
 - Deviates from DESIGN.md: no
@@ -43,35 +46,48 @@ developing itself.
   user member) with a fixed first prompt and **`orchestrator: true`** in `POST /v1/tasks`. Then it waits for the main
   session to run and, unless its agent is active already, approves it (§2). A task whose main session ended gets the
   first prompt again, which starts a new main session of the same task.
-- **Exactly one per user** at the hub: `hub.hosted_orchestrator` (primary key `user_id`, unique `task_id`), written in
+- ~~**Exactly one per user**~~ (any number since ADR-432 §7, see below) at the hub: `hub.hosted_orchestrator` (primary
+  key `user_id`, unique `task_id`; since `0088_hosted_orchestrator_tasks` it only names the user's newest one for the
+  previous hub code, the rows per task are in `hub.hosted_orchestrator_task`), written in
   the transaction that creates the task. A second one is `409 id_conflict` while the first task is not closed; a closed
   one is replaced. Outside the user's private organization `409 orchestrator_unavailable` (`not_private`); never
   together with an analysis or as a captured task (`400 request_invalid`). The audit row `task.create` carries
   `orchestrator: true`.
-- "Exactly one main orchestrator" (Idee 34, ADR-082 §3) holds as before: the hosted orchestrator's agent is a session
-  pairing like any other and replaces a local main orchestrator, and a later pairing of either form replaces it.
-  Revocation is unchanged (settings, `agents revoke`, the end of the session); its requests are audited as
-  "Agent of <user>".
+- ~~"Exactly one main orchestrator" (Idee 34, ADR-082 §3) holds as before: the hosted orchestrator's agent is a
+  session pairing like any other and replaces a local main orchestrator, and a later pairing of either form replaces
+  it.~~ **Superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02):** the hosted orchestrator's agent
+  is added next to the person's local orchestrators and other platform orchestrators and replaces none of them; none
+  of them replaces it. Revocation is unchanged (settings, `agents revoke`, the end of the session); its requests are
+  audited as "Agent of <user>". "Exactly one per user" of the hosted orchestrator itself (the point above) became a
+  list in the second step of ADR-432 (§7, built): `hub.hosted_orchestrator_task` has one row per task (migration
+  `0088_hosted_orchestrator_tasks`), a second and every
+  further one is created next to the others (no `409 id_conflict`), `GET /v1/me/orchestrator` adds the list
+  `orchestrators`, and the page lists them with "New orchestrator", "Open" and "Close" instead of finding or creating
+  exactly one; the start described above runs for the one the person chose. **Restored by
+  [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07):** exactly one hosted orchestrator per user, always
+  the same one: a second one is `409 orchestrator_unavailable` (reason `exists`, whatever the state of the first
+  one's task), the page finds or creates the one and opens it, and a closed one is reopened by the next opening.
 - Billing is that of every session of the task (KOR-31): the task is an ordinary task of the user. **Model access**
   (change of 2026-12-04): the orchestrator runs on the subscriptions of the user's other sessions, never on the
   user's own (private) subscription - its main session takes the platform's pool of an organization of the user
   (`agent_runner.model.hosted`, below).
 
 ### 1a. The page tells the truth (change of 2026-12-04)
-`GET /v1/me/orchestrator` carries the **`status`** the hub computes (`agent_hub.agents.hosted.status`): `phase`
+`GET /v1/me/orchestrator` carries for each hosted orchestrator the **`status`** the hub computes (`agent_hub.agents.hosted.status`): `phase`
 (`closed`, `ended`, `stopping`, `waiting` - its device failed and the platform continues it, ADR-087 -, `starting`,
 `paused`, `connecting`, `running`), the `step` of a start (the session state), `since` when (the watchdog's
 `SINCE_SQL`), the `reason` (the failure reason, the pause reason or the task's waiting reason), `until` (when a
 model-quota pause ends by itself), `prompt_waiting` (a prompt already waits undelivered for the session) and
-`resumable` (a prompt of the user continues it now: an ended one, or a paused one unless only new credit ends the pause
+`resumable` (a prompt of the user continues it now: an ended one, a closed one - the prompt reopens its task, ADR-763
+§5 -, or a paused one unless only new credit ends the pause
 or its quota is still used up - and never while a prompt already waits, so no page, tab or click sends a second one).
 A quota pause whose `until` has passed, or that the runner reported ended, is resumable: an idle session paused for
 quota stays suspended until its next prompt (`agent_runner.model.fallback`), and the runner delivers that prompt once
 the pause ends. The page and the agent tool (its `api GET /v1/me/orchestrator`) show the status as it is and derive
 nothing (task 01a24219: no business computation in the client); every reason the platform reports has words in both
-languages. "Orchestrator wird gestartet" stands only for the phase `starting`. Opening the page continues a resumable
-orchestrator (one follow-up prompt: the resume prompt for a paused one, "kept across a pause", §4; the first prompt
-again for an ended one); a pause that cannot go on now, one still paused a minute after that prompt and any state that
+languages. "Orchestrator wird gestartet" stands only for the phase `starting`. Opening the orchestrator (the page,
+ADR-763) continues it when it is resumable (one follow-up prompt: the resume prompt for a paused one, "kept across a
+pause", §4; the first prompt again for an ended one and for a closed one, whose task the prompt reopens, ADR-763 §5); a pause that cannot go on now, one still paused a minute after that prompt and any state that
 lasts longer than a start (a long start, a stop, a failover) are shown with their reason, since when and when they
 continue; the page follows them live, goes on by itself once the phase changes or a resume becomes possible, and
 "Jetzt fortsetzen" stands where a resume is possible.
@@ -81,8 +97,8 @@ Owner's decision, verbatim: „das muss automatisch im hintergrund passieren" �
 of the orchestrator. So:
 
 - There is **no dialog and no further passkey gesture**. The approval is the existing passkey sign-in of the browser
-  session, i.e. its **unlocked identity**: only that identity signs the delegation certificate, the batches with the
-  replacement and the handover. If the sign-in has expired, the normal sign-in applies (`/orchestrator` needs the
+  session, i.e. its **unlocked identity**: only that identity signs the delegation certificate, the batches (since
+  ADR-432 with `agent_add{alongside: true}`, no replacement) and the handover. If the sign-in has expired, the normal sign-in applies (`/orchestrator` needs the
   unlocked identity like every protected route) and the page continues afterwards.
 - The hub accepts the confirmation `POST /v1/me/agents` of a pairing of the **main session of the user's own hosted
   orchestrator** from the user's browser session without the pairing-tagged login (`hosted.skip_gesture`). For every
@@ -154,14 +170,39 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   billing, GitHub, test or community command and no generic `api` call (`not_in_session`).
 - **The hub**: the agent of a hosted orchestrator's session passes only the writes of the table
   (`agent_hub.agents.scope.ORCHESTRATION_WRITES`, `403 forbidden` otherwise); its reads stay open, because reading a
-  task's state and messages needs its user's logs, keys and rows.
+  task's state and messages needs its user's logs, keys and rows. The client end of a VNC tunnel
+  (`GET /v1/vnc/{request}`) is no read: its handler closes it for every agent with its own identity, which the hosted
+  orchestrator's always is (only a browser confirms its pairing, and only in the new form: ADR-082 sections 6.4 and
+  9.10); only the person takes over a screen (ADR-106 section 1, E-39). The hub recognizes that agent by the profile
+  snapshot of the agent's own task (the built-in `orchestrator`, which this task never loses), not by
+  `hub.hosted_orchestrator`, which names only the user's newest hosted task; so the agent keeps its limit until it is
+  revoked (`agent_hub.agents.keys.resolve_agent`). Only this creation gives a task that snapshot (below), so it marks
+  exactly the tasks created as a hosted orchestrator.
 - **The runner**: the relay forwards for a session with the profile `orchestrator` only a read, an agent route and the
   writes of the table (`agent_runner.orchestrator.scope.relay_allowed`); every other request is refused before it
   reaches the hub.
 - **After a resume**: the runner sends the profile with every start of the agent, also a resume on the session's own VM
   (`RequestAmender(on_resume=True)`); before, a resumed session's guest lost it.
 - The profile can never be changed or cleared on this task (`PUT /v1/tasks/{task}/agent-profile` → `403 forbidden`,
-  reason `orchestrator`, also for the user's agent).
+  reason `orchestrator`, also for the user's agent), and no other task gets the built-in profile `orchestrator` by a
+  change (the same refusal); no session gets it as the profile of a child either (`subagent.request` with
+  `child_profile` `orchestrator` is `denied` with `rights_denied`, H2b of `agent_hub.operations.register`). The task's
+  own snapshot decides (`hosted.locked`), not `hub.hosted_orchestrator`. Migration
+  `0092_orchestrator_profile_hosted_only` aligns the stored snapshots with this rule (decision of this change): it
+  gives the built-in `orchestrator` to every task created as a hosted orchestrator whose snapshot differs, and the name
+  `orchestrator` to every child session of such a task whose snapshot has another name (with the child's operation
+  types and read reach, as `profiles.store.for_task` names a new child), so the lock and every limit below apply to
+  them, and renames that snapshot to `orchestrator_assigned` on every task not created as
+  a hosted orchestrator and on every child session of such a task. A task counts as created so when its
+  `task.create` audit row carries `orchestrator: true` (complete, because the audit is never shortened) or
+  `hub.hosted_orchestrator` or `hub.hosted_orchestrator_task` names it. The rename keeps the snapshot's operation types (none) and read reach. It lifts
+  every limit bound to the name `orchestrator` alone: the lock of the profile (its writers change it as any other
+  profile), the hub's limit of the session agents to `ORCHESTRATION_WRITES`, the runner relay's limit
+  (`agent_runner.orchestrator.scope`), and in the guest the withheld tools (`Read`, `Glob`, `Grep`, `Edit`, `Write`,
+  `NotebookEdit`, `AskUserQuestion`), the withheld web search, the reduced platform reads (`agent_guest.profiles`) and
+  the harness block of the hosted orchestrator. Such a task's sessions are wider than before in these points and still
+  request no operation type. The migration writes no audit row: the audit hash chain cannot be written from SQL; the
+  change and its scope are recorded here.
 - **Fixed instructions**: the harness of a main session with the profile `orchestrator` names it the user's hosted
   orchestrator and refers to the section "Hosted orchestrator" of the session rules (`images/harness/RULES.md`), which
   repeats the table above.
@@ -269,6 +310,13 @@ Decision:
   hub refuses `orchestrator: true` (`400 request_invalid`): the page shows the refusal and nothing is created.
 - Rollback behind migration `0053`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
+- Migration `0092_orchestrator_profile_hosted_only` changes data only (§3): it gives the built-in `orchestrator` back
+  to tasks created as a hosted orchestrator whose snapshot differs and its name to their child sessions with another
+  snapshot name, and renames it on tasks not created
+  as a hosted orchestrator and their child sessions to `orchestrator_assigned`: that keeps their operation types (none)
+  and read reach and lifts the limits bound to the name `orchestrator` (§3 lists them); a rollback keeps both
+  snapshots, which the older hub, runner and guest apply as before (the renamed one as the same profile without those
+  limits).
 
 ## Alternatives considered
 - A checkpoint of the whole conversation sealed under `CK` and stored at the hub: the hub would hold an object only the

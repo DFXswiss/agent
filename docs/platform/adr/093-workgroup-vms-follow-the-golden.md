@@ -127,7 +127,8 @@ deleted, a workgroup default (`wg_placement.vm_id`) or task choice (`task.placem
 - not needed for correctness (a deleted VM is ignored as a choice), but a member's choice stays a choice.
 The web shows on the workgroup screen per outdated VM "New version waits" with the holds ("Session … is working since
 …") or "moves when the sessions are paused", and the CLI `agent-platform wg vm-switch --wg W --vm V --preview`
-prints the same.
+prints the same. Which of these applies (`upgrade.status`) and which sessions a switch by hand continues without the
+old VM's state (`upgrade.without_state`) the hub derives and serves (addendum E-58); the clients compute neither.
 
 ### 4. What the user notices
 The restore note of the moved session (`restored_line`, place `golden`): "This is your own earlier conversation of
@@ -365,7 +366,9 @@ the VM (HOT-38 point 1), which the children prevented.
    and workspace, a cache rule of its own (the cache keeps the newest object per task; a child's object would push out
    its parent's), a resume of a child on another VM (`_stays` keeps it on its own VM today, `stay=subagent`), and new
    holds for its checkpoints. Keeps everything, but it is the largest change by far, touches the guest's export, the
-   cache and the placement, and a guest that cannot export (HOT-24) would still hold.
+   cache and the placement, and a guest that cannot export (HOT-24) would still hold. *Changed by ADR-364 addendum 1:
+   the stay is named `stay=subagent_resume`, and the child resumes on its own VM only with room for itself
+   (`Room.takes_resume`), else it waits (`vm_full`, `runner.alert vm_full_wait`).*
 2. **End a resting child of a resting parent when its VM moves**, the way its parent's end does: a mechanism that
    exists (`Turns.parent_ended`, `sessions.stop.stop_session`). Chosen.
 3. **A bounded wait, then the same end**: adds a clock and a persisted start time per hold for no gain - a suspended
@@ -425,6 +428,8 @@ the VM (HOT-38 point 1), which the children prevented.
 7. **A stopped VM.** With this the holds of a stopped VM are those of sessions that can still run on it - a child of a
    parent that works (it resumes on its own VM and restarts it, `stay=subagent`) - and the checkpoint holds of
    sections 1 and HOT-24; a resting child no longer keeps a stopped VM, and it is ended without starting the VM.
+   *Changed by ADR-364 addendum 1: the stay is named `stay=subagent_resume`; the restarted VM takes the child only
+   with room for itself, else it waits (`vm_full`).*
 
 ### Consequences
 - The VMs of the finding move in the pass after the update: their children rest with suspended parents.
@@ -478,3 +483,18 @@ its session paused would be ended by `limactl stop`.
 - Tests (`tests/platform/runner/vm/test_golden_switch_busy.py`): an agent unit the store shows paused, a VM that
   cannot be asked (held `MAX_UNREAD` passes, then stopped), a VM without live sessions that is not asked, units of a
   failed and of an unknown session, the kept mark of an unhealthy restart, and a resting child that does not hold.
+
+## Addendum E-58 (2026-12-04): the hub serves the switch status and the sessions without state
+
+Owner's rule E-58 ([KONZEPT](../KONZEPT.md), 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet
+wird, was ins Backend gehört." The web client derived from the reported `upgrade` whether a VM is switching, moves at
+the next pass or is held, and which sessions a switch by hand continues without the state of the old VM (HOT-24).
+
+- `GET /v1/workgroups/{wg}` (`devices[].vms[].upgrade`) and `POST /v1/workgroups/{wg}/vms/{vm}/switch` (`upgrade`)
+  serve the reported status with `status` (`switching`; `moves`: waiting without holds; `held`) and
+  `without_state: [{session_id, checkpoint_at|null}]` (the `checkpoint_impossible` holds that name a session),
+  derived by `agent_hub.vmswitch.service.shown` at every read from the stored report (contract
+  `api/objects.json#/$defs/vm_upgrade_view`; the device's `vm_upgrade` of the outbox is unchanged). Nothing new is
+  stored, so reports stored before carry the fields as soon as they are read.
+- The web client shows these fields (an unknown `status` reads `held`, so a VM never reads as moving by itself); the
+  agent tool prints them with `wg vm-switch`. What a person sees does not change.

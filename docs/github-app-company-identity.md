@@ -6,13 +6,19 @@ App and makes it the default, every GitHub step of a task - reads, branches, com
 reviews - acts as the App's bot user `<slug>[bot]`. GitHub signs the App's commits, and the person who gave the
 instruction is named in a `Co-authored-by` trailer.
 
+> Target of [ADR-538](platform/adr/538-a-runner-is-only-hardware.md) (rule E-62): for sessions on platform devices the
+> central executor of the platform holds the App's private key and mints the installation tokens, never a runner
+> device; "the runner" and "the organization's devices" below describe the state built today (from P6 the platform
+> devices among the readers of the key are the central executors only).
+
 This guide is for an admin of the organization on agent.dfx.swiss who is also an owner of the GitHub organization (or
 one of its GitHub App managers). The examples use placeholders: `example-org` for the GitHub organization,
 `example-agent` for the App's slug, `<org_id>`, `<wg_id>` and `<identity_id>` for IDs of the platform.
 
 A private organization on agent.dfx.swiss never uses a company identity: every GitHub step there acts with the own
-account of the person who gave the instruction ([ADR-113](platform/adr/113-github-account-private-org-and-company.md)
-section 1). The hub refuses the App there (`identity_forbidden`).
+account of the task owner ([ADR-628](platform/adr/628-github-identity-of-the-task-owner.md);
+[ADR-113](platform/adr/113-github-account-private-org-and-company.md) section 1). The hub refuses the App there
+(`identity_forbidden`).
 
 ## 1. Create the App at GitHub
 
@@ -37,13 +43,16 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 | Issues | Read and write | write: opening and updating issues, comments on an issue; read: issues and their comments |
 | Checks | Read-only | the check runs of a commit: `github.get_checks`, the `brief` answer of `github.get_pull_request` and the gates of `github.merge` (green checks, agent CI) |
 | Commit statuses | Read-only | the combined status of a commit, for the same three; no task posts commit statuses |
+| Actions | Read and write | read: the runs, jobs and logs of failed jobs (`github.get_job_logs`); write: re-running a run of a task's own pull request (`github.rerun`) |
 | Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |
 
 The App needs these permissions; each token the runner mints holds only what its operation calls (for example a read
 of pull requests holds Pull requests read and Metadata, a commit Contents write, a listing of the App's repositories
 Metadata alone), narrowed to what the installation grants. An App without Checks and Commit statuses read cannot read
 the checks of a private repository, its brief pull request answers carry no checks, and `github.merge` fails where the
-workgroup requires green checks or agent CI gates the merge.
+workgroup requires green checks or agent CI gates the merge. An App without Actions read cannot read job logs
+(`github.get_job_logs`), one without Actions write cannot re-run (`github.rerun`); both answer `repo_not_accessible`
+with the access step of ADR-077.
 
 The runner asks for Workflows write for every move of a branch by the App that brings a change under
 `.github/workflows/`, compared between the branch's old and new tip: a push, a new branch, `github.merge`, the forced

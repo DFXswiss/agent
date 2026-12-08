@@ -4,24 +4,30 @@ pipeline against the GitHub double. Without criteria only GitHub's own rules dec
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review
+from agent_runner.ci.definition import stamped, version_of
 from agent_runner.github.executors import EXECUTORS as GITHUB_EXECUTORS
 from agent_runner.github.merge import checks_state
 from agent_runner.github.op_prechecks import PRECHECKS as GITHUB_PRECHECKS
 from agent_runner.operations import records
 from agent_runner.orgs.db import session as store_session
+from agent_runner.reviews import store
+from agent_runner.reviews.criteria import SEPARATE
 from agent_runner.reviews.executors import EXECUTORS as REVIEW_EXECUTORS
 from agent_runner.reviews.op_prechecks import PRECHECKS as REVIEW_PRECHECKS
 
 from ..sessions.kit import WG
 from . import run10_kit
-from .conftest import REPO
+from .conftest import REPO, seed
 from .run10_kit import R10, refused, run10
 
 REVIEW = {"name": "review", "operations": ["review.verdict", "github.list_reviews"], "reads": "all"}
@@ -151,29 +157,248 @@ def test_without_criteria_github_decides(store_dsn: str, start_github: Any, tmp_
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_the_merge_gate_of_agent_ci_needs_green_checks_per_repository(
+BASE_CHECKS = json.dumps({"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "ruff"}]})
+
+
+def with_base_checks(definition: str | None) -> dict[str, Any]:
+    """The seeded world with `.agent/ci.json` on `main`, the base of pull request #1 (None: without the file); the
+    branch `feature` holds a file of its own that names no check, which the gate must not read."""
+    world = seed()
+    branches = world["repositories"][0]["branches"]
+    if definition is not None:
+        branches[0]["commits"].append({"message": "Checks.", "files": {".agent/ci.json": definition}})
+    branches[1]["commits"][0]["files"][".agent/ci.json"] = json.dumps({"checks": [{"name": "noop", "command": "true"}]})
+    return world
+
+
+APP = "agent-ci-test"
+BOT = f"{APP}[bot]"
+VERSION = version_of(BASE_CHECKS.encode())
+
+
+async def gated_on(r: R10, tmp_path: Path, app: str | None = APP, criteria: dict[str, Any] | None = None) -> str:
+    if criteria is None:
+        await r.ok.settings([REPO], protected=[])
+    else:
+        await r.ok.settings([REPO], protected=[], merge_criteria=criteria)
+    home = tmp_path / "home"
+    r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
+    (home / "ci").mkdir(parents=True, exist_ok=True)
+    area: dict[str, Any] = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
+    (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
+    # the running CI area with the app its controller named (`ci.tasks.AREA_ATTRIBUTE`), or one it named none to
+    r.ok.env.context.ci_area = SimpleNamespace(app_login=None if app is None else f"{app}[bot]")
+    return await r.session()
+
+
+def message(op: records.Operation) -> str:
+    return str(op.answer["error"]["message"])  # type: ignore[index]
+
+
+def test_the_merge_gate_of_agent_ci_needs_the_checks_of_the_base_green_per_repository(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """Spec 16 section 18.5: off by default (one review is enough, green checks are not required); switched on per
-    repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success`."""
-    github = start_github()
+    """Spec 16 section 18.1 step 7: off by default (one review is enough, green checks are not required); switched on
+    per repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success` and, for every
+    check `.agent/ci.json` on the base branch defines, the newest status of the app "agent CI" on `agent/<name>`
+    `success` under the digest of that file. Other contexts, statuses another account posts on a required context and a
+    `success` of an earlier definition do not count."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
     head = feature(github)
+    statuses = repo(github).statuses
+
+    def post(context: str, state: str, creator: str = BOT, version: str = VERSION) -> None:
+        statuses.append(CommitStatus(900 + len(statuses), head, context, state, creator, stamped(version, "x")))
 
     async def body(r: R10) -> None:
-        await r.ok.settings([REPO], protected=[])
-        home = tmp_path / "home"
-        r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
-        (home / "ci").mkdir(parents=True, exist_ok=True)
-        area = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
-        (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
-        sid = await r.session()
+        sid = await gated_on(r, tmp_path)
         gated = await r.run(sid, "github.merge", merge(head))
         assert refused(gated) == "rights_denied"
-        assert "green checks of agent CI" in gated.answer["error"]["message"]  # type: ignore[index]
-        assert "they are none" in gated.answer["error"]["message"]  # type: ignore[index]
-        repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
+        assert "green checks of agent CI" in message(gated)
+        assert "they are none" in message(gated)
+        post("agent/migrations", "success")
+        post("agent/noop", "success")  # a check only the head defines
+        other = await r.run(sid, "github.merge", merge(head), key="other")
+        assert refused(other) == "rights_denied"
+        assert "they are missing agent/lint, agent/unit" in message(other)
+        post("agent/unit", "success")
+        post("agent/lint", "pending")
+        waiting = await r.run(sid, "github.merge", merge(head), key="waiting")
+        assert refused(waiting) == "rights_denied"
+        assert "they are pending" in message(waiting)
+        post("agent/lint", "failure")
+        post("agent/lint", "success", creator="octo-user")  # newer, of another account
+        foreign = await r.run(sid, "github.merge", merge(head), key="foreign")
+        assert refused(foreign) == "rights_denied"
+        assert "they are missing agent/lint" in message(foreign)
+        post("agent/lint", "success", version=version_of(b"{}"))  # of an earlier definition of the base
+        earlier = await r.run(sid, "github.merge", merge(head), key="earlier")
+        assert refused(earlier) == "rights_denied"
+        assert "they are missing agent/lint" in message(earlier)
+        post("agent/lint", "success")
         op = await r.run(sid, "github.merge", merge(head), key="green")
         assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_merge_gate_leaves_out_what_an_earlier_definition_of_the_base_left_on_the_head(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Spec 16 section 18.1 steps 3 and 7: a check the base no longer defines and an `agent/ci` error of a file the base
+    has fixed stay on the head until its next head; the gate does not count them. A status without a digest, or of
+    another account, still counts; a required check whose newest status belongs to an earlier definition, or is a
+    `success` of the app without a digest, is missing."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
+    head = feature(github)
+    statuses = repo(github).statuses
+    earlier = version_of(b'{"checks": []}')
+
+    def post(context: str, state: str, creator: str | None = BOT, version: str | None = VERSION) -> None:
+        text = "x" if version is None else stamped(version, "x")
+        statuses.append(CommitStatus(900 + len(statuses), head, context, state, creator, text))
+
+    post("agent/unit", "success")
+    post("agent/lint", "success")
+    post("agent/dropped", "error", version=earlier)
+    post("agent/ci", "error", version=earlier)
+    post("agent/migrations", "failure", version=None)
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        unstamped = await r.run(sid, "github.merge", merge(head))
+        assert refused(unstamped) == "rights_denied"
+        assert "they are failure" in message(unstamped)
+        post("agent/migrations", "success", version=None)
+        post("agent/extra", "failure", creator="octo-user", version=earlier)
+        foreign = await r.run(sid, "github.merge", merge(head), key="foreign")
+        assert "they are failure" in message(foreign)
+        post("agent/extra", "error", creator=None, version=earlier)  # a deleted account
+        deleted = await r.run(sid, "github.merge", merge(head), key="deleted")
+        assert "they are failure" in message(deleted)
+        post("agent/extra", "error", version=earlier)
+        post("agent/lint", "failure", version=earlier)
+        required = await r.run(sid, "github.merge", merge(head), key="required")
+        assert refused(required) == "rights_denied"
+        assert "they are missing agent/lint" in message(required)
+        post("agent/lint", "success", version=None)  # a status of the app written without a digest
+        plain = await r.run(sid, "github.merge", merge(head), key="plain")
+        assert refused(plain) == "rights_denied"
+        assert "they are missing agent/lint" in message(plain)
+        post("agent/lint", "success")
+        op = await r.run(sid, "github.merge", merge(head), key="green")
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_merge_gate_takes_the_aggregate_of_the_current_definition_for_every_check(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Spec 16 section 18.1 steps 6 and 7: a repository whose setting `statuses` is `aggregate` gets no `agent/<name>`;
+    the app's `agent/ci` `success` under the digest of the base's file stands for every check of that file. One of an
+    earlier definition, of another account or without a digest does not."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
+    head = feature(github)
+    statuses = repo(github).statuses
+
+    def post(state: str, creator: str = BOT, version: str | None = VERSION) -> None:
+        text = "x" if version is None else stamped(version, "x")
+        statuses.append(CommitStatus(900 + len(statuses), head, "agent/ci", state, creator, text))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        post("success", version=version_of(b'{"checks": []}'))  # of an earlier definition of the base
+        earlier = await r.run(sid, "github.merge", merge(head))
+        assert refused(earlier) == "rights_denied"
+        assert "they are none" in message(earlier)  # left out of the state, and it counts for no check
+        post("success", version=None)  # of the app, without a digest
+        plain = await r.run(sid, "github.merge", merge(head), key="plain")
+        assert "they are missing agent/lint, agent/unit" in message(plain)
+        post("success", creator="octo-user")  # newer, of another account
+        foreign = await r.run(sid, "github.merge", merge(head), key="foreign")
+        assert "they are missing agent/lint, agent/unit" in message(foreign)
+        post("pending")
+        post("success", creator="octo-user")
+        waiting = await r.run(sid, "github.merge", merge(head), key="waiting")
+        assert "they are missing agent/lint, agent/unit" in message(waiting)
+        post("success")
+        op = await r.run(sid, "github.merge", merge(head), key="green")
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_criterion_of_green_checks_reads_the_state_of_the_merge_gate(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-094 section 5 with spec 16 section 18.1 step 7: in a gated repository the workgroup's criterion
+    `checks_green` counts the checks as the gate does - what an earlier definition of the base left on the head blocks
+    no merge, a failure of the current definition or of another account still does."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
+    head = feature(github)
+    statuses = repo(github).statuses
+
+    def post(context: str, state: str, creator: str = BOT, version: str = VERSION) -> None:
+        statuses.append(CommitStatus(900 + len(statuses), head, context, state, creator, stamped(version, "x")))
+
+    post("agent/unit", "success")
+    post("agent/lint", "success")
+    post("agent/ci", "error", version=version_of(b'{"checks": []}'))
+    post("agent/extra", "failure", creator="octo-user")
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path, criteria={"checks_green": True})
+        foreign = await r.run(sid, "github.merge", merge(head))
+        assert refused(foreign) == "rights_denied"
+        assert "Every check of this head must have succeeded; the checks are failure" in message(foreign)
+        post("agent/extra", "success", creator="octo-user")
+        op = await r.run(sid, "github.merge", merge(head), key="green")
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_merge_gate_refuses_while_the_controller_named_no_app(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """While the CI controller has named no app to the running area (or no area runs), no status can be told apart from
+    one any account posted: nothing merges."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
+    head = feature(github)
+    for number, context in enumerate(("agent/unit", "agent/lint")):
+        repo(github).statuses.append(CommitStatus(904 + number, head, context, "success", BOT, stamped(VERSION, "x")))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path, app=None)
+        gated = await r.run(sid, "github.merge", merge(head))
+        assert refused(gated) == "rights_denied"
+        assert "has not named the app" in message(gated)
+        r.ok.env.context.ci_area = None  # the area does not run
+        stopped = await r.run(sid, "github.merge", merge(head), key="stopped")
+        assert "has not named the app" in message(stopped)
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("definition", [None, json.dumps({"checks": []})], ids=["missing", "invalid"])
+def test_the_merge_gate_refuses_a_base_that_defines_no_checks(
+    store_dsn: str, start_github: Any, tmp_path: Path, definition: str | None
+) -> None:
+    """A gated repository whose base branch has no valid `.agent/ci.json` merges nothing, whatever statuses the head
+    carries."""
+    github = start_github(world=with_base_checks(definition))
+    head = feature(github)
+    repo(github).statuses.append(CommitStatus(904, head, "agent/migrations", "success", BOT))
+    repo(github).statuses.append(CommitStatus(905, head, "agent/noop", "success", BOT))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        gated = await r.run(sid, "github.merge", merge(head))
+        assert refused(gated) == "rights_denied"
+        assert "its base branch defines none" in message(gated)
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -209,6 +434,116 @@ def test_criteria_and_separate_duties(store_dsn: str, start_github: Any, tmp_pat
         assert op.state == "succeeded", op.answer
 
     run10(store_dsn, github, tmp_path, body)
+
+
+FORK = "octo-user/hello-mine"
+FORK_TOKEN = "ghp_double-fork"  # not a secret: the double only compares it
+
+
+def fork_world() -> dict[str, Any]:
+    """The RUN-10 world plus the fork `octo-user/hello-mine`; `octo-user` writes both repositories with a classic
+    token (a test value)."""
+    data = copy.deepcopy(run10_kit.world())
+    data["users"][0]["tokens"].append({"token": FORK_TOKEN, "kind": "classic", "scopes": ["repo"]})
+    data["repositories"].append({"full_name": FORK, "fork_of": REPO})
+    return data
+
+
+async def fork_pull(r: R10, github: Any, writer: str) -> tuple[Any, str]:
+    """Two commits and pushes of `writer` on the branch `work` of the fork, the pull request of that branch to the
+    upstream's `main`, and one more upstream commit on `main`; the pull request and the last pushed commit."""
+    made = await r.run(writer, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main"})
+    assert made.state == "succeeded", made.answer
+    checkout = await r.run(writer, "github.checkout", {"repo": FORK, "ref": "work"})
+    assert checkout.state == "succeeded", checkout.answer
+    root = r.guest.work(writer) / "repos" / "octo-user" / "hello-mine"
+    sha = ""
+    for step in ("one", "two"):
+        (root / f"{step}.txt").write_text(f"{step}\n")
+        commit = await r.run(writer, "github.commit", {"repo": FORK, "branch": "work", "message": f"{step}."})
+        assert commit.result is not None, commit.answer
+        sha = commit.result["commit_sha"]
+        push = await r.run(writer, "github.push", {"repo": FORK, "branch": "work", "commit_sha": sha})
+        assert push.state == "succeeded", push.answer
+    world = github.double.world
+    upstream = repo(github)
+    pull = world.add_pull(upstream, title="Work", body=None, head="work", base="main", draft=False, user="octo-user")
+    pull.source = world.repo("octo-user", "hello-mine")
+    world.add_commit({"repo": REPO, "branch": "main", "commit": {"message": "Upstream.", "files": {"up.txt": "1\n"}}})
+    return pull, sha
+
+
+def test_the_commits_a_rebase_wrote_belong_to_its_session(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """ADR-094 section 6: with separate duties the commits a session's `github.rebase` wrote are its own commits, like
+    those of `github.commit` and `github.push`: it may neither give a verdict on the rebased head nor merge it."""
+    with_reviews(monkeypatch)
+    github = start_github(world=fork_world())
+    upstream = repo(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO, FORK], protected=[], separate_duties=True)
+        writer, other = await r.session(1), await r.session(2)
+        pull, sha = await fork_pull(r, github, writer)
+        rebased = await r.run(writer, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main"})
+        assert rebased.result is not None, rebased.answer
+        head = rebased.result["new_sha"]
+        written = {item["sha"] for item in rebased.result["written"]}
+        assert rebased.result["commits"] == len(written) == 2
+        assert head in written
+        assert sha not in written
+        assert upstream.head_of(pull) == head
+        async with store_session(r.ok.env.pool) as conn:
+            assert written <= await store.session_commits(conn, writer)
+            assert not written & await store.session_commits(conn, other)
+            for each in written:
+                assert await store.committers(conn, WG, {each}) == {writer}
+
+        # a rebase that wrote nothing names the head it found: that head stays the writer's alone
+        nothing = await r.run(other, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main"})
+        assert nothing.result is not None, nothing.answer
+        assert (nothing.result["new_sha"], nothing.result["commits"]) == (head, 0)
+        async with store_session(r.ok.env.pool) as conn:
+            assert head not in await store.session_commits(conn, other)
+            assert await store.committers(conn, WG, {head}) == {writer}
+
+        own = await r.run(writer, "review.verdict", {**verdict(head), "number": pull.number})
+        assert refused(own) == "rights_denied"
+        assert SEPARATE in own.answer["error"]["message"]  # type: ignore[index]
+        mine = await r.run(writer, "github.merge", {**merge(head), "number": pull.number})
+        assert refused(mine) == "rights_denied"
+        assert SEPARATE in mine.answer["error"]["message"]  # type: ignore[index]
+        assert (pull.state, pull.merged_sha) == ("open", None)
+
+        # a result stored before `written` was recorded names only its new head, which still counts
+        (earlier,) = written - {head}
+        async with store_session(r.ok.env.pool) as conn:
+            await conn.execute("UPDATE runner.operation SET result = result - 'written' WHERE id = %s", (rebased.id,))
+            assert head in await store.session_commits(conn, writer)
+            assert earlier not in await store.session_commits(conn, writer)
+            assert await store.committers(conn, WG, {head}) == {writer}
+        again = await r.run(writer, "review.verdict", {**verdict(head), "number": pull.number}, key="stored")
+        assert refused(again) == "rights_denied"
+
+        # an entry of `written` without a sha names no commit
+        async with store_session(r.ok.env.pool) as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET result = result || %s WHERE id = %s",
+                (Jsonb({"written": [{"verification": {"verified": True}}]}), rebased.id),
+            )
+            assert "none" not in await store.session_commits(conn, writer)
+            assert await store.committers(conn, WG, {head}) == {writer}
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=FORK_TOKEN)
+
+
+def test_every_head_changing_type_names_its_commits() -> None:
+    """The committer query reads every head-changing type of `contracts/ops/classes.json` (ADR-094 section 6)."""
+    classes = json.loads((Path(__file__).parents[4] / "contracts" / "ops" / "classes.json").read_text())
+    assert classes["head_changing"]
+    for op_type in classes["head_changing"]:
+        assert f"type = '{op_type}'" in store._COMMITS
 
 
 def test_a_rejection_blocks_and_github_refuses_a_conflict(

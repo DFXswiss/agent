@@ -162,6 +162,8 @@ def test_thousands_of_tasks_with_deep_subagent_trees(situation: Situation) -> No
             seen
         )
         assert summary.pop("closed_since") <= summary["done_since"]
+        # the hub's sum of the situations is every open task (HOME-TOTALS)
+        assert summary.pop("open_total") == len(seen) - closed
         assert summary == {
             "needs_decision": counts["needs_decision"],
             "needs_decision_mine": len(mine),

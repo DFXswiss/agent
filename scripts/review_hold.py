@@ -9,11 +9,14 @@ the pull request's author, counted by the guard, that names exactly the head - a
 
 - **gate** (`python3 -P scripts/review_hold.py gate`): the step `review 1` at the start of every held workflow, run on
   `pull_request` from a checkout of the default branch (never the pull request's code) with the workflow's read-only
-  token. It passes when `CONFIG` of the default branch is off, for the release pull request (`develop` -> `main` from
-  this repository itself), while the release workflow is not active (then nothing would start a held run again) and
+  token. It passes when `CONFIG` of the default branch is off, for a release pull request (`develop` -> `staging` or
+  `staging` -> `main` from this repository itself, ADR-758), while the release workflow is not active (then nothing
+  would start a held run again) and
   once the comment of exactly the event's head exists; otherwise it fails with `HELD`, and the jobs behind it do not
   run. A failed step is never green: the guard's lifecycle refuses it, and every job of a held workflow that is not a
-  matrix (`pytest`, `timing`, `combine`, `guest-linux`, `static`, `web`) fails with it instead of being skipped.
+  matrix and that the change's scope needs (`pytest`, `timing`, `combine`, `guest-linux`, `docs`, `static`, `web`)
+  fails with it instead of being skipped; the `scope` jobs and the job `plan` of platform-runner, which test nothing,
+  pass.
 - **release** (`python3 -P scripts/review_hold.py release`): the release workflow (`platform-review-hold.yml`), which
   runs from the default branch with a token that may re-run workflows, on every review comment and twice an hour (the
   sweep, for a comment that came while a gate was deciding). Once the comment of a pull request's current head
@@ -80,14 +83,13 @@ class HoldError(Exception):
 
 @dataclass(frozen=True)
 class HoldConfig:
-    """Which workflows wait for Review 1, the workflow that releases them, and the release pull request that never
-    waits (ADR-655 section 4)."""
+    """Which workflows wait for Review 1, the workflow that releases them, and the release pull requests that never
+    wait (ADR-655 section 4): `release_pairs` names each as (base, head) of this repository's own branches."""
 
     enabled: bool
     workflows: tuple[str, ...]
     release_workflow: str
-    release_base: str
-    release_head: str
+    release_pairs: tuple[tuple[str, str], ...]
 
 
 CONFIG = HoldConfig(
@@ -99,8 +101,8 @@ CONFIG = HoldConfig(
         ".github/workflows/platform-runner.yml",
     ),
     release_workflow=".github/workflows/platform-review-hold.yml",
-    release_base="main",
-    release_head="develop",
+    # develop -> staging -> main (ADR-758): each commit of both was reviewed in its own pull request to develop
+    release_pairs=(("staging", "develop"), ("main", "staging")),
 )
 
 
@@ -174,11 +176,7 @@ def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[
     """Whether the jobs of `event` may start, and why (module docstring). `api` makes the client only when needed."""
     if not config.enabled:
         return True, OFF
-    if (
-        event.head_repo == event.repo
-        and event.base_ref == config.release_base
-        and event.head_ref == config.release_head
-    ):
+    if event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs:
         return True, RELEASE_PULL
     client = api()
     if not release_active(client, event.repo, config):

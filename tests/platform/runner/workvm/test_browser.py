@@ -22,9 +22,10 @@ from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import browser, sync
+from agent_runner.workvm import browser, manager, sync
 from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers, BrowserSettings, describe, picture
 from agent_runner.workvm.browser_helper import Answer, Image
@@ -32,7 +33,7 @@ from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, WorkVms
 from tests.platform.contracts.harness import ID_BASE, Contracts, StrictValidator
 
-from .kit import CHILD, JPEG, ORG, PAGE_URL, SESSION, TASK, TASK_B, World, browser_answer, session
+from .kit import CHILD, JPEG, ORG, PAGE_URL, SESSION, TASK, TASK_B, World, browser_answer, pack_tar, session
 
 OP = "0193000a-0000-7000-8000-0000000000f1"
 OP_B = "0193000a-0000-7000-8000-0000000000f2"
@@ -186,6 +187,151 @@ def test_open_is_idempotent_per_session_and_opens_the_url(world: World) -> None:
     assert (row["seq"], row["idle_seconds"], row["url"]) == (2, 3600, PAGE_URL)
     assert [body["seq"] for body in events(world, "browser.action")] == [1, 2]
     assert len(vm_rows(world)) == 1
+
+
+def test_the_navigation_of_open_is_an_effect_of_the_task_once_it_reached_the_browser_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-631 section 6 step 2: `browser.open {url}` navigates in the browser VM - an effect of the task like every
+    browser action (`Moves.effects`), counted once the action went to the VM; an open without `url`, and a navigation
+    that failed before it reached the VM (the browser session closed meanwhile), are none. The start of its browser VM
+    names the operation in the queue (`Waiter.operation_id`)."""
+    context = SimpleNamespace()
+    named: list[str | None] = []
+
+    def opened(params: dict[str, Any], operation: str = OP) -> OperationContext:
+        return dataclasses.replace(ctx(params, operation), context=context)
+
+    async def body(vms: WorkVms) -> list[int]:
+        browsers = make(vms)
+        real = vms._queued
+
+        async def queued(waiter: Any, *args: Any) -> Any:
+            named.append(waiter.operation_id)
+            return await real(waiter, *args)
+
+        monkeypatch.setattr(vms, "_queued", queued)
+        found = [0]
+        await browsers.open(opened({}))
+        found.append(moving.moves_of(context).effects_of(TASK))
+        await browsers.open(opened({"url": "https://a.test/"}, OP_B))
+        found.append(moving.moves_of(context).effects_of(TASK))
+
+        async def closed(*_args: Any) -> None:
+            return None
+
+        monkeypatch.setattr(rows, "next_seq", closed)
+        with pytest.raises(CallFailed):
+            await browsers.open(opened({"url": "https://b.test/"}, OP_B))
+        found.append(moving.moves_of(context).effects_of(TASK))
+        return found
+
+    assert world.run(body) == [0, 0, 1, 1]
+    assert named == [OP]  # only the first open starts a VM; its queue request names that `browser.open`
+
+
+def test_no_navigation_or_action_goes_out_once_its_session_leaves(world: World) -> None:
+    """Review 1 of #671 at 3bdc3e4a, B1, and at f2bb6097, B1: an action under way when a cut decision closed the gate
+    of the task goes out - the decision counts it in flight (`Moves.acting_of`) and answers `busy`, the gate refuses
+    only new calls and operations. Once the session leaves this device (the leaving mark of a decided release
+    or cut), `browser.open {url}` ends `device_short` with `WITHDRAWN` and a browser tool call answers `unavailable`
+    with `MOVING` - checked right before the action would go to the browser VM, so none reaches it and none counts as
+    an effect; the used seq still gets its record."""
+    context = SimpleNamespace()
+    env = SimpleNamespace(context=context)
+    moves = moving.moves_of(context)
+
+    def opened(params: dict[str, Any]) -> OperationContext:
+        return dataclasses.replace(ctx(params), context=context)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        browsers = make(vms)
+        await browsers.open(opened({}))
+        found: list[Any] = []
+        moves.gated.add(TASK)  # a decision runs: what is under way goes on
+        navigated = await browsers.open(opened({"url": "https://a.test/"}))
+        called = await browsers.call(env, session(), "browser_snapshot", {})
+        found += [(navigated["url"], called["ok"]), moves.effects_of(TASK)]
+        moves.leaving[SESSION] = TASK  # the cut is decided
+        with pytest.raises(OperationFailed) as leaving:
+            await browsers.open(opened({"url": "https://b.test/"}))
+        found.append((leaving.value.code, leaving.value.message))
+        with pytest.raises(CallFailed) as refused:
+            await browsers.call(env, session(), "browser_snapshot", {})
+        found += [(refused.value.error, refused.value.message), moves.effects_of(TASK)]
+        moves.gated.discard(TASK)
+        moves.leaving.clear()
+        await browsers.call(env, session(), "browser_snapshot", {})  # the move is over: it goes out again
+        return found
+
+    found = world.run(body)
+    assert found == [
+        (PAGE_URL, True),
+        1,  # the navigation of `browser.open` (a tool call's effect is counted by `Calls`)
+        ("device_short", manager.WITHDRAWN),
+        ("unavailable", moving.MOVING),
+        1,
+    ]
+    assert [request["tool"] for _vm, request in world.browser.requests] == [
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_snapshot",
+    ]
+    actions = events(world, "browser.action")
+    assert [(body["seq"], body["ok"], body["error"]) for body in actions] == [
+        (1, True, None),
+        (2, True, None),
+        (3, False, moving.MOVING),
+        (4, False, moving.MOVING),
+        (5, True, None),
+    ]
+    assert moves.acting == {}  # a refused action was never in flight
+
+
+def test_an_action_counts_as_in_flight_from_its_leaving_check_to_its_end(world: World) -> None:
+    """Review 1 of #671 at 0790bdfa, B1: a browser action of the task - a tool call or the navigation of a
+    `browser.open {url}` - counts in flight (`Moves.acting_of`) while it goes to the browser VM, so a decision answers
+    `busy` for it whatever call or operation it belongs to; the count goes down when it ends, also when it fails, and a
+    task without an action in flight keeps no entry."""
+    context = SimpleNamespace()
+    env = SimpleNamespace(context=context)
+    moves = moving.moves_of(context)
+    seen: list[int] = []
+
+    def answer(_request: dict[str, Any]) -> dict[str, Any]:
+        seen.append(moves.acting_of(TASK))
+        return browser_answer()
+
+    def fails(_request: dict[str, Any]) -> dict[str, Any]:
+        seen.append(moves.acting_of(TASK))
+        raise RuntimeError("the browser VM broke")
+
+    async def body(vms: WorkVms) -> list[Any]:
+        browsers = make(vms)
+        world.browser.script += [answer, answer, fails]
+        await browsers.open(dataclasses.replace(ctx({"url": "https://a.test/"}), context=context))
+        found: list[Any] = [dict(moves.acting)]
+        await browsers.call(env, session(), "browser_snapshot", {})
+        found.append(dict(moves.acting))
+        with pytest.raises(RuntimeError):
+            await browsers.call(env, session(), "browser_snapshot", {})
+        found.append(dict(moves.acting))
+        return found
+
+    assert world.run(body) == [{}, {}, {}]
+    assert seen == [1, 1, 1]
+
+
+def test_the_count_of_actions_in_flight_is_per_task() -> None:
+    moves = moving.Moves()
+    moves.act_began(TASK)
+    moves.act_began(TASK)
+    moves.act_began("other")
+    moves.act_ended(TASK)
+    assert (moves.acting_of(TASK), moves.acting_of("other")) == (1, 1)
+    moves.act_ended(TASK)
+    moves.act_ended("other")
+    assert moves.acting == {}
 
 
 def test_close_tears_the_vm_down_and_names_how_the_last_one_ended(world: World) -> None:
@@ -378,6 +524,31 @@ def test_an_implicit_open_that_fails_is_the_tool_error_unavailable(world: World)
     assert caught.value.message.startswith("No browser could be opened: The organization's credit is used up")
 
 
+def test_an_implicit_open_does_not_wait_for_the_volume(world: World) -> None:
+    """Opened inside a tool call, a browser does not wait for the volume of the slot homes (the guest waits less than
+    `VOLUME_WAIT`): the call gets the volume's sentence at once."""
+    world.volume = False
+    with pytest.raises(CallFailed) as caught:
+        call(world, "browser_snapshot", {})
+    assert (caught.value.error, caught.value.message) == (
+        "unavailable",
+        f"No browser could be opened: {manager.NO_VOLUME}",
+    )
+    assert world.sleeps == []
+
+
+def test_a_restart_inside_a_call_does_not_wait_for_the_volume(world: World) -> None:
+    async def lose(vms: WorkVms, _browsers: Browsers) -> None:
+        await vms.reconcile()
+        world.volume = False
+
+    with pytest.raises(CallFailed) as caught:
+        run_calls(world, [("browser_snapshot", {}), ("hook", {"run": lose}), ("browser_snapshot", {})])
+    assert caught.value.error == "unavailable"
+    assert caught.value.message.endswith(manager.NO_VOLUME)
+    assert world.sleeps == []
+
+
 def test_a_query_needs_the_search_switch(world: World) -> None:
     off = call(world, "browser_navigate", {"query": "agent platform"})
     assert (off["ok"], off["error"], off["url"], off["snapshot"]) == (False, browser.SEARCH_OFF, "about:blank", "")
@@ -552,6 +723,27 @@ def test_a_file_that_cannot_come_into_the_workspace_is_ok_false(world: World, ca
         }[case]
     )
     assert answer["url"] == PAGE_URL
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"r.pdf": b"%PDF", "extra.py": b"print()"},
+        {"r.pdf": b"%PDF", "sub/run.sh": b"#!/bin/sh"},
+        {"r.pdf": b"%PDF", "main.py/x": b"x"},
+        {"other.pdf": b"%PDF"},
+        {},
+    ],
+)
+def test_a_pack_with_anything_but_the_requested_file_brings_nothing(world: World, files: dict[str, bytes]) -> None:
+    world.workspace = {".browser/downloads/main.py": b"print('kept')"}
+    world.packfile = pack_tar(files)
+    world.browser.script.append(browser_answer(file=DOWNLOAD))
+    answer = call(world, "browser_download", {"target": "e3"})
+    assert (answer["ok"], answer["file"]) == (False, None)
+    assert answer["error"] == "The file could not be brought into the workspace."
+    assert world.packed == [DOWNLOAD["path"]]
+    assert world.imports == []
 
 
 # -- failure and restart ---------------------------------------------------------------------------------------

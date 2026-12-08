@@ -1,0 +1,22 @@
+{
+  "project": "example-app-stg",
+  "branch": "feature/new-login",
+  "environment": "preview",
+  "deployment_id": "8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+  "url": null,
+  "address": null,
+  "previous_deployment_id": null,
+  "files": 0,
+  "uploaded": 0,
+  "bytes": 0,
+  "digest": "5f2b1c0e9d8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c",
+  "functions": false,
+  "smoke": {
+    "url": null,
+    "ok": false,
+    "status": null,
+    "attempts": 0,
+    "probe": null,
+    "matched": null
+  }
+}

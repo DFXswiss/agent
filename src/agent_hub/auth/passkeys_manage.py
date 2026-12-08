@@ -1,11 +1,18 @@
 """Adding and removing passkeys of the signed-in user (03-api.md section 4.1, 04-crypto.md section 5.6).
 
-- `POST /v1/passkeys/register/begin {add: true}` (signed): `agent_hub.auth.register.begin` hands the request to
-  `begin_add`, which opens an `add_passkey` ceremony for the caller and answers `{ceremony_id, user_id, options}`
-  (the creation options exclude the user's active passkeys). `register/finish` adds the passkey (HUB-03, audited
-  `auth.passkey_add`); the browser then uploads the new passkey slot (`PUT /v1/me/bundles/passkey:<id>`).
+- `POST /v1/passkeys/register/begin {add: true, assertion}` (signed): `agent_hub.auth.register.begin` hands the
+  request to `begin_add`. A session alone may not add a passkey: `assertion` is a fresh assertion of an active passkey
+  of the caller over the challenge of a `POST /v1/me/recovery/begin` ceremony, checked exactly as for the replacement
+  of the recovery code (`agent_hub.me.recovery_code`, KOR-01: the caller's open, unexpired ceremony, consumed by this
+  one attempt, else `400 ceremony_invalid`; an active own passkey, else `credential_invalid`; the assertion like a
+  sign-in, counter included); without it `403 forbidden`. The consumed proof is audited as `auth.recovery {step:
+  "passkey_add"}` with the confirming passkey as target. Only then `begin_add` opens an `add_passkey` ceremony for
+  the caller and answers `{ceremony_id, user_id, options}` (the creation options exclude the user's active passkeys).
+  `register/finish` adds the passkey (HUB-03, audited `auth.passkey_add`, notification `passkey_added`); the browser
+  then uploads the new passkey slot (`PUT /v1/me/bundles/passkey:<id>`).
 - `DELETE /v1/passkeys/{credential_id}` (signed): removes an active passkey of the caller (`removed_at`), deletes its
-  identity-bundle slot and ends the browser sessions certified by it; the caller's last active passkey is refused
+  identity-bundle slot and ends the browser sessions certified by it together with their open streams (`close_keys`
+  after the commit, as `POST /v1/session/end` does); the caller's last active passkey is refused
   (`403 last_passkey`), an unknown, foreign or removed passkey is `404 not_found`. The user's active passkeys are
   locked first, so two parallel removals can never remove the last one. Audit `auth.passkey_remove` (the passkey is
   named in `target_id`, as HUB-03 does for `auth.passkey_add`).
@@ -24,7 +31,10 @@ from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.me import recovery_code
+from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.notifications.rules import publish_rows
+from agent_hub.stream.publish import close_keys
 
 
 def _user(principal: Principal) -> uuid.UUID:
@@ -42,12 +52,33 @@ def active_passkeys(connection: Any, user_id: uuid.UUID, *, lock: bool = False) 
     return [bytes(row[0]) for row in rows]
 
 
-def begin_add(context: HubContext, principal: Principal) -> dict[str, Any]:
-    """`register/begin {add: true}` of a signed-in user."""
+def begin_add(context: HubContext, principal: Principal, assertion: RecoveryAssertion | None) -> dict[str, Any]:
+    """`register/begin {add: true, assertion}` of a signed-in user: the ceremony opens only after the assertion of an
+    active passkey of the caller verified (`403 forbidden` without one)."""
     user_id = _user(principal)
+    if assertion is None:
+        raise HubError("forbidden")
     now = context.clock()
-    with context.pool.connection() as connection:
+    proof = recovery_code.take(context, user_id, assertion, now)
+    with transaction(context.pool) as connection:
+        proven_by = recovery_code.verify_assertion(
+            connection, context, user_id=user_id, assertion=assertion, ceremony=proof, now=now
+        )
         exclude = active_passkeys(connection, user_id)
+        # the proof is audited like the one of a recovery-code replacement (`step: rotate`), naming its passkey
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user_id,
+                action="auth.recovery",
+                result="ok",
+                target_kind="passkey",
+                target_id=proven_by,
+                detail={"step": "passkey_add"},
+            ),
+        )
     ceremony = create_ceremony(context.pool, kind="add_passkey", now=now, user_id=user_id)
     return {
         "ceremony_id": str(ceremony.id),
@@ -77,10 +108,11 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
             "DELETE FROM hub.identity_bundle WHERE user_id = %s AND slot = %s",
             (user_id, "passkey:" + credential_text),
         )
-        connection.execute(
-            "UPDATE hub.browser_session SET ended_at = %s WHERE credential_id = %s AND ended_at IS NULL",
+        ended = connection.execute(
+            "UPDATE hub.browser_session SET ended_at = %s WHERE credential_id = %s AND ended_at IS NULL"
+            " RETURNING key_id",
             (now, credential_id),
-        )
+        ).fetchall()
         append_audit(
             connection,
             AuditRow(
@@ -94,5 +126,6 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
                 detail={"passkey_id": credential_reference(credential_id)},
             ),
         )
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
+    close_keys(user_id, [str(row[0]) for row in ended])
     return {}

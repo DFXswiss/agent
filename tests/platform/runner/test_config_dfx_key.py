@@ -133,3 +133,20 @@ def test_the_live_keys_per_organization(base: dict[str, str]) -> None:
     for bad in ("0", "100001", "x"):
         base["AGENT_RUNNER_DFX_KEY_MAX_PER_ORG"] = bad
         refused(base, "DFX_KEY_MAX_PER_ORG")
+
+
+@pytest.mark.parametrize(("name", "default"), [("DFX_KEY_MAX_KEYS", 1000), ("DFX_KEY_MAX_USD_PER_DAY", 500)])
+def test_the_issuer_wide_bounds(base: dict[str, str], name: str, default: int) -> None:
+    assert name in NAMES
+    attribute = name.lower()
+    cfg = load(base)
+    assert getattr(cfg, attribute) == default
+    assert "AGENT_RUNNER_" + name not in environment(cfg)
+    base["AGENT_RUNNER_" + name] = "7"
+    cfg = load(base)
+    assert getattr(cfg, attribute) == 7
+    assert environment(cfg)["AGENT_RUNNER_" + name] == "7"
+    assert load(environment(cfg)) == cfg
+    for bad in ("0", "1000001", "x", "2.5"):
+        base["AGENT_RUNNER_" + name] = bad
+        refused(base, name)
