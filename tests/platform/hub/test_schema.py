@@ -505,11 +505,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
         ("github_identity", U),  # KOR-47, migration 0022
         ("triggered_by", U),
-        ("handed_to", U),  # ADR-631 section 8, migration 0092_handed_runs: a test run handed to another device
+        ("handed_to", U),  # ADR-631 section 8, migration 0093_handed_runs: a test run handed to another device
         ("handed_object", U),
         ("handed_mib", INT),
     ],
-    # ADR-631 section 8, migration 0092_handed_runs: CI checks handed to a device with room
+    # ADR-631 section 8, migration 0093_handed_runs: CI checks handed to a device with room
     "ci_handover": [
         ("id", U),
         ("org_id", U),
@@ -1309,7 +1309,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
-        # 0092_handed_runs (ADR-631 section 8): the runs and checks booked on a device
+        # 0093_handed_runs (ADR-631 section 8): the runs and checks booked on a device
         ("operation", "(handed_to) WHERE (handed_to IS NOT NULL)"),
         ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
@@ -1379,8 +1379,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("context_object", "state", ["uploading", "complete"]),
-        ("context_object", "kind", ["context", "log", "workspace"]),  # workspace: ADR-631, 0092_handed_runs
-        ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0092_handed_runs
+        ("context_object", "kind", ["context", "log", "workspace"]),  # workspace: ADR-631, 0093_handed_runs
+        ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0093_handed_runs
         ("ci_handover", "cancel", ["superseded", "closed", "stopped"]),
         ("attachment_object", "state", ["uploading", "complete"]),
         ("vm", "state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]),

@@ -136,6 +136,25 @@ describe('the profile of a task and the role of a session', () => {
     expect(t.client.of(`PUT /v1/tasks/${TASK}/agent-profile`)[2]!.body).toEqual({ profile: null });
   });
 
+  it('never offers the built-in orchestrator as a choice', async () => {
+    const t = await task({});
+    const orchestrator = { name: 'orchestrator', operations: [], reads: 'all', scope: 'builtin', updated_at: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/agent-profiles`, () => ({
+      ...PROFILES,
+      profiles: [...PROFILES.profiles, orchestrator],
+    }));
+    fireEvent.click(screen.getByTestId('task.profile.change'));
+    const select = await screen.findByTestId('task.profile.select');
+    const offered = Array.from(select.querySelectorAll('option'), (option) => option.value);
+    expect(offered).toEqual(['', 'review', 'triage', 'auditor']);
+  });
+
+  it('shows no change button on the task of a hosted orchestrator', async () => {
+    await task({ agent_profile: { name: 'orchestrator', operations: [], reads: 'all' } });
+    expect(screen.getByTestId('task.profile.name')).toHaveTextContent('orchestrator');
+    expect(screen.queryByTestId('task.profile.change')).toBeNull();
+  });
+
   it('lets a reader only look', async () => {
     await task({ agent_profile: REVIEW }, false);
     expect(screen.getByTestId('task.profile.name')).toHaveTextContent('review');

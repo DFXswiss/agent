@@ -21,9 +21,12 @@ needs a passkey gesture (adding a passkey), the agent tool opens the page in the
 agents also have their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks
 every registered route against this rule.
 
-The one narrower agent is the hosted orchestrator's (ADR-320 section 3, the owner's decision of 2026-12-01: "der
+The one narrower agent is the agent of a session whose task has the built-in profile `orchestrator`, which only the
+hosted orchestrator's task gets, at its creation (ADR-320 section 3, the owner's decision of 2026-12-01: "der
 Orchestrator darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen."): its
-writes are limited to `ORCHESTRATION_WRITES`.
+writes are limited to `ORCHESTRATION_WRITES`. The resolver marks it by the profile snapshot of the agent's own task
+(`agent_hub.agents.keys.resolve_agent`), which never changes (`hosted.locked`), so the limit stays with the agent for
+its whole life.
 """
 
 from __future__ import annotations
