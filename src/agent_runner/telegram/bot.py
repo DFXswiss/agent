@@ -8,7 +8,8 @@ status. A record whose body does not have the form of the contract is `Credentia
 that does not open.
 
 Opening the record on a runner device is an open deviation from E-62 / ADR-538 until the owner decides (ADR-706,
-"Deviation from E-62 / ADR-538 (open owner decision)"): the target is the central executor of ADR-538 P2/P4.
+"Deviation from E-62 / ADR-538 (open owner decision)"): it is to move to the central executor of ADR-538 once it
+exists, which needs an amendment of ADR-538.
 """
 
 from __future__ import annotations

@@ -2481,7 +2481,9 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): every device
 > request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
 > `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
-> platform; such a device holds no credential record. Devices of an organization are the recorded exception of
+> platform; such a device holds no credential record. `telegram.link` (ADR-706) also needs a credential; it is to move
+> there once the central executor exists, which needs an amendment of ADR-538 by the owner's decision (an open
+> deviation until then, ADR-706). Devices of an organization are the recorded exception of
 > ADR-538 §6 until open decision D-538-1. This section describes the state built today until the packages P2–P6 of
 > ADR-538 change it.
 
@@ -3546,8 +3548,9 @@ device does not carry the state (the user's next click on "Orchestrator" sets it
 The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
 conversation to and from its owner's own Telegram bot. It holds the owner's `telegram_bot` record
 (`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory. Target of ADR-538
-(E-62): the bridge moves to the central executor with ADR-538 P2/P4; until then an open deviation (ADR-706, "Deviation
-from E-62 / ADR-538").
+(E-62): the bridge is to move to the central executor of ADR-538 once it exists; ADR-538 does not list it yet, so that
+move needs an amendment of ADR-538 by the owner's decision; until then an open deviation (ADR-706, "Deviation from
+E-62 / ADR-538").
 
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
 no inbound port; it asks only for the update kinds `message`, `edited_message` and `channel_post`) and `sendMessage`

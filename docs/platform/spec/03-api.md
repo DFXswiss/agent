@@ -1013,9 +1013,11 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 > the epochs of the platform key above once the central family covers them, and refuses such a device the credential
 > reads and notices of this section. From step P1 the hub can route the device requests and operations that need a
 > credential (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`, `github.pull_status`,
-> `telegram.link`, the GitHub operations of §9, `mail.find`, `dfx.debug`) to a central executor, and from P2 and P4 those of sessions on platform
-> devices go only there (devices of an organization: ADR-538 §6, D-538-1). This section describes the state built
-> today.
+> the GitHub operations of §9, `mail.find`, `dfx.debug`) to a central executor, and from P2 and P4 those of sessions on platform
+> devices go only there (devices of an organization: ADR-538 §6, D-538-1). The device request `telegram.link` (and
+> the Telegram bridge of ADR-706) is to move to the central executor of ADR-538 once it exists; ADR-538 does not list
+> it yet, so that move needs an amendment of ADR-538 by the owner's decision (ADR-706, "Deviation from E-62 / ADR-538
+> (open owner decision)"). This section describes the state built today.
 
 ## 5. Browser live channel
 

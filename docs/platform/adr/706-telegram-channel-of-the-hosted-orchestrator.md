@@ -285,6 +285,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   signed by the user's agent, and the orchestrator's texts reach their chats.
 - [ADR-320](320-hosted-orchestrator.md) §3: the orchestrator asks the user in its own chat; that chat is now also
   mirrored to the user's linked Telegram chats. Its profile, operations, tools and routes are unchanged.
+- [ADR-538](538-a-runner-is-only-hardware.md): not amended; see "Deviation from E-62 / ADR-538 (open owner
+  decision)".
 
 ## Consequences
 
@@ -318,7 +320,7 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   of the session's own text needs none.
 - **The token in the session VM**: the session and its VM hold no access of the user's own (E-08, ADR-098 §7: never
   in a session or VM); where the token is opened instead is the deviation named in "Deviation from E-62 / ADR-538"
-  (the runner device today, the central executor as ADR-538's target).
+  (the runner device today; the central executor of ADR-538 once it exists, after an amendment of ADR-538).
 - **Reusing `src/agent_cli/telegram_act.py`**: a local, environment-configured status post of the legacy tool, a
   different job; nothing of it fits a sealed per-user record or a conversation.
 
@@ -330,11 +332,13 @@ E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware
 used only by the central executor, never on a runner device. The Telegram bridge of this ADR does not follow that yet:
 it opens the `telegram_bot` record, calls the Bot API with its token and seals and writes record versions on the runner
 device that serves the hosted orchestrator (`src/agent_runner/telegram/bot.py` `opened`, `bridge.py` `_checked_bot`
-and the poller, `linking.py` `add_account`). The central executor of ADR-538 has no code and no host yet (its phases
-P1, P2 and P4 are not built; D-538-2 is open), so the bridge has nowhere else to run today.
+and the poller, `linking.py` `add_account`). The central executor of ADR-538 has no code and no host yet (D-538-2 is
+open), so the bridge has nowhere else to run today.
 
-- Target: the bridge moves to the central executor with ADR-538 P2/P4, as `github.*`, `mail.find` and `dfx.debug` do;
-  the runner then carries only ciphertext and the guest's hand-over of the text.
+- Target: the bridge and the device request `telegram.link` are to move to the central executor of ADR-538 once it
+  exists; the runner then carries only ciphertext and the guest's hand-over of the text. ADR-538 does not list them
+  yet (its packages name `github.*`, `mail.find`, `dfx.debug` and the device requests of its own list, not Telegram),
+  so that move needs an amendment of ADR-538 by the owner's decision; this ADR does not amend ADR-538.
 - Until the owner decides, this is an open deviation, not a granted exception. The options before the owner: A - grant
   a named, open deviation for the Telegram bridge until the central executor exists; B - hold back polling, sending
   and linking until the central executor exists and ship only the parts without the token.

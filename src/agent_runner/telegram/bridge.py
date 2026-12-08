@@ -2,8 +2,8 @@
 reconcile step `telegram` and every `TICK_S` by the daemon task `telegram`, which stops it with the daemon).
 
 The bridge runs on a runner device and opens the owner's token there: an open deviation from E-62 / ADR-538 until the
-owner decides (ADR-706, "Deviation from E-62 / ADR-538 (open owner decision)"); its target is the central executor of
-ADR-538 P2/P4.
+owner decides (ADR-706, "Deviation from E-62 / ADR-538 (open owner decision)"); it is to move to the central executor
+of ADR-538 once it exists, which needs an amendment of ADR-538.
 
 **Which owners** (`targets`): an owner is served on the device that runs the main session the hub names - the newest
 main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed).
