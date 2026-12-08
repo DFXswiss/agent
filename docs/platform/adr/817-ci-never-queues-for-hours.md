@@ -4,7 +4,7 @@ Status: Accepted (2026-12-08); switched off until the owner switches it on (sect
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36), [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: On 2026-12-08 the pull request CI of this repository waited up to 23 hours for one of the 20 GitHub-hosted runners the DFX organization's free plan runs at once. This decision measures the queue, compares the ways out and builds the one that removes the limit instead of sharing it better: the platform's own CI controller (spec 16 section 18) runs this repository's suites in fresh CI VMs on the platform's hardware, after the same Review 1 hold, and GitHub's workflows hold a head it checks until its `agent/ci` is `success` and then pass without their suites (`delegated`), so a head takes about ten short GitHub jobs instead of up to 27. A fork's head is never delegated, and a pull request a person opens never runs on the platform's hardware. The controller starts waiting checks by priority, the release sweep cancels the runs of closed pull requests, and the platform's queue gets an alert. Everything is built switched off; switching it on narrows E-54 for this repository and is the owner's decision (section 6).
+- Summary: On 2026-12-08 the pull request CI of this repository waited up to 23 hours for one of the 20 GitHub-hosted runners the DFX organization's free plan runs at once. This decision measures the queue, compares the ways out and builds the one that removes the limit instead of sharing it better: the platform's own CI controller (spec 16 section 18) runs this repository's suites in fresh CI VMs on the platform's hardware, after the same Review 1 hold, and GitHub's workflows hold a head it checks until its `agent/ci` is `success` and then pass without their suites (`delegated`), so after its held push a head takes about nine short GitHub jobs instead of up to 27. A fork's head is never delegated, and a pull request a person opens never runs on the platform's hardware. The controller starts waiting checks by priority, the release sweep cancels the runs of closed pull requests, and the platform's queue gets an alert. Everything is built switched off; switching it on narrows E-54 for this repository and is the owner's decision (section 6).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -88,9 +88,11 @@ same 20.
    whatever statuses it carries; the controller does serve a pull request a session opened from its account's fork,
    D-12) and never for a release pull request (`develop` -> `staging`, `staging` -> `main`: neither held nor
    delegated, it runs its suites on GitHub as before, while the controller checks it under its release rule as well):
-   when the newest `agent/ci` status of
-   the head was created by the bot account of the app "agent CI" that `CONFIG.platform_ci` names, the gate decides by
-   its state. `success` - the platform's suites passed - passes the gate with `delegated` (written to its output); the
+   when the newest `agent/ci` status of the head was created by the bot account of the app "agent CI" that
+   `CONFIG.platform_ci` names, the gate decides by its state - counted only under the digest the controller stamps for
+   the base's current `.agent/ci.json` (another digest holds the run as `superseded`) and only while no other open pull
+   request into another base has the same head (GitHub keeps statuses per commit, so a stacked pull request's checks
+   under another definition would land on the same `agent/ci`; such a head is tested on GitHub). `success` - the platform's suites passed - passes the gate with `delegated` (written to its output); the
    workflows then skip their shards, guest, docs and `timing` jobs and their install steps, and their deciding jobs
    (`pytest`, `combine`, `static`, `web`) pass with "The platform CI passed this head". Any other state (`pending`,
    `failure`, `error`) fails the gate like a held run, so no required check of the head is green before the platform
@@ -108,10 +110,10 @@ same 20.
    Nothing in the guard or its pinned action changes (`tests/platform/test_review_hold.py` plays the workflows into the
    guard's real `ci_state`).
 
-Per head a delegated push takes about ten GitHub jobs of seconds each (`a38 pr event`; `scope`, `review 1`, `pytest`;
-`scope`, `plan`, `review 1`, `combine`; `static`; `web`) and the re-run after the platform passed it about eight more,
-instead of 11-12 and then up to 27 jobs of minutes. Ten pull requests are then about 180 short jobs, about 90 runner
-minutes, which 20 runners serve in under five minutes.
+Per head the push is still a held run of 11-12 jobs of seconds each (the platform's `agent/ci` is `pending` then), and
+the re-run after the platform passed it takes about nine more of seconds each (`scope`, `review 1`, `pytest`; `scope`,
+`plan`, `review 1`, `combine`; `static`; `web`) instead of up to 27 jobs of minutes. Ten pull requests are then about
+210 short jobs, about 105 runner minutes, which 20 runners serve in about five minutes.
 
 The `status` trigger of the release workflow is the one ADR-692 avoided for `workflow_run`: every run, also one whose
 job is skipped, leaves a check run on the default branch's tip, the head of the release pull request. Its volume is

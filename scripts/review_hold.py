@@ -35,7 +35,9 @@ release pull request (those are neither held nor delegated, and run their suites
 release workflow is active (else nothing would release a held run, and every run starts as before), the gate reads
 the commit statuses of the head (`platform_state`) before it looks for the Review 1 comment. When the newest
 `agent/ci` status of the head was created by an app `CONFIG.platform_ci` names (the bot account of the app "agent
-CI", spec 16 section 18), the platform's CI controller checks this head in its own VMs, after the same Review 1 hold:
+CI", spec 16 section 18) - under the digest of the base's `.agent/ci.json`, and while no other open pull request into
+another base has the same head (GitHub keeps statuses per commit, `platform_state`) - the platform's CI controller
+checks this head in its own VMs, after the same Review 1 hold:
 
 - `success`: the platform's suites passed. The gate passes with `DELEGATED` and writes `delegated=true` to
   `$GITHUB_OUTPUT`; the workflows skip their suites and their deciding jobs pass without running them.
@@ -55,10 +57,14 @@ D-12); so is a head without the app's status (one a person opened directly on Gi
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
+import hashlib
 import json
 import os
 import re
 import sys
+import urllib.parse
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,6 +93,10 @@ DELEGATED = "the platform CI passed this head (agent/ci success); its suites do 
 PLATFORM = "the platform CI checks this head and has not passed it yet (agent/ci {state})"
 PLATFORM_CONTEXT = "agent/ci"
 """The aggregate commit status of the platform's CI controller (`agent_runner.ci.aggregate.CONTEXT`)."""
+DEFINITION = ".agent/ci.json"
+"""The checks the controller runs, read on the pull request's base (`agent_runner.ci.definition.PATH`)."""
+_STAMP = re.compile(r"\[([0-9a-f]{12})\] ")
+"""The digest in front of a status description of the controller (`agent_runner.ci.definition.STAMP`)."""
 MAX_ATTEMPTS = 3
 """A run is re-run by the release while its attempt is below this; a gate that keeps failing stays failed."""
 LIST_RUNS = 100
@@ -224,29 +234,83 @@ def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[
 
 def _delegation(client: Any, config: HoldConfig, event: PullEvent) -> tuple[bool, str] | None:
     """The gate's answer for a head the platform CI checks (module docstring), None for any other head."""
-    state = platform_state(client, event.repo, event.head, config.platform_ci)
+    state = platform_state(
+        client, event.repo, event.head, config.platform_ci, number=event.number, base_ref=event.base_ref
+    )
     if state is None:
         return None
     return (True, DELEGATED) if state == "success" else (False, PLATFORM.format(state=state))
 
 
-def platform_state(api: Any, repo: str, head: str, apps: Sequence[str]) -> str | None:
-    """The state of the newest `agent/ci` status of `head` when the bot account of an app of `apps` created it, else
-    None (module docstring, "Delegated to the platform CI"). GitHub lists the statuses of a commit newest first; only
-    the newest of the context counts, so a status another account posted later takes the delegation away instead of
-    granting it. A state that is not text counts as `unknown`, never as `success`."""
+def platform_state(
+    api: Any, repo: str, head: str, apps: Sequence[str], *, number: int, base_ref: str
+) -> str | None:
+    """The state of the platform CI's check of pull request `number` (into `base_ref`) on `head`, None when the platform
+    does not check it (module docstring, "Delegated to the platform CI").
+
+    GitHub keeps commit statuses per commit, not per pull request, so the newest `agent/ci` of `head` counts only when
+    the bot account of an app of `apps` created it (a status another account posted later takes the delegation away),
+    when no other open pull request into another base has the same head (its checks would post on the same commit; such
+    a head is tested on GitHub), and under the digest the controller stamps for the definition it checked
+    (`definition.stamped`): `.agent/ci.json` on `base_ref` now. A status under another digest - the base changed its
+    definition, and the controller has not posted under the new one yet - answers `superseded`, which holds the run.
+    A state that is not text counts as `unknown`, never as `success`."""
+    newest: Mapping[str, Any] | None = None
     for item in api.paginate(f"/repos/{repo}/commits/{head}/statuses"):
         status = _object(item, "commit status")
-        if status.get("context") != PLATFORM_CONTEXT:
+        if status.get("context") == PLATFORM_CONTEXT:
+            newest = status
+            break
+    if newest is None:
+        return None
+    creator = newest.get("creator")
+    login = creator.get("login") if isinstance(creator, Mapping) else None
+    kind = creator.get("type") if isinstance(creator, Mapping) else None
+    if kind != "Bot" or not isinstance(login, str) or login not in apps:
+        return None
+    if _shared_head(api, repo, number, head, base_ref):
+        return None
+    digest = _definition_digest(api, repo, base_ref)
+    if digest is None:
+        return None  # the base defines no checks: the controller checks nothing of this pull request
+    description = newest.get("description")
+    found = _STAMP.match(description) if isinstance(description, str) else None
+    if found is None or found.group(1) != digest:
+        return "superseded"
+    state = newest.get("state")
+    return state if isinstance(state, str) else "unknown"
+
+
+def _shared_head(api: Any, repo: str, number: int, head: str, base_ref: str) -> bool:
+    """Whether another open pull request into another base has `head` as its head (`GET
+    /repos/{repo}/commits/{head}/pulls`): the platform's statuses of both land on the one commit."""
+    for item in api.paginate(f"/repos/{repo}/commits/{head}/pulls"):
+        pull = _object(item, "pull request of the head")
+        if pull.get("number") == number or pull.get("state") != "open":
             continue
-        creator = status.get("creator")
-        login = creator.get("login") if isinstance(creator, Mapping) else None
-        kind = creator.get("type") if isinstance(creator, Mapping) else None
-        if kind != "Bot" or not isinstance(login, str) or login not in apps:
-            return None
-        state = status.get("state")
-        return state if isinstance(state, str) else "unknown"
-    return None
+        base = _object(pull.get("base"), "pull request base").get("ref")
+        head_sha = _object(pull.get("head"), "pull request head").get("sha")
+        if head_sha == head and base != base_ref:
+            return True
+    return False
+
+
+def _definition_digest(api: Any, repo: str, ref: str) -> str | None:
+    """The digest the controller stamps (`agent_runner.ci.definition.version_of`: the first 12 hex digits of the
+    SHA-256) of `.agent/ci.json` on `ref`, None when `ref` has no such file."""
+    status, data, _headers = api.request(
+        "GET", f"/repos/{repo}/contents/{DEFINITION}?ref={urllib.parse.quote(ref, safe='')}"
+    )
+    if status == 404:
+        return None
+    content = data.get("content") if isinstance(data, Mapping) else None
+    if status != 200 or not isinstance(content, str) or data.get("encoding") != "base64":
+        raise HoldError(f"{DEFINITION} on {ref} unreadable (HTTP {status})")
+    try:
+        raw = base64.b64decode(content, validate=False)
+    except binascii.Error as exc:
+        raise HoldError(f"{DEFINITION} on {ref} unreadable ({exc})") from exc
+    return hashlib.sha256(raw).hexdigest()[:12]
 
 
 def release_active(api: Any, repo: str, config: HoldConfig) -> bool:
@@ -337,7 +401,12 @@ def release_pull(api: Any, config: HoldConfig, *, repo: str, number: int, dry_ru
         return []
     # a head the platform CI checks is released by the app's `agent/ci` success alone (the platform held it for its
     # Review 1); while that status is not `success` nothing is re-run, so no attempt is spent on a run that would fail
-    state = platform_state(api, repo, sha, config.platform_ci) if config.platform_ci and head_repo == repo else None
+    base_ref = _object(pull.get("base"), "pull request base").get("ref")
+    state = (
+        platform_state(api, repo, sha, config.platform_ci, number=number, base_ref=str(base_ref))
+        if config.platform_ci and head_repo == repo
+        else None
+    )
     if state is not None and state != "success":
         return []
     if state is None and not review_1_at(api, repo=repo, number=number, head=sha):
@@ -415,6 +484,8 @@ class OpenPull:
     author: int
     own: bool
     """Its head is a branch of this repository (no fork)."""
+    base: str = ""
+    """Its base branch ("" when GitHub names none)."""
 
 
 def _open_pulls(api: Any, repo: str, *, strict: bool = False) -> list[OpenPull]:
@@ -428,7 +499,9 @@ def _open_pulls(api: Any, repo: str, *, strict: bool = False) -> list[OpenPull]:
         author = user.get("id") if isinstance(user, Mapping) else None
         if isinstance(sha, str) and type(number) is int and type(author) is int:
             own = isinstance(source, Mapping) and source.get("full_name") == repo
-            found.append(OpenPull(sha, number, author, own))
+            base = pull.get("base")
+            ref = base.get("ref") if isinstance(base, Mapping) else None
+            found.append(OpenPull(sha, number, author, own, ref if isinstance(ref, str) else ""))
         elif strict:
             raise HoldError("an open pull request is unreadable")
     return found
@@ -466,7 +539,10 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
         try:
             comments = api.paginate(f"/repos/{repo}/issues/{pull.number}/comments")
             if any(_candidate(item, pull.sha, pull.author) for item in comments) or (
-                config.platform_ci and pull.own and platform_state(api, repo, pull.sha, config.platform_ci) == "success"
+                config.platform_ci
+                and pull.own
+                and platform_state(api, repo, pull.sha, config.platform_ci, number=pull.number, base_ref=pull.base)
+                == "success"
             ):
                 numbers.append(pull.number)
         except (GuardError, HoldError):

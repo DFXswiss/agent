@@ -10,8 +10,10 @@ to the guard's real lifecycle check (`agent_cli.pr_lifecycle.ci_state`) with thi
 
 from __future__ import annotations
 
+import base64
 import copy
 import dataclasses
+import hashlib
 import importlib.util
 import json
 import os
@@ -55,6 +57,9 @@ OLD = "b" * 40
 BASE = "e" * 40
 AUTHOR = 10
 OTHER = 11
+CI_JSON = b'{"checks": [{"name": "platform", "command": "true"}]}\n'
+DIGEST = hashlib.sha256(CI_JSON).hexdigest()[:12]
+"""The digest the controller stamps in front of its descriptions for `CI_JSON` (`definition.version_of`)."""
 HEAD_AT = "2026-12-07T10:00:00Z"
 AFTER = "2026-12-07T11:00:00Z"
 BEFORE = "2026-12-07T09:00:00Z"
@@ -158,6 +163,18 @@ class GitHub:
             [{"filename": "scripts/x.py", "status": "modified"}],
         )
         self.set(f"/repos/{REPO}/actions/workflows/platform-review-hold.yml", 200, {"state": "active"})
+        # ADR-817: the base's `.agent/ci.json` (its digest stamps the platform's statuses) and the pull requests of the
+        # head commit (only this one)
+        self.set(
+            f"/repos/{REPO}/contents/.agent/ci.json?ref=develop",
+            200,
+            {"encoding": "base64", "content": base64.encodebytes(CI_JSON).decode()},
+        )
+        self.set(
+            f"/repos/{REPO}/commits/{head}/pulls?per_page=100",
+            200,
+            [{"number": NUMBER, "state": "open", "head": {"sha": head}, "base": {"ref": "develop"}}],
+        )
 
     def set(self, path: str, status: int, data: Any) -> None:
         self.routes[path] = (status, data, {})
@@ -350,8 +367,68 @@ DELEGATING = dataclasses.replace(hold.CONFIG, platform_ci=(APP,))
 STATUSES = f"/repos/{REPO}/commits/{HEAD}/statuses?per_page=100"
 
 
-def status(*, context: str = "agent/ci", login: str = APP, kind: str = "Bot", state: str = "pending") -> dict[str, Any]:
-    return {"context": context, "state": state, "creator": {"login": login, "type": kind, "id": 99}}
+def status(
+    *, context: str = "agent/ci", login: str = APP, kind: str = "Bot", state: str = "pending", digest: str = DIGEST
+) -> dict[str, Any]:
+    """A commit status as GitHub lists it; the controller stamps the digest of the base's definition in front."""
+    creator = {"login": login, "type": kind, "id": 99}
+    return {"context": context, "state": state, "description": f"[{digest}] {state}", "creator": creator}
+
+
+PULLS_OF_HEAD = f"/repos/{REPO}/commits/{HEAD}/pulls?per_page=100"
+DEFINITION = f"/repos/{REPO}/contents/.agent/ci.json?ref=develop"
+
+
+def test_the_platforms_status_counts_only_under_the_digest_of_the_bases_definition() -> None:
+    """ADR-817: a status of an earlier definition (the base changed it; the controller has not posted under the new one
+    yet) holds the run as `superseded`; a description without a digest as well. A base without `.agent/ci.json`
+    defines no checks: the platform checks nothing of this pull request, and the gate goes on as before."""
+    for statuses in ([status(state="success", digest="0" * 12)], [{**status(state="success"), "description": "ok"}]):
+        github = GitHub()
+        github.set(STATUSES, 200, statuses)
+        assert hold.gate(github.api, DELEGATING, event()) == (False, hold.PLATFORM.format(state="superseded"))
+    github = GitHub()
+    github.set(STATUSES, 200, [{**status(state="success"), "description": None}])
+    assert hold.gate(github.api, DELEGATING, event()) == (False, hold.PLATFORM.format(state="superseded"))
+    github.set(STATUSES, 200, [status(state="success")])
+    github.set(DEFINITION, 404, {"message": "Not Found"})
+    assert hold.gate(github.api, DELEGATING, event()) == (False, hold.HELD)
+    bads: list[tuple[int, Any]] = [
+        (500, {}),
+        (200, {"content": "x"}),
+        (200, {"encoding": "base64", "content": 5}),
+        (200, []),
+    ]
+    for code, data in bads:
+        github.set(DEFINITION, code, data)
+        with pytest.raises(hold.HoldError, match=r"\.agent/ci\.json on develop unreadable"):
+            hold.gate(github.api, DELEGATING, event())
+    github.set(DEFINITION, 200, {"encoding": "base64", "content": "abc"})  # padding missing
+    with pytest.raises(hold.HoldError, match=r"\.agent/ci\.json on develop unreadable \("):
+        hold.gate(github.api, DELEGATING, event())
+
+
+def test_a_head_another_pull_request_into_another_base_shares_is_not_delegated() -> None:
+    """GitHub keeps statuses per commit: the platform's checks of a second open pull request of the same head (a
+    stacked one into a feature branch, under that base's definition) would land on the same `agent/ci`. Such a head is
+    gated and tested on GitHub; a closed one, one into the same base and this pull request itself do not count."""
+    github = GitHub(comments=[comment(review_body())])
+    github.set(STATUSES, 200, [status(state="success")])
+    other = {"number": 9, "state": "open", "head": {"sha": HEAD}, "base": {"ref": "feature-x"}}
+    github.set(PULLS_OF_HEAD, 200, [other])
+    assert hold.gate(github.api, DELEGATING, event()) == (True, hold.RELEASED)
+    assert f"GET {DEFINITION}" not in github.calls
+    harmless = [
+        {**other, "state": "closed"},
+        {**other, "base": {"ref": "develop"}},
+        {**other, "head": {"sha": OLD}},
+        {**other, "number": NUMBER},
+    ]
+    github.set(PULLS_OF_HEAD, 200, harmless)
+    assert hold.gate(github.api, DELEGATING, event()) == (True, hold.DELEGATED)
+    github.set(PULLS_OF_HEAD, 200, ["not an object"])
+    with pytest.raises(hold.HoldError):
+        hold.gate(github.api, DELEGATING, event())
 
 
 def test_a_head_the_platform_ci_passed_is_delegated_and_one_it_checks_is_held() -> None:
@@ -366,9 +443,14 @@ def test_a_head_the_platform_ci_passed_is_delegated_and_one_it_checks_is_held() 
         github = GitHub()
         github.set(STATUSES, 200, [status(context="agent/migrations", login="x"), status(state=state)])
         assert hold.gate(github.api, DELEGATING, event()) == decision
-        assert github.calls == [f"GET /repos/{REPO}/actions/workflows/platform-review-hold.yml", f"GET {STATUSES}"]
+        assert github.calls == [
+            f"GET /repos/{REPO}/actions/workflows/platform-review-hold.yml",
+            f"GET {STATUSES}",
+            f"GET {PULLS_OF_HEAD}",
+            f"GET {DEFINITION}",
+        ]
     github = GitHub()
-    github.set(STATUSES, 200, [{"context": "agent/ci", "state": None, "creator": {"login": APP, "type": "Bot"}}])
+    github.set(STATUSES, 200, [{**status(), "state": None}])
     assert hold.gate(github.api, DELEGATING, event()) == (False, hold.PLATFORM.format(state="unknown"))
 
 
@@ -747,14 +829,16 @@ def test_the_sweep_names_a_delegated_head_the_platform_passed() -> None:
     missed status event); a fork's head is not asked, and statuses it cannot read name the pull request for its
     release to report."""
     github = sweep_github([run(4, WEB, sha="c" * 40), run(5, TEST, sha="d" * 40)], [])
+    base = {"ref": "develop"}
     github.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"] = (
         200,
         [
-            {"number": 11, "head": {"sha": "c" * 40, "repo": {"full_name": REPO}}, "user": {"id": AUTHOR}},
-            {"number": 13, "head": {"sha": "d" * 40, "repo": {"full_name": FORK}}, "user": {"id": AUTHOR}},
+            {"number": 11, "head": {"sha": "c" * 40, "repo": {"full_name": REPO}}, "user": {"id": AUTHOR}, "base": base},
+            {"number": 13, "head": {"sha": "d" * 40, "repo": {"full_name": FORK}}, "user": {"id": AUTHOR}, "base": base},
         ],
         {},
     )
+    github.set(f"/repos/{REPO}/commits/{'c' * 40}/pulls?per_page=100", 200, [])
     github.set(f"/repos/{REPO}/issues/13/comments?per_page=100", 200, [])
     statuses = f"/repos/{REPO}/commits/{'c' * 40}/statuses?per_page=100"
     github.set(statuses, 200, [status(state="pending")])
