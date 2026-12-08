@@ -7,13 +7,15 @@ is never asked twice, and tells the pipeline how long a step has to wait.
 
 **Budgets** (`Budget`, one per account and resource in `client.RateGate`): limit, remaining and reset as GitHub's last
 answer of that resource named them (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`), and `blocked_until` while
-the resource is used up. A budget is `low` below `RESERVE_SHARE` (20 %) of its limit: background work (the branch
-keeper) waits then, so steps a person waits for keep the rest.
+the resource is used up. A budget is `low` below `RESERVE_SHARE` (30 % since ADR-798, 20 % before) of its limit:
+background work (the branch keeper) waits then, so steps a person waits for keep the rest.
 
-**Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type, or
-`keeper`, else `other`), its endpoint (`endpoint_of`: the path with names, numbers and SHAs replaced, a bounded set) and
-its outcome - `counted` (GitHub counted it), `not_modified` (a conditional request answered `304`, which GitHub does
-not count) or `cached` (answered from `ResponseCache` without a request) - and the counted requests per session. The
+**Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type,
+`keeper` or `outcomes`, else `other`), its endpoint (`endpoint_of`: the path with names, numbers and SHAs replaced, a
+bounded set) and its outcome - `counted` (GitHub counted it), `not_modified` (a conditional request answered `304`,
+which GitHub does not count), `cached` (an object named by its SHA, answered from `ResponseCache` without a request),
+`fresh` (a fresh answer, below) or `coalesced` (the answer of the same read on its way, below) - and the counted
+requests per session. The
 monitoring textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
 `agent_runner_github_rate_remaining`, `agent_runner_github_rate_limit`,
 `agent_runner_github_rate_reset_timestamp_seconds`).
@@ -24,6 +26,27 @@ of `GET` requests by token and URL. An answer of an object named by its SHA (`gi
 asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered with the cached data. The key is a
 digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to.
 
+**Budget scheduler** (ADR-798 section 3, `Budget.hold`, asked by the client before every request): every request
+has a lane - `write` (every write method), `background` (the types of work of `BACKGROUND_KINDS`: nobody waits for
+them at the moment) or `read` (a step a person waits for). Writes always go. Background work never uses the last
+`RESERVE_SHARE` (30 %) of the budget, reads never the last `FLOOR_READ` (5 %), which is left to writes. Below
+`FAIR_FROM` (50 %) a session that spent more than its even part of the window (`Budget.fair`: the limit without the
+last 5 %, split between the sessions that spent a request in it) waits, so one busy session cannot use up what the
+others need. A held request fails `rate_limited` with the seconds to the reset and writes them into the step's note:
+the pipeline holds or waits the step and goes on by itself at the reset, the keeper skips its round.
+
+**Fresh answers** (ADR-798 section 4, `fresh_for`): a kept answer of the repository itself (`GET /repos/{r}`, every
+pre-check reads it; GitHub changes it with every push to any branch, so in an active repository its `ETag` hardly ever
+matches) is given again without asking for `FRESH_REPO_S`, the check runs and the combined status of a commit named by
+its SHA for `FRESH_CHECKS_S` (sessions waiting for CI ask for them every few seconds, and they change with every job).
+Any write of this daemon to the repository ends that at once (`ResponseCache.written`); the reads of a merge's gates
+always ask (`UNFRESH_KINDS`). The meter counts such an answer as `fresh`.
+
+**One request for the same read** (`Flights`, ADR-798 section 4): while a `GET` is on its way, the same read of the
+same token (another session waiting for the same checks, the keeper and a session reading the same pull request)
+waits for its answer instead of asking again; the meter counts it as `coalesced`. A failed read gives nothing to the
+callers that joined it: each asks itself.
+
 **Notes** (`NOTE`): the pipeline sets a fresh `Note` around a pre-check and an executor; the client writes into it how
 long the account's quota stays used up whenever it refuses or GitHub refuses a request for the rate limit (`noted`).
 The pipeline then holds the operation until the reset instead of failing it (`operations.pipeline`). A request that
@@ -33,6 +56,7 @@ failed on it is held and checked again shortly instead of being rejected.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from collections import OrderedDict
@@ -43,17 +67,33 @@ from typing import Any
 
 from agent_runner.github import gitobj
 
-RESERVE_SHARE = 0.2
-"""Below this share of its limit a budget is `low` (alarm, background work waits)."""
+RESERVE_SHARE = 0.3
+"""Below this share of its limit a budget is `low`: background work waits (ADR-798 section 3)."""
+FLOOR_READ = 0.05
+"""Below this share reads a person waits for wait too; the rest belongs to writes (ADR-798 section 3)."""
+FAIR_FROM = 0.5
+"""Below this share a session that spent more than its even part of the window waits (`Budget.fair`)."""
+DEFAULT_WAIT_S = 60.0
+"""The wait of a held request when GitHub named no reset."""
+WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
+BACKGROUND_KINDS = frozenset({"keeper", "outcomes"})
+"""Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
+moved-target check, and the reads of the pull requests' outcome."""
+UNFRESH_KINDS = frozenset({"github.merge"})
+"""Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now."""
+FRESH_REPO_S = 300.0
+FRESH_CHECKS_S = 60.0
 CACHE_BYTES = 256 * 1024 * 1024
 CACHE_ENTRY_BYTES = 32 * 1024 * 1024
 SESSIONS_KEPT = 2000
 """Sessions the meter keeps counts of (the oldest are dropped beyond)."""
-OUTCOMES = ("counted", "not_modified", "cached")
+OUTCOMES = ("counted", "not_modified", "cached", "fresh", "coalesced")
 RESOURCES = ("core", "graphql", "search", "code_search")
 SHA_RE = gitobj.OID_RE
 _IMMUTABLE_RE = re.compile(rf"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/{gitobj.OID}$")
 _REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
+_REPO_ONLY_RE = re.compile(r"^/repos/[^/]+/[^/]+$")
+_CHECKS_RE = re.compile(rf"^/repos/[^/]+/[^/]+/commits/{gitobj.OID}/(check-runs|status)$")
 WORDS = frozenset(
     {
         "blobs",
@@ -107,24 +147,94 @@ def token_key(token: str | None) -> str:
     return "" if token is None else hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def lane_of(method: str, kind: str) -> str:
+    """The lane of a request (module docstring, "Budget scheduler"): `write` for every write method, `background` for
+    the work of `BACKGROUND_KINDS`, else `read` (a step a person waits for)."""
+    if method.upper() in WRITES:
+        return "write"
+    return "background" if kind in BACKGROUND_KINDS else "read"
+
+
+def repo_of(path: str) -> str | None:
+    """`/repos/<owner>/<name>` of a request path in lower case (GitHub's names ignore case), None outside a
+    repository."""
+    match = _REPO_RE.match(path)
+    return None if match is None else match.group(0).lower()
+
+
+def fresh_for(method: str, path: str, kind: str) -> float:
+    """How long a kept answer of this read is given again without asking GitHub (module docstring, "Fresh answers"):
+    `FRESH_REPO_S` for the repository itself, `FRESH_CHECKS_S` for the check runs and the combined status of a commit
+    named by its SHA; 0 for everything else, for writes and for the types of `UNFRESH_KINDS`."""
+    if method.upper() != "GET" or kind in UNFRESH_KINDS:
+        return 0.0
+    if _REPO_ONLY_RE.match(path):
+        return FRESH_REPO_S
+    return FRESH_CHECKS_S if _CHECKS_RE.match(path) else 0.0
+
+
 @dataclass
 class Budget:
-    """GitHub's last word on one resource of one account (module docstring)."""
+    """GitHub's last word on one resource of one account (module docstring), and the counted requests of each session
+    in the window that ends at `window` (`spent`, for the fair share)."""
 
     limit: int | None = None
     remaining: int | None = None
     reset: float | None = None
     blocked_until: float = 0.0
+    window: float | None = None
+    spent: dict[str, int] = field(default_factory=dict)
+
+    def share(self, now: float) -> float | None:
+        """The share of the limit that is left, None while GitHub named none or once the window it named has ended
+        (the quota is full again then)."""
+        if self.limit is None or self.remaining is None or self.limit <= 0:
+            return None
+        if self.reset is not None and self.reset <= now:
+            return None
+        return self.remaining / self.limit
 
     def low(self, now: float) -> bool:
         """Below the reserve, or used up until a time that has not passed."""
         if self.blocked_until > now:
             return True
-        if self.limit is None or self.remaining is None or self.limit <= 0:
-            return False
-        if self.reset is not None and self.reset <= now:
-            return False  # the window GitHub named has ended: the quota is full again
-        return self.remaining < self.limit * RESERVE_SHARE
+        share = self.share(now)
+        return share is not None and share < RESERVE_SHARE
+
+    def opened(self, reset: float | None) -> None:
+        """GitHub named the window that ends at `reset`: a new window starts with nothing spent."""
+        if reset != self.window:
+            self.window = reset
+            self.spent.clear()
+
+    def spend(self, session: str | None) -> None:
+        """One counted request of `session` in the current window."""
+        if session is not None:
+            self.spent[session] = self.spent.get(session, 0) + 1
+
+    def fair(self) -> float:
+        """A session's even part of the window: the limit without the last `FLOOR_READ`, split between the sessions
+        that spent a request in it."""
+        return (self.limit or 0) * (1 - FLOOR_READ) / max(len(self.spent), 1)
+
+    def hold(self, lane: str, session: str | None, now: float) -> float | None:
+        """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
+        scheduler"): a write never; background work below `RESERVE_SHARE`; a read below `FLOOR_READ`, and below
+        `FAIR_FROM` while its session spent more than its even part (`fair`). The wait ends at the reset GitHub
+        named. A budget that is used up is the rate gate's (`blocked_until`: it waits a reset up to a minute away)."""
+        if lane == "write" or self.blocked_until > now:
+            return None
+        share = self.share(now)
+        if share is None:
+            return None
+        wait = DEFAULT_WAIT_S if self.reset is None else self.reset - now
+        if lane == "background":
+            return wait if share < RESERVE_SHARE else None
+        if share < FLOOR_READ:
+            return wait
+        if share < FAIR_FROM and session is not None and self.spent.get(session, 0) > self.fair():
+            return wait
+        return None
 
 
 @dataclass
@@ -210,6 +320,11 @@ class Cached:
     raw: bytes
     headers: tuple[tuple[str, str], ...]
     etag: str | None
+    at: float = 0.0
+    """The wall-clock time GitHub last gave or confirmed the answer (`200` or `304`)."""
+    repo: str | None = None
+    generation: int = 0
+    """The repository of the request (`repo_of`) and its write generation at that time (`ResponseCache.written`)."""
 
     @property
     def size(self) -> int:
@@ -218,11 +333,13 @@ class Cached:
 
 @dataclass
 class ResponseCache:
-    """`GET` answers by token digest and URL, at most `limit` bytes (module docstring)."""
+    """`GET` answers by token digest and URL, at most `limit` bytes (module docstring), and the write generation of
+    every repository this daemon wrote to (`generations`, "Fresh answers")."""
 
     limit: int = CACHE_BYTES
     entries: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
     size: int = 0
+    generations: dict[str, int] = field(default_factory=dict)
 
     def get(self, key: tuple[str, str]) -> Cached | None:
         found = self.entries.get(key)
@@ -233,6 +350,20 @@ class ResponseCache:
     def clear(self) -> None:
         self.entries.clear()
         self.size = 0
+
+    def generation(self, repo: str | None) -> int:
+        """The write generation of `repo` (0 before the first write and outside a repository)."""
+        return 0 if repo is None else self.generations.get(repo, 0)
+
+    def written(self, repo: str | None) -> None:
+        """A write to `repo` was sent: no answer of the repository kept before it is fresh any more."""
+        if repo is not None:
+            self.generations[repo] = self.generations.get(repo, 0) + 1
+
+    def fresh(self, entry: Cached, window: float, now: float) -> bool:
+        """Whether `entry` is given again without asking GitHub: younger than `window` and no write of this daemon to
+        its repository since."""
+        return window > 0 and now - entry.at < window and entry.generation == self.generation(entry.repo)
 
     def put(self, key: tuple[str, str], entry: Cached) -> None:
         old = self.entries.pop(key, None)
@@ -245,3 +376,27 @@ class ResponseCache:
         while self.size > self.limit:
             _, dropped = self.entries.popitem(last=False)
             self.size -= dropped.size
+
+
+@dataclass
+class Flights:
+    """The `GET` requests on their way to GitHub by token digest and URL (module docstring, "One request for the same
+    read"): a second caller of the same read waits for the first one's answer (`Cached`, or None when it failed - then
+    the caller asks itself)."""
+
+    running: dict[tuple[str, str], asyncio.Future[Cached | None]] = field(default_factory=dict)
+
+    def joined(self, key: tuple[str, str]) -> asyncio.Future[Cached | None] | None:
+        """The answer of the same read on its way, None when there is none."""
+        return self.running.get(key)
+
+    def lead(self, key: tuple[str, str]) -> asyncio.Future[Cached | None]:
+        """Register a read on its way; `land` gives its answer to the callers that joined it."""
+        future: asyncio.Future[Cached | None] = asyncio.get_running_loop().create_future()
+        self.running[key] = future
+        return future
+
+    def land(self, key: tuple[str, str], future: asyncio.Future[Cached | None], answer: Cached | None) -> None:
+        """The read ended: its callers get `answer`, and the next read of the key asks again."""
+        self.running.pop(key, None)
+        future.set_result(answer)

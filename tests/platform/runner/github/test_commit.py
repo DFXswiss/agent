@@ -74,13 +74,11 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         assert SCHEMAS.errors("ops/github.commit.result.json", op.result) == []
         assert (op.result["parent_sha"], op.result["files_changed"]) == (main, 3)
         parent_tree = repo(github).objects.commit(main).tree
+        # ADR-798: the repository is still fresh from the checkout, and both texts go inline into the tree
         assert r.journal()[start:] == [
-            f"GET /repos/{REPO}",
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"GET /repos/{REPO}/git/commits/{main}",
             f"GET /repos/{REPO}/git/trees/{parent_tree}",
-            f"POST /repos/{REPO}/git/blobs",
-            f"POST /repos/{REPO}/git/blobs",
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
@@ -185,7 +183,19 @@ def test_tree_mismatch_and_a_retried_5xx(store_dsn: str, start_github: Any, tmp_
         root = await checked_out(r, sid)
         (root / README).write_text("x\n")
         params = {"repo": REPO, "branch": "work", "message": "M."}
+        # ADR-798: a tree built from inline texts that does not match is built again from blobs
         github.faults({"route": "POST /repos/{owner}/{repo}/git/trees", "kind": "tree_mismatch", "times": 1})
+        start = len(r.journal())
+        mended = await r.run(sid, "github.commit", params)
+        assert mended.state == "succeeded", mended.answer
+        assert [line for line in r.journal()[start:] if line.startswith("POST")] == [
+            f"POST /repos/{REPO}/git/trees",
+            f"POST /repos/{REPO}/git/blobs",
+            f"POST /repos/{REPO}/git/trees",
+            f"POST /repos/{REPO}/git/commits",
+        ]
+        (root / README).write_text("y\n")
+        github.faults({"route": "POST /repos/{owner}/{repo}/git/trees", "kind": "tree_mismatch", "times": 2})
         mismatch = await r.run(sid, "github.commit", params)
         assert (mismatch.state, mismatch.error_code, mismatch.retryable) == ("failed", "tree_mismatch", False)
         assert r.scratch() == []
@@ -195,6 +205,42 @@ def test_tree_mismatch_and_a_retried_5xx(store_dsn: str, start_github: Any, tmp_
         assert r.scratch() == []
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def test_files_that_are_no_text_or_beyond_the_inline_room_go_as_blobs(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-798: texts go inline into the tree up to `INLINE_BYTES` per commit; a file with a NUL byte, one that is no
+    UTF-8 and one beyond that room are posted as blobs of their own."""
+    github = start_github(world=world())
+    monkeypatch.setattr(commit, "INLINE_BYTES", 4)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        (root / "a.txt").write_text("abc\n")  # 4 bytes: the whole room
+        (root / "b.txt").write_text("b\n")  # beyond the room
+        (root / "nul.bin").write_bytes(b"a\x00b")
+        (root / "latin.txt").write_bytes(b"caf\xe9\n")
+        start = len(r.journal())
+        op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Add files."})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        posted = [line for line in r.journal()[start:] if line.startswith("POST")]
+        assert posted.count(f"POST /repos/{REPO}/git/blobs") == 3
+        after = files_of(github, op.result["commit_sha"])
+        assert after["a.txt"][1] == b"abc\n"
+        assert after["b.txt"][1] == b"b\n"
+        assert after["nul.bin"][1] == b"a\x00b"
+        assert after["latin.txt"][1] == b"caf\xe9\n"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_inline_text_is_utf8_without_nul() -> None:
+    assert commit.inline_text("é\n".encode()) == "é\n"
+    assert commit.inline_text(b"a\x00") is None
+    assert commit.inline_text(b"\xff") is None
 
 
 @pytest.mark.parametrize(
@@ -331,7 +377,9 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
         r.guest.export_override = lambda write: "0" * 64
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
         r.guest.export_override = None
-        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait
+        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait; the repository's fresh
+        # answer of the checkout (ADR-798) is dropped, so the pre-check asks GitHub for it
+        r.ok.env.context.github_settings.cache.clear()
         github.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 502})
         assert refused(await r.ok.gave_up(await r.run(sid, "github.commit", params))) == "upstream_error"
         github.faults({"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502})
