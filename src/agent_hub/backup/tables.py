@@ -112,10 +112,25 @@ HISTORY_EXPORT: Mapping[str, str] = {
     ),
 }
 """The kept old values as they leave the hub: a VM start queue only with the entries of the org's own tasks."""
+NONCE_ROWS = (
+    "(owner_kind = 'device' AND owner_id = ANY(%(devices)s)) OR (owner_kind = 'user' AND owner_id = ANY(%(users)s))"
+    " OR owner_kind = 'hub'"
+)
+"""A request nonce by the owner of its key (`hub.nonce_owner()`): a device, a user (its agents and browser sessions)
+or the hub (the platform root, and a key whose owner was unknown)."""
+CEREMONY_ROWS = (
+    "user_id = ANY(%(users)s)"
+    " OR (user_id IS NULL AND invite_id IN (SELECT id FROM hub.invite WHERE org_id = %(org)s))"
+    " OR (user_id IS NULL AND (invite_id IS NULL OR NOT (invite_id IN (SELECT id FROM hub.invite WHERE org_id IS NOT"
+    " NULL))))"
+)
+"""A ceremony by its user; before it has one, by the org of its invitation, else (a login, a platform invitation)
+the whole hub."""
+ZEROS = "decode(repeat('00', 32), 'hex')"
 CEREMONY_EXPORT: Mapping[str, str] = {
-    "challenge": "decode(repeat('00', 32), 'hex')",
-    "hub_value": "NULL::bytea",
-    "used_at": "COALESCE(used_at, %(now)s)",
+    "challenge": ZEROS,
+    "hub_value": f"CASE WHEN hub_value IS NULL THEN NULL::bytea ELSE {ZEROS} END",
+    "expires_at": "GREATEST(LEAST(expires_at, %(now)s), created_at + interval '1 microsecond')",
 }
 """A ceremony leaves the hub without its challenge and hub value, and spent (`TableRule("ceremony")`)."""
 PRESENCE_EXPORT: Mapping[str, str] = {"disconnected_at": "COALESCE(disconnected_at, %(now)s)"}
@@ -158,13 +173,14 @@ RULES: tuple[TableRule, ...] = (
     # is exported revoked and without its sealed identity (review L3, decisions KOR-24): an export file never opens an
     # access, and a restored hub has no working agent (the user pairs again).
     TableRule("agent", USER_ROWS, columns=AGENT_EXPORT),
-    TableRule("request_nonce", ALL_ROWS),
-    # the nonces the replay window took out of the live table (rule E-66): hub-wide like the live rule - a key ID names
-    # a browser session, a device or an agent, whose rows the restore could not map to one file's selection
-    TableRule("request_nonce_removed", ALL_ROWS, append_only=True),
-    # the passkey ceremonies of the org's users without their secrets (rule E-66): no challenge (zeros, the column
-    # needs 32 bytes), no hub value, spent at the export at the latest, so a restored ceremony never completes
-    TableRule("ceremony", USER_ROWS, columns=CEREMONY_EXPORT),
+    # the nonces of the org's devices and of its users' agents and browser sessions, and those of the hub's own keys
+    # (the owner the insert stored, 0097_removed_archives), live and those the replay window moved out (rule E-66)
+    TableRule("request_nonce", NONCE_ROWS),
+    TableRule("request_nonce_removed", NONCE_ROWS, append_only=True),
+    # the passkey ceremonies of the org's users and of its invitations without their secrets (rule E-66): the challenge
+    # as zeros (the column needs 32 bytes), a hub value as zeros where one was set (the recovery readers tell the two
+    # kinds of `recovery` ceremony apart by it), expired at the export at the latest: no restored ceremony completes
+    TableRule("ceremony", CEREMONY_ROWS, columns=CEREMONY_EXPORT),
     TableRule("device", "id = ANY(%(devices)s)"),
     TableRule("device_enrollment", DEVICE_ROWS),
     TableRule("invite", "org_id = %(org)s OR scope = 'platform'"),

@@ -32,7 +32,9 @@ from agent_hub.backup.export import line, signed_text, write_export
 from agent_hub.crypto import aead
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
+from agent_hub.http.nonces import insert_nonce
 from agent_hub.storage import terminal
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
     MIN_SERVER_VERSION,
@@ -818,14 +820,82 @@ class Estate:
                 (OTHER_NOTIFICATION, scene.writer.id, org, now),
             ),
             ("DELETE FROM hub.notification WHERE id = %s", (OTHER_NOTIFICATION,)),
+            # ceremonies before their user: of an invitation of the org, and a login (no org: the whole hub)
+            (
+                "INSERT INTO hub.invite (id, scope, kind, org_id, created_at, expires_at)"
+                " VALUES ('estate-invite', 'org', 'user', %s, %s, %s)",
+                (org, now, now + timedelta(days=1)),
+            ),
+            (
+                "INSERT INTO hub.ceremony (id, kind, challenge, invite_id, created_at, expires_at)"
+                " VALUES (%s, 'register', %s, 'estate-invite', %s, %s)",
+                (INVITE_CEREMONY, bytes([5] * 32), now, now + timedelta(seconds=300)),
+            ),
+            (
+                "INSERT INTO hub.ceremony (id, kind, challenge, hub_value, created_at, expires_at)"
+                " VALUES (%s, 'login', %s, %s, %s, %s)",
+                (LOGIN_CEREMONY, bytes([6] * 32), bytes([8] * 32), now, now + timedelta(seconds=300)),
+            ),
         ]
         with self.hub.pool.connection() as connection, connection.transaction():
             for statement, params in statements:
                 connection.execute(statement, params)
+        self._nonces()
+
+    def _nonces(self) -> None:
+        """Request nonces of the org's device, user and agent and of the other org's (rule E-66: each goes to its
+        owner's export; the nonces of the platform root to every export)."""
+        scene, now = self.scene, self.hub.clock()
+        other = self.other_org
+        foreign_device = new_id()
+        own_agent = stored_agent(self.hub, UUID(scene.writer.id))
+        foreign_agent = stored_agent(self.hub, UUID(scene.stranger.id))
+        with self.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (foreign_device, now)
+            )
+            connection.execute(
+                "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
+                " arch, capacity, updated_at, features) SELECT %s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos',"
+                " 'arm64', '{}', %s, ARRAY[]::text[]",
+                (foreign_device, secrets.token_bytes(32), secrets.token_bytes(32), other, now, now),
+            )
+            sessions = dict(
+                connection.execute(
+                    "SELECT user_id::text, min(key_id) FROM hub.browser_session WHERE user_id = ANY(%s::uuid[])"
+                    " GROUP BY user_id",
+                    ([scene.writer.id, scene.stranger.id],),
+                ).fetchall()
+            )
+        keys = {
+            "own": [
+                sessions[scene.writer.id],
+                own_agent.key_id,
+                "device." + UUID(scene.device.id).hex,
+                "platform-root",
+            ],
+            "foreign": [
+                sessions[scene.stranger.id],
+                foreign_agent.key_id,
+                "device." + UUID(foreign_device).hex,
+            ],
+        }
+        for key in [*keys["own"], *keys["foreign"]]:
+            assert insert_nonce(self.hub.pool, key, f"estate-{len(key)}-{key[-6:]}", now - timedelta(seconds=1))
+        # the other org's session nonce left the window: it is in the archive, still the other org's
+        with self.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("DELETE FROM hub.request_nonce WHERE key_id = %s", (keys["foreign"][0],))
+        NONCE_KEYS.update(keys)
 
 
 OTHER_NOTIFICATION = "01930028-0000-7000-8000-0000000000c5"
 """A removed notification of the other org for the writer (rule E-66: its history is the other org's)."""
+INVITE_CEREMONY = "01930028-0000-7000-8000-0000000000c6"
+"""A ceremony of an invitation of the estate's org, before its user (exported to that org)."""
+LOGIN_CEREMONY = "01930028-0000-7000-8000-0000000000c7"
+"""A login ceremony (no user, no invitation: exported to every org)."""
+NONCE_KEYS: dict[str, list[str]] = {}
+"""The key IDs of the estate's nonces: `own` (the org's and the hub's) and `foreign` (the other org's)."""
 
 
 # --- files -----------------------------------------------------------------------------------------------------------

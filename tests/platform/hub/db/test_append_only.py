@@ -207,6 +207,8 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
         expected.append((table, f"{table}_removed", "O", 1 | 8, f"{table}_removed"))
     # ... and the anonymous UI counters, never deleted, also by the previous hub code
     expected.append(("ui_health_daily", "ui_health_daily_kept", "O", 1 | 2 | 8, "keep_in_place"))
+    # the owner of a request nonce's key before its insert, for the export (migration 0097_removed_archives)
+    expected.append(("request_nonce", "request_nonce_owner", "O", 1 | 2 | 4, "request_nonce_owner"))
     assert sorted(rows) == sorted(expected)
 
 

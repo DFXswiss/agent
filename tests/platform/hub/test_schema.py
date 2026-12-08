@@ -125,7 +125,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_sig", B),
         ("handover_sig", B),
     ],
-    "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS)],
+    # the owner of the key, for the export (rule E-66, migration 0097_removed_archives)
+    "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS), ("owner_kind", T), ("owner_id", U)],
     "device": [
         ("id", U),
         ("kind", T),
@@ -1242,6 +1243,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("device_presence_kept",),
             ("keep_in_place",),
             ("keep_row",),
+            ("nonce_owner",),
+            ("request_nonce_owner",),
             ("prune_browser",),
             ("prune_terminal",),
             ("refuse_change",),
@@ -1375,7 +1378,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("outbox_receipt_removed", "(device_id)"),
         ("metric_sample_removed", "(device_id)"),
         ("metric_rollup_removed", "(device_id)"),
-        ("request_nonce_removed", "(key_id)"),
+        ("request_nonce_removed", "(owner_kind, owner_id)"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
         (
             "row_history",
@@ -1628,6 +1631,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_presence_kept",
         "keep_row",
         "keep_in_place",
+        "nonce_owner",
+        "request_nonce_owner",
         *(f"{table}_removed" for table in ARCHIVED),
     )
     for function in functions:

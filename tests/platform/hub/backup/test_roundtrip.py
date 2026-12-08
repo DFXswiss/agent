@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -113,15 +114,21 @@ def test_restore_of_every_org_reproduces_every_table(
         source_agents = connection.execute(agents).fetchall()
     assert [row[:2] for row in restored_agents] == [row[:2] for row in source_agents]
     assert {row[2:] for row in restored_agents} == {("revoked", None, estate.hub.clock())}
-    # the ceremonies of the org's users come back without their secrets and spent (rule E-66); a ceremony without a
-    # user belongs to no org and stays behind
-    ceremonies = "SELECT id, user_id, challenge, hub_value, used_at IS NOT NULL FROM hub.ceremony ORDER BY id"
+    # every ceremony comes back (rule E-66: by its user, its invitation or hub-wide) without its secrets: zeros, a hub
+    # value only where one was set (so the recovery readers classify it as before), `used_at` as it was, and expired
+    ceremonies = (
+        "SELECT id, user_id, invite_id, hub_value IS NULL, used_at, challenge, hub_value, expires_at <= %s"
+        " FROM hub.ceremony ORDER BY id"
+    )
+    after = estate.hub.clock() + timedelta(microseconds=1)
     with target.admin() as connection:
-        restored_ceremonies = connection.execute(ceremonies).fetchall()
+        restored_ceremonies = connection.execute(ceremonies, (after,)).fetchall()
     with migrated_db.admin() as connection:
-        source_ceremonies = [row for row in connection.execute(ceremonies).fetchall() if row[1] is not None]
-    assert [row[:2] for row in restored_ceremonies] == [row[:2] for row in source_ceremonies] != []
-    assert {(bytes(row[2]), row[3], row[4]) for row in restored_ceremonies} == {(bytes(32), None, True)}
+        source_ceremonies = connection.execute(ceremonies, (after,)).fetchall()
+    assert [row[:5] for row in restored_ceremonies] == [row[:5] for row in source_ceremonies] != []
+    assert {bytes(row[5]) for row in restored_ceremonies} == {bytes(32)}
+    assert {bytes(row[6]) for row in restored_ceremonies if row[6] is not None} == {bytes(32)}
+    assert {row[7] for row in restored_ceremonies} == {True}
     assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
         assert table_rows(target, table) == [], table

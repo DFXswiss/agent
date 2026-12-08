@@ -20,6 +20,65 @@
 --
 -- The previous hub code runs on this schema unchanged; its deletes move the rows the same way.
 
+-- The owner of a request nonce, for the export (`agent_hub.backup.tables`): a key ID names a device (`device.<id>`),
+-- an agent (`agent.<id>`, owned by its user) or a browser session (`session.<...>`, owned by its user); every other key
+-- (the platform root) belongs to the whole hub. `hub.nonce_owner()` resolves it from the live rows, else from the
+-- kept delete rows of `hub.row_history`; the BEFORE INSERT trigger `request_nonce_owner` stores it with every nonce,
+-- also one of the previous hub code, while the key's owner certainly exists. No reader of the replay check reads the
+-- two columns. The nonces stored before this migration get their owner here.
+
+ALTER TABLE hub.request_nonce ADD COLUMN owner_kind text NULL CHECK (owner_kind IN ('device', 'user', 'hub'));
+ALTER TABLE hub.request_nonce ADD COLUMN owner_id uuid NULL;
+
+CREATE FUNCTION hub.nonce_owner(p_key text, OUT kind text, OUT owner uuid)
+  LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  prefix text := split_part(p_key, '.', 1);
+  rest   text := substr(p_key, length(prefix) + 2);
+BEGIN
+  kind := 'hub';
+  owner := NULL;
+  IF prefix = 'device' AND rest ~ '^[0-9a-f]{{32}}$' THEN
+    kind := 'device';
+    owner := rest::uuid;
+  ELSIF prefix = 'agent' AND rest ~ '^[0-9a-f]{{32}}$' THEN
+    SELECT a.user_id INTO owner FROM hub.agent a WHERE a.id = rest::uuid;
+    IF owner IS NULL THEN
+      SELECT (h.old_values ->> 'user_id')::uuid INTO owner FROM hub.row_history h
+        WHERE h.table_name = 'agent' AND h.op = 'delete' AND h.row_key ->> 'id' = rest::uuid::text
+        ORDER BY h.changed_at DESC LIMIT 1;
+    END IF;
+  ELSIF prefix = 'session' THEN
+    SELECT s.user_id INTO owner FROM hub.browser_session s WHERE s.key_id = p_key;
+    IF owner IS NULL THEN
+      SELECT (h.old_values ->> 'user_id')::uuid INTO owner FROM hub.row_history h
+        WHERE h.table_name = 'browser_session' AND h.op = 'delete' AND h.row_key ->> 'key_id' = p_key
+        ORDER BY h.changed_at DESC LIMIT 1;
+    END IF;
+  END IF;
+  IF prefix IN ('agent', 'session') THEN
+    kind := CASE WHEN owner IS NULL THEN 'hub' ELSE 'user' END;
+  END IF;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.nonce_owner(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hub.nonce_owner(text) TO {writer};
+
+CREATE FUNCTION hub.request_nonce_owner() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.owner_kind IS NULL THEN
+    SELECT o.kind, o.owner INTO NEW.owner_kind, NEW.owner_id FROM hub.nonce_owner(NEW.key_id) o;
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.request_nonce_owner() FROM PUBLIC;
+CREATE TRIGGER request_nonce_owner BEFORE INSERT ON hub.request_nonce
+  FOR EACH ROW EXECUTE FUNCTION hub.request_nonce_owner();
+
+UPDATE hub.request_nonce n SET (owner_kind, owner_id) = (SELECT o.kind, o.owner FROM hub.nonce_owner(n.key_id) o);
+
 CREATE TABLE hub.context_object_removed (
   removed_seq   bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   removed_at    timestamptz NOT NULL DEFAULT now(),
@@ -297,14 +356,16 @@ CREATE TABLE hub.request_nonce_removed (
   removed_at  timestamptz NOT NULL DEFAULT now(),
   key_id      text        NULL,
   nonce       text        NULL,
-  seen_at     timestamptz NULL
+  seen_at     timestamptz NULL,
+  owner_kind  text        NULL,
+  owner_id    uuid        NULL
 );
-CREATE INDEX request_nonce_removed_export ON hub.request_nonce_removed (key_id);
+CREATE INDEX request_nonce_removed_export ON hub.request_nonce_removed (owner_kind, owner_id);
 CREATE FUNCTION hub.request_nonce_removed() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  INSERT INTO hub.request_nonce_removed (key_id, nonce, seen_at)
-    VALUES (OLD.key_id, OLD.nonce, OLD.seen_at);
+  INSERT INTO hub.request_nonce_removed (key_id, nonce, seen_at, owner_kind, owner_id)
+    VALUES (OLD.key_id, OLD.nonce, OLD.seen_at, OLD.owner_kind, OLD.owner_id);
   RETURN NULL;
 END
 $$;
