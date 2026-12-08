@@ -127,10 +127,12 @@ def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime)
 
 
 def devices(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Device]:
-    """The active online devices with their capacity and VM start queue."""
+    """The active online devices with their capacity and VM start queue; a presence row kept after the connection
+    ended (`disconnected_at`, hub migration `0095_device_presence_kept`) is offline, as for every other reader."""
     rows = connection.execute(
         "SELECT d.id, d.kind, d.owner_org, d.capacity FROM hub.device d JOIN hub.device_presence p"
-        " ON p.device_id = d.id WHERE d.state = 'active' AND p.last_heartbeat_at > %s ORDER BY d.id",
+        " ON p.device_id = d.id WHERE d.state = 'active' AND p.disconnected_at IS NULL"
+        " AND p.last_heartbeat_at > %s ORDER BY d.id",
         (load.online_after(now, online_seconds),),
     ).fetchall()
     return _devices(connection, rows, now)

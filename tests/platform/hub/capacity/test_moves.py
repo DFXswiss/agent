@@ -453,6 +453,20 @@ def test_a_device_closed_for_new_sessions_has_no_room(moves: Moves) -> None:
     assert moves.mark(session).target == moves.room.id
 
 
+def test_a_disconnected_short_device_is_not_asked(moves: Moves) -> None:
+    """A short device whose connection ended keeps its presence row with a fresh heartbeat and `disconnected_at`
+    (hub migration `0095_device_presence_kept`): it is offline, so the job asks it nothing; connected again, it is
+    asked."""
+    _task, session = moves.task()
+    moves.make_short()
+    moves.desk.offline(moves.short)
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    moves.make_short()
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+
+
 def test_starts_in_flight_make_a_device_short(moves: Moves) -> None:
     """ADR-626's `cpu_over`: the CPU load the device reports is within its bound and its memory is not short, so a
     slow work start alone does not make it short; a start in flight on it (`SESSION_LOAD_PCT` over its 4 cores) puts
