@@ -1303,15 +1303,15 @@
    "MAX_FRAME_BYTES": "size",
    "MAX_LIST_ITEMS": "page"
   },
-  "src/agent_runner/telegram/bot.py": {
-   "MAX_ACCOUNTS": "answer"
-  },
   "src/agent_runner/telegram/client.py": {
    "MAX_BODY_BYTES": "size",
    "MAX_DESCRIPTION_CHARS": "size",
    "MAX_POLL_TIMEOUT_S": "time",
    "MAX_RETRY_AFTER_S": "time",
    "TEXT_MAX_UNITS": "external"
+  },
+  "src/agent_runner/telegram/forms.py": {
+   "MAX_ACCOUNTS": "open"
   },
   "src/agent_runner/telegram/inbound.py": {
    "MAX_HOLDS": "retry"
@@ -1324,6 +1324,7 @@
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_runner/telegram/store.py": {
+   "COUNTER_MAX": "integer",
    "OPEN_LIMIT": "page"
   },
   "src/agent_runner/vm/cli.py": {
@@ -1702,11 +1703,6 @@
    "/properties/operations/maxItems": "answer",
    "/properties/sessions/maxItems": "answer"
   },
-  "contracts/api/device-telegram-put.request.json": {
-   "/properties/blocked/maximum": "integer",
-   "/properties/bot_id/maximum": "integer",
-   "/properties/refused/maximum": "integer"
-  },
   "contracts/api/device-workgroup-audit.response.json": {
    "/anyOf/0/properties/rows/maxItems": "page",
    "/anyOf/1/properties/groups/maxItems": "page"
@@ -1799,9 +1795,6 @@
   "contracts/api/me-tasks-counts.request.json": {
    "/properties/exclude_org/maxItems": "answer",
    "/properties/wg/maxItems": "answer"
-  },
-  "contracts/api/me-telegram-get.response.json": {
-   "/$defs/counter/maximum": "integer"
   },
   "contracts/api/me.response.json": {
    "/properties/cred_holders/properties/devices/maxItems": "answer",
@@ -2177,10 +2170,6 @@
   "contracts/audit/session.pr_linked.json": {
    "/properties/epoch/maximum": "integer"
   },
-  "contracts/audit/telegram.status.json": {
-   "/properties/blocked/maximum": "integer",
-   "/properties/refused/maximum": "integer"
-  },
   "contracts/common.json": {
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/error/properties/detail/properties/modes/maxItems": "answer",
@@ -2204,6 +2193,7 @@
    "/$defs/release_request/oneOf/0/properties/within_s/maximum": "time",
    "/$defs/release_request/oneOf/1/properties/within_s/maximum": "time",
    "/$defs/seq/maximum": "integer",
+   "/$defs/telegram_counter/maximum": "integer",
    "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade/properties/sessions/maxItems": "answer"
   },
