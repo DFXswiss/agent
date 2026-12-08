@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import math
+import threading
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -29,7 +30,7 @@ from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import CallFailed, Ended, WorkVms
 
-from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, World, session
+from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, World, session
 
 OTHER = "0193000a-0000-7000-8000-0000000000a7"
 """A second main session of the task (a restarted session whose predecessor still runs a job)."""
@@ -1677,6 +1678,62 @@ def test_a_resume_that_fails_otherwise_with_the_volume_away_keeps_the_vm(world: 
     assert failed == unavailable(by)
     assert kept == {"task": "stopped"}
     assert f"runner.workvm deletion_held step=resume workvm_id={vm_id} cause={cause}" in world.logs
+    assert not any(operation == "delete" for operation, _slot in world.calls)
+    assert again["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
+def test_a_resume_cancelled_during_the_stop_of_a_held_start_leaves_the_vm_stopped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #759: after a hold (`cause=volume_away`) the row went back to `stopped` unshielded, behind a real
+    `limactl stop` in a thread; a caller cancelled there left the row `starting` with no start in flight, and the next
+    slot pass deleted the VM with its disk (`start_interrupted`). Now the cancel waits for the row to be back."""
+    stop = FakeLima.stop
+    stopping, go = threading.Event(), threading.Event()
+
+    def blocking(self: FakeLima, name: str) -> None:
+        stopping.set()
+        go.wait(10)
+        stop(self, name)
+
+    live_session(world, SESSION)  # the VM is needed: only the row left `starting` could delete it
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        ready = vms._wait_ready
+
+        async def never_ready(vm: Any) -> None:  # the volume goes during the start, and a look saw it go
+            world.volume = False
+            raise WorkVmError("workvm_not_ready")
+
+        vms._wait_ready = never_ready  # type: ignore[method-assign]
+        monkeypatch.setattr(FakeLima, "stop", blocking)
+        resuming = asyncio.ensure_future(vms.request(session(), {}))
+        try:
+            while not stopping.is_set():
+                await asyncio.sleep(0.01)
+            during = states(world)
+            resuming.cancel()
+            await asyncio.sleep(0.05)
+            waits = not resuming.done()  # the cancel waits for the row to be back
+        finally:
+            go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await resuming
+        kept = states(world)
+        vms._wait_ready = ready  # type: ignore[method-assign]
+        monkeypatch.setattr(FakeLima, "stop", stop)
+        world.mount()
+        await vms.slot_pass()
+        return vm_id, during, waits, kept, await vms.request(session(), {})
+
+    vm_id, during, waits, kept, again = world.run(body)
+    assert during == {"task": "starting"}
+    assert waits
+    assert kept == {"task": "stopped"}
+    assert f"runner.workvm deletion_held step=resume workvm_id={vm_id} cause=volume_away" in world.logs
+    assert not any("start_interrupted" in line for line in world.logs)
     assert not any(operation == "delete" for operation, _slot in world.calls)
     assert again["workvm_id"] == vm_id
     assert states(world) == {"task": "running"}

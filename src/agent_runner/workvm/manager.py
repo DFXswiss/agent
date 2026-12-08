@@ -2496,10 +2496,10 @@ class WorkVms:
         try:
             cause = await self._resume_held(vm, evidence, missing=missing)
         except BaseException:  # a cancelled caller (the look can hang): the row never stays `starting`
-            await asyncio.shield(asyncio.create_task(self._stopped_again(vm, stop=not missing)))
+            await self._stopped_again(vm, stop=not missing)
             raise
         if cause is not None:
-            await self._stopped_again(vm, stop=not missing)
+            await self._stopped_again(vm, stop=not missing)  # shielded too: the caller may go during the stop
             raise OperationFailed("workvm_unavailable", message=NOT_RESUMED if cause in NOT_THE_VOLUME else NO_VOLUME)
         self.resume_failures.pop(vm.id, None)
         await self.delete(vm, reason="failed")
@@ -2523,7 +2523,13 @@ class WorkVms:
     async def _stopped_again(self, vm: WorkVm, *, stop: bool) -> None:
         """The VM whose start failed and that is kept goes back to `stopped`, only from `starting` (one conditional
         update). With `stop` its instance may run (the start failed after Lima found it): `limactl stop` first, under
-        the VM's lock, as `_keep_stopped` does."""
+        the VM's lock, as `_keep_stopped` does. Shielded (`_to_the_end`): a caller cancelled during the stop or the
+        update never leaves the row `starting` with no start in flight, which the slot pass would delete with its disk
+        (`start_interrupted`); its cancel is raised once the row is back."""
+        await _to_the_end(self._put_back(vm, stop=stop))
+
+    async def _put_back(self, vm: WorkVm, *, stop: bool) -> None:
+        """The body of `_stopped_again`."""
         async with self._lock(vm.id):
             if stop:
                 with contextlib.suppress(LimaError):
