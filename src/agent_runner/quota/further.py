@@ -10,7 +10,10 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   rotation of the owner's key by a client that does not know further subscriptions leaves none behind (a try that
   wrote nothing is not repeated within `POLL_S`);
 - **when**: every `POLL_S` per record; after `429` not before `max(Retry-After, 300 s)`; a record whose token the usage
-  endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login);
+  endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login); a record whose
+  version changed since its last measurement (a new login by hand or by the platform, a renewal, a re-seal) is measured
+  at the next tick, so a need reported for the former version is withdrawn at once and not after `POLL_S`; the wait
+  after a `429` holds for a new version as well (the next measurement after it ends);
 - **how**: as for the primary record (`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, 8 s, no redirects),
   the token decrypted for this request only and never logged; a record without a token (not logged in) or that does
   not open is skipped and logged by ID;
@@ -33,8 +36,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   (`login.unattended`, in the background, one login per record at a time): at once for a record that is not
   measurable, `need.EXPIRING_S` before the end of a token without refresh token. A failed login is the blocker of the
   record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker; meanwhile the
-  record is measured again at once, so the hub learns the blocker without waiting for the next poll. `need.Watch`
-  keeps since when each record cannot be measured, for the monitoring (`agent_runner.metrics.textfile`).
+  record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
+  waiting for the next poll. `need.Watch` keeps since when each record cannot be measured, for the monitoring
+  (`agent_runner.metrics.textfile`).
 """
 
 from __future__ import annotations
@@ -113,6 +117,12 @@ class FurtherPoller:
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again)."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it without a token)."""
+    polled: dict[str, int] = field(default_factory=dict)
+    """Record ID -> the version of its last measurement (a newer version is measured at once)."""
+    limited: dict[str, float] = field(default_factory=dict)
+    """Record ID -> the end of the wait after its last `429` (a newer version waits for it as well)."""
+    unopened: dict[str, int] = field(default_factory=dict)
+    """Record ID -> the version that last did not open (`subscription_unusable` is logged once per version)."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
 
@@ -184,6 +194,9 @@ class FurtherPoller:
             self.logins,
             self.failed,
             self.sent,
+            self.polled,
+            self.limited,
+            self.unopened,
         )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
@@ -217,7 +230,8 @@ class FurtherPoller:
 
     def harvest(self, item: subscriptions.Subscription, now: float) -> None:
         """The outcome of the record's own login once it ended: renewed (measured with the new version) or the
-        blocker of the version it started for; either way the record is measured again at once."""
+        blocker of the version it started for; either way the record is measured again at once, or once the wait after
+        its last `429` ended."""
         running = self.logins.get(item.id)
         if running is None or not running[1].done():
             return
@@ -230,7 +244,8 @@ class FurtherPoller:
             self.failed[item.id] = (version, outcome, now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED]))
             self.line(f"own_login_failed id={item.id} blocker={outcome}")
         state = self.records.setdefault(item.id, OwnerState())
-        state.unavailable_version, state.next_at = None, now
+        # measured again at once, but never within the wait after a `429`
+        state.unavailable_version, state.next_at = None, max(now, self.limited.get(item.id, float("-inf")))
 
     def blocker(self, item: subscriptions.Subscription) -> str | None:
         """The blocker of the platform's last own login of this record version, None without one."""
@@ -281,20 +296,27 @@ class FurtherPoller:
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, OwnerState())
-        if state.unavailable_version is not None:
-            if state.unavailable_version == item.version and now < state.unavailable_until:
+        changed = self.polled.get(item.id, item.version) != item.version
+        if not (changed and now >= self.limited.get(item.id, float("-inf"))):  # a new version: measured at once
+            if state.unavailable_version is not None:
+                if state.unavailable_version == item.version and now < state.unavailable_until:
+                    return
+            elif now < state.next_at:
                 return
-        elif now < state.next_at:
-            return
         await self.poll(item, state, now)
 
     async def _token(self, item: subscriptions.Subscription) -> str | None:
+        """The record's token, None without one; the version counts as measured once the record opened (a new version
+        that does not open yet, e.g. its key not synced, is tried again at the next tick and logged once)."""
         try:
             async with subscriptions.opened(self.context, item) as body:
                 token = body.get("token")
         except CredentialUnavailable as exc:
-            self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
+            if self.unopened.get(item.id) != item.version:
+                self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
+            self.unopened[item.id] = item.version
             return None
+        self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
             self.line(f"subscription_logged_out id={item.id}")
             return None
@@ -346,6 +368,7 @@ class FurtherPoller:
             return
         if status == 429:
             state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
+            self.limited[item.id] = state.next_at
             self.line(f"rate_limited id={item.id}")
             return
         if status != 200:
