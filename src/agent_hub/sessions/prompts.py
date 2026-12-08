@@ -28,7 +28,8 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   (ADR-631 section 3 step 4): `carry_over` also creates the next main session after every end of a session a move
   released - the device's `device_short`, the watchdog's and a device failure's end of such a session -, also without
   a delivered prompt, on the stored target with its room checked again, and after a cut with the cut turn's prompt
-  first.
+  first - unless a person asked to stop that session (`session.control` `stop`): then none follows, as after every
+  user's "Stop".
 - **Delivery.** A session enters `working` exactly when Claude Code accepted a prompt (the UserPromptSubmit hook,
   05-runner.md section 6.1 step 7 and 6.2 step 4), and prompts of one session are delivered strictly in event order. A
   prompt the guest refused (outbox audit item `session.prompt_refused`, 05-runner.md section 6.2 step 3) is consumed as

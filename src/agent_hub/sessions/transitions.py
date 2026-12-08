@@ -28,9 +28,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
 6. after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
    ended one did not deliver (KOR-11); after a `stopped` or `failed` of a session a move released (ADR-631) the same
    `carry_over` clears its mark and creates the next main session on the device with room, unless one of the attempts
-   below was created; after an `idle` of a task whose turn could not be cut:
-   `agent_hub.capacity.rebalance.after_turn` asks for its release at once; for a `failed` with
-   `capacity_exhausted` (the device had no free VM slot):
+   below was created or a person asked to stop the session (`session.control` `stop`); after an `idle` of a task
+   whose turn could not be cut: `agent_hub.capacity.rebalance.after_turn` asks for its release at once; for a
+   `failed` with `capacity_exhausted` (the device had no free VM slot):
    `agent_hub.sessions.retry` decides before step 4 whether the hub re-schedules, and then step 4 stores the refusal
    without deriving the task and the next attempt is created and placed, which derives it (KOR-14); a `failed`
    with `model_access_unavailable` gets the same attempt when a model credential of the owner arrived while the start

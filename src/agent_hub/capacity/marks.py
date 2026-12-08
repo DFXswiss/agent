@@ -5,7 +5,8 @@ and - with a cut - the queue prompt to deliver again (`prompt_event_id`), and th
 (`release_need_mib`, booked on the target, `agent_hub.capacity.room`), on the session row; not a state, the session
 keeps its state. The mark is **open** until it is cleared: by the device's `busy`, by no answer within
 `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW` (`expire`), or by the end of the session, which
-`agent_hub.sessions.prompts.carry_over` handles like every end (it creates the next session on the stored target). While
+`agent_hub.sessions.prompts.carry_over` handles like every end (it creates the next session on the stored target,
+unless a person asked to stop the session). While
 it is open and the device has not answered, the device state lists `release: {reason, within_s, cut,
 prompt_event_id?}` with the session (`listing`). A request starts no cooldown: only a move does (`task.moved_at`,
 written by `carry_over`), never `busy` or a timeout.

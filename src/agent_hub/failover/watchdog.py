@@ -24,7 +24,8 @@ every hub process) ends a session that stays longer:
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device. A session
   the device ends for a move (`stopping` with `device_short`, or one with an open release mark, ADR-631 section 3 step
-  4) is the exception: its end creates the next main session on the device with room (`prompts.carry_over`).
+  4) is the exception: its end creates the next main session on the device with room (`prompts.carry_over`), unless a
+  person asked to stop it (`session.control` `stop`): then none follows (03-api.md section 4.6.3).
 - **A prompt that is never delivered** (owner's addendum of 2026-12-01: three prompts to a waiting or suspended
   session were not delivered for 30 minutes to hours, and each time only `session stop` and the same prompt again
   helped): a main session `idle` or `suspended` that holds a prompt undelivered for `PROMPT_SECONDS` (both the prompt
@@ -186,7 +187,8 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     row = SessionRow(found.id, task.id, found.device_id, found.state)
     if found.state == STOPPING:
         record(connection, task, row, STOPPED, STALLED, at=now, received_at=now, actor=HUB, effects=effects)
-        # a session a move released (ADR-631): its end creates the next session on the device with room
+        # a session a move released (ADR-631): its end creates the next session on the device with room, unless a
+        # person asked to stop it (then none follows)
         prompts.carry_over(connection, task, found.id, now, effects, by_device=False, plan=planned)
     else:
         plan = None

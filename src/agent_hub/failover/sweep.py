@@ -246,7 +246,8 @@ def move(
         effects=effects,
     )
     # a session a move released (ADR-631 section 3 step 4): carry-over clears its mark and, when the successor was not
-    # due (it is `stopping`), creates the next session on the device with room
+    # due (it is `stopping`), creates the next session on the device with room, unless a person asked to stop it (then
+    # none follows)
     moved = prompts.carry_over(
         connection, task, main.id, now, effects, by_device=False, create=found is None, plan=plan
     )
