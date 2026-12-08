@@ -85,7 +85,11 @@ def task_facts(row: Json) -> Json:
     own functions (`agent_hub.sessions.rows`) from the fake's stored fields; a fact a test stored itself stays (the
     answer of an older or a broken hub)."""
     state = str(row.get("state"))
-    found: Json = {"actions": hub_rows.task_actions(state, row.get("analysis"), row.get("main_session_id"))}
+    found: Json = {
+        "actions": hub_rows.task_actions(
+            state, row.get("analysis"), row.get("main_session_id"), row.get("agent_profile")
+        )
+    }
     state_at, activity, created = (_hub_time(row.get(name)) for name in ("state_at", "last_activity_at", "created_at"))
     if state_at is not None and activity is not None:
         found["last_change_at"] = format_time(max(state_at, activity))

@@ -360,7 +360,7 @@
             ]
           },
           "maxItems": 6,
-          "description": "what may be done to the task by its state (contracts/changes/TASK-SESSION-FACTS.md): none when closed; else close, rename_agent, set_identity, set_modes, set_profile unless it is an analysis task and start_agent while it has no main session. The client offers an action only to a person with the write right it verified itself. Absent from an older hub"
+          "description": "what may be done to the task by its state (contracts/changes/TASK-SESSION-FACTS.md): none when closed; else close, rename_agent, set_identity, set_modes, set_profile unless it is an analysis task or holds the built-in orchestrator profile and start_agent while it has no main session. The client offers an action only to a person with the write right it verified itself. Absent from an older hub"
         },
         "waiting_action": {
           "type": "string",

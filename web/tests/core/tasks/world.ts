@@ -172,7 +172,9 @@ export function taskFacts(row: Record<string, unknown>): Record<string, unknown>
     ...runtime(row.created_at, row.closed_at, row.state !== 'closed'),
   };
   if (row.state === 'closed') return { ...facts, actions: [] };
-  const profile = row.analysis == null ? ['set_profile'] : [];
+  // an analysis task and a task with the built-in orchestrator never change their profile (ADR-097, ADR-320)
+  const orchestrator = (row.agent_profile as { name?: unknown } | null | undefined)?.name === 'orchestrator';
+  const profile = row.analysis == null && !orchestrator ? ['set_profile'] : [];
   const start = row.main_session_id === null ? ['start_agent'] : [];
   return { ...facts, actions: ['close', 'rename_agent', 'set_identity', ...profile, 'set_modes', ...start] };
 }

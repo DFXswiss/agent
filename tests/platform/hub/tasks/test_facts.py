@@ -73,6 +73,17 @@ def test_the_actions_of_a_task_follow_its_state() -> None:
         "set_modes",
         "start_agent",
     ]
+    # a task with the built-in orchestrator never changes its profile either (ADR-320 section 3); another profile may
+    orchestrator = {"name": "orchestrator", "operations": [], "reads": "all"}
+    assert rows.task_actions("working", None, main, orchestrator) == [
+        "close",
+        "rename_agent",
+        "set_identity",
+        "set_modes",
+    ]
+    assert rows.task_actions("working", None, main, {"name": "review", "operations": [], "reads": "all"}) == (
+        OPEN_ACTIONS
+    )
 
 
 def test_running_and_controls_follow_the_session_state() -> None:

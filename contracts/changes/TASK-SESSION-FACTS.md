@@ -12,8 +12,9 @@ old formula.
   in `runtime_ms`; an open one carries `runtime_ms` null and its start in `runtime_since` (the client's clock counts
   `now - runtime_since`); a closed task without `closed_at` carries both null and shows no runtime.
 - `actions`: what may be done to the task by its state - none when closed; else `close`, `rename_agent`,
-  `set_identity`, `set_modes`, `set_profile` unless it is an analysis task, and `start_agent` while it has no main
-  session. The client still offers an action only to a person whose write right it verified itself (zero trust).
+  `set_identity`, `set_modes`, `set_profile` unless it is an analysis task or holds the built-in `orchestrator`
+  (ADR-320 section 3: that profile never changes; develop's web client had decided this from the profile name itself),
+  and `start_agent` while it has no main session. The client still offers an action only to a person whose write right it verified itself (zero trust).
 
 ## `session_row` (every session answer and the live frame `session`)
 - `running`: the session has not ended (not `stopped`, `failed`). The web client's "Make this session my main

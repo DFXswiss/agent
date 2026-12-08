@@ -71,6 +71,7 @@ import psycopg
 from agent_hub.attention.derive import waiting_action
 from agent_hub.crypto.encoding import format_time
 from agent_hub.profiles import store as profiles
+from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.controls import INTERRUPTIBLE
 from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED
 
@@ -229,15 +230,17 @@ def runtime(start: datetime, end: datetime | None, running: bool) -> dict[str, A
     return {"runtime_ms": None, "runtime_since": format_time(start) if running else None}
 
 
-def task_actions(state: str, analysis: object, main_session_id: object) -> list[str]:
+def task_actions(state: str, analysis: object, main_session_id: object, agent_profile: object = None) -> list[str]:
     """The actions of a task by its state (`TASK_ACTIONS`, in that order): none for a closed task; an open one may be
     closed and have its agent's name, identity and working modes chosen, its profile unless it is an analysis task
-    (ADR-097 section 2: its profile only narrows, `agent_hub.profiles.routes`), and an agent started while it has no
+    (ADR-097 section 2: its profile only narrows, `agent_hub.profiles.routes`) or holds the built-in `orchestrator`
+    (ADR-320 section 3: that profile never changes, `agent_hub.agents.hosted`), and an agent started while it has no
     main session (ADR-107 section 7)."""
     if state == CLOSED:
         return []
     found = ["close", "rename_agent", "set_identity"]
-    if analysis is None:
+    orchestrator = isinstance(agent_profile, dict) and agent_profile.get("name") == ORCHESTRATOR
+    if analysis is None and not orchestrator:
         found.append("set_profile")
     found.append("set_modes")
     if main_session_id is None:
@@ -250,7 +253,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     state, state_at, activity, created, closed = (row[TASK_FIELDS.index(name)] for name in _TASK_TIMES)
     found["last_change_at"] = as_json(max(state_at, activity))
     found.update(runtime(created, closed, state != CLOSED))
-    found["actions"] = task_actions(state, found["analysis"], found["main_session_id"])
+    found["actions"] = task_actions(state, found["analysis"], found["main_session_id"], found["agent_profile"])
     device, vm, modes, completed_by, first_change, links, unended = row[len(TASK_FIELDS) :]
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}

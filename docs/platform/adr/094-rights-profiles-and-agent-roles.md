@@ -93,8 +93,9 @@ type falls into the roles by its class without a list being edited:
 ### 3. Enforced three times
 - **Hub (binding), check H2b** after H2a: the type is in the session's effective operation list (`denied`
   `rights_denied`, audited like every denial); for `subagent.request` the requested child profile (the registration's
-  plaintext field `child_profile`, a name) resolves in the task's workgroup and is within the parent's effective
-  rights (§1), else `denied` `rights_denied`. The child row stores the resolved snapshot
+  plaintext field `child_profile`, a name) resolves in the task's workgroup, is within the parent's effective rights
+  (§1) and is not the built-in `orchestrator` (only the creation of a hosted orchestrator gives it, ADR-320 §3), else
+  `denied` `rights_denied`. The child row stores the resolved snapshot
   (`hub.session.agent_profile`) and the answer returns it (`child_profile`), so the runner starts the child with it
   without waiting for the next desired state. An older runner that does not send `child_profile` gives children the
   parent's rights – never more. The task's profile is changed under the task row lock that every registration takes,
@@ -104,7 +105,7 @@ type falls into the roles by its class without a list being edited:
   right after the formal checks of its parameters, before any pre-check reaches GitHub (`rights_denied` with the sentence "This session works with the profile <name>, which does
   not allow <type>." and, for a main session, "A person can change the task's profile.", for a child "Ask the session
   that started you."), registered as `rejected` and audited; `subagent.request` checks the child profile as the hub
-  does; `workvm.call` and `platform.query` are refused by class and reach with the same kind of sentence. The runner
+  does, except the refusal of the built-in `orchestrator`, which only the hub's H2b makes; `workvm.call` and `platform.query` are refused by class and reach with the same kind of sentence. The runner
   stores every profile it learned (state and registration answers) and computes a child's effective rights from its
   own snapshot and its parent's; it starts no child before the decision named its snapshot. The `github.merge`
   executor checks the criteria and the separation (§5, §6) again right before the merge call, so a verdict
