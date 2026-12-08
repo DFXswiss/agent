@@ -71,6 +71,23 @@ describe('task board presentation', () => {
     expect(screen.queryByTestId('tasks.board.column.waiting')).toBeNull();
   });
 
+  it("gives the board card's window focus target a visible focus outline", () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    render(
+      wrap(
+        <MemoryRouter>
+          <TaskBoard items={[item('working-task', 'working')]} from={0} setsize={1} />
+        </MemoryRouter>,
+      ),
+    );
+    const target = screen.getAllByTestId('tasks.board.card')[0]!.closest('[data-key]');
+    expect(target).toHaveAttribute('tabindex', '-1');
+    expect(target).toHaveClass('focus-visible:outline', 'focus-visible:outline-2', 'focus-visible:outline-blue-700');
+  });
+
   it('shows every situation and the closed and loading states without hiding the accessible word', () => {
     const situations = [
       'answer',

@@ -235,9 +235,10 @@ The seven columns of the list above are the table with a topic "Security" whose 
 `Dringlichkeit`, person ("Zuständig"), status ("Status") and `Aktiv`, saved as a view with those display names. The
 status codes todo/inProgress/completed are shown as Offen/In Arbeit/Erledigt in German (the list's "in progress" is
 imported as `inProgress`). These are the owner's words for the status of a ticket and replace the earlier German
-"Angefangen"; the earlier rule that the status must never read like a working agent is kept by the separate agent state
-of every row and task page (the attention record: "In progress", "Waiting for a question", "No agent"), which says
-whether an agent works – the status is the person's bookkeeping; the repository cell shows `owner/name`, as the repository field holds it. A 30-character
+"Angefangen"; the earlier rule that the status must never read like a working agent is kept by the hub's situation word
+and status mark of every row (06-web.md §5.1a "Status mark") and the agent state on the task page (the attention
+record), which say whether an agent works – the status is the person's bookkeeping; the repository cell shows
+`owner/name`, as the repository field holds it. A 30-character
 limit of a name is a convention of that list; the title allows 120, and `task import --title-max 30` reports every
 longer title as a warning in the dry run, so the migration keeps the convention visible.
 

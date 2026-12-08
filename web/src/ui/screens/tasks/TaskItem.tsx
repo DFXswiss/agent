@@ -326,7 +326,7 @@ export function TaskBoardCard({
   const activity = parseTime(item.row.last_activity_at);
   return (
     <div
-      className="min-w-0"
+      className="min-w-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
       data-key={item.row.task_id}
       role="listitem"
       tabIndex={-1}

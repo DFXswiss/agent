@@ -847,8 +847,8 @@ a gray 1 px border, 12 px corners, a gap to the next card and those four facts a
 windowed `tasks.overview` list and has the same "Load more" as §5.1.
 
 **Board.** Except that Board suspends a chosen situation and reloads the hub list without it, the same loaded rows,
-through the same bounded window and controls as the List and without a second request or list state, appear in four
-columns: "Needs a decision"
+through a bounded window with the same controls as the List (a switch between List and Board starts it at the newest
+rows) and without a second request or list state, appear in four columns: "Needs a decision"
 (`attention.overview = waiting`), "Running" (`working`), "No agent" (`no_agent`) and "Completed" (`overview =
 null`). A row without an attention record appears in no column until its record arrives. The client never derives a
 column from task or session state. Each card is one link with title, workgroup, owner, the status mark and activity;
