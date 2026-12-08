@@ -19,6 +19,7 @@ from agent_runner.telegram.bot import Account, Bot
 
 from ..credentials.kit import ALICE
 from .support import (
+    BOT_ID,
     CHAT,
     EVENT,
     MAIN,
@@ -180,9 +181,9 @@ def test_the_offset_is_confirmed_only_after_acceptance(store_dsn: str, monkeypat
         rig.bot.updates = [message(1, "first"), message(2, "second")]
         assert await poll(rig) == bridge.HOLD_S
         assert (await row(rig)).update_offset == 0
-        assert (await updates(rig))[1] == (store.HELD, 1, None)
+        assert (await updates(rig))[1] == (store.HELD, 1, inbound.prompt_id(bot_of(), message(1, "x")))
         assert await poll(rig) == bridge.HOLD_S
-        assert (await updates(rig))[1] == (store.HELD, 2, None)
+        assert (await updates(rig))[1] == (store.HELD, 2, inbound.prompt_id(bot_of(), message(1, "x")))
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "first")] * 3 + [(MAIN, "second")]
         assert (await row(rig)).update_offset == 3
@@ -217,7 +218,7 @@ def test_not_orchestrator_gets_the_not_running_text_at_once(store_dsn: str, monk
         assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
         found = await updates(rig)
         assert found[1][0] == store.ANSWERED
-        assert found[2] == (store.HELD, 1, None)
+        assert found[2] == (store.HELD, 1, inbound.prompt_id(bot_of(), message(2, "x")))
         assert (await row(rig)).update_offset == 2
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "first"), (MAIN, "second"), (MAIN, "second")]
@@ -309,6 +310,31 @@ def test_an_unknown_outcome_never_ends_not_delivered(store_dsn: str, monkeypatch
         assert await poll(rig) == 0.0
         assert rig.bot.sent[-1] == (CHAT, texts.MAY_NOT_HAVE_ARRIVED)
         assert (await updates(rig))[2][0] == store.UNCERTAIN
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_new_token_of_the_same_bot_keeps_the_event_id(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect D5 of Review 1: the event ID is stored with the first hand-over and reused. A hand-over with an unknown
+    outcome, then a new token of the same bot (another HMAC key): the update is handed over again with the stored ID,
+    so the hub's repeat check holds and no second prompt arrives."""
+    new_token = f"{BOT_ID}:FAKE-new-token-not-real-0000000000000"
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "maybe arrived")]
+        delivery.env.failures = [GuestUnreachable("orchestrator")]
+        assert await poll(rig) == bridge.HOLD_S
+        first = inbound.prompt_id(bot_of(), message(1, "x"))
+        assert await rig.rows("SELECT event_id::text FROM runner.telegram_update WHERE update_id = 1") == [(first,)]
+        rig.telegram.bots[new_token] = rig.bot
+        await rig.record(bot_body(token=new_token), version=2)
+        assert inbound.prompt_id(bot_of(token=new_token), message(1, "x")) != first
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")]
+        await poll(rig)
+        assert delivery.env.prompt_ids == [first, first]
+        assert (await updates(rig))[1] == (store.ACCEPTED, 1, first)
 
     run(store_dsn, monkeypatch, body)
 

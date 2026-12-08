@@ -21,8 +21,9 @@ offers it again):
   "not running" text, nothing is started. Paused (`suspended`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `modes.drivers` wakes a session) and kept. Starting or resuming: kept. Running on a guest
   without the change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is
-  stored `delivering`, then the guest's agent tool signs the text as a prompt of its own task with the event ID
-  `prompt_id(bot, update)` (`guestlink.orchestrator_telegram`, I7): an answer stores `accepted` with the prompt's
+  stored `delivering` with its event ID, then the guest's agent tool signs the text as a prompt of its own task with
+  that event ID (`guestlink.orchestrator_telegram`, I7) - `prompt_id(bot, update)` at the first hand-over, the stored
+  one at every later hand-over, also after a new token of the same bot: an answer stores `accepted` with the prompt's
   `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, another device handed this update over before
   the bot moved here) stores `accepted` too and sends nothing; `state_conflict`
   with the cause `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed
@@ -123,7 +124,8 @@ def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
     """The event ID of the prompt of an update: a UUIDv7 whose millisecond part is the message's `date` (0 without one)
     and whose random part is an HMAC of the bot and the update ID under a key derived from the bot's token
     (`Bot.prompt_key`) - every device that holds the token derives the same ID, so the hub refuses a second hand-over of
-    one update (module docstring), and nobody without the token can guess it."""
+    one update (module docstring), and nobody without the token can guess it. Only the first hand-over derives it:
+    `handle` reuses the ID stored with that hand-over, so a new token of the same bot never makes a second prompt."""
     found = _message(update)
     date = _id(found[0].get("date")) if found is not None else None
     message = f"{found_bot.bot_id}:{int(update['update_id'])}".encode()
@@ -290,7 +292,8 @@ async def _not_ready(
 
 async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> bool:
     """Store `delivering`, then let the guest sign the text as a prompt of its own task (module docstring)."""
-    await _mark(item.context, item.owner, item.update_id, store.DELIVERING)
+    # the event ID is stored with the first hand-over and reused by every later one (`handle`)
+    await _mark(item.context, item.owner, item.update_id, store.DELIVERING, item.prompt_id)
     try:
         async with await env.client(row) as guest:
             answer = await guest.orchestrator_telegram(item.poll.session_id, item.verdict.text, item.prompt_id)
@@ -348,12 +351,14 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
     owner, update_id = poll.owner_id, int(update["update_id"])
     async with session(context.pool) as conn:
         found = await store.update(conn, owner, update_id)
-    if found is not None and found[0] in store.SETTLED:
+    if found is not None and found.state in store.SETTLED:
         return SETTLED  # a duplicate delivery of an update handled before
-    attempts = 0 if found is None else found[1]
+    attempts = 0 if found is None else found.attempts
     # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
-    unknown = found is not None and (found[2] or found[0] == store.DELIVERING)
-    item = _Item(context, poll, client, update_id, attempts, classify(update, bot), prompt_id(bot, update), unknown)
+    unknown = found is not None and (found.unknown or found.state == store.DELIVERING)
+    # the event ID of an update handed over before is the stored one, also after a new token of the same bot
+    event_id = found.event_id if found is not None and found.event_id is not None else prompt_id(bot, update)
+    item = _Item(context, poll, client, update_id, attempts, classify(update, bot), event_id, unknown)
     if item.unknown and item.verdict.action != PROMPT:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
         # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat

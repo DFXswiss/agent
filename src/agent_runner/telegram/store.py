@@ -181,14 +181,26 @@ async def retire(conn: AsyncConnection[Any], owner: str, session_id: str) -> Non
     )
 
 
-async def update(conn: AsyncConnection[Any], owner: str, update_id: int) -> tuple[str, int, bool] | None:
-    """`(state, attempts, unknown)` of an update; `unknown`: a hand-over of it had an outcome nobody can tell."""
+@dataclass(frozen=True)
+class Update:
+    """The stored state of an update: `unknown` - a hand-over of it had an outcome nobody can tell; `event_id` - the
+    event ID of its prompt, stored at its first hand-over and used by every later one."""
+
+    state: str
+    attempts: int
+    unknown: bool
+    event_id: str | None
+
+
+async def update(conn: AsyncConnection[Any], owner: str, update_id: int) -> Update | None:
+    """The stored state of an update, None when it was not seen before."""
     cur = await conn.execute(
-        "SELECT state, attempts, unknown FROM runner.telegram_update WHERE owner_id = %s AND update_id = %s",
+        "SELECT state, attempts, unknown, event_id::text FROM runner.telegram_update"
+        " WHERE owner_id = %s AND update_id = %s",
         (owner, update_id),
     )
     row = await cur.fetchone()
-    return None if row is None else (str(row[0]), int(row[1]), bool(row[2]))
+    return None if row is None else Update(str(row[0]), int(row[1]), bool(row[2]), row[3])
 
 
 async def mark(
