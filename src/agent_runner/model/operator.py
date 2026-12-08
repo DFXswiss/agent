@@ -73,7 +73,8 @@ runner log and the metrics.
   which ends the widening of 2026-12-01). A record without a token, without a use or that does not open is no entry.
   A session
   bound to an entry that is no longer released for its organization (`Pool.ended`: the hub's list no longer names the
-  organization, or the sealed use no longer allows it) moves to another usable entry at its renewal; without one its
+  organization for this device - also when the device lost the owner's key eligibility, ADR-788 section 2 h -, or the
+  sealed use no longer allows it) moves to another usable entry at its renewal; without one its
   access is withdrawn at once and it is paused or fails as a removed access (`model.gateways`, ADR-788 section 4) - it
   never keeps the token of a subscription the list no longer shows. The entry's identity is its record version, so a
   new login ends a block like a renewed file; the choice, binding, blocks, deferrals and exhaustion are those of the

@@ -183,6 +183,19 @@ def test_more_than_a_hundred_are_all_listed_and_all_placeable(meter: Meter) -> N
     assert counted == set(records)
 
 
+def test_a_device_that_loses_the_owners_key_gets_no_row(meter: Meter) -> None:
+    """ADR-788 section 2 h: the device's key eligibility decides which device carries a released subscription. The
+    owner loses write access to the device's workgroups: the list still shows the subscription, but this device's row
+    is gone - for its sessions the release has ended on this device (section 4)."""
+    writer, reader, org = meter.scene.writer, meter.scene.reader, meter.desk.org
+    named = _record(meter, reader, primary=False)
+    _use(meter, named, reader, orgs=[org])
+    assert _listed(writer) == _placed(meter, [org], None, org) == {named}
+    meter.execute("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1000 WHERE user_id = %s", reader.id)
+    assert _listed(writer) == {named}
+    assert _released(meter, [org], None) == {}
+
+
 def test_an_organization_the_log_does_not_grant_gets_no_pool(meter: Meter) -> None:
     writer, admin, org = meter.scene.writer, meter.scene.admin, meter.desk.org
     pooled = _record(meter, admin, primary=False)

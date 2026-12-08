@@ -50,7 +50,7 @@ nothing is widened; where the placement took a subscription the list left out, t
    | e | Model picker: `choice.shared_with` used the mirror alone (no owner membership, no role check of the pool's owner), so a model could show as available through a subscription the list does not show. | The picker asks the rule. |
    | f | Duplicates (ADR-081 §8): a further record whose mirror named an organization of the user made the user's own subscription a duplicate without the owner's membership, so after (a) the own subscription would be skipped for a subscription no session may use any more. | The duplicate check takes the owner's membership as well. |
    | g | Pool on a device of an organization: the device feed sends the pool only to platform devices; the list shows a pool subscription wherever the caller's sessions run. | Kept: it decides **where** the subscription runs, not whether - the operator's pool, files and shared records alike, is served by platform devices. Nothing is placed that the list does not show. |
-   | h | Key eligibility: the device feed needs the device to be eligible for the owner's `CK`; the list does not look at devices. | Kept: it decides which device can carry the subscription. A listed subscription no device of an organization can open is not used there, like one without room. |
+   | h | Key eligibility: the device feed needs the device to be eligible for the owner's `CK`; the list does not look at devices. | Kept: it decides which device can carry the subscription. A listed subscription no device of an organization can open is not used there, like one without room. A device that loses the owner's eligibility (the owner's workgroup access or the device's assignment ends) no longer gets the row, so for that device the release has ended (§4): a session there moves to another entry or is paused or fails, and may continue on another device that holds the key - the device may not keep a key it may no longer hold. |
    | i | The caller's own records: the list leaves them out of `shared`; the placement uses them for the owner's own sessions. | Kept: they are listed as the caller's own records. |
    | j | Sealed use and mirror: the runner checks the sealed use, the hub only the mirror (the owner's client writes both). | Kept (§3): the runner's check stays on top; a sealed use wider than the mirror is now bounded by the rows' `orgs`, a narrower one lists a subscription the runner refuses (ADR-703 §1). |
    | k | Usage attribution (`subscriptions.outbox`): a `usage` item is kept on a further record whose mirror names the session's organization or the pool. | Kept: it records what already ran - a turn that ended while a release ended must still be counted (E-66); it places nothing. |
@@ -61,8 +61,8 @@ nothing is widened; where the placement took a subscription the list left out, t
    narrow a release, never widen it. A row without valid `orgs` (a hub before this change) releases nothing.
 4. **A running session whose subscription stops being released** (the owner leaves the organization, withdraws the
    release, the organization loses the pool's grant, the record is deleted, or the sealed use no longer names the
-   organization): consistent with a withdrawn or exhausted subscription (ADR-090 §3, ADR-081 §4) and without a silent
-   fallback.
+   organization - and, for one device, when that device loses the owner's key eligibility and so its row, §2 h):
+   consistent with a withdrawn or exhausted subscription (ADR-090 §3, ADR-081 §4) and without a silent fallback.
    - The renewal of its gateway (every few seconds, `model.gateways.operator_target`) moves it in place to another
      usable entry of the pool that serves its organization and model (as for a withdrawn use or a used-up file).
    - When none can take it, the access is **withdrawn at once** (`ENDED`): the gateway gets a provisioning without

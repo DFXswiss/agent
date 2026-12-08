@@ -47,7 +47,8 @@ A session's gateway holds the credential it was provisioned with at the start (`
   The owner's record does not matter for a bound session (a purge of it does not withdraw it).
 - **Ended release** (ADR-788 section 4): a session bound to a shared subscription that is no longer released for its
   organization (`operator.Pool.ended`: the hub's list - the one rule of the page "Subscriptions" and of the placement
-  - no longer names the organization, or the sealed use no longer allows it) moves to another usable entry of the pool
+  - no longer names the organization for this device, also when the device lost the owner's key eligibility, or the
+  sealed use no longer allows it) moves to another usable entry of the pool
   as above. When none can take it, the gateway never keeps the ended subscription's token (`ENDED`, not `KEEP`): the
   access is withdrawn at once like a deleted own access - every further request is refused - and a running main
   session (`working`, `idle`) gets a `switch` pause when another access kind is allowed now, or a `wait` pause while

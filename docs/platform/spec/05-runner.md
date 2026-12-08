@@ -2119,7 +2119,8 @@ names it, or `pool` while the owner holds the platform role `operator` and the o
 pool); a record without a token or a use is no entry. They follow the rules of the files
 (choice, binding, renewal at a new record version, blocks, deferrals, exhaustion; a session whose entry no longer
 allows its organization moves to another one at its renewal). A session whose entry is no longer released for its
-organization and that no other entry can take never keeps its token: the access is withdrawn at once, and a running
+organization on this device (also when the device lost the owner's key eligibility, so its row is gone) and that no
+other entry can take never keeps its token: the access is withdrawn at once, and a running
 main session gets a `switch` pause (another access kind is allowed) or a `wait` pause (the accesses it may use are
 used up), anything else fails with `model_access_unavailable` (ADR-788 §4). Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
 alone; metrics, `doctor` and `operator_quota` show the token files only. Other
