@@ -431,6 +431,28 @@ def test_no_device_with_room_keeps_the_task(moves: Moves) -> None:
     assert moves.mark(session).requested_at is None
 
 
+def test_a_device_closed_for_new_sessions_has_no_room(moves: Moves) -> None:
+    """A device a platform operator closed (`device.placement_paused_at`, ADR-075 addendum 11) counts as offline for
+    the scheduler and is no target of a move off a short device; opened again, it is."""
+    _task, session = moves.task()
+    moves.make_short()
+    moves.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        new_id(),
+        moves.room.id,
+    )
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    moves.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = NULL, placement_paused_by = NULL,"
+        " placement_pause_reason = NULL WHERE id = %s",
+        moves.room.id,
+    )
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+
+
 def test_starts_in_flight_make_a_device_short(moves: Moves) -> None:
     """ADR-626's `cpu_over`: the CPU load the device reports is within its bound and its memory is not short, so a
     slow work start alone does not make it short; a start in flight on it (`SESSION_LOAD_PCT` over its 4 cores) puts
