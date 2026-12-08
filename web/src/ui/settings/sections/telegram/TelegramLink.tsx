@@ -1,25 +1,28 @@
 // "Link a Telegram account": the device request `telegram.link` to the device of the hosted orchestrator's main session
-// (`core/credentials/telegram.ts`). Without a hosted orchestrator on a device that is running, connecting or paused
+// (`core/credentials/telegram.ts`), sent from the click on the button, or the note that all accounts are linked. Without a hosted orchestrator on a device that is running, connecting or paused
 // (`LINK_PHASES`) the flow says so and points to the page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
 // (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read),
 // `done` (the runner wrote the record with the account; the section reads it again), expired (wrong codes never end the
-// request: the device counts them per Telegram sender) or another failure with its reason.
+// request: the device counts them per Telegram sender) or another failure with its reason. "Close" (offered once the
+// start has its outcome) leads back to the button.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { checkProgress } from '../../../../core/credentials/login';
+import { MAX_ACCOUNTS } from '../../../../core/credentials/telegram-body';
 import { deepLink, linkDevice, newLinkCode, startLink } from '../../../../core/credentials/telegram';
 import { formatEventTime } from '../../../../core/i18n';
 import { type PreparedRequest, type RequestView, requestErrorCode } from '../../../../core/requests/client';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { BUTTON } from '../credentials/DevicePicker';
+import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useRequestView } from '../credentials/useRequestView';
 import { useReason } from '../github/reason';
 
 const ID = 'tglink';
 
 type Phase =
+  | { readonly kind: 'idle' }
   | { readonly kind: 'checking' }
   | { readonly kind: 'missing' }
   | { readonly kind: 'request'; readonly prepared: PreparedRequest; readonly code: string }
@@ -110,33 +113,42 @@ function LinkRequest({
 
 export function TelegramLink({
   username,
+  full,
   onLinked,
-  onClose,
 }: {
   readonly username: string | null;
+  /** All `MAX_ACCOUNTS` accounts are linked: no new link is offered (an open flow stays until it is closed). */
+  readonly full: boolean;
   readonly onLinked: () => void;
-  readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
-  const [phase, setPhase] = useState<Phase>({ kind: 'checking' });
-  useEffect(() => {
-    let live = true;
-    const begin = async (): Promise<Phase> => {
+  const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  // the request is sent from the user's click, never from an effect; "Close" is offered once the start has its
+  // outcome, so no earlier start can answer into a later one
+  const start = async () => {
+    setPhase({ kind: 'checking' });
+    try {
       const found = await linkDevice(app.tasks);
-      if ('missing' in found) return { kind: 'missing' };
+      if ('missing' in found) {
+        setPhase({ kind: 'missing' });
+        return;
+      }
       const code = newLinkCode();
-      return { kind: 'request', prepared: await startLink(app.tasks, found.device, code), code };
-    };
-    begin().then(
-      (next) => live && setPhase(next),
-      (error: unknown) => live && setPhase({ kind: 'error', code: requestErrorCode(error) }),
+      setPhase({ kind: 'request', prepared: await startLink(app.tasks, found.device, code), code });
+    } catch (error) {
+      setPhase({ kind: 'error', code: requestErrorCode(error) });
+    }
+  };
+  if (phase.kind === 'idle')
+    return full ? (
+      <p data-testid="telegram.accounts.full">{t('telegram-bot.accounts.full', { count: MAX_ACCOUNTS })}</p>
+    ) : (
+      <button type="button" className={PRIMARY} onClick={() => void start()} data-testid="telegram.link">
+        {t('telegram-bot.link.start')}
+      </button>
     );
-    return () => {
-      live = false;
-    };
-  }, [app]);
   return (
     <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid={ID}>
       {phase.kind === 'checking' && <p data-testid={`${ID}.checking`}>{t('telegram-bot.link.checking')}</p>}
@@ -156,9 +168,11 @@ export function TelegramLink({
       {phase.kind === 'request' && (
         <LinkRequest prepared={phase.prepared} code={phase.code} username={username} onLinked={onLinked} />
       )}
-      <button type="button" className={BUTTON} onClick={onClose} data-testid={`${ID}.close`}>
-        {t('telegram-bot.link.close')}
-      </button>
+      {phase.kind !== 'checking' && (
+        <button type="button" className={BUTTON} onClick={() => setPhase({ kind: 'idle' })} data-testid={`${ID}.close`}>
+          {t('telegram-bot.link.close')}
+        </button>
+      )}
     </section>
   );
 }

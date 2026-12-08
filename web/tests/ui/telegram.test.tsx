@@ -226,7 +226,15 @@ describe('TelegramView', () => {
         h.hosted = orchestrator(w, 'running', w.device.id);
       },
     });
-    fireEvent.click(await screen.findByTestId('telegram.link'));
+    // nothing is asked of the device before the click: the click sends the request
+    const start = await screen.findByTestId('telegram.link');
+    expect(screen.queryByTestId('tglink')).toBeNull();
+    expect(d.sent).toEqual([]);
+    fireEvent.click(start);
+    // while the start runs there is no "Close", so no earlier start answers into a later one
+    expect(screen.getByTestId('tglink.checking')).toBeVisible();
+    expect(screen.queryByTestId('tglink.close')).toBeNull();
+    expect(screen.queryByTestId('telegram.link')).toBeNull();
     const flow = await screen.findByTestId('tglink');
     const code = (await within(flow).findByTestId('tglink.code')).textContent!.split('/start ')[1]!;
     expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
@@ -253,6 +261,28 @@ describe('TelegramView', () => {
     expect(await screen.findByTestId('telegram.account.42')).toHaveTextContent('Telegram user 42');
     fireEvent.click(within(screen.getByTestId('tglink')).getByTestId('tglink.close'));
     expect(screen.queryByTestId('tglink')).toBeNull();
+    expect(screen.getByTestId('telegram.link')).toBeVisible();
+    expect(d.sent).toHaveLength(1);
+  });
+
+  it('keeps the flow of the tenth account open until it is closed, then offers no further link', async () => {
+    const nine = Array.from({ length: 9 }, (_, i) => account(i + 1));
+    const { t, hub, d } = await page({
+      seed: async (h, w) => {
+        await h.seed(botBody({ accounts: nine }), { author: w.device });
+        h.hosted = orchestrator(w, 'running', w.device.id);
+      },
+    });
+    fireEvent.click(await screen.findByTestId('telegram.link'));
+    await screen.findByTestId('tglink.waiting');
+    await hub.seed(botBody({ accounts: [...nine, account(10)] }), { author: t.device, version: 2 });
+    await d.respond(0, { step: 'done' });
+    expect(await screen.findByTestId('telegram.account.10')).toBeVisible();
+    expect(screen.getByTestId('tglink.done')).toBeVisible();
+    expect(screen.queryByTestId('telegram.accounts.full')).toBeNull();
+    fireEvent.click(screen.getByTestId('tglink.close'));
+    expect(screen.getByTestId('telegram.accounts.full')).toHaveTextContent('At most 10 accounts');
+    expect(screen.queryByTestId('telegram.link')).toBeNull();
   });
 
   it('says when the code expired and any other failure with its reason', async () => {

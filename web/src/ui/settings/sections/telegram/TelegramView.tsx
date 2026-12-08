@@ -226,7 +226,6 @@ function Accounts({
   const { t } = useI18n();
   const reason = useReason();
   const time = useTime();
-  const [linking, setLinking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const remove = async (userId: number) => {
     setFailure(null);
@@ -237,7 +236,6 @@ function Accounts({
       setFailure(requestErrorCode(error));
     }
   };
-  const full = record.accounts.length >= MAX_ACCOUNTS;
   return (
     <div className="flex flex-col gap-2" data-testid="telegram.accounts">
       <p className="font-medium">{t('telegram-bot.accounts.title')}</p>
@@ -274,15 +272,7 @@ function Accounts({
           {t('telegram-bot.accounts.remove-failed', { reason: reason(failure) })}
         </p>
       )}
-      {linking ? (
-        <TelegramLink username={record.botUsername} onLinked={onChanged} onClose={() => setLinking(false)} />
-      ) : full ? (
-        <p data-testid="telegram.accounts.full">{t('telegram-bot.accounts.full', { count: MAX_ACCOUNTS })}</p>
-      ) : (
-        <button type="button" className={PRIMARY} onClick={() => setLinking(true)} data-testid="telegram.link">
-          {t('telegram-bot.link.start')}
-        </button>
-      )}
+      <TelegramLink username={record.botUsername} full={record.accounts.length >= MAX_ACCOUNTS} onLinked={onChanged} />
     </div>
   );
 }

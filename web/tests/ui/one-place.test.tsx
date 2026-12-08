@@ -213,12 +213,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
   ],
-  // the attention action "Connect", and the stored-credentials list's link of the Telegram bot to its one place, the
-  // section "Telegram" (the list offers no second control of the bot)
-  '/settings/connections': [
-    'src/ui/screens/home/Actions.tsx',
-    'src/ui/settings/sections/credentials/CredentialList.tsx',
-  ],
+  // the attention action "Connect" (the stored-credentials list links the Telegram bot to its one place, the section
+  // "Telegram", through the settings pages' `pagePath` and `sectionAnchor`)
+  '/settings/connections': ['src/ui/screens/home/Actions.tsx'],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],

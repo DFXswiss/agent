@@ -13,8 +13,13 @@ import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { useNow } from '../../../countdown/useNow';
 import { useAppEnv } from '../../../shell/context';
+import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
+import { section as telegram } from '../telegram';
 import { BUTTON } from './DevicePicker';
+
+/** The one place of the Telegram bot: the section "Telegram" on its page (a page without an organization). */
+const TELEGRAM_PLACE = `${pagePath(telegram.page, null)}#${sectionAnchor(telegram.id)}`;
 
 function useDetail(): (summary: Summary) => string | null {
   const { t } = useI18n();
@@ -162,7 +167,7 @@ export function CredentialList({
                 // the bot's one place is the section "Telegram", which disconnects it: a link there, no second control
                 <Link
                   className="text-blue-700 underline"
-                  to="/settings/connections#settings-telegram"
+                  to={TELEGRAM_PLACE}
                   data-testid="credentials.item.telegram_bot.manage"
                 >
                   {t('credentials.list.telegram')}
