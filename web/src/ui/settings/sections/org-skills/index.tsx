@@ -3,9 +3,11 @@
 // its manifest), the workgroup overrides and the source each workgroup's sessions use. Admins set and remove a source
 // for the organization or one workgroup (`core/org-skills/skills.ts`, a sealed `settings.skills` event); members read
 // it. There is no default. The starts with the commit they were pinned to or their error are the org audit's
-// `session.skills` rows: their one place is the audit of the organization, linked here (E-61, ADR-642).
+// `session.skills` rows: their one place is the audit of the organization, linked here (E-61, ADR-642). Its texts are
+// the lazy area `orgskills`, loaded with the settings screen, not with the first load (06-web.md section 12.2).
 import { type FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import '../../../../core/i18n/lazy/orgskills';
 import {
   AUDIT_ACTION,
   loadSources,
@@ -37,17 +39,17 @@ type Status =
 function SourceText({ setting, testId }: { readonly setting: SourceSetting | undefined; readonly testId: string }) {
   const { t } = useI18n();
   if (setting === undefined || setting.status === 'removed')
-    return <span data-testid={testId}>{t('settings.skills.none')}</span>;
+    return <span data-testid={testId}>{t('orgskills.none')}</span>;
   if (setting.status !== 'set' || setting.source === null)
     return (
       <span className="text-red-800" data-testid={testId} data-status={setting.status}>
-        {t('settings.skills.invalid')}
+        {t('orgskills.invalid')}
       </span>
     );
   const { repo, ref, manifest } = setting.source;
   return (
     <span className="font-mono text-sm" data-testid={testId} data-status="set">
-      {t('settings.skills.source', { repo, ref, manifest })}
+      {t('orgskills.source', { repo, ref, manifest })}
     </span>
   );
 }
@@ -66,7 +68,7 @@ export function OrgSkills({ org }: { readonly org: string }) {
   useEffect(() => {
     if (log !== null) loadSources(app.tasks, org).catch(() => 0);
   }, [app, org, log]);
-  if (log === null) return <p data-testid="skills.loading">{t('settings.skills.loading')}</p>;
+  if (log === null) return <p data-testid="skills.loading">{t('orgskills.loading')}</p>;
   const admin = userId !== null && log.state.isAdmin(userId);
   const workgroups = [...log.state.workgroups.keys()];
   const name = (wg: string) => directory.workgroups.get(wg) ?? wg;
@@ -89,9 +91,9 @@ export function OrgSkills({ org }: { readonly org: string }) {
   };
   return (
     <div className="flex flex-col gap-3" data-testid="skills.section">
-      <p className="text-sm text-gray-600">{t('settings.skills.intro')}</p>
+      <p className="text-sm text-gray-600">{t('orgskills.intro')}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm" data-testid="skills.sources">
-        <dt className="font-medium">{t('settings.skills.org')}</dt>
+        <dt className="font-medium">{t('orgskills.org')}</dt>
         <dd>
           <SourceText setting={sources.get(org)} testId="skills.org-source" />
         </dd>
@@ -103,11 +105,11 @@ export function OrgSkills({ org }: { readonly org: string }) {
             </dt>,
             <dd key={`${wg}-used`} data-testid="skills.wg" data-wg={wg} data-origin={used?.origin ?? 'none'}>
               {used === null ? (
-                t('settings.skills.none')
+                t('orgskills.none')
               ) : used.origin === 'wg' ? (
                 <SourceText setting={used} testId="skills.wg-source" />
               ) : (
-                t('settings.skills.inherited')
+                t('orgskills.inherited')
               )}
             </dd>,
           ];
@@ -116,14 +118,14 @@ export function OrgSkills({ org }: { readonly org: string }) {
       {admin ? (
         <form className="flex flex-col gap-2" onSubmit={submit} data-testid="skills.form">
           <label className="flex flex-col gap-1">
-            {t('settings.skills.target')}
+            {t('orgskills.target')}
             <select
               className={INPUT}
               value={target}
               onChange={(event) => setTarget(event.target.value)}
               data-testid="skills.target"
             >
-              <option value={org}>{t('settings.skills.org')}</option>
+              <option value={org}>{t('orgskills.org')}</option>
               {workgroups.map((wg) => (
                 <option key={wg} value={wg}>
                   {name(wg)}
@@ -133,11 +135,11 @@ export function OrgSkills({ org }: { readonly org: string }) {
           </label>
           {(['repo', 'ref', 'manifest'] as const).map((field) => (
             <label key={field} className="flex flex-col gap-1">
-              {t(`settings.skills.${field}`)}
+              {t(`orgskills.${field}`)}
               <input
                 className={INPUT}
                 value={input[field]}
-                placeholder={t(`settings.skills.${field}.placeholder`)}
+                placeholder={t(`orgskills.${field}.placeholder`)}
                 onChange={(event) => setInput({ ...input, [field]: event.target.value })}
                 disabled={busy}
                 data-testid={`skills.${field}`}
@@ -146,7 +148,7 @@ export function OrgSkills({ org }: { readonly org: string }) {
           ))}
           <div className="flex flex-wrap gap-2">
             <button type="submit" className={PRIMARY} disabled={busy} data-testid="skills.save">
-              {t('settings.skills.save')}
+              {t('orgskills.save')}
             </button>
             <button
               type="button"
@@ -155,43 +157,43 @@ export function OrgSkills({ org }: { readonly org: string }) {
               onClick={() => void save(null)}
               data-testid="skills.remove"
             >
-              {t('settings.skills.remove')}
+              {t('orgskills.remove')}
             </button>
           </div>
         </form>
       ) : (
         <p className="text-sm text-gray-600" data-testid="skills.read-only">
-          {t('settings.skills.admins-only')}
+          {t('orgskills.admins-only')}
         </p>
       )}
       {status === 'saved' && (
         <p role="status" data-testid="skills.saved">
-          {t('settings.skills.saved')}
+          {t('orgskills.saved')}
         </p>
       )}
       {status === 'removed' && (
         <p role="status" data-testid="skills.removed">
-          {t('settings.skills.removed')}
+          {t('orgskills.removed')}
         </p>
       )}
       {typeof status === 'object' && 'field' in status && (
         <p role="alert" data-testid="skills.field-invalid" data-field={status.field}>
-          {t(`settings.skills.${status.field}.invalid`)}
+          {t(`orgskills.${status.field}.invalid`)}
         </p>
       )}
       {typeof status === 'object' && 'code' in status && (
         <p role="alert" data-testid="skills.save-failed" data-code={status.code}>
-          {t('settings.skills.save-failed', { reason: reason(status.code) })}
+          {t('orgskills.save-failed', { reason: reason(status.code) })}
         </p>
       )}
       <p className="text-sm" data-testid="skills.audit">
-        {t('settings.skills.audit')}{' '}
+        {t('orgskills.audit')}{' '}
         <Link
           className="underline"
           to={`/o/${encodeURIComponent(org)}/audit?action=${AUDIT_ACTION}`}
           data-testid="skills.audit-link"
         >
-          {t('settings.skills.audit.link')}
+          {t('orgskills.audit.link')}
         </Link>
       </p>
     </div>
