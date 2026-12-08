@@ -1,6 +1,7 @@
 # ADR-014: Pull-request data model deferred (KONZEPT §11, §14.7)
 
-Status: Accepted (2026-11-21)
+Status: Accepted (2026-11-21); amended by [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)
+(2026-12-04): the hub keeps the merge state of each link and a sealed conflict notice (amendment below)
 
 - [KONZEPT](../KONZEPT.md): §11, §14.7
 - Deviates from DESIGN.md: no
@@ -25,6 +26,17 @@ origin), a list per workgroup and task, and links a person makes by address. The
 request data and no PR table with states; states are read fresh from GitHub through a device. The detailed model of
 §11 Punkt 7 stays deferred.
 
+## Amendment (2026-12-04, ADR-608)
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) replaces "no PR table with states; states
+are read fresh from GitHub through a device" of the addendum above: the hub keeps the merge state the device of the
+task's newest main session last read for each link (`hub.pr_link_watch`: `clean`, `conflict`, `checking`, `merged`,
+`closed`, when it was read, an opaque conflict key and when a session was told) and at most one sealed conflict notice
+per link (`hub.pr_link_notice`), so every session on a conflicting pull request is told and `pr list` needs no
+device read for a recent settled state (`pr show` neither, except for a kept `conflict`, which it reads through a
+device because "Fix conflicts" needs the pull request). Both tables name a link only by its opaque tag and epoch; the hub still holds
+no plaintext pull-request data (no repository, number, branch, path, title or URL), and a stale or `checking` state of a
+link without an outcome is still read fresh through a device (a link with an outcome shows it, and no client reads
+it by itself: agent-platform never, the web only on a person's "Check again"; contracts/changes/PR-LINKS.md). The detailed model of §11 Punkt 7 stays deferred.
 ## Addendum (ADR-650, 2026-12-04)
 [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) adds `hub.pr_involvement`: per operation that
 touched a pull request the same opaque tag and sealed body as a link, with the acting task and session, the role and

@@ -265,6 +265,7 @@ def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID |
         " JOIN hub.session s ON s.id = o.session_id AND s.depth = 0"
         " WHERE o.task_id = %(task)s AND o.type = %(type)s AND o.state = ANY(%(states)s)"
         " AND COALESCE(o.decided_at, o.created_at) > COALESCE((SELECT max(e.received_at) FROM hub.event e"
+        " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
         " WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
         " AND o.created_at > COALESCE((SELECT max(i.at) FROM hub.session_transition i WHERE i.session_id = s.id"
         " AND i.state = 'idle' AND i.seq < (SELECT max(w.seq) FROM hub.session_transition w WHERE w.session_id = s.id"
@@ -283,7 +284,8 @@ def _asked(connection: Connection, task_id: UUID) -> bool:
     found = connection.execute(
         "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = ANY(%(questions)s)"
         " AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) > COALESCE((SELECT max(e.received_at)"
-        " FROM hub.event e WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
+        " FROM hub.event e JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
+        " WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
         " UNION ALL SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
         " WHERE o.task_id = %(task)s AND r.state <> 'closed' LIMIT 1",
         {"task": task_id, "questions": sorted(HUMAN_TYPES - {PERSON_REQUEST}), "states": list(REPORTED)},
@@ -377,8 +379,8 @@ def pending_reports(connection: Connection) -> list[UUID]:
     found = connection.execute(
         "SELECT DISTINCT o.task_id FROM hub.operation o JOIN hub.task t ON t.id = o.task_id AND t.state = %(idle)s"
         " WHERE o.type = %(type)s AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) >"
-        " COALESCE((SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = o.task_id AND e.kind = 'prompt'),"
-        " '-infinity'::timestamptz) ORDER BY o.task_id",
+        " COALESCE((SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = o.task_id AND e.scope_id = t.wg_id"
+        " AND e.kind = 'prompt'), '-infinity'::timestamptz) ORDER BY o.task_id",
         {"idle": IDLE, "type": COMPLETE_TYPE, "states": list(REPORTED)},
     ).fetchall()
     return [cast(UUID, row[0]) for row in found]

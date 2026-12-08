@@ -47,6 +47,7 @@
       "maxItems": 100000
     },
     "placement": {
+      "description": "the workgroup's default device and VM as stored (null: automatic)",
       "anyOf": [
         {
           "$ref": "objects.json#/$defs/placement"
@@ -55,6 +56,12 @@
           "type": "null"
         }
       ]
+    },
+    "effective_placement": {
+      "$ref": "objects.json#/$defs/effective_placement"
+    },
+    "default_stale": {
+      "$ref": "objects.json#/$defs/default_stale"
     },
     "vm_per_task": {
       "type": "boolean",
@@ -67,7 +74,10 @@
     "is_default",
     "epoch",
     "devices",
-    "members"
+    "members",
+    "placement",
+    "effective_placement",
+    "default_stale"
   ],
   "additionalProperties": false
 }

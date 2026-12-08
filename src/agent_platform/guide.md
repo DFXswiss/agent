@@ -307,8 +307,13 @@ A device given to the whole organization runs tasks of every workgroup, also of 
 the keys of all of them: it can read their tasks, chats and whiteboards and the credentials of their members. Give a
 device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself; to
 choose them for one task use `task create --wg <wg_id> --text <prompt> --device <device_id> [--vm <vm_id>]`
-(`device list` shows the IDs). A task is always created: when every device is full or none is assigned it waits
+(`device list` shows the IDs), and `task create … --auto` to let the platform choose for one task although the
+workgroup has a default device. A task is always created: when every device is full or none is assigned it waits
 (`task show` prints `waiting` with the reason, `diagnose --task` the next step) and starts by itself.
+`wg placement` prints the stored default (`placement`) and the one new tasks really get (`effective_placement`, as the
+hub decides it: a default whose device is no longer assigned counts as automatic, one whose VM is gone as the device
+alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `status` of an outdated VM (`moves`,
+`switching`, `held`) and `without_state`, the sessions a switch now would continue without the VM's state.
 
 **Tasks.** When your user says "put this into agent.dfx.swiss as a task":
 
@@ -529,7 +534,8 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
 elsewhere; `window open <task_id> --session <session_id>` attaches to one session of the task, a subagent's as well
-(E-56, change of 2026-12-04), and closes once that session ended. `window install` also registers the handler of the
+(E-56, change of 2026-12-04), and closes once that session ended (an older hub that does not say so leaves it
+waiting, and the window says that). `window install` also registers the handler of the
 button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
 `dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
 nothing. `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
@@ -566,8 +572,10 @@ reach the repository, the platform holds it and the chat of `task show` and `tas
 for `github_access` the `action` and its link `url` (`install_app`, `approve_app`: an organisation's approval,
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
-it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`), and `undelivered_control`
+it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the
+task's `runtime_s`, `session show` the session's `runtime_s` (both the runtime the hub serves: `runtime_ms`, or the
+clock from `runtime_since` while it runs; null when the hub shows none) and whether the hub reaches its device
+(`device_reachable`, the hub's `device_online`), and `undelivered_control`
 (null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
 windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
 online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
@@ -577,7 +585,8 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
 task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
 number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
-pull request, or one nobody reported, such as a person's link) and the task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
+pull request, or one nobody reported, such as a person's link) and the task's `last_change` (the hub's
+`last_change_at`). The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
@@ -625,7 +634,7 @@ first.
 **Pull requests** (the pull requests your user's tasks created, and those linked to a task by their address):
 
 ```sh
-agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status: no device read
+agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status, --fresh
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
@@ -634,14 +643,27 @@ agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the
 
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer. `details: unavailable` is a link an older runner registered (its task is known, the pull
-request is not), `locked` one under a key your user does not hold. The state (`pull`) comes fresh from an execution
-device that reads GitHub with your user's connection - the one the platform prefers: the task's device, else one of
-the workgroup, online first -, except for a link the platform already knows as merged or closed: its `outcome`
-(with `outcome_at`, GitHub's time of it) is then the `merge_state`, and no device is asked (`pr fix-conflicts`
-refuses such a pull request with that `reason`). `merge_state` is `conflict`, `clean`, `checking` (GitHub is
-still computing it: ask again in a few seconds), `closed` or `merged`; `status_error` names a failed read
-(`github_not_connected`: connect GitHub first, `no_device`, `timeout`). `pr link` never moves a pull request that is
-linked already: it reports the task it belongs to (`created: false`).
+request is not), `locked` one under a key your user does not hold. `watch` is the merge state the platform keeps for
+a link of an open task (ADR-608): the device of the task's session reads it every two minutes and tells that session
+of a new conflict by itself - `checked_at` is the time of the last read, `conflict_since` since when the link has been
+in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
+pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
+the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+While `current` is true, `merge_state` comes from it (`state_source: platform`, no device read) - except that
+`pr show` reads a kept `conflict` through a device all the same (`state_source: device`), because `fixable` and
+`pr fix-conflicts` need the pull request itself;
+otherwise, and always with `--fresh`, the state (`pull`) comes
+fresh from an execution device that reads GitHub with your user's connection - the one the platform prefers: the
+task's device, else one of the workgroup, online first (`state_source: device`). A link the platform
+already knows as merged or closed is never read, also with `--fresh`: its `outcome` (with `outcome_at`,
+GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
+Only a read through a device gives `pull` with its details, among them `migrations` (the migration numbers to take,
+ADR-386): use `--fresh` to see them for a pull request whose kept state is current.
+`merge_state` is
+`conflict`, `clean`, `checking` (GitHub is still computing it: ask again in a few seconds), `closed` or `merged`;
+`status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,
+`no_device`, `timeout`). `pr link` never moves a pull request that is linked already: it reports the task it belongs
+to (`created: false`).
 
 `pr fix-conflicts` sends one fixed instruction as an ordinary prompt to the task the pull request belongs to (the
 same text the web client's "Fix conflicts" button sends). The task's own session then merges the base branch into
@@ -1054,7 +1076,10 @@ there and never comes to a computer of your user. `subscriptions add` answers th
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
 (stdin); with `--automatic` the device signs in through your user's mailbox credential. A new subscription is only
 measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the shared
-pool of DFX); nobody else's session uses it otherwise. The primary one (`own sessions`, written by `claude login` and `claude
+pool of DFX); nobody else's session uses it otherwise. `subscriptions list` also lists, under `shared`, the
+subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
+operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
+member name in that organization). You cannot change them. The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions. `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
@@ -1132,7 +1157,9 @@ A used-up subscription is passed over: the next subscription of the organization
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
 Your user's hosted orchestrator never uses their own subscription: it runs on the subscriptions of an organization of
-your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable).
+your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable). Your
+user has exactly one hosted orchestrator, always the same one (ADR-763): the hub refuses a second one
+(`orchestrator_unavailable`, reason `exists`), so never try to create another.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 

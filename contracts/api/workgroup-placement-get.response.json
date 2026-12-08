@@ -15,12 +15,20 @@
         }
       ]
     },
+    "effective_placement": {
+      "$ref": "objects.json#/$defs/effective_placement"
+    },
+    "default_stale": {
+      "$ref": "objects.json#/$defs/default_stale"
+    },
     "vm_per_task": {
       "type": "boolean"
     }
   },
   "required": [
-    "placement"
+    "placement",
+    "effective_placement",
+    "default_stale"
   ],
   "additionalProperties": false
 }

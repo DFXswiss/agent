@@ -108,11 +108,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
         "hosted_orchestrator": (
             "latest",
-            "one row per user: the task of the user's newest hosted orchestrator, for the previous hub code (ADR-320)",
+            "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",
         ),
         "hosted_orchestrator_task": (
             "entity",
-            "one row per task of a hosted orchestrator (ADR-432 section 7), removed with its task (cascade)",
+            "one row per task of a hosted orchestrator (ADR-432 section 7; one per user since ADR-763),"
+            " removed with its task (cascade)",
         ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
@@ -177,6 +178,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "mailbox_use": ("entity", "one per released mailbox"),
         "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
         "pr_link": ("entity", "one per pull request of a task"),
+        "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
+        "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",

@@ -458,10 +458,12 @@ def register(
         raise _invalid("/requested_at")
     session = _session(connection, UUID(request.session_id), device)
     events = [request.params_event]
+    created: dict[str, str] = {}
     if request.type == PERSON_REQUEST and request.person_request is not None and request.local_check == "passed":
         requests.check_meta(request.person_request, session.wg_id)
         events.append(request.person_request.meta_event)
-    stored = append_events(connection, events, str(device), now=now, root_key=root_key)[0]
+        created[request.person_request.task_id] = str(session.wg_id)
+    stored = append_events(connection, events, str(device), now=now, root_key=root_key, created_tasks=created)[0]
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     _check_header(request, stored)
     _check_session(request, session)

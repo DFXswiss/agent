@@ -85,6 +85,17 @@
     "subscriptions": {
       "description": "the Claude subscriptions that served the session (ADR-103 section 5); absent from an older hub",
       "$ref": "objects.json#/$defs/session_subscriptions"
+    },
+    "device_online": {
+      "description": "whether the session's device is online now (the hub's presence, as online of GET /v1/orgs/{org}/devices; contracts/changes/TASK-SESSION-FACTS.md); null for a session without a device, absent from an older hub",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
