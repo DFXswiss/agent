@@ -410,11 +410,15 @@ def test_without_an_app_nothing_is_delegated_and_no_status_is_read() -> None:
     assert f"GET {STATUSES}" not in github.calls
 
 
-def test_a_release_pull_request_the_platform_ci_does_not_check_is_not_held() -> None:
-    github = GitHub()
-    github.set(STATUSES, 200, [])
-    assert hold.gate(github.api, DELEGATING, event(base_ref="staging", head_ref="develop")) == (True, hold.RELEASE_PULL)
-    assert github.calls == [f"GET {STATUSES}"]
+def test_a_release_pull_request_is_neither_held_nor_delegated() -> None:
+    """ADR-817: the release pull request runs its suites here as before, also when the controller checks it under its
+    release rule and its agent/ci is not success yet; its statuses are not even read."""
+    for state in ("pending", "failure", "success"):
+        github = GitHub()
+        github.set(STATUSES, 200, [status(state=state)])
+        decision = hold.gate(github.api, DELEGATING, event(base_ref="staging", head_ref="develop"))
+        assert decision == (True, hold.RELEASE_PULL)
+        assert github.calls == []
 
 
 def test_a_delegating_gate_holds_the_reviewed_head_it_does_not_delegate_until_review_1() -> None:

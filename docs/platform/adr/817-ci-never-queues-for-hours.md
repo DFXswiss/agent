@@ -86,7 +86,9 @@ same 20.
 4. **Delegation** (`scripts/review_hold.py gate`, the step `review 1` that every suite already starts with, from the
    default branch's sources), for a head of this repository's own branches only (a fork's head is tested on GitHub
    whatever statuses it carries; the controller does serve a pull request a session opened from its account's fork,
-   D-12): when the newest `agent/ci` status of
+   D-12) and never for a release pull request (`develop` -> `staging`, `staging` -> `main`: neither held nor
+   delegated, it runs its suites on GitHub as before, while the controller checks it under its release rule as well):
+   when the newest `agent/ci` status of
    the head was created by the bot account of the app "agent CI" that `CONFIG.platform_ci` names, the gate decides by
    its state. `success` - the platform's suites passed - passes the gate with `delegated` (written to its output); the
    workflows then skip their shards, guest, docs and `timing` jobs and their install steps, and their deciding jobs
@@ -137,11 +139,16 @@ The controller already writes `agent_ci_checks_waiting` and `agent_ci_oldest_wai
 configured public repositories from GitHub every few minutes (at most two reads per repository and state, `PAGES`: one
 repository on a 5-minute timer needs at most 48 reads an hour, within GitHub's 60 per address without a token; more
 repositories or a shorter interval need a read-only token, `--token-file`) and writes `agent_ci_github_actions_runs{repo,workflow,status}` and
-`agent_ci_github_actions_oldest_queued_seconds{repo,workflow}` into a textfile. `alerting/ci-queue.yaml` has four
-rules: `ci-github-actions-queue-wait` when a run of a watched repository has waited more than 15 minutes for 5
-minutes, `ci-platform-checks-wait` when a check of the platform CI has waited more than 15 minutes for room,
-`ci-github-actions-exporter-stale` when the exporter's file is older than 15 minutes or missing, and
-`ci-github-actions-read-failed` when the exporter could not read a repository's runs for 15 minutes. Its
+`agent_ci_github_actions_oldest_queued_seconds{repo,workflow}` into a textfile. The controller gets the gauge
+`agent_ci_oldest_room_wait_seconds`: how long the oldest check whose Review 1 comment was found has waited for room
+(a check held for Review 1 waits for the review, not for the platform). `alerting/ci-queue.yaml` has six rules:
+`ci-github-actions-queue-wait` when a run of a watched repository has waited more than 15 minutes for 5 minutes,
+`ci-platform-checks-wait` when a check of the platform CI has waited more than 15 minutes for room,
+`ci-github-actions-exporter-stale` when the exporter's file is older than 15 minutes or missing,
+`ci-github-actions-read-failed` when the exporter could not read a repository's runs for 15 minutes,
+`ci-controller-stale` (critical) when the controller has not rewritten `agent_ci.prom` for 15 minutes
+(node_exporter's `node_textfile_mtime_seconds`: a stopped controller freezes its own series), and
+`ci-controller-polls-failing` when it runs but has not completed a poll of GitHub for 15 minutes. Its
 `promtool test rules` cases pass with the pinned Prometheus of the test stack.
 
 ### 6. Switched off; what the owner does once
@@ -189,7 +196,7 @@ needs a new push).
 - A delegated head's GitHub checks stay red (held) while the platform holds or runs its suites and turn green after the
   re-run that the platform's success starts. The guard re-reads a head on the completion of that run.
 - A controller that stops after posting `pending` keeps the head held until it serves it again or the head is pushed
-  anew; its metrics (`agent_ci_poll_age_seconds`) and the alert of section 5 show it. A platform `failure` or `error`
+  anew; the alert `ci-controller-stale` of section 5 names it after 15 minutes. A platform `failure` or `error`
   keeps the head red; a new push checks it again.
 - The cancellation of stale runs takes effect with the merge, independent of the switch.
 - Not done here: self-hosted GitHub runners (rejected, section 1); moving the guard and the event signal off GitHub

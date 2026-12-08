@@ -182,6 +182,8 @@ UIDS = (
     "ci-platform-checks-wait",
     "ci-github-actions-exporter-stale",
     "ci-github-actions-read-failed",
+    "ci-controller-stale",
+    "ci-controller-polls-failing",
 )
 
 
@@ -197,7 +199,9 @@ def test_the_rules_have_the_shape_of_the_infrastructure_and_convert_for_promtool
     assert tuple(rule["uid"] for rule in group["rules"]) == UIDS
     for rule in group["rules"]:
         assert (rule["noDataState"], rule["execErrState"]) == ("OK", "OK")
-        assert rule["labels"] == {"severity": "warning", "component": "ci"}
+        # a stopped controller leaves held heads behind: critical, like the runner's own absence
+        severity = "critical" if rule["uid"] == "ci-controller-stale" else "warning"
+        assert rule["labels"] == {"severity": severity, "component": "ci"}
     converted = {rule["alert"]: rule for rule in rules.convert(doc)["groups"][0]["rules"]}
     assert converted["ci-github-actions-queue-wait"]["expr"] == (
         "(max by (repo) (agent_ci_github_actions_oldest_queued_seconds)) > 900"
@@ -218,8 +222,11 @@ def test_every_metric_of_the_rules_is_written_by_the_exporter_or_the_controller(
         "agent_ci_oldest_room_wait_seconds",
         "agent_ci_github_actions_textfile_timestamp_seconds",
         "agent_ci_github_actions_read_ok",
+        "agent_ci_poll_age_seconds",
     }
     assert used <= written
+    # the stopped controller is seen by node_exporter's own mtime of its file, the one metric not of this repository
+    assert 'node_textfile_mtime_seconds{file=~".*agent_ci\\\\.prom"}' in expressions
 
 
 def test_the_promtool_test_file_checks_every_rule_before_and_at_the_end_of_its_window() -> None:

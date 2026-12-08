@@ -30,7 +30,8 @@ the pull request's author, counted by the guard, that names exactly the head - a
 request cannot change it for itself. A new head is a new event: its runs wait for its own comment, and the
 concurrency group of each workflow cancels the runs of the older head as before.
 
-**Delegated to the platform CI** (ADR-817): for a pull request from this repository's own branches the gate first
+**Delegated to the platform CI** (ADR-817): for a pull request from this repository's own branches that is not a
+release pull request (those are neither held nor delegated, and run their suites here as before) the gate first
 reads the commit statuses of the head (`platform_state`). When the newest `agent/ci` status of the head was created by
 an app `CONFIG.platform_ci` names (the bot account of the app "agent CI", spec 16 section 18), the platform's CI
 controller checks this head in its own VMs, after the same Review 1 hold:
@@ -207,12 +208,12 @@ def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[
     """Whether the jobs of `event` may start, and why (module docstring). `api` makes the client only when needed."""
     if not config.enabled:
         return True, OFF
+    if event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs:
+        return True, RELEASE_PULL  # never held and never delegated: its suites run here (ADR-817)
     client: Any = api() if config.platform_ci and event.head_repo == event.repo else None
     decided = None if client is None else _delegation(client, config, event)
     if decided is not None:
         return decided
-    if event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs:
-        return True, RELEASE_PULL
     client = client if client is not None else api()
     if not release_active(client, event.repo, config):
         return True, NO_RELEASE

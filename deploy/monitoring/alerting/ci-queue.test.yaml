@@ -71,6 +71,41 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: ci }
 
+  # Controller stopped: device-a rewrites agent_ci.prom every minute until minute 10, then its file keeps that time; it
+  # is older than 900 s from minute 26, so the rule fires at minute 31. device-b keeps rewriting it.
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{file="/var/lib/node_exporter/textfile/agent_ci.prom",server="device-a"}'
+        values: '0+60x10 600x40'
+      - series: 'node_textfile_mtime_seconds{file="/var/lib/node_exporter/textfile/agent_ci.prom",server="device-b"}'
+        values: '0+60x50'
+      - series: 'node_textfile_mtime_seconds{file="/var/lib/node_exporter/textfile/agent_runner.prom",server="device-a"}'
+        values: '600x50'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ci-controller-stale
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: ci-controller-stale
+        exp_alerts:
+          - exp_labels: { severity: critical, component: ci, server: device-a }
+
+  # Polls failing: device-a's last complete poll ages from minute 0, above 900 s from minute 16, firing at minute 21.
+  - interval: 1m
+    input_series:
+      - series: 'agent_ci_poll_age_seconds{server="device-a"}'
+        values: '0+60x40'
+      - series: 'agent_ci_poll_age_seconds{server="device-b"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ci-controller-polls-failing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: ci-controller-polls-failing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: ci, server: device-a }
+
   # Reads: o/agent fails from minute 0, o/other reads every time.
   - interval: 1m
     input_series:
