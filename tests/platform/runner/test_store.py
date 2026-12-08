@@ -448,9 +448,12 @@ TABLES = {
         "reported_refused",
         "reported_blocked",
         "retired",
+        "served",
+        "confirmed_version",
+        "linked_version",
         "updated_at",
     ],
-    "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "updated_at"],
+    "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "updated_at"],
     "telegram_out": ["session_id", "message_id", "chat_id", "state", "parts_sent", "attempts", "next_at", "updated_at"],
     "telegram_notice": ["owner_id", "user_id", "sent_at"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
