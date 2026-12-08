@@ -3,7 +3,9 @@
 Candidates are the devices assigned to the workgroup (`wg_device` without `unassigned_seq`: explicit assignments and
 assignments through the organization) that are active members of its org and whose `device.state` is `active`; a
 device is online while its `device_presence.last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` before
-the hub clock (the presence rule of HUB-07). The workgroup's VMs on a device come from `hub.vm` (rows reported by the
+the hub clock (the presence rule of HUB-07) and no platform operator closed it for new sessions
+(`device.placement_paused_at`, read here on every placement; ADR-075 addendum 11: a closed device counts exactly as
+an offline one, also as a chosen device). The workgroup's VMs on a device come from `hub.vm` (rows reported by the
 runner; every state but `deleted`: `running`, `stopped`, any other counts as `other`), each with its occupying
 sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`); the sessions of the workgroup placed on the
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
@@ -196,7 +198,9 @@ def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
 
 def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[tuple[Any, ...]]:
     return connection.execute(
-        "SELECT d.id, d.capacity, p.last_heartbeat_at > %s,"
+        # a device a platform operator closed for new sessions counts as offline (`placement_paused_at`, ADR-075
+        # addendum 11)
+        "SELECT d.id, d.capacity, p.last_heartbeat_at > %s AND d.placement_paused_at IS NULL,"
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
         " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"

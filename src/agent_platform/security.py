@@ -24,8 +24,8 @@
 - `platform settings` (ADR-079): the switches, the organizations granted the operator's subscriptions and the caller's
   platform roles of the verified platform log.
 - `platform fleet`: every device and VM of the platform as `GET /v1/platform/fleet` sends it to a platform admin (role
-  `operator` or `inviter`; the hub refuses everybody else); IDs and operational values, no names (the twin of
-  `web/src/core/platform/fleet.ts`).
+  `operator` or `inviter`; the hub refuses everybody else); IDs and operational values, no names, and per device its
+  `pause` (`agent-platform device pause`, `devicepause.py`) (the twin of `web/src/core/platform/fleet.ts`).
 - `security`: what the security page shows: the hash of the delivered `build-manifest.json`, its version and commit,
   whether its root key fingerprint is the pinned platform root key's, and the pinned hub key.
 """
