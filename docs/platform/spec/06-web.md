@@ -2436,6 +2436,51 @@ most a link to it ("Go to your AI subscriptions"), whose label may be the one fi
 credit in the header). The former exception "another page may show the same information in its own context" is
 withdrawn. `web/tests/ui/one-place.test.tsx` checks it. Reviews check this rule for every change of the web client: a
 second rendering of the same data is a defect (REVIEW.md "Every view in one place").
+The overview of a landing page and the sub-page of its full list (§12.3c) are two levels of one presentation, not two
+renderings: the overview shows the total and the first items, each with its name, its state and at most one figure;
+the sub-page is the one place of the full list, and every other field of an item stands there or in the item's detail.
+
+### 12.3c Calm pages
+
+Rule [E-67](../KONZEPT.md#e-67) of 2026-12-08, [ADR-796](../adr/796-calm-pages.md) (with the reason of every
+criterion). A page opens with a compact, easily understood, professional overview. A long list that needs scrolling on
+the page a person arrives at is a bug; the full list is shown only on request, on a sub-page with its own address.
+Nothing is removed: every piece of information and every function stays reachable. Filters are discreet. Function and
+content do not change, only the presentation. The design of §12.3a, the navigation tree of §12.1 and the one place per
+view of §12.3b stay.
+
+A **landing page** is what a route shows when it is opened without a request for more (a navigation entry, a link, a
+bookmark). A **sub-page** is a route below it that a person opens on purpose.
+
+| # | Criterion |
+|---|---|
+| C1 | Every criterion holds at a desktop viewport of 1470 × 923 and a phone viewport of 390 × 844 CSS px. Principle 4 (360 × 640) stays the floor of the layout. |
+| C2 | The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens). |
+| C3 | A list on a landing page has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`). A list with more shows its first ten in the page's main order and the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page. |
+| C4 | A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5. Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4). The list rules of §12.4 stay; newest first, where it applies, is the default sort. |
+| C5 | At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters. Every active filter is a removable chip; "Zurücksetzen" / "Reset" is offered while any is active. The state stands in the address as in C4. |
+| C6 | Detail is collapsed by default behind a disclosure: charts, explanations, per-item breakdowns, technical IDs. Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it. |
+| C7 | Time for people never shows milliseconds. Overviews and lists show relative time ("vor 5 Min.") with the exact local date and time on demand, by keyboard and by touch, not by hover only. Logs (chat, terminal, audit, operations) show absolute local `HH:MM:SS`, with the date in front when not today; milliseconds only inside an opened technical detail (§12.4). |
+| C8 | A state is shown in a word of the interface language from the catalogs, never as the raw code (`running`, `pool`, `active`, `stopped`, `stopping`, `starting`, `pending`, `failed`, `succeeded`, `queued`, `idle`, `working`, `closed`, `error`, `unknown`, `parked`, `ready`). The same holds for types and actions: a label first, the code on demand. |
+| C9 | No UUID is visible on a landing page, in full or shortened (`xxxxxxxx-…`). Where a name cannot be shown, the page says in words what the thing is. An ID is available on demand behind a copy control ("ID kopieren" / "Copy ID"). |
+| C10 | German addresses the person as "du" (proposed; ADR-796 D-796-1) and uses one term per thing: Task, Session, Subagent, Workgroup, Organisation, Abo, Gerät, KI-Agent (D-796-2); "ss", never "ß"; numbers, percentages and dates by locale through `Intl` ("23,5 %"), plurals through the catalogs, never "VM(s)". The English catalogs stay in step. |
+| C11 | A command or an internal code is never the only way to do something and never the only explanation: a control or a sentence first, a command at most in addition, collapsed. |
+| C12 | The document never scrolls sideways at either size, and no box inside `main` scrolls sideways except code, terminal and Markdown blocks (`pre`, `.xterm`, `[data-testid="markdown"]`) and a box marked `data-scroll-ok` on purpose. A table gives its columns priorities and becomes stacked rows below `md`. |
+| C13 | A destructive action (remove, sign out, revoke) never stands side by side with harmless ones: it is in a separated group at the end (a divider, the danger tone) and asks for confirmation as today. |
+| C14 | A landing page opens with its summary: at most six figures that answer the page's main question, then the overview list. |
+
+The pages are built from the shared building blocks of `web/src/ui/calm/` (ADR-796 §3): the overview, the sub-page
+shell, the filter bar, the disclosure, the time label, the state label, the name with its ID on demand, the responsive
+table and the action group.
+
+A spec of the volume suite (`web/e2e/volume/`, with its large data set) opens every route at both sizes of C1 and
+checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible text that matches
+`\b\d{1,2}:\d{2}:\d{2}[.,]\d{3}\b` or an ISO time with milliseconds, for C8 on an element whose whole trimmed text is
+one of the codes above. `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet, each with the work
+package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packages.md)). The list only shrinks: a
+listed route that passes fails the run and is removed in the change that made it pass, and no entry is added. Reviews
+check the rule for every change of the web client (REVIEW.md "Calm pages"). A change that converts a page lists every
+piece of information and every control the page had and the place each has afterwards.
 
 ### 12.4 Lists and time
 
@@ -2457,10 +2502,18 @@ Every list has an id of the closed set `core/lists/ids.ts` (the volume gate meas
 row is rendered; before that the row shows the first line of the text. A large single text shows 20 000 characters at
 a time ("Show more"); "Download the full text" saves it as a file made in the browser (`blob:` URL of a download
 link; the CSP of §10.2 restricts fetches and embedded content, not downloads); JSON is pretty-printed before it is
-clipped. Event times (chat items,
-tool calls, operations, status steps, terminal positions, audit rows, whiteboard history) are shown as absolute
-local time `HH:MM:SS.mmm` (user time zone, `Intl.DateTimeFormat().resolvedOptions().timeZone`), prefixed with the
-date when not today; a relative label ("2 min ago") is only a secondary label in lists.
+clipped.
+
+Time is shown for people, never with milliseconds (rule [E-67](../KONZEPT.md#e-67), §12.3c C7,
+[ADR-796](../adr/796-calm-pages.md); until 2026-12-08 event times were `HH:MM:SS.mmm` and a relative label was only
+secondary). Event times in logs (chat items, tool calls, operations, status steps, terminal positions, audit rows,
+whiteboard history) are shown as absolute local time `HH:MM:SS` (user time zone,
+`Intl.DateTimeFormat().resolvedOptions().timeZone`), prefixed with the date when not today; the order of the rows
+gives the order of events within one second. Overviews and lists (task lists, notifications, members, invitations,
+devices, subscriptions) show relative time ("2 min ago") with the exact local date and time on demand, reachable by
+keyboard and by touch, not by hover only. Milliseconds appear only inside an opened technical detail (the drawer of an
+operation, the detail of an audit row). The tooltip and the data table of a chart show `HH:MM:SS`. The time formats of
+the protocols (`04-crypto.md` §1) are unchanged.
 
 ### 12.5 Connectivity
 
