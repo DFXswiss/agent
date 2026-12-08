@@ -143,19 +143,26 @@ describe('My subscriptions: the landing page', () => {
     expect(row(id(1))).toHaveAttribute('data-state', 'unusable');
     expect(used.getByTestId('subscriptions.row.state')).toHaveTextContent(/^not usable$/);
     expect(used.getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'bad');
-    expect(used.getByRole('meter', { name: 'Net free of Seat 01' })).toHaveAttribute('aria-valuetext', '0%');
-    expect(used.getByTestId('subscriptions.row.bar')).toHaveAttribute('data-tone', 'bad');
+    // the bar is the one of the three levels (`Bar` of `ProviderList.tsx`): the share left in words, coloured by it,
+    // beside its number in the row
+    const bar = used.getByRole('meter', { name: 'Net free of Seat 01' });
+    expect(bar).toBe(used.getByTestId('subscriptions.row.bar'));
+    expect(bar).toHaveAttribute('aria-valuetext', '0% free');
+    expect(bar).toHaveAttribute('data-level', 'low');
+    expect(bar.className).toContain('h-2.5');
+    expect(bar.className).toContain('flex-1');
+    expect(bar.className).not.toContain('col-span-2');
     expect(used.getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 0% free$/);
     expect(used.getByTestId('subscriptions.row.when')).toHaveTextContent('usable again in 1 hr 30 min');
     expect(used.queryByTestId('subscriptions.row.login')).toBeNull();
     const free = within(row(id(9)));
     expect(free.getByTestId('subscriptions.row.state')).toHaveTextContent(/^usable$/);
     expect(free.getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'good');
-    expect(free.getByTestId('subscriptions.row.bar')).toHaveAttribute('data-tone', 'good');
+    expect(free.getByTestId('subscriptions.row.bar')).toHaveAttribute('data-level', 'ok');
     expect(free.getByTestId('subscriptions.row.free')).toHaveTextContent('net 45% free');
     expect(free.getByTestId('subscriptions.row.when')).toHaveTextContent('Reset in 9 hr');
-    expect(within(row(id(2))).getByTestId('subscriptions.row.bar')).toHaveAttribute('data-tone', 'bad');
-    expect(within(row(id(4))).getByTestId('subscriptions.row.bar')).toHaveAttribute('data-tone', 'warn');
+    expect(within(row(id(2))).getByTestId('subscriptions.row.bar')).toHaveAttribute('data-level', 'low');
+    expect(within(row(id(4))).getByTestId('subscriptions.row.bar')).toHaveAttribute('data-level', 'warn');
     // another owner's subscription: a sentence, its ID behind the copy control
     const shared = within(row(SHARED));
     expect(row(SHARED)).toHaveTextContent('Shared subscription');
@@ -340,7 +347,10 @@ describe('My subscriptions: the landing page', () => {
     expect(figureOf('free')).toHaveTextContent('Netto frei (DFX Workspace)48,8 %');
     expect(figureOf('usable')).toHaveTextContent('Jetzt nutzbar12 von 13');
     expect(within(row(SHARED)).getByTestId('subscriptions.row.free')).toHaveTextContent('netto 23,5 % frei');
-    expect(within(row(SHARED)).getByRole('meter')).toHaveAttribute('aria-valuetext', '23,5 %');
+    expect(within(row(SHARED)).getByRole('meter')).toHaveAttribute(
+      'aria-valuetext',
+      expect.stringMatching(/^23,5\s% frei$/),
+    );
     expect(within(row(id(1))).getByTestId('subscriptions.row.state')).toHaveTextContent('nicht nutzbar');
     expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveTextContent('Alle 13 anzeigen');
     expect(screen.getByTestId('subscriptions.usage.link')).toHaveTextContent('Wer hat wie viel genutzt');

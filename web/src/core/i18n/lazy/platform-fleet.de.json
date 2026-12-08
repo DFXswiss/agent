@@ -22,6 +22,7 @@
   "bar.memory": "Arbeitsspeicher-Auslastung von {name}",
   "all.title": "Alle Geräte der Plattform",
   "all.search": "Geräte suchen",
+  "sort.newest": "Neueste zuerst",
   "sort.state": "Handlungsbedarf zuerst",
   "sort.name": "Name",
   "sort.vms": "meiste VMs",

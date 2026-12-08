@@ -607,9 +607,11 @@ export function PlatformFleetAllScreen() {
   const { fleet } = page;
   const items = useDeviceItems(fleet, page.names);
   const sorts = useMemo<readonly SortDef<DeviceItem>[]>(
-    () =>
-      // the devices that need attention first; a number with the most first
-      (['state', ...DEVICE_SORTS.filter((column) => column !== 'state')] as const).map((column) => {
+    () => [
+      // the default (ADR-796 C4, 06-web.md section 7.6): the hub's order, the newest enrolment first, as it is
+      { id: 'newest', label: t('platform-fleet.sort.newest'), compare: () => 0 },
+      // then the choices: the devices that need attention first, and the columns – a number with the most first
+      ...(['state', ...DEVICE_SORTS.filter((column) => column !== 'state')] as const).map((column) => {
         const shown = new Map(items.map((item) => [item.device, item.name]));
         const compare = deviceOrder(column, (device) => shown.get(device)!, locale);
         const turn = NUMERIC_SORTS.includes(column) ? -1 : 1;
@@ -619,6 +621,7 @@ export function PlatformFleetAllScreen() {
           compare: (a: DeviceItem, b: DeviceItem) => turn * compare(a.device, b.device),
         };
       }),
+    ],
     [t, locale, items],
   );
   const filters = useMemo<readonly FilterDef[]>(

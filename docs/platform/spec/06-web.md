@@ -1975,9 +1975,12 @@ all still shown, in these places:
   the number of its VMs, a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
   of the hub's shares. A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list. The sentence about memory alarms and what the hub cut stand above the rows.
-- **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device, the ones
-  that need attention first, with a search by name, five orders and the filters state (visible), kind and "needs
-  attention" (behind "More filters").
+  The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
+  its own.
+- **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
+  hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
+  "needs attention first", name, most VMs, highest CPU use and highest memory use, and the filters state (visible),
+  kind and "needs attention" (behind "More filters").
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
   capacity-low badge, the age of its values, version, uptime, the last contact as a relative time with the exact
   time on demand, CPU, memory, disk, network, the organizations) and its VMs in the six groups, each a disclosure

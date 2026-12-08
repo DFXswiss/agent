@@ -174,18 +174,23 @@ export function NeedLine({
   );
 }
 
-/** A bar of the share LEFT: filled as far as something is left, coloured by it. */
+/** A bar of the share LEFT: filled as far as something is left, coloured by it. The one bar of a share left of the
+ *  area: the three levels and the rows of the landing page (`SubscriptionRows.tsx`) draw it. */
 export function Bar({
   free,
   label,
   testId,
   minor = false,
+  inline = false,
 }: {
   readonly free: number;
   readonly label: string;
   readonly testId: string;
   /** A detail of the third level: thinner. */
   readonly minor?: boolean;
+  /** Beside its number in a line of the caller's own (a row of the landing page): it takes the room that is left,
+   *  instead of its cell of the grid of the three levels. */
+  readonly inline?: boolean;
 }) {
   const { freeText } = useTexts();
   const level = freeLevel(free);
@@ -198,7 +203,9 @@ export function Bar({
       aria-valuenow={Math.round(shown)}
       aria-valuetext={freeText(free)}
       aria-label={label}
-      className={`order-last col-span-2 block ${minor ? 'h-1.5' : 'h-2.5'} w-full overflow-hidden rounded bg-gray-200 sm:order-none sm:col-span-1`}
+      className={`block ${minor ? 'h-1.5' : 'h-2.5'} overflow-hidden rounded bg-gray-200 ${
+        inline ? 'min-w-12 flex-1' : 'order-last col-span-2 w-full sm:order-none sm:col-span-1'
+      }`}
       data-testid={testId}
       data-level={level}
     >

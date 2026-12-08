@@ -7,15 +7,15 @@
 // list. Every figure is the hub's (`core/subscriptions/summary.ts`).
 import { formatPercent } from '../../core/monitoring/units';
 import { type RowState, rowAction, rowState } from '../../core/subscriptions/overview-view';
-import { freeLevel, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import type { Entry } from '../../core/subscriptions/summary';
 import { ActionGroup } from '../calm/ActionGroup';
 import { NameWithId } from '../calm/NameWithId';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import type { Tone } from '../calm/tone';
-import { UsageBar } from '../calm/UsageBar';
 import type { RowProps } from '../lists/WindowedList';
+import { Bar } from './ProviderList';
 import { useTexts } from './texts';
 
 /** One row of the overview. */
@@ -44,9 +44,6 @@ const STATE_TONE: Readonly<Record<RowState, Tone>> = {
   usable: 'good',
   unusable: 'bad',
 };
-
-/** The tone of the share left: green, amber from 30 % left, red from 10 % (`freeLevel`). */
-const FREE_TONE = { ok: 'good', warn: 'warn', low: 'bad' } as const;
 
 export function OverviewRow({ item }: RowProps<OverviewEntry>) {
   const { t, locale, rowName, sharedText } = useTexts();
@@ -77,12 +74,12 @@ export function OverviewRow({ item }: RowProps<OverviewEntry>) {
         <span />
       ) : (
         <span className="flex min-w-0 items-center gap-2">
-          <UsageBar
-            share={figure.freePercent / 100}
+          {/* the bar of the three levels (`Bar`): one look of a share left on the landing page and on the full list */}
+          <Bar
+            free={figure.freePercent}
             label={t('subscriptions.row.bar', { name })}
-            tone={FREE_TONE[freeLevel(figure.freePercent)]}
-            number={false}
             testId="subscriptions.row.bar"
+            inline
           />
           <span className="shrink-0 text-sm tabular-nums text-gray-700" data-testid="subscriptions.row.free">
             {t('subscriptions.net', { p: formatPercent(figure.freePercent / 100, locale) })}

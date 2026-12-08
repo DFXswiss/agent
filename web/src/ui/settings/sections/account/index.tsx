@@ -3,26 +3,18 @@
 import '../../../../core/i18n/lazy/account';
 import { useState } from 'react';
 import type { SettingsSection } from '../../../registries/settings-sections';
+import { CopyButton, type CopyState } from '../../../calm/CopyButton';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-
-type Copy = 'idle' | 'copied' | 'failed';
 
 export function AccountSection() {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const userId = useStore((state) => state.me.userId, app.store);
-  const [copy, setCopy] = useState<Copy>('idle');
+  // the outcome is said below the explanation of the ID, where it always stood: the shared control reports it
+  const [copy, setCopy] = useState<CopyState>('idle');
   if (userId === null) return null;
-  const write = async () => {
-    try {
-      await navigator.clipboard.writeText(userId);
-      setCopy('copied');
-    } catch {
-      setCopy('failed');
-    }
-  };
   return (
     <div className="flex flex-col gap-2">
       <p className="font-medium">{t('account.user-id')}</p>
@@ -33,14 +25,13 @@ export function AccountSection() {
         >
           {userId}
         </code>
-        <button
-          type="button"
+        <CopyButton
+          text={userId}
+          label={t('account.copy')}
           className="min-h-11 rounded border border-gray-400 px-4"
-          onClick={() => void write()}
-          data-testid="settings.account.copy"
-        >
-          {t('account.copy')}
-        </button>
+          onResult={setCopy}
+          testId="settings.account.copy"
+        />
       </div>
       <p className="text-sm text-gray-700">{t('account.user-id.help')}</p>
       {copy !== 'idle' && (

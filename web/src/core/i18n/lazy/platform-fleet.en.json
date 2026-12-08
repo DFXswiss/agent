@@ -22,6 +22,7 @@
   "bar.memory": "Memory use of {name}",
   "all.title": "All devices of the platform",
   "all.search": "Search devices",
+  "sort.newest": "newest first",
   "sort.state": "needs attention first",
   "sort.name": "name",
   "sort.vms": "most VMs",

@@ -371,9 +371,23 @@ describe('platform overview: the landing page', () => {
     );
     expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
     expect(screen.getByTestId('platform-fleet.devices-truncated')).toBeVisible();
-    // the one that needs attention first
+    // the default order is the hub's, the newest enrolment first (C4, 06-web.md section 7.6), and leaves the address
+    const sort = screen.getByTestId('platform-fleet.all.sort');
+    expect(sort).toHaveValue('newest');
+    expect(within(sort).getAllByRole('option')[0]).toHaveTextContent(/^newest first$/);
+    expect(
+      devices()
+        .slice(0, 4)
+        .map((row) => within(row).getByTestId('platform-fleet.device.link').textContent),
+    ).toEqual(['Device 00', 'Device 01', 'Device 02', 'Device 03']);
+    // "needs attention first" is a choice
+    fireEvent.change(sort, { target: { value: 'state' } });
+    expect(address(router)).toBe('/platform/fleet/all?sort=state');
     expect(devices()[0]).toHaveAttribute('data-online', 'false');
     expect(within(devices()[0]!).getByTestId('platform-fleet.device.link')).toHaveTextContent('Device 03');
+    fireEvent.change(sort, { target: { value: 'newest' } });
+    expect(address(router)).toBe('/platform/fleet/all');
+    expect(within(devices()[0]!).getByTestId('platform-fleet.device.link')).toHaveTextContent('Device 00');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search devices' }), { target: { value: 'device 07' } });
     expect(devices()).toHaveLength(1);
     expect(address(router)).toBe('/platform/fleet/all#q=device+07');
