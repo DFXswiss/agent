@@ -269,6 +269,62 @@ describe('the recovery code in the settings (KOR-01, KOR-22)', () => {
       expect(screen.queryByTestId('passkeys.recovery')).toBeNull();
     }
   });
+
+  it('touches no window when the slot is answered or refused after the test environment is gone', async () => {
+    // the order of a test file that ends before the hub answers, as on a loaded CI runner: the section is unmounted,
+    // the environment is torn down (no window), then the answer comes. A state update then reads `window.event` in
+    // React and fails with "window is not defined" outside of every test (#763, tests/ui/recover.test.tsx).
+    const subtle = globalThis.crypto.subtle;
+    const deriveBits = subtle.deriveBits.bind(subtle);
+    const tick = globalThis.setTimeout;
+    for (const fails of [false, true]) {
+      const hub = new SimHub();
+      const auth = new FakeAuthenticator();
+      let settle: () => void = () => undefined;
+      let holding = false;
+      const { view } = await renderApp('/settings', { hub, auth }, async (made) => {
+        const registration = await register(made.app.anon, auth, hub.addInvite());
+        await giveRecoveryCode(hub, registration);
+        await made.app.begin(await signIn({ anon: made.app.anon, credentials: auth, origin: ORIGIN }));
+        await made.app.unlock(registration.identity);
+        // the real slot is read; its answer is held back until the environment is gone
+        const read = made.app.recoveryBundle.bind(made.app);
+        vi.spyOn(made.app, 'recoveryBundle').mockImplementation(async () => {
+          const bundle = await read();
+          await new Promise<void>((resolve) => {
+            settle = resolve;
+            holding = true;
+          });
+          if (fails) throw UNAVAILABLE;
+          return bundle;
+        });
+      });
+      await waitFor(() => expect(holding).toBe(true));
+      expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'loading');
+      view.unmount();
+      let derived = 0;
+      const derive = vi.spyOn(subtle, 'deriveBits').mockImplementation(async (...args) => {
+        const bits = await deriveBits(...args);
+        derived += 1;
+        return bits;
+      });
+      const thrown: unknown[] = [];
+      const record = (reason: unknown) => thrown.push(reason);
+      process.on('unhandledRejection', record);
+      vi.stubGlobal('window', undefined);
+      try {
+        settle();
+        // the answer is checked against the identity (one key derivation), then the section would set its state
+        if (!fails) await vi.waitFor(() => expect(derived).toBe(1));
+        await new Promise((resolve) => tick(resolve, 0));
+      } finally {
+        vi.unstubAllGlobals();
+        process.off('unhandledRejection', record);
+        derive.mockRestore();
+      }
+      expect(thrown).toEqual([]);
+    }
+  });
 });
 
 describe('the sections of the passkeys page after they are gone', () => {
