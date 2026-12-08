@@ -191,7 +191,7 @@ export function closingParen(code: string, open: number): number {
   return -1;
 }
 
-/** The index after the calls chained to the expression that ends at `end` (`.then(…)…`), or -1 when one is not closed. */
+/** The index after the calls chained to the expression that ends at `end` (`.then(…)…`), or -1 if one is not closed. */
 function chainEnd(code: string, end: number): number {
   let chained = CHAINED_CALL_RE.exec(code.slice(end));
   while (chained !== null) {
@@ -220,9 +220,9 @@ export function checkedImport(code: string): { path: string; deps: number[] } | 
 const INLINED_IMPORT_RE = /\(\s*\)\s*=>\s*Promise\.resolve\(\s*\)/g;
 
 /**
- * Whether `code` passes the preload helper an import function of a module in its own chunk:
- * `() => Promise.resolve()[.then(…)…], <deps>`. It names no chunk, so the helper refuses it at run time ("cannot tell
- * which chunk the import loads") – such an import must be static.
+ * How many import functions of a module in its own chunk `code` passes the preload helper:
+ * `() => Promise.resolve()[.then(…)…], <deps>`. Such a function names no chunk, so the helper refuses it at run time
+ * ("cannot tell which chunk the import loads") – such an import must be static.
  */
 export function inlinedImports(code: string): number {
   let found = 0;

@@ -15,8 +15,8 @@ const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tas
 const isModelChange = (request: Request) =>
   request.method() === 'PUT' && /\/v1\/tasks\/[^/]+\/model$/.test(request.url());
 
-/** Stores an own Anthropic API key on the page "Model access" (06-web.md section 8.2, ADR-642), then returns to the home
- *  screen of `org`. */
+/** Stores an own Anthropic API key on the page "Model access" (06-web.md section 8.2, ADR-642), then returns to the
+ *  home screen of `org`. */
 async function storeApiKey(page: Page, org: string): Promise<void> {
   await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
