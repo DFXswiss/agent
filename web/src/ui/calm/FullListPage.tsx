@@ -1,0 +1,163 @@
+// The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
+// to the landing page, the heading, the filter bar (search and filters), the number of results, the order and the rows
+// in the shared windowed list (a window, "Load more" only on request), or the empty state. Search, order and filters
+// live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
+// D-796-4), so a link leads to the same view. The shell searches, filters
+// and orders the items it is given; the caller renders one row.
+import '../../core/i18n/lazy/calm';
+import { type ComponentType, type ReactNode, useId, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import { SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
+import { formatNumber } from '../../core/i18n';
+import type { ListId } from '../../core/lists/ids';
+import { useI18n } from '../i18n';
+import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
+import { FilterBar, type FilterDef } from './FilterBar';
+import { useQueryParam, useUrlFilters } from './useQuery';
+
+/** An order of the list; the first one is the default and leaves the address as it is. */
+export interface SortDef<T> {
+  readonly id: string;
+  readonly label: string;
+  readonly compare: (a: T, b: T) => number;
+}
+
+export interface FullListPageProps<T> {
+  readonly title: string;
+  /** The landing page this list belongs to. */
+  readonly back: { readonly to: string; readonly label: string };
+  /** The id of the list in the closed set `core/lists/ids.ts`. */
+  readonly listId: ListId;
+  /** Every loaded item, in the default order. */
+  readonly items: readonly T[];
+  readonly getKey: (item: T) => string;
+  /** One row (a stable component, defined at module level). */
+  readonly Row: ComponentType<RowProps<T>>;
+  readonly same?: (a: T, b: T) => boolean;
+  readonly rowAttributes?: (item: T) => RowAttributes;
+  /** The text the search matches; without it the page has no search. */
+  readonly text?: (item: T) => string;
+  /** The accessible name of the search field (default "Search"). */
+  readonly searchLabel?: string;
+  /** The orders to choose from; without them the page has no order control. */
+  readonly sorts?: readonly SortDef<T>[];
+  /** The filters (a stable array) and whether an item passes the chosen values. */
+  readonly filters?: readonly FilterDef[];
+  readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
+  /** Shown instead of the list when there is no item at all. */
+  readonly empty: ReactNode;
+  /** Rows added by a move of the window (default 25) and the most rows rendered (default 200). */
+  readonly page?: number;
+  readonly maxRows?: number;
+  /** Server paging of the windowed list. */
+  readonly hasMore?: boolean;
+  readonly loading?: boolean;
+  readonly onLoadMore?: () => void;
+  /** Prefix of the test ids: `<testId>.back`, `.title`, `.count`, `.sort`, `.rows`, `.none`. */
+  readonly testId?: string;
+}
+
+const NO_FILTERS: readonly FilterDef[] = [];
+
+export function FullListPage<T>(props: FullListPageProps<T>) {
+  const { title, back, items, text, sorts, filters = NO_FILTERS, matches, testId = 'calm.list' } = props;
+  const { t, locale } = useI18n();
+  const sortId = useId();
+  const searched = text !== undefined;
+  const keys = useMemo(
+    () => [...(searched ? [SEARCH_KEY] : []), ...filters.map((filter) => filter.key)],
+    [searched, filters],
+  );
+  const { values, active, set, reset } = useUrlFilters(keys);
+  const [sortValue, setSort] = useQueryParam(SORT_KEY);
+  const sort = sorts?.find((found) => found.id === sortValue) ?? sorts?.[0];
+  const query = text === undefined ? '' : values[SEARCH_KEY]!;
+  const shown = useMemo(() => {
+    const found = items.filter(
+      (item) =>
+        (text === undefined || searchMatches(text(item), query, locale)) &&
+        (matches === undefined || matches(item, values)),
+    );
+    return sort === undefined ? found : [...found].sort(sort.compare);
+  }, [items, text, query, locale, matches, values, sort]);
+  const count = (value: number) => formatNumber(value, locale);
+  return (
+    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid={testId}>
+      <header className="flex flex-col gap-1">
+        <Link
+          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"
+          to={back.to}
+          data-testid={`${testId}.back`}
+        >
+          <span aria-hidden="true">←</span>
+          {back.label}
+        </Link>
+        <h1 className="text-2xl font-semibold" data-testid={`${testId}.title`}>
+          {title}
+        </h1>
+      </header>
+      {(text !== undefined || filters.length > 0) && (
+        <FilterBar
+          {...(text !== undefined && { search: { label: props.searchLabel ?? t('calm.list.search') } })}
+          filters={filters}
+          values={values}
+          onChange={set}
+          onReset={reset}
+        />
+      )}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <p className="text-sm text-gray-700" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
+          {active.length > 0
+            ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
+            : items.length === 1
+              ? t('calm.list.count.one')
+              : t('calm.list.count', { count: count(items.length) })}
+        </p>
+        {sort !== undefined && (
+          <span className="flex min-h-11 min-w-0 items-center gap-2 text-sm">
+            <label htmlFor={sortId}>{t('calm.list.sort')}</label>
+            <select
+              id={sortId}
+              className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
+              value={sort.id}
+              onChange={(event) => setSort(event.target.value === sorts![0]!.id ? null : event.target.value)}
+              data-testid={`${testId}.sort`}
+            >
+              {sorts!.map((found) => (
+                <option key={found.id} value={found.id}>
+                  {found.label}
+                </option>
+              ))}
+            </select>
+          </span>
+        )}
+      </div>
+      <WindowedList<T>
+        listId={props.listId}
+        items={shown}
+        getKey={props.getKey}
+        Row={props.Row}
+        {...(props.same !== undefined && { same: props.same })}
+        {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
+        newest="start"
+        page={props.page ?? 25}
+        maxRows={props.maxRows ?? 200}
+        testId={`${testId}.rows`}
+        className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+        rowClassName="min-w-0 px-3 py-2"
+        {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
+        {...(props.loading !== undefined && { loading: props.loading })}
+        {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
+        empty={
+          items.length === 0 ? (
+            props.empty
+          ) : (
+            <p className="text-gray-700" data-testid={`${testId}.none`}>
+              {t('calm.list.none')}
+            </p>
+          )
+        }
+      />
+    </main>
+  );
+}

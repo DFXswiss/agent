@@ -512,6 +512,29 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'of others the user used), the people who used one subscription in the span (ADR-103) and the latest sessions ' +
       'of one person (at most SESSIONS_SHOWN = 10, ADR-103 section 5; the agent tool lists every one)',
   },
+  // the shared building blocks of calm pages (ADR-796)
+  'src/ui/calm/Overview.tsx': {
+    count: 2,
+    reason:
+      'the summary figures of an overview (at most OVERVIEW_FIGURES = 6) and the first rows of a list on a landing ' +
+      'page (at most OVERVIEW_LIMIT = 10; the whole list is a WindowedList on its sub-page, FullListPage)',
+  },
+  'src/ui/calm/ResponsiveTable.tsx': {
+    count: 3,
+    reason:
+      'a real table of the first rows of a list on a landing page (at most OVERVIEW_LIMIT = 10): the header cells ' +
+      'and the cells of its columns (a closed list of its caller) and the rows',
+  },
+  'src/ui/calm/FilterBar.tsx': {
+    count: 3,
+    reason:
+      'the filters of one sub-page (a closed list of its caller): the visible selects (at most three) and those of ' +
+      'the sheet "More filters", the chips of the active ones, and the native <option>s of one filter',
+  },
+  'src/ui/calm/FullListPage.tsx': {
+    count: 1,
+    reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
+  },
 };
 
 const SKIP = 'src/ui/lists/';
