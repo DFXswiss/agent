@@ -11,7 +11,12 @@ at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` 
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
-requested}` (actor the device, result `denied`) in a transaction of its own, after the refused one was rolled back.
+requested}` (actor the device, result `denied`) in a transaction of its own, after the refused one was rolled back,
+and removes in it the chunks the refused upload stored before: the object of that ID by the calling device while it is
+`uploading` (a complete checkpoint or another device's object is never touched). The runner never completes a refused
+object (it ends it `refused` and keeps its local copy), so these chunks would only hold the disk until `contexts.expire`
+six hours later (ADR-111 addendum 2026-12-08, rule E-67: a checkpoint above the object limit - 32 MiB by default -
+never holds the disk).
 
 **Commit** (`POST /v1/device/contexts/{object}/commit` `{manifest, sig}`, same rights; exactly ADR-072 section 3): the
 object must exist (`404`) and belong to the calling device (`403`); the manifest has the format of
@@ -224,7 +229,13 @@ class QuotaRefused(HubError):
 
 
 def record_refusal(connection: Connection, device: UUID, refused: QuotaRefused, now: datetime) -> None:
-    """The audit row of a refused chunk (module docstring); its own transaction, the refused one is rolled back."""
+    """The audit row of a refused chunk (module docstring); its own transaction, the refused one is rolled back. The
+    chunks the upload stored before are removed at once (their object, by cascade): the runner never completes a
+    refused object, and they would hold their disk space until `contexts.expire` six hours later."""
+    connection.execute(
+        "DELETE FROM hub.context_object WHERE id = %s AND author_id = %s AND state = 'uploading'",
+        (refused.object_id, device),
+    )
     session = refused.session
     append_audit(
         connection,
