@@ -294,14 +294,14 @@
   "src/agent_hub/contexts/start_failures.py": {
    "FAILURES_MAX": "retry"
   },
-  "src/agent_hub/contexts/involvement.py": {
-   "INVOLVED_MAX": "answer",
-   "SESSIONS_MAX": "answer",
-   "TASKS_MAX": "answer"
-  },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
    "max_object_bytes": "size"
+  },
+  "src/agent_hub/contexts/watch.py": {
+   "ASSIGNED_MAX": "page",
+   "ITEMS_MAX": "answer",
+   "NOTICES_MAX": "page"
   },
   "src/agent_hub/credentials/records.py": {
    "MAX_CT_CHARS": "size",
@@ -739,6 +739,9 @@
   "src/agent_runner/crypto/log/events.py": {
    "SIZE_LIMITS": "size"
   },
+  "src/agent_runner/crypto/prnotice.py": {
+   "TEXT_MAX": "size"
+  },
   "src/agent_runner/crypto/request.py": {
    "MAX_CT_BYTES": "size"
   },
@@ -927,6 +930,9 @@
    "MAX_HEADER": "size",
    "max_bytes": "size",
    "max_entries": "answer"
+  },
+  "src/agent_runner/github/watch.py": {
+   "LOCAL_MAX": "page"
   },
   "src/agent_runner/guestlink/client.py": {
    "DEFAULT_JOURNAL_LIMIT": "page",
@@ -1423,6 +1429,11 @@
   },
   "src/agent_runner/ci/setup.py": {
    "STATE_MAX_S": "time"
+  },
+  "src/agent_hub/contexts/involvement.py": {
+   "INVOLVED_MAX": "answer",
+   "SESSIONS_MAX": "answer",
+   "TASKS_MAX": "answer"
   }
  },
  "slices": {
@@ -1609,12 +1620,15 @@
   "contracts/api/device-pr-outcomes-post.response.json": {
    "/properties/items/maxItems": "answer"
   },
-  "contracts/api/objects.json": {
-   "/$defs/pr_involvement_task/properties/sessions/maxItems": "answer"
+  "contracts/api/device-pr-watch-post.request.json": {
+   "/properties/items/maxItems": "answer"
   },
-  "contracts/api/workgroup-pr-involvement.response.json": {
-   "/properties/involved/maxItems": "answer",
-   "/properties/tasks/maxItems": "answer"
+  "contracts/api/device-pr-watch-post.response.json": {
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/api/device-pr-watch.response.json": {
+   "/properties/items/maxItems": "page",
+   "/properties/notices/maxItems": "page"
   },
   "contracts/api/device-pull.request.json": {
    "/properties/cursor/maxItems": "answer"
@@ -1818,6 +1832,7 @@
    "/$defs/shared_subscription_window_use/properties/token_share/maximum": "integer",
    "/$defs/task_row/properties/number/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer",
+   "/$defs/pr_involvement_task/properties/sessions/maxItems": "answer",
    "/$defs/customer_prices/properties/tokens/maxItems": "answer",
    "/$defs/customer_prices/properties/hourly/maxItems": "answer",
    "/$defs/task_usage/properties/value_bases/maxItems": "answer",
@@ -2557,6 +2572,10 @@
    "/oneOf/0/properties/index/maximum": "answer",
    "/oneOf/1/properties/bytes/maximum": "size",
    "/oneOf/1/properties/chunks/maximum": "answer"
+  },
+  "contracts/api/workgroup-pr-involvement.response.json": {
+   "/properties/involved/maxItems": "answer",
+   "/properties/tasks/maxItems": "answer"
   }
  }
 }

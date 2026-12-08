@@ -3616,6 +3616,9 @@
             "created_at": {
               "$ref": "../common.json#/$defs/time"
             },
+            "watch": {
+              "$ref": "#/$defs/pr_watch"
+            },
             "outcome": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -3676,6 +3679,9 @@
             "outcome_at": {
               "$ref": "../common.json#/$defs/time",
               "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+            },
+            "watch": {
+              "$ref": "#/$defs/pr_watch"
             }
           },
           "required": [
@@ -3714,6 +3720,9 @@
             },
             "created_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "watch": {
+              "$ref": "#/$defs/pr_watch"
             },
             "outcome": {
               "type": "null",
@@ -4726,6 +4735,64 @@
       ],
       "additionalProperties": false,
       "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
+    },
+    "pr_watch": {
+      "description": "the merge state the device of the task's newest main session last read (ADR-608): state, the hub's time of that report, since when the link has been in a conflict without a break (also across newer conflicts) and when a session of the task was told of it; a pull request with an outcome (merged or closed) shows that outcome as its state; null before the first report",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "clean",
+                "conflict",
+                "checking",
+                "merged",
+                "closed"
+              ]
+            },
+            "checked_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "conflict_since": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "told_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "current": {
+              "type": "boolean",
+              "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them is at most 15 minutes old, checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
+            }
+          },
+          "required": [
+            "state",
+            "checked_at",
+            "conflict_since",
+            "told_at",
+            "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "attention_summary": {
       "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_paused, open_result, open_todo and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them); open_total is their sum (HOME-TOTALS).",

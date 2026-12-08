@@ -14,10 +14,11 @@
 //    first parent is the old head (a fast-forward, `force: false`), the pull request stays open, nothing merged it;
 //    the tab says "Conflicts fixed, branch updated" with that commit and the state turns "no conflict";
 // 7. the foreign pull request is linked to the task by pasting its address in the workgroup's "Pull requests" view;
-//    the paired agent tool lists both (`pr list --task`), shows the foreign one (`pr show`), finds the existing link
-//    (`pr link` answers `created: false`) and sends the instruction for it (`pr fix-conflicts`), which the same session
-//    resolves the same way on the foreign branch after checking that branch out (the runner counts a workspace that
-//    holds the merge commit of #2 as dirty for #1: merge commit with two parents, pull request open);
+//    the paired agent tool lists both with GitHub's fresh state (`pr list --task --fresh`), shows the foreign one
+//    (`pr show`), finds the existing link (`pr link` answers `created: false`) and sends the instruction for it
+//    (`pr fix-conflicts`), which the same session resolves the same way on the foreign branch after checking that
+//    branch out (the runner counts a workspace that holds the merge commit of #2 as dirty for #1: merge commit with
+//    two parents, pull request open);
 // 8. zero knowledge: the hub holds the two links as opaque tags with sealed bodies of fixed length, and none of the
 //    repository, branch, login, file, title or prompt texts reaches the hub side (plaintext scan of the database dump,
 //    the logs and what crossed the hub's links).
@@ -444,7 +445,8 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
 
   // 7b. The same through the agent tool: list, show, the existing link, and "fix conflicts" for the foreign one.
   await pairAgent(orchestrator, page, e2e.hubOrigin, HOME);
-  const listed = await agentTool(orchestrator, HOME, ['pr', 'list', '--task', task], 180_000);
+  // `--fresh`: GitHub's state right after the fix, not the state the platform keeps (ADR-608), which may be older
+  const listed = await agentTool(orchestrator, HOME, ['pr', 'list', '--task', task, '--fresh'], 180_000);
   const rows = (listed.links as Json[]).map((link) => [
     `${String(link.repo)}#${String(link.number)}`,
     link.task_id,

@@ -23,16 +23,16 @@ epoch_stale`). The client chooses `id` (a UUIDv7; never the ID of an operation, 
 with the stored row; another person, task, tag or role under that ID is `409 id_conflict`. A new row is audited
 `pr.involved {epoch, role}` (actor the user).
 
-**Reading** (`read`, `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read` checked by the route): the
-link of the tag (`link`, the `pr_link` row without epoch and tag - `store.tag_link`, with its `outcome` and
-`outcome_at` - or null: a pull request a session pushed to or
-commented on without opening it has none), every involvement row oldest first (`involved`, at most `INVOLVED_MAX`,
-`truncated` when there are more) and every task those name (`tasks`, at most `TASKS_MAX`, the link's task first, then
-by first involvement) with its state and its sessions - the main sessions and the subagents under them, oldest first,
-at most `SESSIONS_MAX` per task (`sessions_truncated`). A tag without link and without involvement answers the empty
-form (`link` null, no rows, no tasks), so a `404` means only a hub without the route (a client reads the link then).
-Only rows of the workgroup are read, so a reader sees only the workgroups they may read; a pull request
-of several workgroups has a tag in each (another key) and is read once per workgroup.
+**Reading** (`read`, `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read` checked by the route): the link
+of the tag (`link`, the `pr_link` row without epoch and tag - `store.tag_link`, with its `outcome` and `outcome_at`
+and its `watch` of ADR-608 - or null: a pull request a session pushed to or commented on without opening it has none),
+every involvement row oldest first (`involved`, at most `INVOLVED_MAX`, `truncated` when there are more) and every task
+those name (`tasks`, at most `TASKS_MAX`, the link's task first, then by first involvement) with its state and its
+sessions - the main sessions and the subagents under them, oldest first, at most `SESSIONS_MAX` per task
+(`sessions_truncated`). A tag without link and without involvement answers the empty form (`link` null, no rows, no
+tasks), so a `404` means only a hub without the route (a client reads the link then). Only rows of the workgroup are
+read, so a reader sees only the workgroups they may read; a pull request of several workgroups has a tag in each
+(another key) and is read once per workgroup.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.contexts import store
+from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
@@ -265,9 +265,13 @@ def _sessions(connection: Connection, task_id: UUID) -> tuple[list[dict[str, Any
     ], len(rows) > SESSIONS_MAX
 
 
-def read(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
-    """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it."""
+def read(connection: Connection, wg_id: UUID, epoch: int, tag: str, *, now: datetime) -> dict[str, Any]:
+    """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it. `now` is the
+    hub's time, by which the link's `watch` says whether its state is current (`watch.watches`)."""
     link = store.tag_link(connection, wg_id, epoch, tag)
+    if link is not None:
+        # the merge state the conflict watch keeps for the link (ADR-608), as the link routes answer it
+        link["watch"] = watch.watches(connection, wg_id, [(epoch, tag)], now=now).get((epoch, tag))
     rows = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"
         " ORDER BY at, id LIMIT %s",
