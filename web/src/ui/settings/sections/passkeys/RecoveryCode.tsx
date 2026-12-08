@@ -37,13 +37,19 @@ export function RecoveryCode() {
 
   useEffect(() => {
     if (identity === null) return;
+    // an answer that comes after the section is gone sets nothing (the page may be left, or the test ended, before the
+    // hub answers)
+    let live = true;
     app
       .recoveryBundle()
       .then((bundle) => hasRecoveryCode(app.userId!, identity, bundle))
       .then(
-        (has) => setStatus(has ? 'set' : 'none'),
-        () => setStatus('unknown'),
+        (has) => live && setStatus(has ? 'set' : 'none'),
+        () => live && setStatus('unknown'),
       );
+    return () => {
+      live = false;
+    };
   }, [app, identity]);
 
   const start = async () => {
