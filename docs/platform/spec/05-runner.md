@@ -3587,8 +3587,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    poll like a `404`.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text messages reach the orchestrator;
-the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+German, in one message, without personal data, a host name or an address: only text messages the user writes reach the
+orchestrator (forwarded ones do not); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 and the gap text of item 4 - some answers could not be delivered here and are in the web client. The runner tables hold IDs, offsets, states and counters, never a token or a text;
 Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
