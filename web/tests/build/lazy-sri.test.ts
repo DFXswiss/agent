@@ -10,11 +10,11 @@ import {
   checkedImport,
   closingParen,
   dynamicImportProblems,
-  inlinedImports,
   INTEGRITY_HELPER,
   lazyIntegrity,
   listAssets,
   PRELOAD_HELPER_ID,
+  sameChunkImports,
   sriHash,
 } from '../../build/sri.ts';
 
@@ -126,27 +126,46 @@ describe('dynamic imports', () => {
       "the bundler's own preload helper is in the bundle (it loads chunks without integrity)",
     ]);
   });
-
-  it('fail for an import() of a module that the bundler put into the importing chunk itself', () => {
-    // the form the bundler writes for it, minified and not: no chunk path, so the helper refuses it at run time
-    const own = [
-      'f(()=>Promise.resolve().then(()=>records_exports).then(e=>e.listOwnKeys(c)),void 0)',
-      '__vitePreload(() => Promise.resolve().then(() => author_exports), [])',
-    ].join(';');
-    expect(problems(`${HELPER};${own}`)).toEqual([
-      '/assets/index-a.js: 2 import() of a module of its own chunk, which the integrity check refuses (import it statically)',
-    ]);
-  });
 });
 
-describe('the scanner of imports of the own chunk', () => {
-  it('counts an import function of the helper, not other code that resolves a promise', () => {
-    expect(inlinedImports('f(()=>Promise.resolve().then(()=>x),__vite__mapDeps([1]))')).toBe(1);
-    expect(inlinedImports('f(() => Promise.resolve( ) , void 0)')).toBe(1);
-    // not an argument of the helper (no dependency list follows), or a chain that is not closed
-    expect(inlinedImports('const wait=()=>Promise.resolve().then(()=>x);wait()')).toBe(0);
-    expect(inlinedImports('f(()=>Promise.resolve().then(()=>x')).toBe(0);
-    expect(inlinedImports(`${HELPER};f(()=>import("./lib-c.js"),[])`)).toBe(0);
+describe('dynamic imports within one chunk', () => {
+  // `screens` holds a, b and d; `lazy` holds c: a imports b (its own chunk) and c (another chunk) dynamically, c
+  // imports a (another chunk), d imports nothing
+  const CHUNKS = [
+    { fileName: 'assets/screens-a.js', moduleIds: ['/src/a.ts', '/src/b.ts', '/src/d.ts'] },
+    { fileName: 'assets/lazy-c.js', moduleIds: ['/src/c.ts'] },
+  ];
+  const GRAPH: Record<string, string[]> = { '/src/a.ts': ['/src/b.ts', '/src/c.ts'], '/src/c.ts': ['/src/a.ts'] };
+  const dynamicImports = (id: string) => GRAPH[id] ?? [];
+
+  it('names every import() of a module of the importing chunk, and only those', () => {
+    expect(sameChunkImports(CHUNKS, dynamicImports)).toEqual([
+      'assets/screens-a.js: /src/a.ts imports /src/b.ts of its own chunk with import() (make it static)',
+    ]);
+    expect(sameChunkImports(CHUNKS, (id) => (id === '/src/c.ts' ? ['/src/a.ts'] : []))).toEqual([]);
+  });
+
+  it('fails the build from the bundle and its module graph, and passes a bundle without one', () => {
+    const generate = lazyIntegrity().generateBundle as unknown as (
+      this: { getModuleInfo(id: string): { dynamicallyImportedIds: string[] } | null; error(text: string): never },
+      options: unknown,
+      bundle: Record<string, unknown>,
+    ) => void;
+    const context = (graph: Record<string, string[]>) => ({
+      // a module without information (a virtual one) imports nothing
+      getModuleInfo: (id: string) => (id in graph ? { dynamicallyImportedIds: graph[id]! } : null),
+      error: (text: string): never => {
+        throw new Error(text);
+      },
+    });
+    const bundle = Object.fromEntries([
+      ...CHUNKS.map((chunk) => [chunk.fileName, { type: 'chunk', ...chunk }]),
+      ['assets/start.css', { type: 'asset', fileName: 'assets/start.css' }],
+    ]);
+    expect(() => generate.call(context(GRAPH), {}, bundle)).toThrow(
+      'dynamic imports the integrity check refuses:\n  assets/screens-a.js: /src/a.ts imports /src/b.ts of its own chunk',
+    );
+    expect(() => generate.call(context({ '/src/c.ts': ['/src/a.ts'] }), {}, bundle)).not.toThrow();
   });
 });
 
