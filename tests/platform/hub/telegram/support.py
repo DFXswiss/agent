@@ -12,7 +12,8 @@ ADR-471), so it is eligible for the owner's `CK`, which is stored as epoch 1. It
 - `put(...)` / `device_put(...)`: the owner's and the device's writes with the plaintext `bot_id`;
 - `rotate(record)`: the owner's `CK` rotation with its self-wrap (W3) and the record re-encrypted;
 - `link(...)` / `answer(...)`: the `telegram.link` envelope (payload `{code_hash}`) and the device's final response;
-- `status(...)`: the bridge's report `PUT /v1/device/telegram/{owner}`;
+- `status(...)`: the bridge's report `PUT /v1/device/telegram/{owner}` (for the session the hub names unless a test
+  names another), `serving_session()` and `claimed()`;
 - `hosted(...)` / `forget()`: one more hosted orchestrator of the owner, and none at all.
 """
 
@@ -21,16 +22,20 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from psycopg.types.json import Jsonb
 
+from agent_hub.agents import hosted
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from tests.platform.hub.agents.test_orchestrator import Scene, build, execute
 from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.device.support import Fleet
@@ -122,6 +127,10 @@ class Bot:
             task,
             now,
         )
+        # the snapshot a hosted orchestrator's task gets at its creation (`tasks.service._profile_snapshot`): it marks
+        # the agent of its session as the orchestrator's (`agents.keys.resolve_agent`)
+        snapshot = Jsonb(BUILTIN[ORCHESTRATOR].as_json())
+        execute(self.hub, "UPDATE hub.task SET agent_profile = %s WHERE id = %s", snapshot, task)
 
     def forget(self) -> None:
         """The owner without any hosted orchestrator (no row in either table)."""
@@ -303,10 +312,24 @@ class Bot:
         *,
         owner: str | None = None,
         device: Actor | None = None,
+        session: str | None = None,
         **options: Any,
     ) -> httpx.Response:
-        sent = {"state": state, "refused": refused, "blocked": blocked}
+        """The report of `device` for `session` (default: the session the hub names, `serving_session`, or the scene's
+        session without one)."""
+        named = session or self.serving_session() or self.scene.session
+        sent = {"session_id": named, "state": state, "refused": refused, "blocked": blocked}
         return self.client(device).put(f"/v1/device/telegram/{owner or self.user.id}", json=sent, **options)
+
+    def serving_session(self) -> str | None:
+        """The newest main session of the owner's newest hosted orchestrator (`hosted.newest_main`), None without."""
+        with self.hub.pool.connection() as connection:
+            found = hosted.newest_main(connection, uuid.UUID(self.user.id))
+        return None if found is None else str(found[0])
+
+    def claimed(self) -> bool:
+        """Whether the owner's row claims its bot."""
+        return bool(self.rows("SELECT claimed FROM hub.telegram_bot_use WHERE owner_id = %s", self.user.id)[0][0])
 
     def me(self, client: SignedClient | None = None) -> Json:
         response = (client or self.user.browser).get("/v1/me/telegram")

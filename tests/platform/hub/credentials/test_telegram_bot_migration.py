@@ -2,8 +2,9 @@
 fresh database; the change notices know the kind `telegram_bot` and keep every earlier kind (`cloudflare_pages` of
 `0090_cloudflare_pages_credential` too), the device requests the kind `telegram.link`; a user
 holds one `telegram_bot` record (the primary index `credential_owner_primary`), and `hub.telegram_bot_use` holds one
-bot per user and one user per bot - a second user with the same `bot_id` is refused by the database - with the
-closed state list, counters that are never negative, and the row goes when its record is deleted."""
+bot per user and one user per claimed bot - unclaimed rows of two users may name one `bot_id`, a second claim of it is
+refused by the database (the partial index `telegram_bot_use_bot_id_key`) - with the closed state list, counters that
+are never negative, and the row goes when its record is deleted."""
 
 from __future__ import annotations
 
@@ -51,7 +52,7 @@ def _use(writer: psycopg.Connection[Any], record_id: str, owner: str, bot_id: in
 
 def test_the_migration_follows_the_last_one_on_develop() -> None:
     stems = [item.stem for item in load_migrations()]
-    assert stems[stems.index(STEM) - 1] == "0091_device_placement_pause"
+    assert stems[stems.index(STEM) - 1] == "0092_orchestrator_profile_hosted_only"
 
 
 def test_it_applies_on_the_previous_schema_with_data(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -121,20 +122,27 @@ def test_one_bot_per_user_and_one_user_per_bot(writer: psycopg.Connection[Any]) 
     _record(writer, BOB_BOT, BOB)
     _use(writer, ALICE_BOT, ALICE, BOT_ID)
     row = writer.execute(
-        "SELECT owner_id::text, bot_id, state, refused, blocked, state_at, device_id FROM hub.telegram_bot_use"
+        "SELECT owner_id::text, bot_id, state, refused, blocked, state_at, device_id, claimed FROM hub.telegram_bot_use"
     ).fetchall()
-    assert row == [(ALICE, BOT_ID, "unchecked", 0, 0, None, None)]
-    # another user with the same bot is refused by the database
-    with pytest.raises(psycopg.errors.UniqueViolation, match="telegram_bot_use_bot_id_key"):
-        _use(writer, BOB_BOT, BOB, BOT_ID)
-    # the same user with a second row is refused as well
+    assert row == [(ALICE, BOT_ID, "unchecked", 0, 0, None, None, False)]
+    # the same user with a second row is refused
     with pytest.raises(psycopg.errors.UniqueViolation, match="telegram_bot_use_owner_id_key"):
         _use(writer, BOB_BOT, ALICE, BOT_ID + 1)
     # a row needs its record
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         _use(writer, ALICE_SECOND, BOB, BOT_ID + 1)
-    _use(writer, BOB_BOT, BOB, BOT_ID + 1)
-    assert writer.execute("SELECT count(*) FROM hub.telegram_bot_use").fetchall() == [(2,)]
+    # an unclaimed row blocks nobody: another user may name the same bot
+    _use(writer, BOB_BOT, BOB, BOT_ID)
+    claim = "UPDATE hub.telegram_bot_use SET claimed = true WHERE owner_id = %s"
+    writer.execute(claim, (ALICE,))
+    # a second claim of the bot is refused by the database
+    with pytest.raises(psycopg.errors.UniqueViolation, match="telegram_bot_use_bot_id_key"):
+        writer.execute(claim, (BOB,))
+    # a released claim frees the bot for the other user
+    writer.execute("UPDATE hub.telegram_bot_use SET claimed = false WHERE owner_id = %s", (ALICE,))
+    writer.execute(claim, (BOB,))
+    claimed = "SELECT owner_id::text FROM hub.telegram_bot_use WHERE claimed"
+    assert writer.execute(claimed).fetchall() == [(BOB,)]
 
 
 @pytest.mark.parametrize(

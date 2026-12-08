@@ -3,8 +3,9 @@
 - A stored `telegram_bot` record without its mirror row (a record of the new kind may exist before the mirror, see
   `0093_telegram_bot`): a repeat of its bytes is `400 request_invalid` (`stored_bot` finds no `bot_id`), and the next
   version writes the mirror row again.
-- Acceptance 6 for exception texts: every refusal the Telegram code raises on the real path - `bot_in_use` with the
-  database's unique violation as its context, a repeat under another bot, a missing `bot_id`, a device write naming
+- Acceptance 6 for exception texts: every refusal the Telegram code raises on the real path - `bot_in_use` of a write
+  naming a claimed bot, `bot_in_use` of a second claim with the database's unique violation as its context, a repeat
+  under another bot, a missing `bot_id`, a device write naming
   another bot, the other unique violation of the mirror - holds none of the canaries (the fake token, its secret part,
   the bot's name, the link code) in its message, its detail, its traceback or the captured log.
 """
@@ -92,8 +93,13 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
     record = bot.created()
     record_id = record["header"]["id"]
     other = Bot.build(world, fleet)
-    taken = other.record()
-    owner_id = uuid.UUID(bot.user.id)
+    unclaimed = other.created()  # the same bot, not claimed yet: allowed
+    assert bot.status("ok").status_code == 200  # the owner's claim
+    taken = other.record(version=2, record_id=unclaimed["header"]["id"])
+    owner_id, other_id = uuid.UUID(bot.user.id), uuid.UUID(other.user.id)
+
+    def claim(connection: Connection) -> None:
+        store.report(connection, other_id, uuid.UUID(other.device.id), store.Report("ok", 0, 0), other.hub.clock())
 
     def stray_row(connection: Connection) -> None:
         # a further record of the owner (a copy of the stored row, so every column check holds, as a non-primary
@@ -108,7 +114,8 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
         store.mirror(connection, uuid.UUID(stray), owner_id, BOT_ID + 7)
 
     cases: dict[str, tuple[Callable[[Connection], None], type[BaseException], str | None, object]] = {
-        "bot_in_use": (lambda c: _put(c, other, taken, 0, BOT_ID), HubError, "id_conflict", {"reason": "bot_in_use"}),
+        "bot_in_use": (lambda c: _put(c, other, taken, 1, BOT_ID), HubError, "id_conflict", {"reason": "bot_in_use"}),
+        "claim_in_use": (claim, HubError, "id_conflict", {"reason": "bot_in_use"}),
         "repeat_other_bot": (lambda c: _put(c, bot, record, 0, BOT_ID + 1), HubError, "request_invalid", POINTER),
         "missing_bot_id": (lambda c: _put(c, bot, record, 0, None), HubError, "request_invalid", POINTER),
         "device_other_bot": (
@@ -125,20 +132,23 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
         if isinstance(error, HubError):
             assert (error.code, error.detail) == (code, detail), name
         found.append(_texts(error))
-    # the refusal of a bot in use keeps the database's violation only as its context, never as a message of its own
-    conflict = _raised(bot, cases["bot_in_use"][0], HubError)
+    # the refusal of a second claim keeps the database's violation only as its context, never as a message of its own
+    conflict = _raised(bot, cases["claim_in_use"][0], HubError)
     assert str(conflict) == "id_conflict"
     assert isinstance(conflict.__context__, psycopg.errors.UniqueViolation)
     assert cast(Any, conflict.__context__).diag.constraint_name == store.BOT_CONSTRAINT
     # nothing of those attempts stayed
     assert bot.stored()[0][:2] == (record_id, BOT_ID)
-    assert other.stored() == []
+    assert other.stored()[0][1:3] == (BOT_ID, "unchecked")
+    assert not other.claimed()
     # the same refusals through the routes
-    refused_put = other.put(other.record(), 0)
+    refused_put = other.put(taken, 1)
     assert refused_put.status_code == 409, refused_put.text
+    refused_claim = other.status("ok")
+    assert refused_claim.status_code == 409, refused_claim.text
     wrong = bot.put(record, 0, bot_id=BOT_ID + 1, extensions=NO_CONTRACT)
     assert wrong.status_code == 400, wrong.text
-    found.extend((refused_put.text, wrong.text, caplog.text))
+    found.extend((refused_put.text, refused_claim.text, wrong.text, caplog.text))
     text = "\n".join(found)
     for canary in CANARIES:
         assert canary not in text, canary

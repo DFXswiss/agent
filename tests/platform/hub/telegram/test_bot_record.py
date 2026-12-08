@@ -1,9 +1,11 @@
 """U-HUB-telegram (I2): the user's `telegram_bot` record carries the plaintext `bot_id`, mirrored in
 `hub.telegram_bot_use` in the record's transaction - required for this kind and refused for every other kind
 (`400 request_invalid`, pointer `/bot_id`), inserted on create, unchanged on an update with the same `bot_id`, replaced
-(status reset) by another one; another user's bot is `409 id_conflict` with reason `bot_in_use`, decided by the unique
-constraint (also for two concurrent writes); a device answering `telegram.link` names the stored `bot_id` unchanged;
-`DELETE` removes the row by cascade; a `CK` rotation keeps it."""
+(status reset) by another one; a bot another user claims (its device reported `ok`) is `409 id_conflict` with reason
+`bot_in_use`, for a write and for a device's claim, decided by the partial unique index (also for two concurrent
+claims); a bot ID named without its token blocks nobody, and `token_revoked` or `mismatch` releases a claim; a device
+answering `telegram.link` names the stored `bot_id` unchanged; `DELETE` removes the row by cascade; a `CK` rotation
+keeps it."""
 
 from __future__ import annotations
 
@@ -87,12 +89,14 @@ def test_the_bot_id_only_and_always_for_the_telegram_bot(bot: Bot) -> None:
 
 def test_two_users_never_share_a_bot(world: World, fleet: Fleet, bot: Bot) -> None:
     bot.created()
+    assert bot.status("ok").status_code == 200  # the owner's device confirmed the token: the bot is claimed
+    assert bot.claimed()
     other = Bot.build(world, fleet)
     taken = other.put(other.record(), 0)
     refused(taken, 409, "id_conflict", "bot_in_use")
     assert other.stored() == []
     assert other.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", other.user.id) == [(0,)]
-    # another bot is fine, and moving to a bot in use is refused as well
+    # another bot is fine, and moving to a claimed bot is refused as well
     first = other.record(sealed=body(555000111))
     assert other.put(first, 0, bot_id=555000111).status_code == 200
     moved = other.record(version=2, record_id=first["header"]["id"])
@@ -103,19 +107,69 @@ def test_two_users_never_share_a_bot(world: World, fleet: Fleet, bot: Bot) -> No
     assert other.put(moved, 1).json() == {"version": 2}
 
 
-def test_concurrent_writes_of_one_bot_store_exactly_one(world: World, fleet: Fleet, bot: Bot) -> None:
-    """The unique constraint decides (no racy pre-check): exactly one of two concurrent writes wins."""
+def test_a_bot_id_without_its_token_never_blocks_the_owner(world: World, fleet: Fleet, bot: Bot) -> None:
+    """Defect 10 of Review 1: whoever stores another person's bot ID first (the ID is no secret) claims nothing. The
+    owner stores the bot, the owner's device confirms the token and claims it; the squatter's device reports what its
+    `getMe` found (`mismatch`, another bot, or `token_revoked`, `401`) and never claims; its `ok` would be refused."""
+    squatter = Bot.build(world, fleet)
+    squatted = squatter.created()  # the owner's bot ID with a token that is not the bot's
+    assert not squatter.claimed()
+    # the owner is not blocked: an unconfirmed row claims nothing
+    record = bot.created()
+    assert bot.stored()[0][:3] == (record["header"]["id"], BOT_ID, "unchecked")
+    # the squatter's device: `getMe` named another bot, then Telegram refused the token - no claim either way
+    for state in ("mismatch", "token_revoked"):
+        assert squatter.status(state).status_code == 200
+        assert not squatter.claimed()
+    # the owner's device confirms the token: the claim holds, the squatter's `ok` and next write are refused
+    assert bot.status("ok").status_code == 200
+    assert bot.claimed()
+    refused(squatter.status("ok"), 409, "id_conflict", "bot_in_use")
+    assert squatter.stored()[0][2] == "token_revoked"  # the refused report wrote nothing
+    refused(squatter.put(squatter.record(version=2, record_id=squatted["header"]["id"]), 1), 409, "id_conflict")
+
+
+def test_a_failed_check_releases_the_claim(world: World, fleet: Fleet, bot: Bot) -> None:
+    """A claim follows the device's check: states without a check result keep it, `token_revoked` and `mismatch`
+    release it, and the bot is free for another user's confirmed token; another bot of the record drops the claim."""
+    record = bot.created()
+    assert bot.status("ok").status_code == 200
+    for state in ("conflict", "unreachable"):
+        assert bot.status(state).status_code == 200
+        assert bot.claimed(), state
     other = Bot.build(world, fleet)
+    for state in ("token_revoked", "mismatch"):
+        assert bot.status("ok").status_code == 200
+        assert bot.claimed()
+        assert bot.status(state).status_code == 200
+        assert not bot.claimed(), state
+    assert other.put(other.record(), 0).status_code == 200
+    assert other.status("ok").status_code == 200
+    assert other.claimed()
+    refused(bot.status("ok"), 409, "id_conflict", "bot_in_use")
+    # the first owner moves to another bot: its row starts unclaimed for the new bot
+    moved = bot.record(version=2, record_id=record["header"]["id"], sealed=body(555000111))
+    assert bot.put(moved, 1, bot_id=555000111).json() == {"version": 2}
+    assert bot.stored()[0][1:3] == (555000111, "unchecked")
+    assert not bot.claimed()
+    assert bot.status("ok").status_code == 200
+    assert bot.claimed()
+
+
+def test_concurrent_claims_of_one_bot_keep_exactly_one(world: World, fleet: Fleet, bot: Bot) -> None:
+    """The partial unique index decides: of two users who both stored one bot, exactly one concurrent claim wins."""
+    other = Bot.build(world, fleet)
+    for owner in (bot, other):
+        owner.created()
     barrier = threading.Barrier(2, timeout=30)
     outcomes: list[tuple[int, Any]] = []
 
-    def write(owner: Bot) -> None:
-        record = owner.record()
+    def claim(owner: Bot) -> None:
         barrier.wait()
-        response = owner.put(record, 0)
+        response = owner.status("ok")
         outcomes.append((response.status_code, response.json()))
 
-    threads = [threading.Thread(target=write, args=(owner,)) for owner in (bot, other)]
+    threads = [threading.Thread(target=claim, args=(owner,)) for owner in (bot, other)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -123,7 +177,7 @@ def test_concurrent_writes_of_one_bot_store_exactly_one(world: World, fleet: Fle
         assert not thread.is_alive()
     assert sorted(status for status, _ in outcomes) == [200, 409]
     assert [answer["detail"] for status, answer in outcomes if status == 409] == [{"reason": "bot_in_use"}]
-    assert bot.rows("SELECT count(*) FROM hub.telegram_bot_use WHERE bot_id = %s", BOT_ID) == [(1,)]
+    assert bot.rows("SELECT count(*) FROM hub.telegram_bot_use WHERE bot_id = %s AND claimed", BOT_ID) == [(1,)]
 
 
 def test_another_unique_violation_is_not_a_bot_in_use(bot: Bot) -> None:

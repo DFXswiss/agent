@@ -1,7 +1,9 @@
 """U-HUB-telegram (I5): the status of the owner's bot, metadata only. `PUT /v1/device/telegram/{owner}` by the device of
-the newest main session of the owner's hosted orchestrator writes state, counters, `state_at` and the device (audit
-`telegram.status` on a change, nothing on an unchanged report); an unknown, malformed or foreign owner is `404`, another
-device `403`, an owner without a `telegram_bot` record `404`. `GET /v1/me/telegram` answers `{"telegram": null}` or the
+the newest main session of the owner's newest hosted orchestrator, naming that session, writes state, counters,
+`state_at` and the device (audit `telegram.status` on a change, nothing on an unchanged report); an unknown, malformed
+or foreign owner is `404`, another device or another session `403 device_not_assigned` (also another hosted
+orchestrator's session on the same device; closing the newer orchestrator hands the status back to the older one's
+session), an owner without a `telegram_bot` record `404`. `GET /v1/me/telegram` answers `{"telegram": null}` or the
 metadata, with the read audit `read.me.telegram`."""
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.telegram import routes, store
 from tests.platform.hub.agents.support import stored_agent
-from tests.platform.hub.agents.test_orchestrator import insert_session, refused
+from tests.platform.hub.agents.test_orchestrator import execute, insert_session, refused
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.telegram.support import BOT_ID, NO_CONTRACT, Bot
@@ -74,14 +76,17 @@ def test_every_reported_state_is_accepted(bot: Bot) -> None:
         assert bot.status(state, 1, 2).status_code == 200, state
     assert bot.stored()[0][2] == store.REPORTED[-1]
     # `unchecked` is the hub's own state until a device reports: the hub refuses it, not only the contract
+    session = bot.scene.session
     for body in (
-        {"state": "unchecked", "refused": 0, "blocked": 0},
-        {"state": "unknown", "refused": 0, "blocked": 0},
-        {"state": "ok", "refused": -1, "blocked": 0},
+        {"session_id": session, "state": "unchecked", "refused": 0, "blocked": 0},
+        {"session_id": session, "state": "unknown", "refused": 0, "blocked": 0},
+        {"session_id": session, "state": "ok", "refused": -1, "blocked": 0},
+        {"state": "ok", "refused": 0, "blocked": 0},
+        {"session_id": "x", "state": "ok", "refused": 0, "blocked": 0},
     ):
         response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=body, extensions=NO_CONTRACT)
         assert response.status_code == 400, response.text
-    extra = {"state": "ok", "refused": 0, "blocked": 0, "token": "x"}
+    extra = {"session_id": session, "state": "ok", "refused": 0, "blocked": 0, "token": "x"}
     response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=extra, extensions=NO_CONTRACT)
     assert response.status_code == 400, response.text
 
@@ -89,21 +94,21 @@ def test_every_reported_state_is_accepted(bot: Bot) -> None:
 def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet: Fleet, bot: Bot) -> None:
     bot.created()
     # another device, also one eligible for the owner, is refused
-    refused(bot.status(device=bot.other_device()), 403, "forbidden")
-    refused(bot.status(device=bot.other_device(assigned=False)), 403, "forbidden")
+    refused(bot.status(device=bot.other_device()), 403, "device_not_assigned")
+    refused(bot.status(device=bot.other_device(assigned=False)), 403, "device_not_assigned")
     # unknown and malformed owners, and an owner whose hosted orchestrator runs elsewhere
     refused(bot.status(owner=uuid7()), 404, "not_found")
     refused(bot.status(owner="x", extensions=NO_CONTRACT), 404, "not_found")
     other = Bot.build(world, fleet)
     # one bot serves one user: the other owner has a bot of its own
     assert other.put(other.record(), 0, bot_id=BOT_ID + 1).status_code == 200
-    refused(bot.status(owner=other.user.id), 403, "forbidden")
+    refused(bot.status(owner=other.user.id), 403, "device_not_assigned")
     assert other.stored()[0][2] == "unchecked"
     # a newer main session moves the right to its device
     moved = bot.other_device()
     bot.hub.clock.advance(1)
     insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
-    refused(bot.status(), 403, "forbidden")
+    refused(bot.status(), 403, "device_not_assigned")
     assert bot.status(device=moved).status_code == 200
     # a session without a device yet, and no hosted orchestrator at all, serve nobody
     bot.hub.clock.advance(1)
@@ -139,3 +144,54 @@ def test_no_device_and_no_other_user_reads_the_status(world: World, fleet: Fleet
     assert bot.me(agent) == bot.me()
     sent = {"state": "ok", "refused": 0, "blocked": 0}
     refused(agent.put(f"/v1/device/telegram/{bot.user.id}", json=sent, extensions=NO_CONTRACT), 403, "forbidden")
+
+
+def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
+    """Defects 4 and 5 of Review 1: the status names its session. Two hosted orchestrators of the owner on one device:
+    only the newest one's newest main session reports (the older one's session on the same device is refused, as an
+    older main session of the newest one is), and closing the newer orchestrator hands the channel back to the older
+    one's session."""
+    bot.created()
+    first = bot.scene.session
+    assert bot.status(session=first).status_code == 200
+    # a second, newer hosted orchestrator on the same device takes the channel over
+    bot.hub.clock.advance(1)
+    task, second = insert_session(bot.hub, bot.scene.draft, bot.user, bot.device)
+    bot.hosted(task, 2)
+    assert bot.serving_session() == second
+    refused(bot.status("unreachable", session=first), 403, "device_not_assigned")
+    assert bot.status("unreachable", session=second).status_code == 200
+    # an older main session of the newest orchestrator is refused as well
+    bot.hub.clock.advance(1)
+    _task, newer = insert_session(bot.hub, bot.scene.draft, bot.user, bot.device, task=task)
+    refused(bot.status("ok", session=second), 403, "device_not_assigned")
+    assert bot.status("ok", session=newer).status_code == 200
+    # closing the newer orchestrator hands the channel back: the older one's session reports again
+    execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", task)
+    assert bot.serving_session() == first
+    refused(bot.status("conflict", session=newer), 403, "device_not_assigned")
+    assert bot.status("conflict", session=first).status_code == 200
+    assert [row[5]["state"] for row in audits(bot)] == ["ok", "unreachable", "ok", "conflict"]
+
+
+def test_a_hosted_orchestrator_without_a_main_session_serves_nobody(bot: Bot) -> None:
+    """`hosted.newest_main` is None for a hosted orchestrator whose task has no main session yet."""
+    bot.created()
+    bot.hub.clock.advance(1)
+    task = uuid7()
+    now = bot.hub.clock()
+    execute(
+        bot.hub,
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s)",
+        task,
+        bot.scene.draft.id,
+        bot.scene.draft.default_wg,
+        bot.user.id,
+        now,
+        now,
+        now,
+    )
+    bot.hosted(task, 2)
+    assert bot.serving_session() is None
+    refused(bot.status(session=bot.scene.session), 404, "not_found")

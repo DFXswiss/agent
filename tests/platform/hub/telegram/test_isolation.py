@@ -47,7 +47,7 @@ def test_a_second_user_and_a_foreign_device_reach_nothing_of_the_owner(world: Wo
     written = bot.record(version=2, record_id=record_id, author=foreign)
     refused(bot.device_put(written, 1, request_id, device=foreign), 403, "forbidden")
     refused(client.get(f"/v1/device/requests/{request_id}"), 404, "not_found")
-    refused(bot.status("mismatch", 9, 9, device=foreign), 403, "forbidden")
+    refused(bot.status("mismatch", 9, 9, device=foreign), 403, "device_not_assigned")
     # the owner's own device of another user's request: its link is not the device's either
     other_request = other.linked()
     refused(bot.client().get(f"/v1/device/requests/{other_request}"), 404, "not_found")
@@ -74,6 +74,7 @@ def test_the_hub_stores_and_returns_no_token(
     written = bot.record(version=2, record_id=record_id, author=bot.device, sealed=linked)
     assert kept(bot.device_put(written, 1, request_id)).status_code == 200
     kept(bot.device_put(written, 1, request_id, bot_id=BOT_ID + 1, extensions=NO_CONTRACT))
+    assert kept(bot.status("ok", 3, 2)).status_code == 200  # the device's `getMe` confirmed the token: the claim
     assert kept(bot.status("conflict", 3, 2)).status_code == 200
     kept(bot.status(owner="x", extensions=NO_CONTRACT))
     kept(bot.user.browser.get("/v1/me/telegram"))
@@ -81,7 +82,7 @@ def test_the_hub_stores_and_returns_no_token(
     other = Bot.build(world, fleet)
     kept(other.put(other.record(sealed=body()), 0))  # refused: bot_in_use
     kept(bot.put(bot.record(version=3, record_id=record_id), 2, bot_id=None, extensions=NO_CONTRACT))
-    assert len(answers) == 9
+    assert len(answers) == 10
     assert sorted({answer.status_code for answer in answers}) == [200, 400, 404, 409]
     texts = {
         "answers": "\n".join(answer.text for answer in answers),

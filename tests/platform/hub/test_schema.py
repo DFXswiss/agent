@@ -747,6 +747,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("blocked", INT),
         ("state_at", TS),
         ("device_id", U),
+        ("claimed", BOOL),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1250,9 +1251,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
-        # one bot per user and one user per bot (migration 0093_telegram_bot, ADR-706)
+        # one bot per user (migration 0093_telegram_bot, ADR-706; one user per claimed bot: `test_partial_unique`)
         ("telegram_bot_use", "owner_id"),
-        ("telegram_bot_use", "bot_id"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1261,6 +1261,16 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         (f"hub.{table}",),
     ).fetchall()
     assert any(f"({columns})" in row[0] for row in rows), rows
+
+
+def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
+    """One user per claimed bot (migration 0093_telegram_bot, ADR-706 section 2): `bot_id` is unique among the claimed
+    rows only."""
+    rows = owner.execute(
+        "SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = 'hub.telegram_bot_use'::regclass"
+        " AND indisunique AND indexrelid = 'hub.telegram_bot_use_bot_id_key'::regclass"
+    ).fetchall()
+    assert [row[0].split(" USING btree ")[1] for row in rows] == ["(bot_id) WHERE claimed"]
 
 
 @pytest.mark.parametrize(
@@ -1502,6 +1512,7 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
         ("telegram_bot_use", "state", "'unchecked'::text"),
         ("telegram_bot_use", "refused", "0"),
         ("telegram_bot_use", "blocked", "0"),
+        ("telegram_bot_use", "claimed", "false"),
     ],
 )
 def test_defaults(owner: psycopg.Connection[Any], table: str, column: str, default: str) -> None:
