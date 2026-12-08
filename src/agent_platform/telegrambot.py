@@ -55,7 +55,7 @@ from agent_platform.credentials import (
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.agent import crockford32
 from agent_runner.crypto.encoding import format_time
-from agent_runner.telegram.forms import BOT_KIND, LINK_KIND, STATES, code_hash
+from agent_runner.telegram.forms import BOT_KIND, LINK_KIND, MAX_BOT_ID, STATES, code_hash
 
 KIND = BOT_KIND
 PATH = f"/v1/me/credentials/{KIND}"
@@ -82,7 +82,7 @@ def parse_token(text: str) -> tuple[str, int]:
     token is never part of an error."""
     token = text.strip()
     match = TELEGRAM_TOKEN_RE.fullmatch(token)
-    if match is None or int(match.group(1)) > 2**53 - 1:
+    if match is None or int(match.group(1)) > MAX_BOT_ID:
         raise PlatformError("invalid_argument", reason="invalid_token")
     return token, int(match.group(1))
 

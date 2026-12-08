@@ -28,6 +28,8 @@ GOOD = {"user_id": USER, "chat_id": CHAT, "linked_at": LINKED_AT}
         {"bot_id": 7},
         {"bot_id": True},
         {"bot_id": 0},
+        {"token": f"{2**53}:FAKE-test-token-not-real-000000000000", "bot_id": 2**53},  # above the largest bot ID
+        {"token": "1" * 17 + ":FAKE-test-token-not-real-000000000000", "bot_id": int("1" * 17)},  # 17 digits
         {"accounts": "none"},
         {"accounts": [GOOD] * 11},
         {"accounts": ["x"]},
@@ -49,6 +51,8 @@ def test_a_body_of_another_form_is_invalid(change: dict[str, Any]) -> None:
 def test_the_metadata_of_a_body() -> None:
     token, bot_id, accounts = bot.checked(bot_body())
     assert (token, bot_id) == (TOKEN, BOT_ID)
+    largest = f"{forms.MAX_BOT_ID}:FAKE-test-token-not-real-000000000000"  # the largest bot ID: 16 digits
+    assert bot.checked({**bot_body(), "token": largest, "bot_id": forms.MAX_BOT_ID})[1] == forms.MAX_BOT_ID
     found = bot.Bot(version=1, bot_id=bot_id, accounts=accounts)
     assert found.account(USER) == bot.Account(USER, CHAT, LINKED_AT)
     assert found.account(CHAT + 1) is None

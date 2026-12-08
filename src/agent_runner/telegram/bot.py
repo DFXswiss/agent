@@ -30,7 +30,7 @@ from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.orgs.db import session
 from agent_runner.telegram import client as telegram_client
-from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS
+from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS, MAX_BOT_ID
 
 KIND = BOT_KIND
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
@@ -97,10 +97,10 @@ def accounts_of(body: Mapping[str, Any]) -> tuple[Account, ...]:
 
 
 def checked(body: Mapping[str, Any]) -> tuple[str, int, tuple[Account, ...]]:
-    """`(token, bot_id, accounts)` of a body whose `bot_id` is its token's numeric prefix."""
+    """`(token, bot_id, accounts)` of a body whose `bot_id` is its token's numeric prefix, at most `MAX_BOT_ID`."""
     token, bot_id = body.get("token"), body.get("bot_id")
     match = telegram_client.TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
-    if match is None or not _positive(bot_id) or int(match.group(1)) != bot_id:
+    if match is None or not _positive(bot_id) or int(match.group(1)) != bot_id or cast(int, bot_id) > MAX_BOT_ID:
         raise CredentialUnavailable("invalid")
     return str(token), cast(int, bot_id), accounts_of(body)
 

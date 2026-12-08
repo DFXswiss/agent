@@ -27,7 +27,7 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app_form import app_of, is_app
-from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS, TOKEN_PATTERN
+from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS, MAX_BOT_ID, TOKEN_PATTERN
 
 KINDS = (
     "github",
@@ -246,7 +246,7 @@ def valid_telegram_bot(body: dict[str, Any]) -> bool:
     match = TELEGRAM_TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
     return (
         match is not None
-        and _count(body["bot_id"], 1, 2**53 - 1)
+        and _count(body["bot_id"], 1, MAX_BOT_ID)
         and match.group(1) == str(body["bot_id"])
         and (username is None or _text(username, TELEGRAM_USERNAME_RE))
         and isinstance(accounts, list)

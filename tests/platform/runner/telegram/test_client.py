@@ -409,7 +409,17 @@ def test_the_error_holds_its_kind_only_and_refuses_unknown_kinds() -> None:
 
 @pytest.mark.parametrize(
     "token",
-    ["", "no token", "123456789:short", f"{TOKEN}/x", f"{TOKEN}?x=1", f"abc:{SECRET}", f" {TOKEN}", f"{TOKEN}\n"],
+    [
+        "",
+        "no token",
+        "123456789:short",
+        f"{TOKEN}/x",
+        f"{TOKEN}?x=1",
+        f"abc:{SECRET}",
+        f" {TOKEN}",
+        f"{TOKEN}\n",
+        f"{'1' * 17}:{SECRET}",  # a bot ID has at most 16 digits
+    ],
 )
 def test_a_malformed_token_is_refused_without_naming_it(token: str) -> None:
     with pytest.raises(ValueError, match="not a Telegram bot token") as caught:
