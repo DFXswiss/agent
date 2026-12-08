@@ -2072,7 +2072,9 @@ there).
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
-`subscriptions`, rule E-58) – no device choice – and continue as the relay of the credentials section (link in a new
+`subscriptions`, rule E-58) – no device choice; without such a device the flow says so and names a missing login
+program when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
+subscription's own mailbox do) – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does

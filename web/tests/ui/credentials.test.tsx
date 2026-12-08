@@ -2,7 +2,7 @@
 // jsdom (06-web.md sections 5.2, 8.2, 11 job 5): every state of the forms, the device-request flows with sealed device
 // responses (Claude login relay and automation, credential and mailbox checks), the list with delete, and that no
 // token, key or password reaches the DOM.
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
@@ -418,10 +418,15 @@ describe('Claude subscription', () => {
     expect(failed).toHaveAttribute('data-code', 'login_cli_missing');
     expect(failed).toHaveTextContent('the login program is missing on the device');
     expect(screen.queryByTestId('claude.start')).toBeNull();
-    // an older device that runs no login at all: no cause to name, the general text
+    // an online device that runs no login at all (an older runner): it is not called offline
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, [])] }));
     fireEvent.click(screen.getByTestId('claude.devices.retry'));
-    expect(await screen.findByTestId('claude.devices.failed')).toHaveAttribute('data-code', '');
+    expect(await screen.findByTestId('claude.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
+    expect(screen.getByTestId('claude.devices.failed')).toHaveTextContent('needs a newer release of the device');
+    // a device that can run it but is offline: no device is online
+    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t), online: false }] }));
+    fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    await waitFor(() => expect(screen.getByTestId('claude.devices.failed')).toHaveAttribute('data-code', ''));
     expect(screen.getByTestId('claude.devices.failed')).toHaveTextContent('No execution device is online.');
     // once the program is there, the device is offered and the login goes to it
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t)] }));

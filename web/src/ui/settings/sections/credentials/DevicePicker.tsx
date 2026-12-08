@@ -2,7 +2,8 @@
 // GitHub connect (`connectDevices`: automatic assignment of a fresh org first, devices the verified logs confirm, the
 // online one of the default workgroup preselected, offline ones disabled), then `onPick` with the chosen device.
 // `children` adds controls to the choice (the login mode). `load` replaces that choice (the Claude login: only devices
-// that can run it, `loginDevices`); its `cause` names why there is none (`login_cli_missing`).
+// that can run it, `loginDevices`); its `cause` names why there is none (`login_cli_missing`, `device_outdated`; none:
+// no device is online).
 import { type ReactNode, useEffect, useState } from 'react';
 import { connectDevices, type DeviceChoice } from '../../../../core/github/connection';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -78,7 +79,9 @@ export function DevicePicker({
             ? t('credentials.devices.failed', { reason: reason(phase.code) })
             : phase.cause === 'login_cli_missing'
               ? t('credentials.devices.login-cli-missing')
-              : t('credentials.devices.none')}
+              : phase.cause === 'device_outdated'
+                ? t('credentials.devices.outdated')
+                : t('credentials.devices.none')}
         </p>
         <button type="button" className={BUTTON} onClick={retry} data-testid={`${testId}.devices.retry`}>
           {t('credentials.retry')}

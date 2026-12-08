@@ -4,9 +4,15 @@
 // (`LoginRequest`: open the link, paste the code, done). The token is created on the device and never reaches this page.
 // KOR-73 (ADR-100): with a device that runs logins side by side the record may be written first (own mailbox, use), the
 // login carries the subscription as its slot and may register a new account; a login that needs this is refused for
-// an older device (`no_device_available`).
+// an older device (`no_device_available`). Without a device that can run the login the flow says so and names a
+// missing login program (`loginDevices`, `login_cli_missing`; 2026-12-07).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type LoginInput, startSubscriptionLogin, subscriptionDevices } from '../../core/credentials/subscriptions';
+import {
+  type LoginInput,
+  loginDevices,
+  type NoDeviceCause,
+  startSubscriptionLogin,
+} from '../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { useReason } from '../settings/sections/github/reason';
@@ -17,7 +23,7 @@ import '../../core/i18n/lazy/subscription-login';
 
 type Phase =
   | { readonly kind: 'starting' }
-  | { readonly kind: 'none' }
+  | { readonly kind: 'none'; readonly cause: NoDeviceCause }
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
@@ -39,10 +45,10 @@ export function SubscriptionLogin({
   useEffect(() => {
     if (phase.kind !== 'starting') return;
     let closed = false;
-    subscriptionDevices(app.tasks)
+    loginDevices(app.tasks)
       .then(async (found) => {
         if (closed) return;
-        if (found.preselected === null) return setPhase({ kind: 'none' });
+        if (found.preselected === null) return setPhase({ kind: 'none', cause: found.cause });
         const prepared = await startSubscriptionLogin(app.tasks, found.preselected, first.current, found.parallel);
         if (!closed) setPhase({ kind: 'request', prepared });
       })
@@ -64,8 +70,10 @@ export function SubscriptionLogin({
         </p>
       )}
       {phase.kind === 'none' && (
-        <p role="alert" data-testid="sublogin.no-device">
-          {t('subscription-login.no-device')}
+        <p role="alert" data-testid="sublogin.no-device" data-code={phase.cause ?? ''}>
+          {phase.cause === 'login_cli_missing'
+            ? t('subscription-login.login-cli-missing')
+            : t('subscription-login.no-device')}
         </p>
       )}
       {phase.kind === 'error' && (
