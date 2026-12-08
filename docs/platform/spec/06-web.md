@@ -61,7 +61,7 @@ src/core/                 framework-free, runs unchanged in Node (Vitest) and th
   i18n/                   message catalogs `de.json`, `en.json`, error-code catalog
 src/ui/                   React components, routes, hooks (`useStore(selector)` via useSyncExternalStore)
 src/main.tsx              bootstrap: config check (§10.4), restore session, router
-tests/                    Vitest unit tests (core 100 % on its own, ui via Testing Library)
+tests/                    Vitest unit tests (core and ui 100 % on their own, ui via Testing Library)
 e2e/                      Playwright specs for web-only flows against a hub test server (full E2E in e2e/platform)
 ```
 
