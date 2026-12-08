@@ -1,6 +1,7 @@
 """The mirror of the hosted orchestrator's conversation to the linked Telegram chats (I11, outbound).
 
-Every assistant text message of the served main session (`telegram_poll.session_id`) - a `session.output` record of
+Every assistant text message of the served main session (`telegram_poll.session_id`, only while the row is `served`:
+the hub took this device's status with that session, `bridge.serving`) - a `session.output` record of
 the guest: role assistant, text only; tool calls and tool results are other kinds and never mirrored - goes once to
 every linked chat of the owner's record, in order, also the answers to prompts of the web client and the texts the
 orchestrator writes by itself. A chat gets the messages written from its `linked_at` on.
@@ -199,7 +200,7 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
     async with session(context.pool) as conn:
         poll = await store.poll(conn, owner)
         current = None if poll is None else await records.get(conn, poll.session_id)
-    if sync is None or poll is None or current is None or poll.retired or poll.state in store.STOPPED:
+    if sync is None or poll is None or current is None or not poll.served or poll.state in store.STOPPED:
         return idle
     async with bot.opened(context, owner) as (found, client):
         if not found.accounts:

@@ -31,9 +31,9 @@ makes by hand; what is new here:
   these rows - the page and the agent tool show it as it is and derive nothing themselves, so a suspended session is
   never shown as starting (2026-12-04: the page said "Orchestrator wird gestartet" for two days while the session was
   paused for model quota). `orchestrator` names the newest of them for clients before ADR-432 section 7.
-- **`newest_main_device`**: the Telegram channel runs on the device of the user's newest hosted orchestrator: the
-  device of the newest main session of the first row of `view` (`orchestrator`; `agent_hub.telegram`, the device
-  request `telegram.link`).
+- **`newest_main`** and **`newest_main_device`**: the Telegram channel runs in the newest main session of the user's
+  newest hosted orchestrator - the first row of `view` (`orchestrator`) - on its device (`agent_hub.telegram`, the
+  device request `telegram.link`).
 """
 
 from __future__ import annotations
@@ -130,13 +130,20 @@ def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> No
     )
 
 
-def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
-    """The device of the newest main session of the user's newest hosted orchestrator whose task is not closed (the
-    first row of `view`, which `GET /v1/me/orchestrator` names as `orchestrator`), None without such a hosted
-    orchestrator, without a main session or before the session has a device. The Telegram channel runs there (its
-    status, `agent_hub.telegram`, and the link request `telegram.link`, `agent_hub.requests.store`)."""
+def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] | None:
+    """`(session, device)` of the newest main session of the user's newest hosted orchestrator whose task is not closed
+    (the first row of `view`, which `GET /v1/me/orchestrator` names as `orchestrator`; the device None before the
+    session has one), None without such a hosted orchestrator or without a main session. The Telegram channel runs in
+    that session (its status, `agent_hub.telegram`)."""
     row = connection.execute(_view_sql(), (user, 1)).fetchone()
-    return None if row is None else cast(UUID | None, row[10])
+    return None if row is None or row[8] is None else (cast(UUID, row[8]), cast(UUID | None, row[10]))
+
+
+def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
+    """The device of `newest_main`, None without one: the Telegram channel runs there (also the link request
+    `telegram.link`, `agent_hub.requests.store`)."""
+    found = newest_main(connection, user)
+    return None if found is None else found[1]
 
 
 def is_hosted_task(connection: Connection, task_id: UUID) -> bool:

@@ -13,9 +13,10 @@
   (``not_found`` unknown or ended session, ``state_conflict`` not a running main session or another orchestrator,
   ``request_invalid`` a path outside the state directory, ``unavailable`` the tool failed)
 * ``POST /v1/sessions/{id}/orchestrator/telegram`` - ``{event_id, scope_seq, session_id}`` of the prompt the claimed
-  orchestrator's tool signed from the Telegram text (``not_found`` another session, ``state_conflict`` not claimed or
-  not running or the tool found no hosted orchestrator of the session's task, ``request_invalid`` a text the tool
-  refuses, ``unavailable`` the tool failed: an unknown outcome; the tool's code as ``detail.cause``)
+  orchestrator's tool signed from the Telegram text with the ID ``prompt_id`` (``not_found`` another session,
+  ``state_conflict`` not claimed or not running or the tool found no hosted orchestrator of the session's task,
+  ``request_invalid`` a text the tool refuses, ``id_conflict`` a prompt with that ID was sent before, ``unavailable``
+  the tool failed: an unknown outcome; the tool's code as ``detail.cause``)
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)
@@ -85,7 +86,9 @@ def import_state(context: ControlContext, request: Request) -> Response:
 
 def telegram(context: ControlContext, request: Request) -> Response:
     try:
-        result = orchestrator.orchestrator(context).telegram(request.params["id"], request.data["text"])
+        result = orchestrator.orchestrator(context).telegram(
+            request.params["id"], request.data["text"], request.data["prompt_id"]
+        )
     except OrchestratorError as error:
         raise HttpError(error.code, cause=error.cause) from None
     return json_response(result)

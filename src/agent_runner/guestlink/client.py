@@ -427,14 +427,16 @@ class GuestClient:
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/import"
         await self._json("orchestrator", "POST", path, json=dict(state))
 
-    async def orchestrator_telegram(self, session_id: str, text: str) -> dict[str, Any]:
+    async def orchestrator_telegram(self, session_id: str, text: str, prompt_id: str) -> dict[str, Any]:
         """Hand a text the user sent over Telegram to the session's claimed hosted orchestrator, which signs it as a
-        prompt of its own task; the answer `{event_id, scope_seq, session_id}` names that prompt. `GuestRefused` with
-        `state_conflict` or `not_found` (or `request_invalid`): nothing was sent; `unavailable` or `GuestUnreachable`
-        (a timeout among them): the outcome is unknown. The text is the user's content: only in the body, never in a
-        log line or an error."""
+        prompt of its own task with the event ID `prompt_id`; the answer `{event_id, scope_seq, session_id}` names that
+        prompt. `GuestRefused` with `state_conflict` or `not_found` (or `request_invalid`): nothing was sent;
+        `id_conflict`: a prompt with that ID was sent before; `unavailable` or `GuestUnreachable` (a timeout among
+        them): the outcome is unknown. The text is the user's content: only in the body, never in a log line or an
+        error."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram"
-        answer = await self._json("orchestrator", "POST", path, json={"text": text}, timeout=TELEGRAM_TIMEOUT_S)
+        body = {"text": text, "prompt_id": prompt_id}
+        answer = await self._json("orchestrator", "POST", path, json=body, timeout=TELEGRAM_TIMEOUT_S)
         event_id, scope_seq, session = (answer.get(key) for key in ("event_id", "scope_seq", "session_id"))
         if not isinstance(event_id, str) or type(scope_seq) is not int or not isinstance(session, str):
             raise GuestProtocolError("orchestrator")

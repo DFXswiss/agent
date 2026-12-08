@@ -16,7 +16,8 @@ learns the code itself.
   gone, so a second `/start` with the same code links nothing. A wrong code counts a miss of its sender (the Telegram
   user ID): the sender's fifth miss bars that sender from this request (`barred`, nothing compared any more), never
   the request itself, so a stranger who writes to the bot cannot end the owner's link; the request ends by a match or
-  its expiry. Without an open request (none, expired, answered) nothing is linked.
+  its expiry. A request counts the misses of at most `MAX_SENDERS` senders; any further sender is `barred` at once.
+  Without an open request (none, expired, answered) nothing is linked.
 
 `add_account` writes as the device answering the request (`PUT /v1/device/credentials/{owner}/telegram_bot`): the
 current record is read and verified (`credentials.cache.fetch`), the account is added to its body (a known `user_id`
@@ -57,6 +58,8 @@ COMMAND = "/start"
 LABEL = b"telegram-link\x00"
 CODE_LENGTH = 8
 MAX_MISSES = 5
+MAX_SENDERS = 1000
+"""Senders with a miss one request counts; a further sender counts as barred (the request's memory stays bounded)."""
 HASH_LENGTH = 43
 """Characters of the b64u text of a SHA-256 digest."""
 ATTRIBUTE = "telegram_links"
@@ -157,7 +160,7 @@ async def on_start(
     if link is None or link.taken:
         return NO_REQUEST
     misses = link.misses.get(user_id, 0)
-    if misses >= MAX_MISSES:
+    if misses >= MAX_MISSES or (user_id not in link.misses and len(link.misses) >= MAX_SENDERS):
         return BARRED
     code = _code(argument)
     if code is None or not hmac.compare_digest(code_hash(code), link.code_hash):

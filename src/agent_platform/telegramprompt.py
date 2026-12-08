@@ -7,19 +7,22 @@ account `agent-orch` with the input on stdin. It is the guest's own command (`re
 agent cannot run it, neither on a command line of the session (`relay.refused_in_session`) nor through the MCP
 server's `run` (`connector.REFUSED`), and it is not in `relay.SESSION_ALLOWED`.
 
-1. stdin `{session_id, task_id, text}`: the session the guest runs the orchestrator in, that session's task as the
-   guest recorded it, and the text (`tasks.PROMPT_MAX` characters, not blank); anything else is `invalid_argument`
-   before the hub is asked.
+1. stdin `{session_id, task_id, text, prompt_id}`: the session the guest runs the orchestrator in, that session's task
+   as the guest recorded it, the text (`tasks.PROMPT_MAX` characters, not blank) and the ID the prompt event takes (a
+   UUIDv7 the runner derives from the bot and the Telegram update, `telegram.inbound.prompt_id`); anything else is
+   `invalid_argument` before the hub is asked.
 2. `GET /v1/me/orchestrator` through the relay: unless the hub names exactly this task as the user's hosted
    orchestrator, this session as its newest main session and the orchestrator's phase as one whose main session runs
    (`telegrambot.LINK_PHASES`: running, connecting, paused), `not_orchestrator` - nothing is written. In every other
    phase (ended, stopping, closed, waiting, starting) a prompt could start a new session of the task, and a Telegram
    text never restarts an ended orchestrator.
 3. The text goes as an ordinary prompt of that task, sealed and signed by this agent (`tasks.send_prompt`) with
-   `"channel": "telegram"` in its body, through `POST /v1/tasks/{task}/prompts` (a write of
-   `agent_hub.agents.scope.ORCHESTRATION_WRITES`). The answer is `{event_id, scope_seq, session_id}`; the text is never
-   printed. No upkeep runs around it (`upkeep.around`): its writes are no orchestration writes, and the check of step 2
-   comes before any write.
+   `"channel": "telegram"` in its body and `prompt_id` as its event ID, through `POST /v1/tasks/{task}/prompts` (a
+   write of `agent_hub.agents.scope.ORCHESTRATION_WRITES`). The answer is `{event_id, scope_seq, session_id}`; the text
+   is never printed. A second device that hands the same Telegram update over (after the bot moved to it) seals another
+   event with the same ID, which the hub refuses as `409 event_conflict`: `prompt_taken`, nothing is sent twice. No
+   upkeep runs around it (`upkeep.around`): its writes are no orchestration writes, and the check of step 2 comes
+   before any write.
 """
 
 from __future__ import annotations
@@ -59,7 +62,14 @@ def telegram_prompt(account: Account, given: dict[str, Any]) -> dict[str, Any]:
     session_id, task_id = given["session_id"], given["task_id"]
     if not is_orchestrator(account.call("GET", "/v1/me/orchestrator"), session_id, task_id):
         raise PlatformError("not_orchestrator")
-    event_id, sent = tasks.send_prompt(account, task_id, given["text"], channel=CHANNEL)
+    try:
+        event_id, sent = tasks.send_prompt(
+            account, task_id, given["text"], channel=CHANNEL, event_id=given["prompt_id"]
+        )
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "event_conflict":
+            raise PlatformError("prompt_taken") from None
+        raise
     return {"event_id": event_id, "scope_seq": sent["scope_seq"], "session_id": sent["session_id"]}
 
 
@@ -67,9 +77,10 @@ def cmd_telegram_prompt(args: argparse.Namespace, context: Context) -> dict[str,
     """Step 1, then the rest on the paired account (module docstring)."""
     if not args.session or relay.relay_path() is None:
         raise PlatformError("invalid_argument")
-    given = _input(context.read_stdin(), {"session_id", "task_id", "text"})
+    given = _input(context.read_stdin(), {"session_id", "task_id", "text", "prompt_id"})
     _uuid(given["session_id"])
     _uuid(given["task_id"])
+    _uuid(given["prompt_id"])
     if not isinstance(given["text"], str):
         raise PlatformError("invalid_argument")
     tasks._prompt(given["text"])

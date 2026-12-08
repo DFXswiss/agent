@@ -1300,7 +1300,8 @@
    "MAX_HOLDS": "retry"
   },
   "src/agent_runner/telegram/linking.py": {
-   "MAX_MISSES": "retry"
+   "MAX_MISSES": "retry",
+   "MAX_SENDERS": "rate"
   },
   "src/agent_runner/telegram/mirror.py": {
    "MAX_ATTEMPTS": "retry"

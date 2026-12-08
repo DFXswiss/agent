@@ -7,10 +7,11 @@ is named by its page, never by a URL.
 from __future__ import annotations
 
 TEXT_ONLY = (
-    "Only text messages reach your orchestrator. Voice messages, pictures, files and edited messages are not passed on."
+    "Only text messages you write reach your orchestrator. Voice messages, pictures, files, forwarded and edited"
+    " messages are not passed on."
     "\n\n"
-    "Nur Textnachrichten erreichen deinen Orchestrator. Sprachnachrichten, Bilder, Dateien und bearbeitete Nachrichten"
-    " werden nicht weitergegeben."
+    "Nur Textnachrichten, die du schreibst, erreichen deinen Orchestrator. Sprachnachrichten, Bilder, Dateien,"
+    " weitergeleitete und bearbeitete Nachrichten werden nicht weitergegeben."
 )
 NOT_RUNNING = (
     'Your orchestrator is not running. Open the page "Orchestrator" in the web client to start it again.'

@@ -5,8 +5,9 @@ private chat (`chat.type == "private"`) whose `from.id` is a linked account of t
 account's chat is a prompt. A `/start` of a private chat from a person is the link (`telegram.linking`) - also from an
 account that is not linked yet; a `/start@<name>` only when `<name>` is the bot's username of the record
 (`linking.start_argument`), otherwise it is text like any other. An authorized private message of another kind
-(voice, audio, photo, document, sticker, video, an `edited_message`, any message without text) gets the fixed
-text-only answer. Everything else - another
+(voice, audio, photo, document, sticker, video, an `edited_message`, any message without text, and a forwarded
+message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer. Everything
+else - another
 person, a group or supergroup, a `channel_post`, a bot, no `from`, any other update kind - gets no answer and is counted
 `refused`.
 
@@ -19,8 +20,10 @@ offers it again):
   known on this device, or running without a claimed orchestrator (`runner.orchestrator` not relaying) - : the fixed
   "not running" text, nothing is started. Paused (`suspended`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `modes.drivers` wakes a session) and kept. Starting or resuming: kept. Running: the update is
-  stored `delivering`, then the guest's agent tool signs the text as a prompt of its own task
-  (`guestlink.orchestrator_telegram`, I7): an answer stores `accepted` with the prompt's `event_id`; `state_conflict`
+  stored `delivering`, then the guest's agent tool signs the text as a prompt of its own task with the event ID
+  `prompt_id(bot, update)` (`guestlink.orchestrator_telegram`, I7): an answer stores `accepted` with the prompt's
+  `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, another device handed this update over before
+  the bot moved here) stores `accepted` too and sends nothing; `state_conflict`
   with the cause `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed
   "not running" text at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent,
   and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest,
@@ -35,11 +38,13 @@ The text of an update is never stored or logged; the rows hold IDs and states on
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
@@ -65,6 +70,8 @@ KEEP = frozenset({"state_conflict", "not_found"})
 NOT_ORCHESTRATOR = "not_orchestrator"
 """`detail.cause` of the guest's `409 state_conflict` when the hub does not name this session as the user's running
 hosted orchestrator: answered with the fixed "not running" text at once, never held."""
+PROMPT_TAKEN = "prompt_taken"
+"""`detail.cause` of the guest's `409 id_conflict`: the hub holds the prompt of this update (module docstring)."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
 
@@ -87,6 +94,7 @@ class _Item:
     update_id: int
     attempts: int
     verdict: Verdict
+    prompt_id: str
 
     @property
     def owner(self) -> str:
@@ -95,6 +103,16 @@ class _Item:
 
 def _id(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def prompt_id(bot_id: int, update: Mapping[str, Any]) -> str:
+    """The event ID of the prompt of an update: a UUIDv7 whose millisecond part is the message's `date` (0 without one)
+    and whose random part comes from the bot and the update ID - every device derives the same ID, so the hub refuses
+    a second hand-over of one update (module docstring)."""
+    found = _message(update)
+    date = _id(found[0].get("date")) if found is not None else None
+    digest = hashlib.sha256(f"telegram-prompt:{bot_id}:{int(update['update_id'])}".encode()).digest()
+    return uuid7(max(date or 0, 0) * 1000, digest[:10])
 
 
 def _message(update: Mapping[str, Any]) -> tuple[Mapping[str, Any], object] | None:
@@ -135,7 +153,7 @@ def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
     account = bot.account(user_id)
     if account is None or account.chat_id != chat_id:
         return Verdict(REFUSE)
-    if not isinstance(text, str) or not text.strip():
+    if not isinstance(text, str) or not text.strip() or "forward_origin" in message:
         return Verdict(TEXT_ONLY, user_id, chat_id)
     return Verdict(PROMPT, user_id, chat_id, text)
 
@@ -253,7 +271,7 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     await _mark(item.context, item.owner, item.update_id, store.DELIVERING)
     try:
         async with await env.client(row) as guest:
-            answer = await guest.orchestrator_telegram(item.poll.session_id, item.verdict.text)
+            answer = await guest.orchestrator_telegram(item.poll.session_id, item.verdict.text, item.prompt_id)
     except GuestRefused as refused:
         return await _refused(item, refused)
     except (GuestError, RunnerError):
@@ -268,6 +286,9 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
 async def _refused(item: _Item, refused: GuestRefused) -> bool:
     if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
         return await _answer(item, texts.NOT_RUNNING)
+    if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:  # handed over before, by another device
+        await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
+        return True
     if refused.error in KEEP:
         return await _hold(item)
     if refused.error == "request_invalid":  # nothing was sent, and this text never will be
@@ -300,7 +321,8 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
         found = await store.update(conn, owner, update_id)
     if found is not None and found[0] in store.SETTLED:
         return SETTLED  # a duplicate delivery of an update handled before
-    item = _Item(context, poll, client, update_id, 0 if found is None else found[1], classify(update, bot))
+    attempts = 0 if found is None else found[1]
+    item = _Item(context, poll, client, update_id, attempts, classify(update, bot), prompt_id(bot.bot_id, update))
     if found is None or found[0] != store.DELIVERING:
         if item.verdict.action == START:
             return await _start(item, bot)

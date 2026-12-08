@@ -1,17 +1,22 @@
 """The Telegram bridge of the hosted orchestrator on this device (I11; 05-runner.md section 17.8; aligned by the
 reconcile step `telegram` and every `TICK_S` by the daemon task `telegram`, which stops it with the daemon).
 
-**Which owners** (`targets`): an owner is served on the device that runs the owner's hosted orchestrator's newest main
-session - a local main session (`depth` 0) whose effective rights profile is the built-in `orchestrator` (no operation
-type) in the private organization of its owner in the verified log (`orgs.book.private_refusal`), the test of
-`model.hosted`. The session is remembered in `runner.telegram_poll` and stays served after it ended (so the fixed "not
-running" text can answer) until a newer one replaces it. The hub decides whether this device still serves the owner:
-right before every `getUpdates`, and again before a batch of updates is handled, the poller sends its status (`serving`;
-an unchanged status writes nothing at the hub) and goes on only when the hub took it. A `403` (another device runs the
-owner's newest hosted orchestrator session, I5) retires the owner here until a newer session or a new record version
-comes; a `404` (no open hosted orchestrator, or its newest main session has no device yet) and an unreachable hub skip
-the poll. So a device whose session moved, also with its state still `ok`, never takes or confirms an update: Telegram
-keeps it for the device that serves. An owner without a `telegram_bot` record is not polled (the unconfigured default).
+**Which owners** (`targets`): an owner is served on the device that runs the main session the hub names - the newest
+main session of the owner's newest hosted orchestrator. Its candidates here are the local main sessions (`depth` 0)
+whose effective rights profile is the built-in `orchestrator` (no operation type) in the private organization of their
+owner in the verified log (`orgs.book.private_refusal`), the test of `model.hosted` (`candidates`, newest first). The
+newest one is remembered in `runner.telegram_poll` and stays there after it ended (so the fixed "not running" text can
+answer) until a newer one replaces it. The hub decides whether this device serves the owner with that session: right
+before every `getUpdates`, and again before a batch of updates is handled, the poller sends its status with the session
+(`serving`; an unchanged status writes nothing at the hub) and goes on only when the hub took it, which also marks the
+row `served` (the mirror sends only then). A `403` (the hub means another session: one of another device, or another
+candidate here when the owner has several hosted orchestrators on this device, I5) retires the owner and puts the next
+candidate into the row (`store.retire`); a retired owner is asked again every `IDLE_S` with that candidate, without
+opening the record, and serves again once the hub takes it - so closing a newer orchestrator hands the channel back
+to the device of the older one (ADR-706 section 10). A `404` (no open hosted orchestrator, or its newest main session
+has no device yet) and an unreachable hub skip the poll. So a device whose session moved, also with its state still
+`ok`, never takes or confirms an update: Telegram keeps it for the device that serves. An owner without a
+`telegram_bot` record is not polled (the unconfigured default).
 
 **Per owner** two asyncio tasks run, never a blocking call on the event loop:
 
@@ -21,15 +26,19 @@ keeps it for the device that serves. An owner without a `telegram_bot` record is
   `ok`; then the hub's check (`serving`) and one long poll `getUpdates(offset, POLL_TIMEOUT_S)`. Every update is
   handled in order (`telegram.inbound.handle`) and its offset confirmed (`telegram_poll.update_offset`, the next
   `getUpdates` confirms it at Telegram) only after it is settled; an update that must wait stops the batch, and a link
-  ends it (the rest is judged at the next pass with the record that names the new account). Telegram's
+  ends it (the rest is judged at the next pass with the record that names the new account). Right after a batch that
+  settled an update, `getUpdates(offset, 0)` confirms the new offset at Telegram (`_acknowledge`), before the hub is
+  asked again: a device that loses the owner then hands nothing it settled to the next one (and a prompt that still
+  reaches a second device carries the same event ID, which the hub refuses: `inbound.prompt_id`). Telegram's
   answers: `401` -> `token_revoked` (no polling, no sending until the record changes), `409` -> `conflict` (another
   poller of the same bot) with `sync.backoff.Backoff`, `429` -> wait `retry_after`, anything else -> `unreachable` with
   the backoff.
 - the **mirror** (`telegram.mirror.mirror_once`).
 
-**Status** (I5, `report`): `{state, refused, blocked}` goes to the hub (`PUT /v1/device/telegram/{owner}`) when it
-changed since the last report, once after every start of the daemon and before every poll (`serving`) - never while
-`unchecked`, the hub's own state until a device reports; metadata only, never a token or a text.
+**Status** (I5, `report`): `{session_id, state, refused, blocked}` goes to the hub (`PUT /v1/device/telegram/{owner}`)
+when it changed since the last report, once after every start of the daemon and before every poll (`serving`) - never
+while `unchecked`, the hub's own state until a device reports, and from `report` never for a retired owner (`serving`
+asks for it); metadata only, never a token or a text.
 """
 
 from __future__ import annotations
@@ -60,14 +69,15 @@ POLL_TIMEOUT_S = 25
 TICK_S = 5.0
 """Seconds between two looks of the daemon task at which owners this device serves (every reconcile run looks too)."""
 IDLE_S = 30.0
-"""Wait of an owner with nothing to do: no record, `token_revoked`, `mismatch`, retired."""
+"""Wait of an owner with nothing to do: no record, `token_revoked`, `mismatch`; and between two questions of a retired
+owner to the hub."""
 HOLD_S = 5.0
 """Wait before a kept update is offered again."""
 MIRROR_S = 2.0
 """Seconds between two passes of the mirror."""
 RETIRING = frozenset({403})
-"""The hub's answer to the status of a device that does not run the owner's newest hosted orchestrator session
-(`404` - no record at the hub - retires nothing: the next record version is reported again)."""
+"""The hub's answer to a status whose device and session are not the newest main session of the owner's newest hosted
+orchestrator (`404` - no record at the hub - retires nothing: the next record version is reported again)."""
 ATTRIBUTE = "telegram_bridge"
 SENT, REFUSED, UNREACHABLE = "sent", "refused", "unreachable"
 """The outcomes of one status report to the hub (`_send_status`)."""
@@ -100,6 +110,23 @@ async def targets(context: Any) -> list[str]:
                 seen.add(owner)
                 await store.serve(conn, owner, current.id, current.created_at)
         return [found.owner_id for found in await store.polls(conn)]
+
+
+async def candidates(context: Any, conn: AsyncConnection[Any], owner: str) -> list[str]:
+    """The IDs of the owner's hosted orchestrator main sessions on this device, newest first (module docstring)."""
+    found: list[str] = []
+    for current in reversed(await records.listed(conn)):
+        if current.depth == 0 and current.owner_id == owner and await hosted(context, conn, current):
+            found.append(current.id)
+    return found
+
+
+def following(found: list[str], current: str) -> str:
+    """The candidate after `current` (the first after the last, or when `current` is none of them); `current` without
+    candidates."""
+    if not found:
+        return current
+    return found[(found.index(current) + 1) % len(found)] if current in found else found[0]
 
 
 async def _set_state(context: Any, owner: str, state: str) -> None:
@@ -158,16 +185,32 @@ async def _settle_updates(
     context: Any, owner: str, poll: store.Poll, found: Bot, client: TelegramClient, *, updates: list[dict[str, Any]]
 ) -> float:
     """Handle the updates in order and confirm each settled one; an update that must wait stops the batch, and so does a
-    link: the rest of the batch is judged at the next pass with the record that names the new account."""
+    link: the rest of the batch is judged at the next pass with the record that names the new account. The new offset
+    goes to Telegram at once (`_acknowledge`)."""
+    wait, offset = 0.0, poll.update_offset
     for update in updates:
         outcome = await inbound.handle(context, poll, found, client, update)
         if outcome == inbound.WAIT:
-            return HOLD_S
+            wait = HOLD_S
+            break
+        offset = int(update["update_id"]) + 1
         async with session(context.pool) as conn:
-            await store.confirm(conn, owner, int(update["update_id"]) + 1)
+            await store.confirm(conn, owner, offset)
         if outcome == inbound.LINKED:
             break
-    return 0.0
+    if offset > poll.update_offset:
+        await _acknowledge(context, owner, client, offset)
+    return wait
+
+
+async def _acknowledge(context: Any, owner: str, client: TelegramClient, offset: int) -> None:
+    """`getUpdates(offset, 0)`: Telegram forgets the settled updates now, not only at the next long poll, which a device
+    that no longer serves the owner never sends (module docstring). Its answer is not handled (the next long poll gets
+    the same updates again); a failure is logged, and the next `getUpdates` confirms the offset again."""
+    try:
+        await client.get_updates(offset, 0)
+    except TelegramError as error:
+        _line(context, f"acknowledge_failed owner={owner} kind={error.kind}")
 
 
 async def _pass(
@@ -182,7 +225,7 @@ async def _pass(
 ) -> float:
     """One pass with the opened record (module docstring); the seconds until the next."""
     poll = await _with_record(context, owner, poll, found, checked)
-    if poll.retired or poll.state in store.STOPPED:
+    if poll.state in store.STOPPED:
         return IDLE_S
     wait = await _checked_bot(context, owner, found, client, backoff=backoff, checked=checked)
     if wait is not None:
@@ -214,9 +257,16 @@ async def _pass(
 
 async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[str, int]) -> float:
     """One pass of the poller (module docstring); the seconds until the next. `checked`: the record version whose
-    `getMe` passed since this daemon started, per owner."""
+    `getMe` passed since this daemon started, per owner. A retired owner is asked of the hub first, without opening
+    the record; the pass goes on only once the hub took the status."""
     async with session(context.pool) as conn:
         poll = await store.poll(conn, owner)
+    if poll is not None and poll.retired:
+        wait = await serving(context, owner, backoff)
+        if wait is not None:
+            return wait
+        async with session(context.pool) as conn:
+            poll = await store.poll(conn, owner)
     if poll is None:
         return IDLE_S
     try:
@@ -232,19 +282,19 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
 
 
 async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
-    """`PUT /v1/device/telegram/{owner}` with the status of `poll`: `SENT`, `REFUSED` (a `403` also retires the owner
-    here) or `UNREACHABLE`."""
+    """`PUT /v1/device/telegram/{owner}` with the status of `poll` and its session: `SENT` (the row is `served`),
+    `REFUSED` (a `403` also retires the owner here with the next candidate session) or `UNREACHABLE`."""
     owner = poll.owner_id
     state, refused, blocked = poll.status
+    body = {"session_id": poll.session_id, "state": state, "refused": refused, "blocked": blocked}
     try:
-        await sync.client.request(
-            "PUT", f"/v1/device/telegram/{owner}", {"state": state, "refused": refused, "blocked": blocked}
-        )
+        await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
     except HubRefusal as refusal:
         _line(context, f"status_refused owner={owner} code={refusal.code}")
         if refusal.status in RETIRING:
             async with session(context.pool) as conn:
-                await store.retire(conn, owner)
+                found = await candidates(context, conn, owner)
+                await store.retire(conn, owner, following(found, poll.session_id))
         return REFUSED
     except HubTransportError as error:
         _line(context, f"status_unreachable owner={owner} reason={error.reason}")
@@ -254,13 +304,13 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
     return SENT
 
 
-async def _reportable(context: Any, owner: str) -> tuple[Any, store.Poll] | None:
-    """The sync runtime and the owner's poll row when a status can be sent: enrolled, served, not retired and not
-    `unchecked` - what the hub shows until a device reports (`device-telegram-put.request.json`)."""
+async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, store.Poll] | None:
+    """The sync runtime and the owner's poll row when a status can be sent: enrolled, served, not `unchecked` - what
+    the hub shows until a device reports (`device-telegram-put.request.json`) - and, unless `retired`, not retired."""
     sync = runtime(context)
     async with session(context.pool) as conn:
         poll = await store.poll(conn, owner)
-    if sync is None or poll is None or poll.retired or poll.state == "unchecked":
+    if sync is None or poll is None or (poll.retired and not retired) or poll.state == "unchecked":
         return None
     return sync, poll
 
@@ -268,18 +318,19 @@ async def _reportable(context: Any, owner: str) -> tuple[Any, store.Poll] | None
 async def report(context: Any, owner: str, *, force: bool = False) -> bool:
     """Tell the hub the status when it changed (or `force`, after a start); module docstring. False only when the hub
     could not be reached (the report is due again)."""
-    found = await _reportable(context, owner)
+    found = await _reportable(context, owner, retired=False)
     if found is None or (not force and found[1].reported == found[1].status):
         return True
     return await _send_status(context, *found) != UNREACHABLE
 
 
 async def serving(context: Any, owner: str, backoff: Backoff) -> float | None:
-    """Whether this device still serves the owner, asked of the hub right before a poll (module docstring): None when
-    the hub took the status, so this device runs the newest main session of the owner's newest hosted orchestrator;
-    else the wait - `IDLE_S` when another device serves (`403`, retired here), nobody does (`404`) or no status can be
-    sent, the backoff when the hub could not be reached."""
-    found = await _reportable(context, owner)
+    """Whether this device serves the owner with the row's session, asked of the hub right before a poll and every
+    `IDLE_S` for a retired owner (module docstring): None when the hub took the status, so this device runs the newest
+    main session of the owner's newest hosted orchestrator; else the wait - `IDLE_S` when the hub means another
+    session (`403`, retired here with the next candidate), nobody does (`404`) or no status can be sent, the backoff
+    when the hub could not be reached."""
+    found = await _reportable(context, owner, retired=True)
     if found is None:
         return IDLE_S
     sent = await _send_status(context, *found)

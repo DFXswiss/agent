@@ -25,10 +25,11 @@ session users (and Claude Code) can neither read the key nor start the tool.
   or the runner's refusal (``refused``, ``hub_unreachable``, ``too_large``) or ``timeout`` as the error code.
 * ``mcp_socket(session_id)`` (op ``orchestrator.mcp`` on ``api.sock``): the tool's MCP socket for the session that is
   the claimed orchestrator, ``not_found`` for every other session.
-* ``telegram(session_id, text)`` (``POST /v1/sessions/{id}/orchestrator/telegram``): a text the runner received over
-  Telegram from the user's linked account. Only for the session that is the claimed orchestrator of this VM in a
-  running state (``not_found`` for every other session, ``state_conflict`` for the orchestrator's session while it is
-  not claimed or not running, or while the guest does not know its task). The tool (``agent-platform telegram-prompt
+* ``telegram(session_id, text, prompt_id)`` (``POST /v1/sessions/{id}/orchestrator/telegram``): a text the runner
+  received over Telegram from the user's linked account, with the ID its prompt event takes. Only for the session that
+  is the claimed orchestrator of this VM in a running state (``not_found`` for every other session,
+  ``state_conflict`` for the orchestrator's session while it is not claimed or not running, or while the guest does
+  not know its task). The tool (``agent-platform telegram-prompt
   --session``, the guest's own command that the session's agent cannot run) reads the text on stdin with the session
   and its task, checks at the hub that this session is the user's hosted orchestrator of that task in a phase whose
   main session runs (running, connecting or paused) and signs the text as a prompt of the task with ``channel:
@@ -36,9 +37,10 @@ session users (and Claude Code) can neither read the key nor start the tool.
   a command line, in a log or in the journal (its relayed hub request carries the sealed event only). The tool runs
   outside the lock, as its hub requests go through ``relay``. A refusal of the tool keeps its code as ``cause``:
   ``not_orchestrator`` (also for an orchestrator the hub reports ended, stopping, closed, waiting or starting) is
-  ``state_conflict``, like the guest's own refusal of a session that is not running, and ``invalid_argument`` is
-  ``request_invalid`` (no prompt was sent); anything else is ``unavailable``, whose outcome the runner treats as
-  unknown.
+  ``state_conflict``, like the guest's own refusal of a session that is not running, ``invalid_argument`` is
+  ``request_invalid`` (no prompt was sent) and ``prompt_taken`` (the hub holds a prompt with that ID: another device
+  handed the same Telegram message over) is ``id_conflict``; anything else is ``unavailable``, whose outcome the
+  runner treats as unknown.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session
   ``stopping``, ``stopped``, ``failed`` or unknown; never for a suspend or the orchestrator's own reload: the hub keeps
@@ -99,7 +101,11 @@ RELOAD_POLL_SECONDS = 1.0
 RELOAD_MAX_SECONDS = 24 * 3600.0
 SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 TELEGRAM_COMMAND = ("telegram-prompt", "--session")
-TELEGRAM_REFUSALS = {"not_orchestrator": "state_conflict", "invalid_argument": "request_invalid"}
+TELEGRAM_REFUSALS = {
+    "not_orchestrator": "state_conflict",
+    "invalid_argument": "request_invalid",
+    "prompt_taken": "id_conflict",
+}
 """Tool codes that mean no prompt was sent, with the guest's code; every other failure is ``unavailable``."""
 CAUSE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """``common.json#/$defs/error_code``: a tool code that does not fit is named ``tool_failed``."""
@@ -509,7 +515,7 @@ class Orchestrator:
 
     # -- Telegram (runner) ------------------------------------------------------------------------------------------
 
-    def telegram(self, session_id: str, text: str) -> dict[str, Any]:
+    def telegram(self, session_id: str, text: str, prompt_id: str) -> dict[str, Any]:
         """The text as a prompt of the orchestrator's own task, signed by its tool (module docstring)."""
         with self._lock:
             record = self.record()
@@ -520,7 +526,7 @@ class Orchestrator:
             task_id = self.task(session_id) if self.task is not None else _task(self.context, session_id)
             if task_id is None:
                 raise OrchestratorError("state_conflict")
-        given = {"session_id": session_id, "task_id": task_id, "text": text}
+        given = {"session_id": session_id, "task_id": task_id, "text": text, "prompt_id": prompt_id}
         try:
             result = self.tool.run(list(TELEGRAM_COMMAND), given)
         except ToolFailed as failed:

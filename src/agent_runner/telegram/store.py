@@ -42,6 +42,8 @@ class Poll:
     blocked: int
     reported: tuple[str | None, int | None, int | None]
     retired: bool
+    served: bool
+    """The hub took a status of this device with `session_id` (the mirror sends only then)."""
 
     @property
     def status(self) -> tuple[str, int, int]:
@@ -51,7 +53,7 @@ class Poll:
 
 _POLL = (
     "owner_id::text, session_id::text, session_created_at, record_version, bot_id, update_offset, state, refused,"
-    " blocked, reported_state, reported_refused, reported_blocked, retired"
+    " blocked, reported_state, reported_refused, reported_blocked, retired, served"
 )
 
 
@@ -68,6 +70,7 @@ def _poll(row: tuple[Any, ...]) -> Poll:
         blocked=int(row[8]),
         reported=(row[9], row[10], row[11]),
         retired=bool(row[12]),
+        served=bool(row[13]),
     )
 
 
@@ -83,12 +86,13 @@ async def polls(conn: AsyncConnection[Any]) -> list[Poll]:
 
 
 async def serve(conn: AsyncConnection[Any], owner: str, session_id: str, created_at: datetime) -> None:
-    """The owner's hosted orchestrator's newest main session on this device: a newer session replaces the one served
-    (and serves again after a retirement); an older one changes nothing."""
+    """The owner's hosted orchestrator's newest main session on this device: a session newer than every one seen before
+    (`session_created_at`) replaces the one in the row (and is asked of the hub again after a retirement, not `served`
+    until the hub took it); an older one changes nothing."""
     await conn.execute(
         "INSERT INTO runner.telegram_poll (owner_id, session_id, session_created_at) VALUES (%s, %s, %s)"
         " ON CONFLICT (owner_id) DO UPDATE SET session_id = EXCLUDED.session_id,"
-        " session_created_at = EXCLUDED.session_created_at, retired = false, updated_at = now()"
+        " session_created_at = EXCLUDED.session_created_at, retired = false, served = false, updated_at = now()"
         " WHERE runner.telegram_poll.session_created_at < EXCLUDED.session_created_at",
         (owner, session_id, created_at),
     )
@@ -139,17 +143,21 @@ async def forget_confirmed(conn: AsyncConnection[Any], owner: str, offset: int) 
 
 
 async def reported(conn: AsyncConnection[Any], owner: str, status: tuple[str, int, int]) -> None:
+    """The hub took the status: this device serves the owner with the row's session (`served`, no longer retired)."""
     await conn.execute(
-        "UPDATE runner.telegram_poll SET reported_state = %s, reported_refused = %s, reported_blocked = %s"
-        " WHERE owner_id = %s",
+        "UPDATE runner.telegram_poll SET reported_state = %s, reported_refused = %s, reported_blocked = %s,"
+        " served = true, retired = false WHERE owner_id = %s",
         (*status, owner),
     )
 
 
-async def retire(conn: AsyncConnection[Any], owner: str) -> None:
-    """The hub refused this device's status: another device serves the owner (until a newer session comes here)."""
+async def retire(conn: AsyncConnection[Any], owner: str, session_id: str) -> None:
+    """The hub refused this device's status: it means another session (of another device, or another candidate here),
+    which `session_id` - the next candidate - is asked for next (`session_created_at` stays the newest one seen)."""
     await conn.execute(
-        "UPDATE runner.telegram_poll SET retired = true, updated_at = now() WHERE owner_id = %s", (owner,)
+        "UPDATE runner.telegram_poll SET retired = true, served = false, session_id = %s, updated_at = now()"
+        " WHERE owner_id = %s",
+        (session_id, owner),
     )
 
 

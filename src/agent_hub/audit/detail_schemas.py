@@ -261,6 +261,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["day", "chf_per_usd_e8", "source", "kind"],
     },
+    "consumption.price_added": {
+        "properties": {
+            "price_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "resource": [{"type": "string", "enum": ["vcpu", "memory", "disk", "egress", "mac"]}],
+            "unit": [{"type": "string", "enum": ["vcpu_hour", "gib_hour", "gib_month", "gib", "hour"]}],
+            "price_usd": [{"type": "string", "pattern": "^[0-9]{1,4}(\\.[0-9]{1,12})?$"}],
+            "read_on": [{"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}],
+            "valid_from": [{"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,12}Z$"}],
+        },
+        "required": ["price_id", "resource", "unit", "price_usd", "read_on", "valid_from"],
+    },
     "ci.handover": {
         "properties": {
             "target_id": [
@@ -330,17 +341,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["seq", "ct_bytes"],
     },
     "community.unmute": {"properties": {}, "required": []},
-    "consumption.price_added": {
-        "properties": {
-            "price_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
-            "resource": [{"type": "string", "enum": ["vcpu", "memory", "disk", "egress", "mac"]}],
-            "unit": [{"type": "string", "enum": ["vcpu_hour", "gib_hour", "gib_month", "gib", "hour"]}],
-            "price_usd": [{"type": "string", "pattern": "^[0-9]{1,4}(\\.[0-9]{1,12})?$"}],
-            "read_on": [{"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}],
-            "valid_from": [{"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,12}Z$"}],
-        },
-        "required": ["price_id", "resource", "unit", "price_usd", "read_on", "valid_from"],
-    },
     "credential.delete": {
         "properties": {
             "kind": [
@@ -1638,19 +1638,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
     },
-    "platform_key.put": {
+    "pr.linked": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "wraps": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+            "replaced": [{"type": "boolean"}],
         },
-        "required": ["epoch", "wraps"],
+        "required": ["epoch", "replaced"],
     },
-    "platform_key.wraps": {
+    "pr.outcome": {
         "properties": {
-            "stored": [{"type": "integer", "minimum": 1, "maximum": 2000}],
-            "ignored": [{"type": "integer", "minimum": 0, "maximum": 2000}],
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "outcome": [{"type": "string", "enum": ["merged", "closed", "open"]}],
         },
-        "required": ["stored", "ignored"],
+        "required": ["epoch", "outcome"],
     },
     "pr.involved": {
         "properties": {
@@ -1676,20 +1676,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "role"],
     },
-    "pr.linked": {
-        "properties": {
-            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "replaced": [{"type": "boolean"}],
-        },
-        "required": ["epoch", "replaced"],
-    },
-    "pr.outcome": {
-        "properties": {
-            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "outcome": [{"type": "string", "enum": ["merged", "closed", "open"]}],
-        },
-        "required": ["epoch", "outcome"],
-    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -1708,16 +1694,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
-    "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.personal_rules": {"properties": {}, "required": []},
-    "read.device.platform_key": {"properties": {}, "required": []},
+    "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.platform_log": {"properties": {}, "required": []},
-    "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.pull": {"properties": {}, "required": []},
     "read.device.request": {"properties": {}, "required": []},
     "read.device.state": {"properties": {}, "required": []},
@@ -1733,7 +1718,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device_request": {"properties": {}, "required": []},
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
+    "read.personal_rules": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
+    "read.me.orchestrator": {"properties": {}, "required": []},
+    "read.me.telegram": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
     "read.me.credential": {"properties": {}, "required": []},
@@ -1743,9 +1731,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
-    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
+    "read.push.key": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.tasks.counts": {"properties": {}, "required": []},
@@ -1753,8 +1741,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
     "read.me.subscriptions.usage.hours": {"properties": {}, "required": []},
     "read.me.subscriptions.summary": {"properties": {}, "required": []},
-    "read.me.telegram": {"properties": {}, "required": []},
-    "read.modes": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
@@ -1770,21 +1756,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org": {"properties": {}, "required": []},
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
-    "read.org.market_prices": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
-    "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
-    "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.invites": {"properties": {}, "required": []},
-    "read.platform.key": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
+    "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
     "read.platform.waiting": {"properties": {}, "required": []},
-    "read.push.key": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
     "read.session.get_context": {
         "properties": {
@@ -2003,8 +1985,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.stream.terminal": {"properties": {}, "required": []},
     "read.subscription": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
+    "read.platform.key": {"properties": {}, "required": []},
+    "read.device.platform_key": {"properties": {}, "required": []},
+    "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
+    "read.org.market_prices": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
     "read.task.links": {"properties": {}, "required": []},
@@ -2022,8 +2008,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
-    "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
+    "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
@@ -2240,10 +2226,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
     },
     "session.orchestrator": {"properties": {}, "required": []},
-    "session.pr_linked": {
-        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
-        "required": ["epoch"],
-    },
     "session.pr_missing": {
         "properties": {
             "since": [
@@ -2259,6 +2241,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["since"],
     },
     "session.pr_resealed": {
+        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["epoch"],
+    },
+    "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
     },
@@ -2445,6 +2431,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["model_access", "model_id", "locale"],
     },
     "support.name": {"properties": {}, "required": []},
+    "platform_key.put": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "wraps": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+        },
+        "required": ["epoch", "wraps"],
+    },
+    "platform_key.wraps": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 1, "maximum": 2000}],
+            "ignored": [{"type": "integer", "minimum": 0, "maximum": 2000}],
+        },
+        "required": ["stored", "ignored"],
+    },
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
         "required": ["change"],
@@ -2664,14 +2664,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["link_id", "kind", "other_task_id", "direction"],
     },
-    "telegram.status": {
-        "properties": {
-            "state": [{"type": "string", "enum": ["ok", "token_revoked", "conflict", "unreachable", "mismatch"]}],
-            "refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
-            "blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
-        },
-        "required": ["state", "refused", "blocked"],
-    },
     "terminal.close": {
         "properties": {
             "reason": [
@@ -2742,5 +2734,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "ignored": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
         },
         "required": ["stored", "ignored"],
+    },
+    "telegram.status": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["ok", "token_revoked", "conflict", "unreachable", "mismatch"]}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+        },
+        "required": ["state", "refused", "blocked"],
     },
 }

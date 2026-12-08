@@ -110,6 +110,10 @@ NEXT: dict[str, str] = {
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is not running, connecting or paused): nothing was sent to the hub."
     ),
+    "prompt_taken": (
+        "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by another "
+        "device that served the bot), so nothing was sent again."
+    ),
     "bot_in_use": (
         "This Telegram bot is connected to another account of the platform, and a bot serves one account only: create "
         "a bot of your own with @BotFather (`/newbot`) and connect its token with `agent-platform telegram connect`."

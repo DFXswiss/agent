@@ -172,10 +172,13 @@ def _id(value: str) -> str:
     return value
 
 
-def _seal(account: Account, place: tuple[str, str, str], kind: str, body: dict[str, object]) -> dict[str, object]:
-    """One event of `kind` for the task `place` = (org, workgroup, task), sealed and signed (`eventio.seal`)."""
+def _seal(
+    account: Account, place: tuple[str, str, str], kind: str, body: dict[str, object], event_id: str | None = None
+) -> dict[str, object]:
+    """One event of `kind` for the task `place` = (org, workgroup, task), sealed and signed (`eventio.seal`; `event_id`
+    as there)."""
     org, wg, task = place
-    return seal(account, org, (WG, wg), kind, body, wg=wg, task=task)
+    return seal(account, org, (WG, wg), kind, body, event_id=event_id, wg=wg, task=task)
 
 
 def _placement(device: str | None, vm: str | None) -> dict[str, str] | None:
@@ -376,9 +379,16 @@ def task_prompt(account: Account, task: str, text: str, files: list[str] | None 
 
 
 def send_prompt(
-    account: Account, task: str, text: str, files: list[str] | None = None, *, channel: str | None = None
+    account: Account,
+    task: str,
+    text: str,
+    files: list[str] | None = None,
+    *,
+    channel: str | None = None,
+    event_id: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """`task_prompt` with the ID of the prompt event it sent and the body's `channel` (`CHANNELS`, None for none)."""
+    """`task_prompt` with the ID of the prompt event it sent, the body's `channel` (`CHANNELS`, None for none) and the
+    event's ID (`eventio.seal`; None: a new one)."""
     if channel is not None and channel not in CHANNELS:
         raise PlatformError("invalid_argument")
     row = _task_row(account, task)
@@ -390,7 +400,7 @@ def send_prompt(
     body: dict[str, object] = {"attachments": refs, "text": prompt}
     if channel is not None:
         body["channel"] = channel
-    event = _seal(account, (org, wg, task), "prompt", body)
+    event = _seal(account, (org, wg, task), "prompt", body, event_id)
     attachments.send(account, wg, sealed)
     answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", {"event": event})
     found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}

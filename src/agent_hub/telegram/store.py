@@ -2,19 +2,25 @@
 
 A user holds at most one `telegram_bot` credential record (`agent_hub.credentials.records`, sealed under the user's
 `CK` like every record). Its writer sends the bot's numeric ID (`bot_id`, the prefix of the sealed token) in plaintext
-next to the record, and the hub keeps it in `hub.telegram_bot_use (credential_id, owner_id, bot_id, ...)` so that two
-users never use the same bot (one bot answers one `getUpdates` poller only). The hub sees no token and no text:
+next to the record, and the hub keeps it in `hub.telegram_bot_use (credential_id, owner_id, bot_id, ..., claimed)` so
+that two users never use the same bot (one bot answers one `getUpdates` poller only). The hub sees no token and no text,
+so it cannot tell who owns a bot, and a bot's ID is no secret: a user's claim on a bot holds only once the serving
+device confirmed the user's token (`claimed`, set by a report `ok`: its `getMe` named the record's bot). An unconfirmed
+row blocks nobody, and a report `token_revoked` (`401`) or `mismatch` (another bot) releases the claim - so a `bot_id`
+named without its token never keeps the bot from its owner:
 
 - `mirror(connection, record_id, owner, bot_id)`: in the transaction of the record's write - a new record inserts its
   row, an update with the same `bot_id` leaves it unchanged, another `bot_id` replaces it (the status of the old bot
-  does not apply to the new one: back to `unchecked`, counters 0, no time, no device). Another owner's row with that
-  `bot_id` is `409 id_conflict` with `detail.reason` `bot_in_use`, decided by the unique constraint (no racy
-  pre-check: of two concurrent writes of one `bot_id` the second waits for the first and is refused).
+  does not apply to the new one: back to `unchecked`, counters 0, no time, no device, not claimed). A `bot_id` that
+  another owner's row claims is `409 id_conflict` with `detail.reason` `bot_in_use` at once; the partial unique index
+  `telegram_bot_use_bot_id_key` (`bot_id` of the claimed rows) decides between two claims (`report`).
 - `stored_bot(connection, record_id)`: the `bot_id` of a record, None without a row.
 - `require_stored(connection, owner, bot_id)`: a device write (answering `telegram.link`) names the stored `bot_id`
   unchanged, else `400 request_invalid` (pointer `/bot_id`).
-- `report(...)`: `PUT /v1/device/telegram/{owner}` - `state`, `state_at` (when the state was last set), the counters and
-  the reporting device; True when something changed (an unchanged report writes nothing).
+- `report(...)`: `PUT /v1/device/telegram/{owner}` - `state`, `state_at` (when the state was last set), the counters,
+  the reporting device and the claim (`CLAIMING`, `RELEASING`); True when something changed (an unchanged report
+  writes nothing). A report `ok` while another owner's row claims the bot is `409 id_conflict` (`bot_in_use`) and
+  writes nothing.
 - `status(connection, owner)`: `GET /v1/me/telegram` - `{bot_id, state, state_at, refused, blocked}` or None.
 
 The row goes with its record (foreign key `ON DELETE CASCADE`) and stays through a `CK` rotation (same record ID).
@@ -42,23 +48,31 @@ Reported = Literal["ok", "token_revoked", "conflict", "unreachable", "mismatch"]
 """The states a device reports (`contracts/api/device-telegram-put.request.json`): every state but `unchecked`."""
 REPORTED: tuple[str, ...] = get_args(Reported)
 BOT_CONSTRAINT = "telegram_bot_use_bot_id_key"
-"""The unique constraint of `bot_id` (PostgreSQL's name of the column's `UNIQUE`)."""
+"""The partial unique index of `bot_id` over the claimed rows (module docstring)."""
+CLAIMING = frozenset({"ok"})
+"""Reported states that claim the bot: the device's `getMe` named the record's bot with the record's token."""
+RELEASING = frozenset({"token_revoked", "mismatch"})
+"""Reported states that release the claim: Telegram refused the token, or it belongs to another bot."""
+
+
+def _in_use() -> HubError:
+    return HubError("id_conflict", detail={"reason": "bot_in_use"})
 
 
 def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int) -> None:
     """Write the mirror of a stored `telegram_bot` record (module docstring)."""
-    try:
-        with connection.transaction():
-            connection.execute(
-                "INSERT INTO hub.telegram_bot_use (credential_id, owner_id, bot_id) VALUES (%s, %s, %s)"
-                " ON CONFLICT (credential_id) DO UPDATE SET bot_id = EXCLUDED.bot_id, state = 'unchecked', refused = 0,"
-                " blocked = 0, state_at = NULL, device_id = NULL WHERE hub.telegram_bot_use.bot_id <> EXCLUDED.bot_id",
-                (record_id, owner, bot_id),
-            )
-    except psycopg.errors.UniqueViolation as error:
-        if error.diag.constraint_name != BOT_CONSTRAINT:
-            raise
-        raise HubError("id_conflict", detail={"reason": "bot_in_use"}) from None
+    taken = connection.execute(
+        "SELECT 1 FROM hub.telegram_bot_use WHERE bot_id = %s AND claimed AND owner_id <> %s", (bot_id, owner)
+    ).fetchone()
+    if taken is not None:
+        raise _in_use()
+    connection.execute(
+        "INSERT INTO hub.telegram_bot_use (credential_id, owner_id, bot_id) VALUES (%s, %s, %s)"
+        " ON CONFLICT (credential_id) DO UPDATE SET bot_id = EXCLUDED.bot_id, state = 'unchecked', refused = 0,"
+        " blocked = 0, state_at = NULL, device_id = NULL, claimed = false"
+        " WHERE hub.telegram_bot_use.bot_id <> EXCLUDED.bot_id",
+        (record_id, owner, bot_id),
+    )
 
 
 def stored_bot(connection: Connection, record_id: UUID) -> int | None:
@@ -88,22 +102,29 @@ class Report:
 
 def report(connection: Connection, owner: UUID, device: UUID, found: Report, now: datetime) -> bool | None:
     """Store a report of the owner's bot (module docstring); None without a `telegram_bot` record, else whether the
-    row changed. `state_at` moves only with a new (or the first) state."""
+    row changed. `state_at` moves only with a new (or the first) state; the claim follows the state (`CLAIMING`,
+    `RELEASING`, else unchanged)."""
     row = connection.execute(
-        "SELECT state, refused, blocked, state_at, device_id FROM hub.telegram_bot_use WHERE owner_id = %s FOR UPDATE",
+        "SELECT state, refused, blocked, state_at, device_id, claimed FROM hub.telegram_bot_use WHERE owner_id = %s"
+        " FOR UPDATE",
         (owner,),
     ).fetchone()
     if row is None:
         return None
-    state, refused, blocked, state_at, reporter = row
+    state, refused, blocked, state_at, reporter, claimed = row
     moved = state_at is None or state != found.state
     if not moved and (refused, blocked, reporter) == (found.refused, found.blocked, device):
         return False
-    connection.execute(
-        "UPDATE hub.telegram_bot_use SET state = %s, refused = %s, blocked = %s, state_at = %s, device_id = %s"
-        " WHERE owner_id = %s",
-        (found.state, found.refused, found.blocked, now if moved else state_at, device, owner),
-    )
+    claim = found.state in CLAIMING or (bool(claimed) and found.state not in RELEASING)
+    try:
+        with connection.transaction():
+            connection.execute(
+                "UPDATE hub.telegram_bot_use SET state = %s, refused = %s, blocked = %s, state_at = %s, device_id = %s,"
+                " claimed = %s WHERE owner_id = %s",
+                (found.state, found.refused, found.blocked, now if moved else state_at, device, claim, owner),
+            )
+    except psycopg.errors.UniqueViolation:  # the update changes no key: only `BOT_CONSTRAINT` can refuse it
+        raise _in_use() from None
     return True
 
 

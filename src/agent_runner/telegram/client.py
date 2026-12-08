@@ -69,8 +69,9 @@ TEXT_MAX_UNITS = 4096
 DEFAULT_RETRY_AFTER_S = 30.0
 MAX_RETRY_AFTER_S = 3600.0
 MAX_DESCRIPTION_CHARS = 300
-TOKEN_RE = re.compile(r"^[0-9]{1,20}:[A-Za-z0-9_-]{30,100}$")
-"""A bot token: the bot's numeric ID, a colon and the secret."""
+TOKEN_RE = re.compile(r"^([0-9]{5,20}):[A-Za-z0-9_-]{30,64}$")
+"""A bot token: the bot's numeric ID (group 1), a colon and the secret - the bounds of the record's contract
+(`contracts/credentials/telegram_bot.json`), the agent tool and the web client; the one pattern of the runner."""
 TOKEN_LIKE_RE = re.compile(r"[0-9]{3,}:[A-Za-z0-9_-]{20,}")
 """Anything in a description that looks like a bot token."""
 REDACTED = "[redacted]"

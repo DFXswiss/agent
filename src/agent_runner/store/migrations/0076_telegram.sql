@@ -4,8 +4,9 @@
 -- `telegram_poll`: one row per owner whose hosted orchestrator's newest main session runs on this device
 -- (`session_id`, kept also after the session ended, so the fixed text can answer); `record_version` and `bot_id` of
 -- the `telegram_bot` record the state belongs to, the confirmed `update_offset` of `getUpdates`, the bridge `state`
--- with the counters `refused` and `blocked` and what the hub was told last (`reported_*`); `retired` once the hub
--- refused the status of this device (another device serves the owner).
+-- with the counters `refused` and `blocked` and what the hub was told last (`reported_*`); `served` once the hub took a
+-- status of this device with `session_id`, `retired` once it refused one (it means another session; `session_id` is
+-- then the next local candidate it is asked for, `session_created_at` stays the newest one seen).
 -- `telegram_update`: one row per update of an owner that is not confirmed at Telegram yet (deleted once the offset
 -- passed it): `held` (waits for the orchestrator, `attempts`), `delivering` (handed to the guest, outcome not known:
 -- a crash here makes it `uncertain`, never a second prompt), `accepted` (with the prompt's `event_id`), `uncertain`,
@@ -28,6 +29,7 @@ CREATE TABLE runner.telegram_poll (
     reported_refused bigint,
     reported_blocked bigint,
     retired boolean NOT NULL DEFAULT false,
+    served boolean NOT NULL DEFAULT false,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE runner.telegram_update (
