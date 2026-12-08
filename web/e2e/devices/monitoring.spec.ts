@@ -87,7 +87,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(item.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'true');
   // one memory figure (the hub's bar), the disk as a bar, uptime as a sentence; the sample's own CPU and memory are
   // in the charts only
-  await expect(item.getByTestId('devices.item.memory')).toContainText('memory in use');
+  await expect(item.getByTestId('devices.item.memory')).toContainText(/^\d+ of \d+ GiB memory in use$/);
   await expect(item.getByTestId('devices.item.disk')).toContainText('200 GiB of 1,000 GiB disk space in use');
   await expect(item.getByTestId('devices.item.uptime')).toContainText('Running for 3 d 4 h');
   await expect(item.getByTestId('devices.item.reachable')).toHaveCount(0);

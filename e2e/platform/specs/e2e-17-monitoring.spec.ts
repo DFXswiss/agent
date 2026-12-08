@@ -76,6 +76,7 @@ interface Overview {
     online: boolean;
     capacity_low: boolean;
     capacity: { vm_slots_total: number; vm_slots_free: number; pool_ready: number };
+    memory_use: { used_mib: number; budget_mib: number };
     latest: Sample | null;
   }[];
   readonly vms: readonly {
@@ -227,8 +228,12 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     // the badge follows the hub's flag (a small device may be low already before the capacity is lowered)
     const lowAtStart = (await deviceOf()).capacity_low;
     await expect(deviceItem.getByTestId('devices.item.capacity-low')).toHaveCount(lowAtStart ? 1 : 0);
-    // one memory figure, the hub's bar; the sample's own CPU and memory are in the history
-    await expect(deviceItem.getByTestId('devices.item.memory')).toContainText('memory in use');
+    // one memory figure, the hub's bar (`memory_use` in whole GiB, as the card rounds it); the sample's own CPU and
+    // memory are in the history
+    await agrees(deviceItem, 'devices.item.memory', async () => {
+      const memory = (await deviceOf()).memory_use;
+      return `${Math.round(memory.used_mib / 1024)} of ${Math.round(memory.budget_mib / 1024)} GiB memory in use`;
+    });
     await agrees(deviceItem, 'devices.item.disk', async () => {
       const latest = (await deviceOf()).latest!;
       return `${formatBytes(latest.disk_used_bytes!, LOCALE)} of ${formatBytes(latest.disk_limit_bytes!, LOCALE)} disk space in use`;

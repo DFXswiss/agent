@@ -968,12 +968,16 @@ describe('monitoring tree volume', () => {
     const t = await setup({ path: devicesPath });
     await cards();
     expect(device(DEV)).toHaveAttribute('data-stale', 'false');
+    expect(within(device(DEV)).getByTestId('devices.item.network')).not.toHaveClass('text-gray-600');
     // the device's sample is 5 s old: it turns stale 55 s later
     const timer = timeouts.mock.calls.find((call) => call[1] === 55_001)!;
     vi.setSystemTime(t.now + 55_001);
     act(() => (timer[0] as () => void)());
     expect(device(DEV)).toHaveAttribute('data-stale', 'true');
     expect(within(device(DEV)).getByTestId('devices.item.measured')).toHaveClass('text-gray-600');
+    // what the sample measured is greyed, not what the hub's device list says (the prepared VMs)
+    expect(within(device(DEV)).getByTestId('devices.item.network')).toHaveClass('text-gray-600');
+    expect(within(device(DEV)).getByTestId('devices.item.pool')).not.toHaveClass('text-gray-600');
   });
 
   it('reads the task titles with one selector for the list', async () => {

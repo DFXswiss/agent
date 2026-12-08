@@ -120,7 +120,8 @@ function hasDiskBar(device: MonitoredDevice | null): boolean {
   );
 }
 
-/** The measured facts in plain sentences: network, uptime, the prepared VMs. */
+/** The facts in plain sentences: network and uptime of the newest sample (greyed while it is stale), the prepared VMs
+ *  of the hub's device list. */
 function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice | null }) {
   const { t } = useI18n();
   const units = useUnits();
@@ -130,18 +131,23 @@ function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice 
   const tx = latest?.net_tx_bytes ?? null;
   const uptime = latest?.uptime_seconds ?? null;
   const pool = hub?.capacity.pool_ready ?? card.monitored?.capacity.pool_ready ?? null;
-  const items: [string, string][] = [];
+  // [field, text, of the sample]
+  const items: [string, string, boolean][] = [];
   if (rates !== null)
-    items.push(['network', t('devices.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) })]);
+    items.push(['network', t('devices.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) }), true]);
   else if (rx !== null && tx !== null)
-    items.push(['network', t('devices.network.total', { rx: units.bytes(rx), tx: units.bytes(tx) })]);
-  if (uptime !== null) items.push(['uptime', t('devices.uptime', { value: units.duration(uptime) })]);
-  if (pool !== null) items.push(['pool', t('devices.pool', { count: pool })]);
+    items.push(['network', t('devices.network.total', { rx: units.bytes(rx), tx: units.bytes(tx) }), true]);
+  if (uptime !== null) items.push(['uptime', t('devices.uptime', { value: units.duration(uptime) }), true]);
+  if (pool !== null) items.push(['pool', t('devices.pool', { count: pool }), false]);
   if (items.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
-      {items.map(([field, text]) => (
-        <li key={field} data-testid={`devices.item.${field}`}>
+      {items.map(([field, text, sampled]) => (
+        <li
+          key={field}
+          className={sampled && card.stale ? 'text-gray-600' : undefined}
+          data-testid={`devices.item.${field}`}
+        >
           {text}
         </li>
       ))}
@@ -217,9 +223,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           <DiskBar device={monitored} />
         </div>
       )}
-      <div className={measured}>
-        <Facts card={card} hub={hub} />
-      </div>
+      <Facts card={card} hub={hub} />
       {hub !== null && <CapacityDetails hub={hub} diskBar={hasDiskBar(monitored)} />}
       <Chips
         items={row.explicit}
