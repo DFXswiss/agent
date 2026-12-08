@@ -26,7 +26,13 @@ def test_a_prompt_reaches_a_guest_only_through_the_speaker() -> None:
 
 def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
     writers = {name: text for name, text in _modules().items() if "speaker.PLATFORM_" in text}
-    assert sorted(writers) == ["billing/pause.py", "github/keeper.py", "model/fallback.py", "model/retry.py"]
+    assert sorted(writers) == [
+        "billing/pause.py",
+        "github/keeper.py",
+        "github/moved_target.py",
+        "model/fallback.py",
+        "model/retry.py",
+    ]
     for name, text in writers.items():
         assert "acting.continuation(" in text, name
 

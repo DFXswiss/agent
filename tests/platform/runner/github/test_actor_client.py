@@ -25,7 +25,7 @@ class Unopened:
     async def __aenter__(self) -> dict[str, Any]:
         raise self.failure
 
-    async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+    async def __aexit__(self, *_exc: object) -> None:  # never entered
         return None
 
 
@@ -35,7 +35,7 @@ def opening(failure: Exception) -> Any:
 
 async def enter(operation: Any) -> None:
     async with ops.actor_client(SimpleNamespace(), operation):
-        pass  # pragma: no cover - the credential never opens
+        pass  # the credential never opens
 
 
 def test_a_hub_that_does_not_answer_is_a_retryable_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -52,7 +52,7 @@ def test_a_hub_that_does_not_answer_is_a_retryable_unreachable(monkeypatch: pyte
 
 async def _data(operation: Any) -> None:
     async with ops.data_client(SimpleNamespace(), operation, {}):
-        pass  # pragma: no cover - the credential never opens
+        pass  # the credential never opens
 
 
 def test_a_refused_credential_is_not_connected(monkeypatch: pytest.MonkeyPatch) -> None:

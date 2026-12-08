@@ -538,6 +538,10 @@
   "src/agent_hub/sessions/recovery.py": {
    "MAX_ATTEMPTS": "retry"
   },
+  "src/agent_hub/sessions/starts.py": {
+   "SESSIONS_MAX": "page",
+   "TASKS_MAX": "page"
+  },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
    "limit": "page"
@@ -2047,6 +2051,10 @@
   "contracts/api/session-get.response.json": {
    "/properties/children/maxItems": "page",
    "/properties/transitions/maxItems": "answer"
+  },
+  "contracts/api/session-starts.response.json": {
+   "/properties/sessions/maxItems": "page",
+   "/properties/tasks/maxItems": "page"
   },
   "contracts/api/subscription-put.request.json": {
    "/properties/use/properties/orgs/maxItems": "open"
