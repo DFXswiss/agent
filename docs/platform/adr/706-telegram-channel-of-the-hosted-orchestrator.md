@@ -78,9 +78,13 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   or a link: the device checks it once more; the claim stays). The state and counters of the row not removed follow
   each report of the serving device
   (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change of the state,
-  the claim or the reporting device audited as `telegram.status`; a change of the counters alone is stored without a
-  row of its own (a stranger who writes to the bot raises `refused` on every pass), the pipeline's windowed
-  `request.write` is its trace. The credential row itself is still deleted by the existing credential path.
+  the claim or the reporting device audited as `telegram.status`. A change of the reporting device, and a lower
+  `refused` or `blocked` of the same device (a reset of its local store), is audited with the device of the row's last
+  report and the counters the report replaced (`previous_device_id`, `previous_refused`, `previous_blocked`), so no
+  stored count is lost without history (E-66); higher counters of the same device alone are stored without a row of
+  their own (a stranger who writes to the bot raises `refused` on every pass), the pipeline's windowed `request.write`
+  is their trace - the new value contains the former one, only the time of each increase is not kept
+  ([Offene Abweichungen](../KONZEPT.md#d-offen), row E-66). The credential row itself is still deleted by the existing credential path.
 - Connecting a new token (in the web while no record opens or the status is `token_revoked` or `mismatch`, or with
   `agent-platform telegram connect`) replaces the record: a token of the same bot (`bot_id`) keeps the linked accounts
   of the stored record when it opens; another bot, or a record that does not open, starts without accounts.
@@ -310,8 +314,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   decision)".
 - [E-57](../KONZEPT.md#e-57): E-57 not amended; it calls the business agent's daily mail the only written exception
   to content-free messages to persons outside the platform, while the Telegram channel carries content of the user's
-  own conversation; open for the owner, recorded in KONZEPT part D
-  ([Offene Abweichungen](../KONZEPT.md#d-offen), row E-57).
+  own conversation; open for the owner, recorded under
+  [Offene Abweichungen](../KONZEPT.md#d-offen) (row E-57).
 
 ## Consequences
 
