@@ -302,6 +302,22 @@ def test_a_device_of_an_organization_keeps_its_requests() -> None:
     assert purposes.choose(platform, purposes.PULL_STATUS, org=None, wg="wg", first="a", central=central)[1] == "c"
 
 
+def test_the_pull_status_goes_only_to_an_executor_of_the_workgroup() -> None:
+    """An executor outside the workgroup cannot open its links: it never takes the pull status (Review 1)."""
+    central = frozenset({"c"})
+    outside = {**row("c"), "wg_ids": ["other"]}
+    assert purposes.choose([outside], purposes.PULL_STATUS, org=None, wg="wg", first=None, central=central)[1] is None
+    found = purposes.choose([row("a"), outside], purposes.PULL_STATUS, org=None, wg="wg", first="a", central=central)
+    assert found[1] == "a"
+    assert [item["device_id"] for item in found[0]] == ["a", "c"]
+    # assigned to the workgroup, it takes it also while offline (a pull-status read waits for its device)
+    inside = {**row("c", online=False), "wg_ids": ["wg"]}
+    assert (
+        purposes.choose([row("a"), inside], purposes.PULL_STATUS, org=None, wg="wg", first="a", central=central)[1]
+        == "c"
+    )
+
+
 def test_the_devices_route_prefers_the_central_executor(desk: Desk, two: tuple[Actor, Actor]) -> None:
     """`GET /v1/me/devices?purpose=` reads the executors that take requests; without one nothing changes."""
     first, executor = sorted(two, key=lambda actor: actor.id)

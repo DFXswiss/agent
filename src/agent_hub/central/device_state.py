@@ -6,7 +6,9 @@
   `requests`, `operations`, `pull_outcomes`, each while a valid central executor announced its feature), sorted. A
   runner of a later step stops doing what is named here (ADR-538 steps P2 to P4); this release only names it. Empty for
   a device of an organization (the recorded exception of ADR-538 section 6 until D-538-1) and while no valid central
-  executor announced anything, so nothing changes for a running device without a central executor;
+  executor announced anything, so nothing changes for a running device without a central executor. The flag is the
+  same for every platform device and says only that a function runs centrally; what goes where is decided per item -
+  an operation by the `executor_id` of its registration, a device request by the hub's `preferred` device;
 - `executor` - the device itself is named in a valid central certificate;
 - `certificates` - the valid central certificates (by device), so a verifier checks the root signature itself and
   never trusts the hub's word; empty for a device of an organization;

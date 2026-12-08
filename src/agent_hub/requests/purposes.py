@@ -26,9 +26,11 @@ last live-channel connection (`agent_hub.device.features`):
 - `in_wg` on every row while `wg` is given: the device is assigned to `wg` for the caller (in any of its rows);
 - `central` (rule E-62, ADR-538 section 4, step P1): for a purpose that needs a credential (every one but `request`), a
   central executor that takes device requests (`agent_hub.central.store`, feature `central.requests`) and serves the
-  purpose - online, for `pull_status` online or not - becomes `preferred` and comes first in place of a platform
-  device, also when no device was preferred. A device of an organization that would be preferred keeps its place (the
-  recorded exception of ADR-538 section 6 until D-538-1). Without such an executor nothing changes.
+  purpose - for `pull_status` assigned to `wg` (online or not, like every device that serves it), for every other
+  purpose online and able to (`can`; `credential_check` needs no feature) - becomes `preferred` and comes first in
+  place of a platform device, also when no device was preferred. A device of an organization that would be preferred
+  keeps its place (the recorded exception of ADR-538 section 6 until D-538-1). Without such an executor nothing
+  changes.
 
 The clients keep only their own check of the device keys against the verified logs (zero trust): a preferred device
 whose keys the verified logs do not confirm is not used.
@@ -91,8 +93,16 @@ def task_device(connection: Connection, user: UUID, task: UUID) -> str | None:
     return None if row is None or row[0] is None else str(row[0])
 
 
+def _takes(item: dict[str, Any], purpose: str, in_wg: set[str]) -> bool:
+    """A central executor's row serves the purpose (module docstring, `central`): for `pull_status` assigned to `wg`
+    (online or not), for `credential_check` online, for every other purpose online and able to (`can`)."""
+    if purpose == PULL_STATUS:
+        return bool(item["device_id"] in in_wg)
+    return bool(item["online"]) and (purpose == CREDENTIAL_CHECK or purpose in item["can"])
+
+
 def _central(
-    ordered: list[dict[str, Any]], purpose: str, preferred: str | None, central: frozenset[str]
+    ordered: list[dict[str, Any]], purpose: str, preferred: str | None, central: frozenset[str], in_wg: set[str]
 ) -> tuple[list[dict[str, Any]], str | None]:
     """A central executor takes the purpose in place of a platform device (module docstring, `central`)."""
     if purpose not in CENTRAL_PURPOSES or not central:
@@ -101,13 +111,7 @@ def _central(
     if preferred is not None and kinds[preferred] != "platform":
         return ordered, preferred
     taker = next(
-        (
-            item["device_id"]
-            for item in ordered
-            if item["device_id"] in central
-            and (purpose in (PULL_STATUS, CREDENTIAL_CHECK) or purpose in item["can"])
-            and (purpose == PULL_STATUS or item["online"])
-        ),
+        (item["device_id"] for item in ordered if item["device_id"] in central and _takes(item, purpose, in_wg)),
         None,
     )
     if taker is None:
@@ -153,4 +157,4 @@ def choose(
         ),
         None,
     )
-    return _central(ordered, purpose, preferred, central)
+    return _central(ordered, purpose, preferred, central, in_wg)
