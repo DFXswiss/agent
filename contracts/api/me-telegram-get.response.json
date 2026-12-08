@@ -40,7 +40,7 @@
           ]
         },
         "state_at": {
-          "description": "when a device last reported the state, null before",
+          "description": "when the current state was set (moves only with a new state), null until a device reported",
           "oneOf": [
             {
               "type": "null"

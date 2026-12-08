@@ -2,7 +2,7 @@
 
 Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
 
-- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner
   decides (see "Deviation from E-62 / ADR-538 (open owner decision)")
 - Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
@@ -156,12 +156,13 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   the bridge never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as
   `agent-orch` with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it). The tool checks with
   `GET /v1/me/orchestrator` that the hub names this task as `orchestrator` (the user's hosted orchestrator, ADR-763,
-  §10), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (else `not_orchestrator`,
-  nothing written: in the phases `ended`, `stopping`, `closed`, `waiting` and `starting` a prompt could start a new
-  session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task
+  §10), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (nothing
+  written otherwise: in the phases `waiting` and `starting` it is `orchestrator_starting` - the main session is on its
+  way, the runner keeps the text and hands it over again -, in `ended`, `stopping` and `closed` `not_orchestrator`; in
+  those phases a prompt could start a new session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task
   with `channel: "telegram"` and the event ID `prompt_id` (through the relay) – signed by the user's agent like every prompt of the user's agent, so the hub marks it `via_agent` and the sender line names the user. The answer
   `{event_id, scope_seq, session_id}` goes back to the runner. The guest keeps a refusal of the tool's in
-  `detail.cause`: `not_orchestrator` is `409 state_conflict`, `invalid_argument` `400 request_invalid` (no prompt
+  `detail.cause`: `not_orchestrator` and `orchestrator_starting` are `409 state_conflict`, `invalid_argument` `400 request_invalid` (no prompt
   was sent) and `prompt_taken` `409 id_conflict` (the hub holds a prompt with that ID); anything else is `503
   unavailable`, an outcome the runner treats as unknown. On `not_orchestrator` the runner answers the chat with the
   fixed "not running" text - unless an earlier hand-over of the update had an unknown outcome (below); on
@@ -216,7 +217,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   orchestrator; the bridge never restarts it and never pairs it); the end-to-end notice; the message may not have
   arrived (the only text once a hand-over of the update had an unknown outcome, §4); the message was not delivered –
   send it again later; some answers could not be delivered and are in the
-  web (§5). A sender who is not linked, a group, a channel or a bot gets no answer at all (counted `refused`).
+  web (§5); the link failed - request a new code (to the sender of the right code when the record could not be
+  written, §3). A sender who is not linked, a group, a channel or a bot gets no answer at all (counted `refused`).
 - Telegram's answers: `429` pauses the bot for `retry_after`; `401` – state `token_revoked` (no polling, no sending
   until the record changes); `403` on a chat – that message `blocked` for that chat (counted); `400` on a send – that
   message failed for that chat; `409` (another consumer of the same token) – state `conflict` with backoff; `5xx` and
@@ -350,8 +352,9 @@ mirror reads the assistant texts from the session's drafts in `sync.outbox` and 
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
 - Target: the bridge and the device request `telegram.link` are to move to the central executor of ADR-538 once it
-  exists; the runner then carries only ciphertext (the text sealed between the central executor and the guest's boot
-  key, ADR-538 §4a), neither the token nor a text in plaintext. ADR-538 does not list them
+  exists; the runner then holds no token. The texts follow ADR-538's own steps: from the last steps of P7 (ADR-538
+  §4a, D-538-3 open) the runner carries them only as ciphertext (sealed between the central executor and the guest's
+  boot key); until then the runner holds these texts like any session content it carries. ADR-538 does not list them
   yet (its packages name `github.*`, `mail.find`, `dfx.debug` and the device requests of its own list, not Telegram),
   so that move needs an amendment of ADR-538 by the owner's decision; this ADR does not amend ADR-538.
 - Until the owner decides, this is an open deviation, not a granted exception. The options before the owner: A - grant

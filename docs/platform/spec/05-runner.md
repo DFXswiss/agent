@@ -3486,7 +3486,7 @@ Session mode is the environment `AGENT_PLATFORM_RELAY` (the absolute path of `or
 |---|---|
 | `agent-platform pair --session` | `{session_id, hub_url, hub_key:{id,public_key}, platform_root_key}` → `{ok:true, state:"waiting", pairing_id, pub:{kem,sig}, pop, fp}`; fresh keys in the state directory (a pending session pairing is replaced); nothing secret is printed |
 | `agent-platform pair --session --handover` | `{pairing_id, ct, user_id, user_pub:{kem,sig}}` → `{ok:true, state:"connected", agent_id, user_id}`; opens `ct` with the pending keys, claims through the relay, requires the anchor's keys to equal `user_pub` and `GET /v1/me`, stores the state; a failure (`pairing_failed` with `reason`) deletes the pending pairing |
-| `agent-platform telegram-prompt --session` | `{session_id, task_id, text, prompt_id}` → `{event_id, scope_seq, session_id}`; anything else on stdin (a malformed ID, a blank or too long text) is `invalid_argument` before the hub is asked; checks with `GET /v1/me/orchestrator` that the hub names exactly this task as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (else `not_orchestrator`, nothing written: in the phases `ended`, `stopping`, `closed`, `waiting` and `starting` a prompt could start a new session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task with `channel: "telegram"` and the event ID `prompt_id` (`tasks.send_prompt`, through the relay; ADR-706); the hub's `409 event_conflict` for that ID (another device sent the update's prompt) is `prompt_taken`. Not a command of `relay.SESSION_ALLOWED`: the model cannot run it |
+| `agent-platform telegram-prompt --session` | `{session_id, task_id, text, prompt_id}` → `{event_id, scope_seq, session_id}`; anything else on stdin (a malformed ID, a blank or too long text) is `invalid_argument` before the hub is asked; checks with `GET /v1/me/orchestrator` that the hub names exactly this task as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (nothing written otherwise: `orchestrator_starting` in the phases `starting` and `waiting`, whose main session is on its way, `not_orchestrator` in `ended`, `stopping` and `closed`; in those phases a prompt could start a new session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task with `channel: "telegram"` and the event ID `prompt_id` (`tasks.send_prompt`, through the relay; ADR-706); the hub's `409 event_conflict` for that ID (another device sent the update's prompt) is `prompt_taken`. Not a command of `relay.SESSION_ALLOWED`: the model cannot run it |
 | `agent-platform mcp --socket <path>` | serves `POST /mcp` (HTTP/1.1, JSON-RPC 2.0, JSON answers, `202` for notifications) on the unix socket `<path>` (mode `0666`; the directory guards it) until `SIGTERM` |
 
 Every signed request of the tool goes through the relay: one JSON line `{"id":<int>,"op":"relay","args":{method,
@@ -3585,7 +3585,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    retirement too. A `404` (no record at the hub) or an unreachable hub skips the poll. An owner without a cached
    `telegram_bot` record gets no row, no task and no hub request; the credential refresh brings a new record in.
 2. Each pass reads the record (`telegram.bot.opened`: the body and the token only inside it). A new record version
-   starts at `unchecked`; a record of another bot also starts `update_offset` at 0 and deletes the former bot's
+   or another record (another record ID: a disconnect and a new connection, which starts at version 1 again) starts at
+   `unchecked`, with no version confirmed and the row not `served` until the hub takes a status; a record of another bot also starts `update_offset` at 0 and deletes the former bot's
    `telegram_update` rows (Telegram numbers updates per bot). `getMe` (after every start of the daemon and every new
    record version) must answer the record's `bot_id`, else the state is `mismatch`; `mismatch` and `token_revoked`
    stop polling and sending until the record changes; the record's bot is `ok`. Then the hub's check (item 1) and one
@@ -3639,8 +3640,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      ADR-706 §4), whose agent tool signs it as a `prompt` of
      its own task with `channel: "telegram"` and that event ID once the hub names this task
      as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and its `status.phase` as `running`,
-     `connecting` or `paused`. Any other phase is `not_orchestrator`: the guest answers `409 state_conflict` with
-     `detail.cause` `not_orchestrator`, and the runner answers the chat with the fixed "not running" text. A device
+     `connecting` or `paused`. `starting` and `waiting` are `orchestrator_starting` (`409 state_conflict` with that
+     `detail.cause`): the runner keeps the update (`held`), as for any other `state_conflict`; any other phase is
+     `not_orchestrator`: the guest answers `409 state_conflict` with `detail.cause` `not_orchestrator`, and the runner
+     answers the chat with the fixed "not running" text. A device
      never authors a prompt (`E3_prompt_by_device`).
    - The guest's answers: the prompt's `{event_id, ...}` → `accepted`; `409 id_conflict` with `detail.cause`
      `prompt_taken` (the hub holds the prompt: another device handed this update over before the bot moved here) →
@@ -3685,8 +3688,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    changed since the last report, once after every start of the daemon and before every poll (item 1; an unchanged
    status writes nothing at the hub), never while `unchecked` (the hub's own state until a device reports); for a
    retired owner only the poller's question every 30 s (item 1; a retired owner whose cached record is newer opens it
-   and checks it with `getMe` first). `ok` is sent only for the record version `getMe` confirmed
-   (`telegram_poll.confirmed_version`) that is also the cached one, so neither the report after a start nor a retired
+   and checks it with `getMe` first). No status is sent while the row belongs to another record or version than the
+   cached one (`telegram_poll.record_version`, `record_id`), and `ok` only for the record version `getMe` confirmed
+   (`telegram_poll.confirmed_version`), so neither the report after a start nor a retired
    owner's question claims a bot for a record not checked yet. A `403` (another session or device, or none) retires the
    owner on this device (item 1); a `404` (no record at the hub) retires nothing. `ok` claims the bot at the hub,
    `token_revoked` and `mismatch` release the claim (ADR-706 §2); a `409 id_conflict` (`bot_in_use`: another user's
@@ -3696,7 +3700,8 @@ The fixed texts (`telegram.texts`) are the only texts the platform itself sends 
 German, in one message, without personal data, a host name or an address: only text messages the user writes reach the
 orchestrator (forwarded ones do not); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
-and the gap text of item 4 - some answers could not be delivered here and are in the web client. The runner tables hold IDs, offsets, states and counters, never a token or a text;
+the gap text of item 4 - some answers could not be delivered here and are in the web client; and the link failed -
+request a new code (to the sender of the right code when the record could not be written). The runner tables hold IDs, offsets, states and counters, never a token or a text;
 Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
 `orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
 

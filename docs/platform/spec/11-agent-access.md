@@ -470,7 +470,7 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `device_request_failed`, `hub_too_old`, `pairing_pending`, `no_pending_pairing`, `pairing_busy`, `already_paired` (ADR-082 §9.14), `last_admin`, `not_found`, `credentials_blocked`,
 `rotation_pending`, `community_key_missing`, `not_own_account` (KOR-62), `mac_unsupported`, `release_unavailable`,
 `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` (KOR-59), `github_login_missing` (KOR-65),
-`pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57), `not_orchestrator`, `prompt_taken` (ADR-706,
+`pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57), `not_orchestrator`, `orchestrator_starting`, `prompt_taken` (ADR-706,
 `telegram-prompt --session`), `bot_in_use` (ADR-706, `telegram connect`), `claude_account_unreadable`,
 `subscription_duplicate_account` (HOT-39), `ssh_missing`, `terminal_refused` (ADR-544),
 `kas_refused`, `kas_incomplete` (`subscriptions mailbox --from-kas`), `github_app_refused` (ADR-681, `github connect
@@ -707,7 +707,7 @@ text of a linked account's private chat goes to the guest (`POST /v1/sessions/{i
 agent tool signs it with the orchestrator's agent key as a `prompt` of the orchestrator's own task with `channel:
 "telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the hub names the
 task as `orchestrator`, this session its newest main session and the phase `running`, `connecting` or `paused`
-(else `not_orchestrator`, nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above). The
+(`orchestrator_starting` while the main session starts or waits, else `not_orchestrator`; nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above). The
 runner mirrors every assistant text of the session to the linked chats. None of the lists above changes: the command is
 a command line of the guest, not of the model, and the orchestrator has no tool that sends to Telegram.
 
