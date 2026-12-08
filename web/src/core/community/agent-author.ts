@@ -1,6 +1,6 @@
 // The author of a community message that is an own-identity agent (ADR-082): the hub's `agent` entry names its user,
 // the user's signing key, the agent's KEM key, generation and certificate; the certificate must verify under that key.
-// Loaded by the community engine only when such an author appears (initial JavaScript guard, 06-web.md section 10).
+// A static import of the community engine, which itself is loaded lazily (not part of the initial JavaScript).
 import { verifyCert } from '../crypto/agent';
 import { b64uDecode } from '../encoding/b64u';
 import { isRecord } from '../registry';
