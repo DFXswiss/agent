@@ -103,10 +103,12 @@ from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import SALT_BYTES
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.model.access import FAMILY_OF
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESTART_LINE, listed, restarted
 from agent_runner.reconcile import wire
 from agent_runner.sessions import records
+from agent_runner.sessions.desired import FAMILIES
 from agent_runner.sessions.failover import Failover, failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -174,6 +176,8 @@ class Ref:
     object_id: str
     created_at: str
     session_id: str | None = None
+    family: str | None = None
+    """The provider family of the checkpoint's conversation (ADR-791), None when the hub does not know or name it."""
 
 
 @dataclass(frozen=True)
@@ -250,10 +254,14 @@ def parse_ref(value: object) -> Ref | None:
     if not isinstance(created, str) or not 0 < len(created) <= 64:
         raise wire.ResponseInvalid("sessions")
     session = data.get("session_id")
+    family = data.get("family")
+    if family is not None and family not in FAMILIES:
+        raise wire.ResponseInvalid("sessions")
     return Ref(
         object_id=wire.uuid_text(data.get("object_id"), "sessions"),
         created_at=created,
         session_id=None if session is None else wire.uuid_text(session, "sessions"),
+        family=family,
     )
 
 
@@ -393,12 +401,13 @@ class Restorer:
             # the hub refused the checkpoint after a failed start from it (on any device): no wait, no checkpoint the
             # hub holds (it offered its newest, so every other one is older) and no older one - only a cached
             # checkpoint of this session or of its source the hub does not hold (upload pending or refused), newer
-            # than the refused one when this device has that one as well. A checkpoint of a session served across
-            # provider families (ADR-791) leaves not even those: the source is the session that crossed
+            # than the refused one when this device has that one as well. The same for a checkpoint whose conversation
+            # crossed provider families (ADR-791); a cached one of a crossed session or of the other family is left
+            # out by `_refuse` when it is chosen
             crossed = refused_reason(entry) == MODEL_FAMILY
             why = MODEL_FAMILY if crossed else "start_failed_at_hub"
             env.line(f"restore_skipped session_id={session.id} object_id={refused} reason={why}")
-            found = [] if crossed else await self.candidates(session, source, None)
+            found = await self.candidates(session, source, None)
             floor = max((item.key for item in found if item.object_id == refused), default=None)
             chosen = choose(
                 [
@@ -566,8 +575,9 @@ class Restorer:
 
     async def restore_with_retry(self, session: LocalSession, chosen: Candidate, ref: Ref | None) -> Restored:
         """`restore`; a cached copy that fails its checks is read from the hub once more when the hub holds it."""
+        family = ref.family if ref is not None and ref.object_id == chosen.object_id else None
         try:
-            return await self.restore(session, chosen.object_id, chosen.cached)
+            return await self.restore(session, chosen.object_id, chosen.cached, family)
         except RestoreFailed as failed:
             cached = chosen.cached
             at_hub = cached is not None and (
@@ -576,23 +586,32 @@ class Restorer:
             if not at_hub or failed.reason not in ("context_invalid", "context_unavailable"):
                 raise
             self.env.line(f"cache_unusable object_id={chosen.object_id} reason={failed.reason}")
-            return await self.restore(session, chosen.object_id, None)
+            return await self.restore(session, chosen.object_id, None, family)
 
-    async def _refuse(self, session: LocalSession, object_id: str, cached: StoredObject | None) -> None:
-        """`RestoreFailed` for a checkpoint this device does not restore: one of a session it ended for serving across
-        provider families (ADR-791, `model_family_changed`), whatever the hub offered, or one a failed start makes it
-        leave out (`store.restore_refused`, `restore_failed`)."""
+    async def _refuse(
+        self, session: LocalSession, object_id: str, cached: StoredObject | None, family: str | None
+    ) -> None:
+        """`RestoreFailed` for a checkpoint this device does not restore (ADR-791, `model_family_changed`): one of a
+        session it ended for serving across provider families, whatever the hub offered, or one whose conversation is
+        of another family than the one the restoring session is bound to (`family` the hub named, else that of the
+        checkpoint's session on this device); or one a failed start makes it leave out (`store.restore_refused`,
+        `restore_failed`)."""
         async with self.env.sessions.transaction() as conn:
-            if cached is not None and await store.crossed(conn, cached.session_id):
+            source = None if cached is None else cached.session_id
+            mine = _family(await store.access_of(conn, session.id))
+            theirs = _family(await store.access_of(conn, source)) or family
+            if await store.crossed(conn, source) or (mine is not None and theirs is not None and mine != theirs):
                 self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=model_family")
                 raise RestoreFailed(MODEL_FAMILY_CHANGED)
             if await store.restore_refused(conn, session.task_id, object_id, session.id):
                 self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=start_failed")
                 raise RestoreFailed("restore_failed")
 
-    async def restore(self, session: LocalSession, object_id: str, cached: StoredObject | None) -> Restored:
+    async def restore(
+        self, session: LocalSession, object_id: str, cached: StoredObject | None, family: str | None = None
+    ) -> Restored:
         env = self.env
-        await self._refuse(session, object_id, cached)
+        await self._refuse(session, object_id, cached, family)
         expanded: gitpart.Expanded | None = None
         scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
         try:
@@ -789,6 +808,16 @@ def refused_object(entry: Mapping[str, Any] | None) -> str | None:
         return wire.uuid_text(value, "sessions")
     except wire.ResponseInvalid:
         return None
+
+
+def _family(found: tuple[str | None, str | None] | None) -> str | None:
+    """The provider family of a session on this device from `(bound_family, model_access)` (`store.access_of`): its
+    binding, else the family of the access it ran on (a session from before the binding), None when neither is
+    known."""
+    if found is None:
+        return None
+    bound, kind = found
+    return bound if bound is not None else FAMILY_OF.get(str(kind))
 
 
 def refused_reason(entry: Mapping[str, Any] | None) -> str | None:

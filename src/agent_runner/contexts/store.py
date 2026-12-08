@@ -423,6 +423,16 @@ async def restore_refused(conn: AsyncConnection[Any], task_id: str, object_id: s
     return row is not None and row[0] == object_id and bool(row[1])
 
 
+async def access_of(conn: AsyncConnection[Any], session_id: str | None) -> tuple[str | None, str | None] | None:
+    """`(bound_family, model_access)` of a session on this device (ADR-791), None for no session or one this device
+    does not know."""
+    if session_id is None:
+        return None
+    cur = await conn.execute("SELECT bound_family, model_access FROM runner.session WHERE id = %s", (session_id,))
+    row = await cur.fetchone()
+    return None if row is None else (row[0], row[1])
+
+
 async def crossed(conn: AsyncConnection[Any], session_id: str | None) -> bool:
     """The session of a checkpoint was ended for being served across provider families (`runner.session.model_crossed`,
     ADR-791): its conversation carries a model of the other family, so none of its checkpoints is restored."""

@@ -150,6 +150,10 @@
                   },
                   "size": {
                     "$ref": "../common.json#/$defs/positive"
+                  },
+                  "family": {
+                    "$ref": "../common.json#/$defs/model_family",
+                    "description": "ADR-791: the provider family of the checkpoint's conversation (its session's binding, else the family of the access that session reported); the runner starts a new conversation when the restoring session is bound to the other family; absent when unknown"
                   }
                 },
                 "required": [

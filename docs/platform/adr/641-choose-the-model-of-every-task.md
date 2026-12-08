@@ -8,7 +8,8 @@ Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-a
 - Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default
   `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new
   --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of
-  its own run on it, as a required model, from the next turn. The models one may choose come from one list of the hub,
+  its own run on it, as a required model, from their start (ADR-791: a running session keeps its model; a change
+  applies to the task's next session). The models one may choose come from one list of the hub,
   `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model
   and access whether it is offered now and why not. Quota and billing follow the model.
 

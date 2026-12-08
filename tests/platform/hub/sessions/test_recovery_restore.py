@@ -106,8 +106,48 @@ def test_no_checkpoint_of_a_session_served_across_families_is_offered_again(desk
     desk.walk(third, "vm_assigning", "prompt_delivering", "working", device=placed(desk, third))
     later = context_object(desk, task, third)
     assert entry(desk, third)["context"]["object_id"] == later
+
+
+def test_an_offered_checkpoint_names_the_family_of_its_conversation(desk: Desk) -> None:
+    """ADR-791: the checkpoint of a session bound to DFX access is offered with `family` `openrouter`, so a runner
+    whose next session is bound to the other family starts a new conversation; one of a session from before the
+    binding names the family of the access it reported, and a session that reported none names no family."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning")
+    desk.transition(first, "prompt_delivering", model_access="platform", model_id="deepseek/deepseek-v4.1-flash-1017")
+    desk.walk(first, "working")
+    checkpoint = context_object(desk, task, first)
+    desk.walk(first, "idle", "stopping", "stopped")
+    desk.hub.clock.advance(1)
+    online(desk)
+    second = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    assert entry(desk, second)["context"] == {**entry(desk, second)["context"], "object_id": checkpoint}
+    assert entry(desk, second)["context"]["family"] == "openrouter"
+    # a session from before the binding (none stored): the family of the access it reported; none reported, none
     with desk.hub.pool.connection() as connection:
-        assert not start_failures.crossed(connection, str(uuid4()))  # an unknown session
+        catalog = desk.hub.config.model_catalog
+        assert start_failures.conversation(connection, catalog, second) == (None, False)
+        connection.execute("UPDATE hub.session SET model_access = 'platform' WHERE id = %s", (second,))
+        assert start_failures.conversation(connection, catalog, second) == ("openrouter", False)
+        assert start_failures.conversation(connection, catalog, str(uuid4())) == (None, False)
+
+
+def test_a_conversation_that_crossed_families_before_the_binding_is_not_offered(desk: Desk) -> None:
+    """A session that ended before the binding existed reported the access `subscription` and ran a model of DFX
+    access: its checkpoint is refused with the reason `model_family`, as a crossed conversation."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    checkpoint = context_object(desk, task, first)
+    desk.walk(first, "idle", "stopping", "stopped")
+    desk.execute(
+        "UPDATE hub.session SET model_access = 'subscription', model_id = 'deepseek/deepseek-v4.1-flash-1017'"
+        " WHERE id = %s",
+        first,
+    )
+    desk.hub.clock.advance(1)
+    online(desk)
+    second = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    assert entry(desk, second)["context_refused"] == {"object_id": checkpoint, "reason": start_failures.MODEL_FAMILY}
 
 
 def test_a_checkpoint_whose_start_failed_is_left_out_and_retired_after_two(desk: Desk) -> None:
@@ -213,4 +253,4 @@ def test_a_start_failure_without_a_checkpoint_records_nothing(desk: Desk) -> Non
     fail_start(desk, first)
     assert failures(desk, task) == []
     with desk.hub.pool.connection() as connection:
-        assert start_failures.offered(connection, task, first, None) == (None, None)
+        assert start_failures.offered(connection, desk.hub.config.model_catalog, task, first, None) == (None, None)

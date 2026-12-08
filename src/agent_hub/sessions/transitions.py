@@ -56,6 +56,7 @@ from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
+from agent_hub.models.families import FAMILIES
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
@@ -112,9 +113,6 @@ NO_WAIT: tuple[datetime | None, bool] = (None, False)
 _CLEARS = f"(%s OR (state = '{SUSPENDED}' AND state_reason = '{MODEL_QUOTA}'))"
 """SQL: the transition ends the session (parameter) or leaves a quota pause (the row's old values)."""
 _ERROR_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
-FAMILIES = {"subscription": "claude", "api_key": "claude", "platform": "openrouter"}
-"""The provider family of each model access (ADR-791): the owner's subscription, API key and the organization's
-subscriptions are `claude`, DFX access over OpenRouter is `openrouter`."""
 _FAMILY_OF = (
     "CASE %s::text " + " ".join(f"WHEN '{access}' THEN '{family}'" for access, family in FAMILIES.items()) + " END"
 )

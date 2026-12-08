@@ -149,13 +149,16 @@ async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, d
 
 async def required_week(env: SessionEnv, session: LocalSession) -> str | None:
     """The model whose family's week counts for a running session (ADR-641 section 6): the model it runs when that is
-    a required one - the task's (`model_required` of its entry, `desired_of`, and the entry names the very model the
-    session runs: a session still finishing its turn on another model after the task's model changed counts only the
-    whole windows, section 3) or the `model_id` a subagent asked for (`subagents.instructions.requested_model`) -, else
-    None: the whole windows only."""
+    a required one - the model it is bound to (ADR-791, `access.binding`: the walk runs a bound model as a required
+    one, whatever its entry names now), for a session from before the binding the task's (`model_required` of its
+    entry, `desired_of`, naming the very model the session runs) or the `model_id` a subagent asked for
+    (`subagents.instructions.requested_model`) -, else None: the whole windows only."""
     if session.model_id is None:
         return None
     wanted = desired_of(env, session)
+    family, bound = await access.binding(env, wanted)
+    if family is not None:
+        return bound
     if wanted.model_required and wanted.model_id_pref == session.model_id:
         return session.model_id
     if session.depth == 0:
