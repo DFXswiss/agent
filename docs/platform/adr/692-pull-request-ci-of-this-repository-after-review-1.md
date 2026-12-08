@@ -5,7 +5,8 @@ Status: Accepted (2026-12-07); partly superseded by [ADR-758](758-three-environm
 longer `develop` -> `main`, and pushes to `staging` run the suites as well; amended by
 [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) (2026-12-08): the heavy suites start with the
 label `CI`, ready for review or the defect-free Review 1 comment (which sets `CI`), a held run skips its heavy jobs
-instead of failing them (sections 2, 3 and 6 below describe the state before), and `platform-static` is no longer held
+instead of failing them, the release also starts on the label and on ready for review (sections 2 to 6 below describe
+the state before), and `platform-static` is no longer held
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

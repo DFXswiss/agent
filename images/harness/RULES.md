@@ -400,7 +400,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
 - Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure), and
   re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
   logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
-  the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times.
+  the repository re-runs it itself once the Review 1 comment of its head exists (in DFXswiss/agent also once the
+  label `CI` is set or the pull request is ready for review), and only a few times.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub

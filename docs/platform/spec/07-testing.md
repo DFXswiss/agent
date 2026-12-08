@@ -478,8 +478,8 @@ module is never left out of the gate (coverage a test change lowers elsewhere sh
 decision of 2026-12-04); the Linux guest tests run when the guest, the images or what uses them changed and are
 skipped otherwise, held or not. Anything the selection does not know (build files, configuration, workflows), and a
 change of the scripts that decide the run (the shard plugin and the selection itself), runs all nineteen shards, the
-guest tests and the whole gate. `plan` reads only the change and tests nothing, so like `scope` it
-passes in a held run. A push to `develop` runs every suite in full.
+guest tests and the whole gate. `plan` reads only the change and tests nothing; it waits for `review 1` and, like the
+shards, is skipped in a held run (ADR-823). A push to `develop` runs every suite in full.
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
