@@ -49,11 +49,13 @@ def test_create_prints_what_to_enter_at_github(tool: Tool, hub: HubFake, account
 
 def test_list_and_retire(tool: Tool, hub: HubFake, account: User) -> None:
     listed = [{"id": HOOK["id"], "owner": "example-org", "active": True, "deliveries": 3}]
-    hub.hooks[("GET", "/v1/platform/github-hooks")] = lambda body, request: (200, {"hooks": listed})
+    hub.hooks[("GET", "/v1/platform/github-hooks")] = lambda body, request: (200, {"hooks": listed, "truncated": True})
     code, shown = tool.run("github", "webhook", "list")
     assert code == 0, shown
-    assert shown["hooks"] == listed
-    hub.hooks[("GET", "/v1/platform/github-hooks")] = lambda body, request: (200, {"hooks": {}})
+    assert (shown["hooks"], shown["truncated"]) == (listed, True)
+    hub.hooks[("GET", "/v1/platform/github-hooks")] = lambda body, request: (200, {"hooks": {}, "truncated": False})
+    assert tool.run("github", "webhook", "list")[1]["reason"] == "response_invalid"
+    hub.hooks[("GET", "/v1/platform/github-hooks")] = lambda body, request: (200, {"hooks": listed})
     assert tool.run("github", "webhook", "list")[1]["reason"] == "response_invalid"
     hook_id = uuid7()
     hub.hooks[("POST", f"/v1/platform/github-hooks/{hook_id}/retire")] = lambda body, request: (

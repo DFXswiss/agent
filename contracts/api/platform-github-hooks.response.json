@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-hooks.response.json",
   "title": "GET /v1/platform/github-hooks response",
-  "description": "Every GitHub webhook of the platform, newest first, at most 100, with its deliveries and the last one (ADR-798 addendum 1); never a secret.",
+  "description": "Every GitHub webhook of the platform, newest first, at most 100 (`truncated` when older ones were left out), with its deliveries and the last one (ADR-798 addendum 1); never a secret.",
   "type": "object",
   "properties": {
     "hooks": {
@@ -44,10 +44,15 @@
         ],
         "additionalProperties": false
       }
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "Older hooks were left out of this answer."
     }
   },
   "required": [
-    "hooks"
+    "hooks",
+    "truncated"
   ],
   "additionalProperties": false
 }

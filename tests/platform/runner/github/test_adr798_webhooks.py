@@ -260,7 +260,9 @@ def test_the_feed_stops_at_its_page_limit_skips_what_is_no_event_and_survives_a_
     asyncio.run(body())
 
 
-def test_the_feed_task_logs_a_crash_and_goes_on(harness: Harness, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_feed_task_logs_a_crash_and_goes_on(
+    harness: Harness, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body() -> None:
         async with harness.env() as env:
             calls: list[int] = []
@@ -579,7 +581,9 @@ def test_a_wait_on_a_branch_follows_its_head(store_dsn: str, github: GitHub) -> 
             def finish() -> None:
                 repo.check_runs[-1] = CheckRun(2, "test", new, "completed", "success")
                 payload = gh.check_suite(repo, new, "completed", int(github.clock()), conclusion="success")
-                events.apply(daemon.github_settings.cache, events.feed_for(daemon).waiters, item("check_suite", payload))
+                events.apply(
+                    daemon.github_settings.cache, events.feed_for(daemon).waiters, item("check_suite", payload)
+                )
 
             actions = [(start + 50, move), (start + quota.FRESH_LIVE_S + 100, finish)]
             await virtual.drive([task], actions, start + 1800)

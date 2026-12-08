@@ -5,8 +5,8 @@
   what to enter at GitHub - `url`, `content_type`, `secret`, `events` - and `rotated` (older hooks of the owner that
   stay valid one more day). The secret is printed only here and is stored only in the hub's database; nothing of it is
   kept on this computer.
-- `list`: every hook with its deliveries and the last one (`GET /v1/platform/github-hooks`; platform admins), never a
-  secret.
+- `list`: the newest 100 hooks with their deliveries and the last one (`GET /v1/platform/github-hooks`; platform
+  admins; `truncated` when older ones were left out), never a secret.
 - `retire --id <hook_id>`: ends a hook at once (`POST /v1/platform/github-hooks/{id}/retire`); its row and its
   deliveries stay.
 
@@ -39,10 +39,10 @@ def create(account: Account, owner: str) -> dict[str, Any]:
 
 def hooks(account: Account) -> dict[str, Any]:
     answer = account.call("GET", "/v1/platform/github-hooks")
-    found = answer.get("hooks")
-    if not isinstance(found, list):
+    found, truncated = answer.get("hooks"), answer.get("truncated")
+    if not isinstance(found, list) or not isinstance(truncated, bool):
         raise unverified("response_invalid")
-    return {"hooks": found}
+    return {"hooks": found, "truncated": truncated}
 
 
 def retire(account: Account, hook_id: str) -> dict[str, Any]:

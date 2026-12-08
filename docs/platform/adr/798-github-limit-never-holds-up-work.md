@@ -269,8 +269,11 @@ per minute would refuse them). In this order, the first failure refused and coun
 2. `X-Hub-Signature-256`: the HMAC SHA-256 of the raw body with the secret of an active hook, compared in constant time
    with every active secret (`signature`, `401`);
 3. a JSON object (`body`, `400`);
-4. the GitHub owner the delivery speaks for (`repository.owner.login`, else `organization.login`) is the hook's owner
-   (`owner`, `403`): whoever holds one owner's secret cannot announce events of another owner's repositories;
+4. the GitHub owner the delivery speaks for is the hook's owner (`owner`, `403`): with a repository the owner part of
+   `repository.full_name` - the name the delivery is stored and routed by -, and only when `repository.owner.login`
+   names the same owner (a delivery whose two fields differ speaks for nobody); without a repository
+   `organization.login`, else `sender.login`. Whoever holds one owner's secret cannot announce events of another
+   owner's repositories;
 5. its delivery ID was not stored before (`replay`, `409`): the replay guard. GitHub's own redelivery of a delivery the
    hub kept is answered the same way; the hub has it already.
 
@@ -289,7 +292,8 @@ bytes - and answers it once to the platform operator who asked (`POST /v1/platfo
 hub's database (`hub.github_hook`), like the hub's push key: it never reaches a device (rule E-62), never the
 repository, and nobody can read it back. A second hook of the same owner is a rotation: the older ones stay valid for
 one more day, then end. `POST /v1/platform/github-hooks/{id}/retire` ends one at once; `GET /v1/platform/github-hooks`
-lists them with their deliveries (never a secret). At most 20 are active. The CLI is `agent-platform github webhook
+lists the newest 100 with their deliveries (`truncated` when older ones were left out; never a secret). At most 20 are
+active. The CLI is `agent-platform github webhook
 create --owner <login>`, `list` and `retire --id <id>`.
 
 The same endpoint and secret serve an organization webhook today and the webhook of the organization's GitHub App

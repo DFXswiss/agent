@@ -33,6 +33,8 @@ MAX_ACTIVE = 20
 ROTATE_GRACE_S = 86_400
 """How long the older hooks of an owner stay valid after a new one is created (a rotation)."""
 FEED_LIMIT = 500
+MAX_LISTED = 100
+"""Hooks in one list answer, newest first; `truncated` says that older ones were left out."""
 LAG_WINDOW_S = 3600
 """The deliveries whose lag the textfile measures: those received in the last hour."""
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery'))"
@@ -140,6 +142,15 @@ def _item(row: Sequence[Any]) -> dict[str, Any]:
     return item
 
 
+FEED_HOOKS = (
+    "SELECT h.owner, max(last.received_at) FROM hub.github_hook h LEFT JOIN LATERAL"
+    " (SELECT d.received_at FROM hub.github_delivery d WHERE d.hook_id = h.id ORDER BY d.seq DESC LIMIT 1) last ON true"
+    " WHERE {where} GROUP BY h.owner ORDER BY h.owner"
+)
+"""The active hooks' owners with their last delivery: one row of the index `github_delivery_hook` per hook, so a read
+of the feed never grows with the deliveries of the past (every device reads it after each hint)."""
+
+
 def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LIMIT) -> dict[str, Any]:
     """`{events, next, hooks}`: the deliveries after `after` (oldest first, at most `limit`; without `after` none, only
     `next`, the current end, so a device that starts reads from now on), `next` the `seq` to ask after, and the active
@@ -155,11 +166,7 @@ def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LI
         events = [_item(row) for row in rows]
     following = events[-1]["seq"] if events else (int(top[0]) if after is None else max(after, 0))
     where, params = _active(now)
-    hooks = connection.execute(
-        f"SELECT h.owner, max(d.received_at) FROM hub.github_hook h LEFT JOIN hub.github_delivery d ON d.hook_id = h.id"
-        f" WHERE {where} GROUP BY h.owner ORDER BY h.owner",
-        params,
-    ).fetchall()
+    hooks = connection.execute(FEED_HOOKS.format(where=where), params).fetchall()
     return {
         "events": events,
         "next": following,
@@ -171,15 +178,17 @@ def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LI
     }
 
 
-def hooks(connection: Any, now: datetime) -> list[dict[str, Any]]:
-    """Every hook, newest first, with its deliveries and its last one (never the secret)."""
+def hooks(connection: Any, now: datetime) -> tuple[list[dict[str, Any]], bool]:
+    """The hooks, newest first, at most `MAX_LISTED`, with their deliveries and their last one (never the secret), and
+    whether older ones were left out."""
     rows = connection.execute(
         "SELECT h.id, h.owner, h.created_at, h.retired_at, count(d.seq), max(d.received_at) FROM hub.github_hook h"
         " LEFT JOIN hub.github_delivery d ON d.hook_id = h.id GROUP BY h.id ORDER BY h.created_at DESC, h.id DESC"
-        " LIMIT 100"
+        " LIMIT %s",
+        (MAX_LISTED + 1,),
     ).fetchall()
     found = []
-    for hook_id, owner, created, retired, count, last in rows:
+    for hook_id, owner, created, retired, count, last in rows[:MAX_LISTED]:
         item: dict[str, Any] = {
             "id": str(hook_id),
             "owner": str(owner),
@@ -192,7 +201,7 @@ def hooks(connection: Any, now: datetime) -> list[dict[str, Any]]:
         if last is not None:
             item["last_delivery_at"] = format_time(last)
         found.append(item)
-    return found
+    return found, len(rows) > MAX_LISTED
 
 
 @dataclass(frozen=True)

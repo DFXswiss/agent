@@ -228,7 +228,8 @@ async def get_hooks(context: Context, principal: CurrentPrincipal) -> dict[str, 
 
     def work(connection: Any) -> dict[str, Any]:
         require_admin(connection, user)
-        return {"hooks": store.hooks(connection, now)}
+        listed, truncated = store.hooks(connection, now)
+        return {"hooks": listed, "truncated": truncated}
 
     return await _in_transaction(context, work)
 

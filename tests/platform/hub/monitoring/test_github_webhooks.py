@@ -293,7 +293,21 @@ def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
     assert bad.status_code == 400
 
 
-def test_operators_rotate_list_and_retire_hooks(watch: Watch) -> None:
+def test_the_feed_reads_one_delivery_per_hook_not_the_whole_history(watch: Watch) -> None:
+    # every device reads the feed after each hint: the hooks' last deliveries come from the index
+    # `github_delivery_hook`, one row per hook (a `Limit` over it), never from an aggregate over every past delivery
+    where, params = store._active(watch.now())
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        plan = "\n".join(
+            row[0] for row in connection.execute("EXPLAIN " + store.FEED_HOOKS.format(where=where), params)
+        )
+    assert "github_delivery_hook" in plan, plan
+    assert "Limit" in plan, plan
+    assert "Seq Scan on github_delivery " not in plan, plan
+
+
+def test_operators_rotate_list_and_retire_hooks(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     operator = admin(watch)
     for user in (watch.admin, admin(watch, "inviter")):
         refused = user.browser.post("/v1/platform/github-hooks", json={"owner": "dfx-org"})
@@ -316,6 +330,12 @@ def test_operators_rotate_list_and_retire_hooks(watch: Watch) -> None:
     assert hooks[first["id"]]["deliveries"] == 1
     assert hooks[second["id"]]["active"] is True
     assert "secret" not in json.dumps(listed.json())
+    assert listed.json()["truncated"] is False
+    # a longer list keeps the newest hooks and says that older ones were left out
+    monkeypatch.setattr(store, "MAX_LISTED", 1)
+    cut = admin(watch, "inviter").browser.get("/v1/platform/github-hooks").json()
+    assert (cut["hooks"], cut["truncated"]) == (listed.json()["hooks"][:1], True)
+    monkeypatch.undo()
     assert watch.world.user().browser.get("/v1/platform/github-hooks").status_code == 403
     retired = operator.browser.post(f"/v1/platform/github-hooks/{second['id']}/retire", json={})
     assert retired.json() == {"id": second["id"], "retired": True}

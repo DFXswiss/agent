@@ -8,7 +8,7 @@ requests (ADR-798 addendum 1).
 |---|---|---|
 | `POST /v1/github/webhooks` (`github-webhooks`) | `anon`, the hook's signature | a GitHub delivery; rate class `webhook` |
 | `POST /v1/platform/github-hooks` (`platform-github-hooks-create`) | `platform:operator` | a new hook of a GitHub owner, its secret answered once |
-| `GET /v1/platform/github-hooks` (`platform-github-hooks`) | `platform:admin` | every hook with its deliveries, never a secret |
+| `GET /v1/platform/github-hooks` (`platform-github-hooks`) | `platform:admin` | the newest 100 hooks with their deliveries (`truncated` when older ones were left out), never a secret |
 | `POST /v1/platform/github-hooks/{id}/retire` (`platform-github-hooks-retire`) | `platform:operator` | end a hook |
 | `GET /v1/device/github-events` (`device-github-events`) | `device`, platform devices only | the routed fields of the deliveries after a `seq` |
 
@@ -17,7 +17,7 @@ Device hint `github_events {}` (platform devices only).
 
 ## Operations
 `github.get_checks`: parameter `wait_seconds` (0-1800); result fields `waited_seconds` and `wait_ended`
-(`finished`, `timed_out`, `restart`) when a wait was asked for.
+(`finished`, `no_checks`, `timed_out`, `restart`) when a wait was asked for.
 
 ## Audit
 Actions `github_hook.create` (`{owner, rotated}`), `github_hook.retire` (`{owner}`), `read.device.github_events` and
