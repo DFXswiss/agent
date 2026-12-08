@@ -2,7 +2,8 @@
 // invalid token and username refused, connecting (the token never in the DOM afterwards), another account's bot
 // (`bot_in_use`), the link of a Telegram account (done, expired, other failures with their reason, no hosted
 // orchestrator, no username, a refused start), removing a linked account, disconnecting, every state of the bot the hub
-// reports, a record that does not open, and a failed load in German. The token canary: the fake token never appears
+// reports (the token form again while it is `token_revoked` or `mismatch`, keeping the linked accounts of the same
+// bot), a record that does not open, and a failed load in German. The token canary: the fake token never appears
 // in the DOM, the console, an error text, the store, the web storage or a request body after it was typed.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -182,6 +183,8 @@ describe('TelegramView', () => {
       notice_confirmed_at: new Date(t.context.now()).toISOString(),
     });
     expect(screen.getByTestId('telegram.status.none')).toBeVisible();
+    // without a state of the hub no new token is asked for
+    expect(screen.queryByTestId('telegram.notice')).toBeNull();
     expect(screen.getByTestId('telegram.accounts.empty')).toBeVisible();
     noToken();
   });
@@ -439,7 +442,39 @@ describe('TelegramView', () => {
     expect(within(status).getByTestId('telegram.status.blocked')).toHaveTextContent(
       'Answers Telegram refused because a linked account blocked the bot: 2',
     );
+    // only the states whose text asks to connect the bot again offer the notice and the token form beside the bot
+    expect(screen.getByTestId('telegram.bot')).toBeVisible();
+    if (state === 'token_revoked' || state === 'mismatch') expect(screen.getByTestId('telegram.notice')).toBeVisible();
+    else expect(screen.queryByTestId('telegram.notice')).toBeNull();
   });
+
+  it.each(['token_revoked', 'mismatch'])(
+    'connects the same bot again with a new token in the state %s and keeps its linked accounts',
+    async (state) => {
+      const renewed = `${BOT_ID}:FAKE-test-token-not-real-222222222222`;
+      const { hub } = await page({
+        seed: async (h, w) => {
+          await h.seed(botBody({ accounts: [account(42), account(43)] }), { author: w.device, version: 2 });
+          h.status = { telegram: { bot_id: BOT_ID, state, state_at: null, refused: 0, blocked: 0 } };
+        },
+      });
+      expect(await screen.findByTestId('telegram.account.42')).toBeVisible();
+      await confirmNotice();
+      fireEvent.change(screen.getByTestId('telegram.token'), { target: { value: renewed } });
+      // the hub checks the new token afterwards; until then the stored state stays
+      hub.status = { telegram: { bot_id: BOT_ID, state: 'unchecked', state_at: null, refused: 0, blocked: 0 } };
+      fireEvent.click(screen.getByTestId('telegram.connect'));
+      // the record is read again with the state `unchecked`: neither the token form nor the notice is offered any more
+      await waitFor(() => expect(screen.queryByTestId('telegram.form')).toBeNull());
+      expect(screen.queryByTestId('telegram.notice')).toBeNull();
+      expect(screen.getByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      expect(hub.puts[0]).toMatchObject({ expected_version: 2, bot_id: BOT_ID });
+      expect(await hub.opened()).toMatchObject({ token: renewed, accounts: [account(42), account(43)] });
+      expect(screen.getByTestId('telegram.account.42')).toBeVisible();
+      expect(screen.getByTestId('telegram.account.43')).toBeVisible();
+      expect(document.body.innerHTML).not.toContain(renewed.split(':')[1]);
+    },
+  );
 
   it('shows a state without its time', async () => {
     await page({
@@ -461,6 +496,8 @@ describe('TelegramView', () => {
     });
     expect(await screen.findByTestId('telegram.status.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getByTestId('telegram.account.9')).toBeVisible();
+    // a state that cannot be read asks for no new token
+    expect(screen.queryByTestId('telegram.notice')).toBeNull();
   });
 
   it('shows a record that does not open, which can be connected again or disconnected', async () => {

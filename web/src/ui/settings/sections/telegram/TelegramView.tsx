@@ -5,7 +5,9 @@
 //   the optional username for the deep link. `bot_in_use` (another account's bot) has its own sentence.
 // - With a bot: its ID and username, the confirmed notice, the state the hub reports (`GET /v1/me/telegram`, shown as it
 //   is), the linked Telegram accounts (user ID and link time; each removable), "Link a Telegram account"
-//   (`TelegramLink`) and "Disconnect the bot" with one confirmation.
+//   (`TelegramLink`) and "Disconnect the bot" with one confirmation. While the hub reports `token_revoked` or `mismatch`,
+//   whose texts ask to connect the bot again, the same notice and token form follow the state: a new token of the same
+//   bot keeps the linked accounts (`connectTelegram`).
 // The record is opened and sealed in the browser under the user's `CK` (`core/credentials/telegram`); the token never
 // reaches this view from the record.
 import { useCallback, useEffect, useState } from 'react';
@@ -21,6 +23,7 @@ import {
   readTelegram,
   removeAccount,
   type TelegramRecord,
+  type TelegramState,
   type TelegramStatus,
 } from '../../../../core/credentials/telegram';
 import { catalogs, formatEventTime, type Locale, translate } from '../../../../core/i18n';
@@ -185,6 +188,13 @@ function ConnectForm({ onConnected }: { readonly onConnected: () => void }) {
     </form>
   );
 }
+
+/** The states of the hub whose text asks the user to connect the bot again (a new token). */
+const RECONNECT_STATES: readonly TelegramState[] = ['token_revoked', 'mismatch'];
+
+/** Whether the hub's state of a bot whose record opens asks for a new token: the token form is shown with it. */
+const reconnects = (status: Status): boolean =>
+  status.kind === 'ready' && status.value !== null && RECONNECT_STATES.includes(status.value.state);
 
 function StatusLine({ status }: { readonly status: Status }) {
   const { t } = useI18n();
@@ -422,6 +432,7 @@ export function TelegramView() {
           </div>
           <p className="font-medium">{t('telegram-bot.status.title')}</p>
           <StatusLine status={status} />
+          {reconnects(status) && <ConnectForm onConnected={reload} />}
           <Accounts record={record} onChanged={reload} />
           <Disconnect onDone={reload} />
         </>
