@@ -183,7 +183,7 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   change (the same refusal); no session gets it as the profile of a child either (`subagent.request` with
   `child_profile` `orchestrator` is `denied` with `rights_denied`, H2b of `agent_hub.operations.register`). The task's
   own snapshot decides (`hosted.locked`), not `hub.hosted_orchestrator`. Migration
-  `0091_orchestrator_profile_hosted_only` aligns the stored snapshots with this rule (decision of this change): it
+  `0092_orchestrator_profile_hosted_only` aligns the stored snapshots with this rule (decision of this change): it
   gives the built-in `orchestrator` to every task created as a hosted orchestrator whose snapshot differs, and the name
   `orchestrator` to every child session of such a task whose snapshot has another name (with the child's operation
   types and read reach, as `profiles.store.for_task` names a new child), so the lock and every limit below apply to
@@ -305,7 +305,7 @@ Decision:
   hub refuses `orchestrator: true` (`400 request_invalid`): the page shows the refusal and nothing is created.
 - Rollback behind migration `0053`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
-- Migration `0091_orchestrator_profile_hosted_only` changes data only (§3): it gives the built-in `orchestrator` back
+- Migration `0092_orchestrator_profile_hosted_only` changes data only (§3): it gives the built-in `orchestrator` back
   to tasks created as a hosted orchestrator whose snapshot differs and its name to their child sessions with another
   snapshot name, and renames it on tasks not created
   as a hosted orchestrator and their child sessions to `orchestrator_assigned`: that keeps their operation types (none)
