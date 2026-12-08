@@ -4,19 +4,20 @@
 its directories (the workspace with its checkouts, the transcript, downloads and temporary files), its harness file,
 its meta file, its system user, its rows in the guest's journal database and the draft pull-request state of the task
 (`POST /v1/sessions/{id}/control {"action": "purge", "task_id": ...}`, the guest's `SessionManager.purge`; the runner
-names the task, because the ADR-539 cleanup may have removed the session's meta file that names it). The guest removes
-the files inline, so the request has the time of the other file work (`FILES_TIMEOUT_S`). It answers
-`(purged, left)`:
+names the task, because the ADR-539 cleanup may have removed the session's meta file that names it). The request has
+the control call's short timeout, because it runs inside the serialized reconcile run. It answers `(purged, left)`:
 
 - a VM that is gone (no row, or `deleted`) took the session's directories and its journal with its disk: neither
   counted;
 - a session the guest does not know (`404 not_found`: purged before, or the guest never had it) counts as purged;
 - a VM that does not run, a VM no guest can be asked on (`env.client` None: the daemon has no session service), a
   guest that does not know the action yet (`guest_features.PURGE`, a golden before this
-  change) and a guest that asks to be asked again (`503 unavailable`: the runner has not acknowledged every journal
-  record of the session yet, or its user could not be removed) count as `left`: the wipe waits for them (`guest`) and
-  fails loudly when they are still left after the hold (`held_guest`);
-- any other failure (the guest unreachable, another refusal) raises: the wipe attempt fails and is retried.
+  change), a guest that asks to be asked again (`503 unavailable`: the runner has not acknowledged every journal
+  record of the session yet, or its user could not be removed) and a guest that does not answer within the control
+  timeout (`GuestUnreachable`: it may still be removing a large workspace, which it finishes; the next attempt then
+  gets `404`) count as `left`: the wipe waits for them (`guest`) and fails loudly when they are still left after the
+  hold (`held_guest`);
+- any other refusal raises: the wipe attempt fails and is retried.
 """
 
 from __future__ import annotations
@@ -24,8 +25,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from agent_runner.guestlink.client import FILES_TIMEOUT_S
-from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.subagents import guest_features
 from agent_runner.vm import records as vm_records
 
@@ -48,7 +48,10 @@ async def purge(env: Any, vms: Sequence[tuple[str, str]], task_id: str) -> tuple
             continue
         try:
             async with await env.client(row) as guest:
-                await guest.control(session_id, "purge", task_id=task_id, timeout=FILES_TIMEOUT_S)
+                await guest.control(session_id, "purge", task_id=task_id)
+        except GuestUnreachable:
+            left += 1  # no answer in time: asked again by the next attempt, never a wait in the reconcile run
+            continue
         except GuestRefused as refused:
             if refused.status == AGAIN:
                 left += 1

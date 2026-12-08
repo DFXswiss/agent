@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.guestlink.client import FILES_TIMEOUT_S
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.store.pool import open_pool
 from agent_runner.taskwipe import guest
@@ -28,8 +27,8 @@ class Guest:
     def __init__(self, calls: list[tuple[str, str, str]], vm_id: str, answers: dict[str, BaseException]) -> None:
         self.calls, self.vm_id, self.answers = calls, vm_id, answers
 
-    async def control(self, session_id: str, action: str, *, task_id: str, timeout: float) -> None:
-        assert (task_id, timeout) == (TASK, FILES_TIMEOUT_S)  # the task named, the time of file work
+    async def control(self, session_id: str, action: str, *, task_id: str) -> None:
+        assert task_id == TASK  # the guest drops that task's draft pull-request state
         self.calls.append((self.vm_id, session_id, action))
         if session_id in self.answers:
             raise self.answers[session_id]
@@ -70,7 +69,7 @@ def env_with(pool: Any, answers: dict[str, BaseException]) -> tuple[Any, list[tu
 
 
 def test_each_session_is_purged_where_its_guest_can_be_asked(store_dsn: str) -> None:
-    first, gone, again, old, stopped, deleted, unknown = (uuid7() for _ in range(7))
+    first, gone, again, slow, old, stopped, deleted, unknown = (uuid7() for _ in range(8))
 
     async def main() -> None:
         pool = await open_pool(store_dsn, max_size=2)
@@ -79,12 +78,13 @@ def test_each_session_is_purged_where_its_guest_can_be_asked(store_dsn: str) -> 
             answers: dict[str, BaseException] = {
                 gone: GuestRefused("control", 404, "not_found"),
                 again: GuestRefused("control", 503, "unavailable"),  # journal records not acknowledged yet
+                slow: GuestUnreachable("control"),  # no answer within the control timeout: asked again later
             }
             env, calls = env_with(pool, answers)
-            vms = [(first, NEW), (gone, NEW), (again, NEW), (old, OLD), (stopped, STOPPED)]
+            vms = [(first, NEW), (gone, NEW), (again, NEW), (slow, NEW), (old, OLD), (stopped, STOPPED)]
             vms += [(deleted, DELETED), (unknown, UNKNOWN)]
-            assert await guest.purge(env, vms, TASK) == (2, 3)
-            assert calls == [(NEW, first, "purge"), (NEW, gone, "purge"), (NEW, again, "purge")]
+            assert await guest.purge(env, vms, TASK) == (2, 4)
+            assert calls == [(NEW, first, "purge"), (NEW, gone, "purge"), (NEW, again, "purge"), (NEW, slow, "purge")]
             assert await guest.purge(env, [], TASK) == (0, 0)
         finally:
             await pool.close()
@@ -93,9 +93,11 @@ def test_each_session_is_purged_where_its_guest_can_be_asked(store_dsn: str) -> 
 
 
 @pytest.mark.parametrize(
-    "failure", [GuestRefused("control", 409, "state_conflict"), GuestUnreachable("control")], ids=["refused", "lost"]
+    "failure",
+    [GuestRefused("control", 409, "state_conflict"), GuestRefused("control", 400, "request_invalid")],
+    ids=["state", "invalid"],
 )
-def test_any_other_failure_of_the_guest_raises(store_dsn: str, failure: BaseException) -> None:
+def test_any_other_refusal_of_the_guest_raises(store_dsn: str, failure: BaseException) -> None:
     session = uuid7()
 
     async def main() -> None:
