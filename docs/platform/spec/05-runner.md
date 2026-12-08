@@ -3620,7 +3620,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `guest_features.Change("ADR-706")`) → `held`; running → the
      update is stored `delivering` and handed to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`, §17.3)
      with `prompt_id`, a UUIDv7 derived from the bot and the update (millisecond part the message's `date`, random part
-     from SHA-256 of the bot and update IDs: every device derives the same), whose agent tool signs it as a `prompt` of
+     an HMAC-SHA-256 of the bot and update IDs under a key derived from the bot's token, `bot.prompt_key`: every
+     device that holds the token derives the same, and nobody without it can guess it), whose agent tool signs it as a `prompt` of
      its own task with `channel: "telegram"` and that event ID once the hub names this task
      as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and its `status.phase` as `running`,
      `connecting` or `paused`. Any other phase is `not_orchestrator`: the guest answers `409 state_conflict` with
@@ -3635,9 +3636,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
      unreachable guest, `503 unavailable` - → `held` and handed over again at the next pass with the same event ID
      (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once). An update found
-     `delivering` after a restart of the daemon is handed over again the same way (an account no longer linked
-     settles it `uncertain`, nothing sent). An update `held` for 60 passes gets the fixed "not delivered" text, or,
-     when its last hand-over had an unknown outcome, `uncertain` with the fixed text that the message may not have
+     `delivering` after a restart of the daemon is handed over again the same way. Once any hand-over of an update had
+     an unknown outcome (`unknown` on its row, also one found `delivering`), it is never answered "not running" or
+     "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain`
+     with the fixed "may not have arrived" text and nothing else; an account no longer linked settles it `uncertain`
+     with no text, never counted `refused`. An update `held` for 60 passes gets the fixed "not delivered" text, or,
+     once any hand-over had an unknown outcome, `uncertain` with the fixed text that the message may not have
      arrived and should be checked in the web.
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes once to every
@@ -3645,8 +3649,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    gets the messages written from its `linked_at` on. The text is read at send time from the session's local event
    drafts (`sync.outbox`). `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
    one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged.
-   `telegram_out` holds only the message ID, the chat, the state and how many parts went out (a part that went out is
-   never sent again), and its rows are dropped after 7 days. A message whose draft is gone before it went out is not
+   `telegram_out` holds only the message ID, the chat, the state and how many parts went out (stored after each
+   part: a part whose sending was stored is never sent again; a crash between Telegram's answer and storing it sends
+   that one part again, so each part goes at least once - Telegram has no idempotency key), and its rows are dropped after 7 days. A message whose draft is gone before it went out is not
    sent to Telegram (the web conversation stays the record). A row of a chat that is not final (`pending`) whose
    message is no longer among the drafts is marked `failed`, and that chat gets the fixed gap text once per gap: some
    answers could not be delivered there and are in the web. Where no row exists, no gap text can be sent and the web

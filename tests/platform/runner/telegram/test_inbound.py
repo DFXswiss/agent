@@ -385,6 +385,59 @@ def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
     run(store_dsn, monkeypatch, body)
 
 
+async def kept_unknown(rig: Rig, update_id: int) -> None:
+    """The update was kept after a hand-over whose outcome nobody can tell (`unknown` on its row)."""
+    async with rig.env.pool.connection() as conn:
+        await store.mark(conn, ALICE, update_id, store.HELD, unknown=True)
+
+
+@pytest.mark.parametrize("path", ["ended", "not_relaying", "not_orchestrator", "request_invalid"])
+def test_a_text_that_may_have_arrived_is_never_answered_otherwise(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Defect 3 of Review 1: once a hand-over of an update had an unknown outcome, every path that would answer "not
+    running" or "not delivered" - an ended session, a session not relaying, `not_orchestrator`, `request_invalid` -
+    settles it `uncertain` with "may not have arrived" and nothing else; nothing is counted `refused`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=path != "not_relaying")
+        delivery = guest(rig, monkeypatch)
+        if path == "ended":
+            await rig.state(MAIN, "stopped")
+        elif path == "not_orchestrator":
+            delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict", cause="not_orchestrator")]
+        elif path == "request_invalid":
+            delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid")]
+        await kept_unknown(rig, 1)
+        rig.bot.updates = [message(1, "maybe arrived")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert (await row(rig)).refused == 0
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_account_unlinked_while_its_text_may_have_arrived(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 3 of Review 1: an update kept after an unknown outcome whose account is unlinked meanwhile settles
+    `uncertain`, not counted `refused`, with no text to the chat that is no longer linked (as one found
+    `delivering`)."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        await kept_unknown(rig, 1)
+        await rig.record(bot_body(accounts=[]), version=2)
+        rig.bot.updates = [message(1, "maybe arrived")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == []
+        assert delivery.env.handed == []
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert (await row(rig)).refused == 0
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fixed text is best effort: a `403` counts a blocked chat, a `429` is logged; a `401` stops the bridge
     (`token_revoked`) until the record changes."""

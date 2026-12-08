@@ -30,9 +30,12 @@ offers it again):
   and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest,
   `unavailable`, an outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the
   hub refuses a repeat (`prompt_taken`, then `accepted`), so the text arrives at most once. An update found
-  `delivering` (the daemon stopped after the hand-over) is handed over again the same way (an account that is no
-  longer linked settles it `uncertain`, nothing sent). A kept update gets `MAX_HOLDS` passes, then the fixed "not
-  delivered" text, or "may not have arrived" (`uncertain`) when its last hand-over had an unknown outcome.
+  `delivering` (the daemon stopped after the hand-over) is handed over again the same way. A kept update gets
+  `MAX_HOLDS` passes, then the fixed "not delivered" text, or "may not have arrived" (`uncertain`) once any hand-over
+  had an unknown outcome. Such an update (`unknown` on its row, also one found `delivering`) is never told "not
+  running" or "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it
+  `uncertain` with "may not have arrived" and nothing else; an account no longer linked settles it `uncertain` with no
+  text (the chat is no longer linked), never counted `refused`.
 - the fixed texts are sent once, best effort; a `403` counts a blocked chat, a `401` raises `Revoked` (the poller stops
   until the record changes).
 
@@ -104,7 +107,8 @@ class _Item:
     verdict: Verdict
     prompt_id: str
     unknown: bool = False
-    """A hand-over of the update had an outcome nobody can tell (its last fixed text is "may not have arrived")."""
+    """Once any hand-over of the update had an outcome nobody can tell: its only fixed text is "may not have
+    arrived"."""
 
     @property
     def owner(self) -> str:
@@ -208,6 +212,12 @@ async def _answer(item: _Item, text: str) -> bool:
     return True
 
 
+async def _final(item: _Item, text: str) -> bool:
+    """Settle an update with a fixed text, or with "may not have arrived" once any hand-over of it had an unknown
+    outcome (`item.unknown`): never a text that says it was not delivered for one that may have arrived."""
+    return await (_uncertain(item) if item.unknown else _answer(item, text))
+
+
 async def _uncertain(item: _Item) -> bool:
     await _mark(item.context, item.owner, item.update_id, store.UNCERTAIN)
     _line(item.context, f"uncertain owner={item.owner} update_id={item.update_id}")
@@ -252,7 +262,7 @@ async def _prompt(item: _Item) -> bool:
         current = await records.get(conn, item.poll.session_id)
         pairing = await orchestrator_store.get(conn, item.poll.session_id)
     if current is None or current.state in ENDED:
-        return await _answer(item, texts.NOT_RUNNING)
+        return await _final(item, texts.NOT_RUNNING)
     waiting = await _not_ready(item, deliverer, current, pairing)
     if waiting is not None:
         return waiting
@@ -274,7 +284,7 @@ async def _not_ready(
     if current.state not in RUNNING:
         return await _hold(item)
     if pairing is None or pairing.state not in orchestrator_store.RELAYING:
-        return await _answer(item, texts.NOT_RUNNING)
+        return await _final(item, texts.NOT_RUNNING)
     return None
 
 
@@ -298,14 +308,14 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
 
 async def _refused(item: _Item, refused: GuestRefused) -> bool:
     if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
-        return await _answer(item, texts.NOT_RUNNING)
+        return await _final(item, texts.NOT_RUNNING)
     if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:  # handed over before, by another device
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
         return True
     if refused.error in KEEP:
         return await _hold(item)
-    if refused.error == "request_invalid":  # nothing was sent, and this text never will be
-        return await _answer(item, texts.NOT_DELIVERED)
+    if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
+        return await _final(item, texts.NOT_DELIVERED)
     return await _hold(item, unknown=True)
 
 
@@ -344,8 +354,10 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
     # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
     unknown = found is not None and (found[2] or found[0] == store.DELIVERING)
     item = _Item(context, poll, client, update_id, attempts, classify(update, bot), prompt_id(bot, update), unknown)
-    if found is not None and found[0] == store.DELIVERING and item.verdict.action != PROMPT:
-        # handed over before the daemon stopped, and its account is no longer linked: nothing is sent again
+    if item.unknown and item.verdict.action != PROMPT:
+        # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
+        # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat
+        # that is no longer linked
         await _settle(context, owner, update_id, store.UNCERTAIN)
         return SETTLED
     if item.verdict.action == START:

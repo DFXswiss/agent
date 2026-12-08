@@ -9,8 +9,10 @@ orchestrator writes by itself. A chat gets the messages written from its `linked
 The texts are read at send time from the session's local event drafts (`sync.outbox.event_drafts`, as
 `subagents.results` reads a child's final text; sealed with the storage key): `runner.telegram_out` holds only the
 message ID, the chat, the state and how many parts went out. A message is split with `telegram.client.split_text`
-(4096 UTF-16 units) and sent part by part; a part that went out is never sent again, a part that failed is sent again
-at a later pass. The drafts are read newest first until a message that is settled for every chat it is due to.
+(4096 UTF-16 units) and sent part by part; `parts_sent` is stored after each part, so a part whose sending was stored
+is never sent again and a part that failed is sent again at a later pass - each part goes at least once: a crash
+between Telegram's answer and storing `parts_sent` sends that one part again at the next pass (Telegram has no
+idempotency key). The drafts are read newest first until a message that is settled for every chat it is due to.
 
 **Gaps.** A draft lives one hour after the hub took it (`sync.outbox.prune`). A pending row of a linked chat whose
 message is no longer among the drafts (the read went on to the oldest draft without finding it) is marked `failed`,
