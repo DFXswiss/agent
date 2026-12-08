@@ -1065,6 +1065,9 @@
    "LIMIT_S": "time",
    "MAX_BYTES": "size"
   },
+  "src/agent_runner/model/policy.py": {
+   "MODEL_MAX": "size"
+  },
   "src/agent_runner/model/provision.py": {
    "MAX_KEY_BYTES": "size"
   },
@@ -1884,6 +1887,13 @@
   },
   "contracts/api/org-log-get.response.json": {
    "/properties/entries/maxItems": "answer"
+  },
+  "contracts/api/org-models.response.json": {
+   "/properties/models/items/properties/access/maxItems": "answer",
+   "/properties/models/items/properties/context_window/maximum": "integer",
+   "/properties/models/items/properties/max_output/maximum": "integer",
+   "/properties/models/maxItems": "answer",
+   "/properties/withheld/maxItems": "answer"
   },
   "contracts/api/org-quotas.response.json": {
    "/properties/operator/properties/subscriptions/maxItems": "answer",
