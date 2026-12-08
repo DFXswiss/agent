@@ -87,9 +87,11 @@ test('failed: the catalog error and "Retry" sends the prompt again as a follow-u
   await freshUser(page, baseURL!, { poolReady: 2 });
   const task = await sendPrompt(page, 'Retry me');
   const first = await mainSession(task);
-  await walk(first.session_id, ['vm_assigning', 'failed'], { reason: 'vm_start_failed' });
+  // a failure the platform does not start again by itself (ADR-371 §1 starts `vm_start_failed` again, so the task never
+  // shows it failed): the device was removed from the workgroup while the VM was being assigned
+  await walk(first.session_id, ['vm_assigning', 'failed'], { reason: 'unassigned' });
   const failed = page.getByTestId('countdown.failed');
-  await expect(failed).toHaveAttribute('data-reason', 'vm_start_failed');
+  await expect(failed).toHaveAttribute('data-reason', 'unassigned');
   await expect(page.getByTestId('countdown.step.vm-assigning')).toHaveAttribute('data-status', 'failed');
   const prompts = page.waitForRequest((request) => request.url().endsWith(`/v1/tasks/${task}/prompts`));
   await page.getByTestId('countdown.retry').click();
