@@ -21,7 +21,7 @@ A chunk may declare `size`, the sealed bytes of the whole object (its manifest's
 whose device state names the section `contexts`, `agent_hub.contexts.device_state`): an object declared above its
 limit is refused at the first chunk it sends, before anything of it is stored, with the same `413`; its audit row
 names the declared size as well (`declared`). On 2026-12-08 the refusal came only at the chunk that crossed 32 MiB:
-each refusal read in the audit had first stored 15 chunks (30 MB) that nothing could complete, up to about 180 such
+each refusal read in the audit had first stored 15 chunks (30 MiB) that nothing could complete, up to about 180 such
 refusals an hour (ADR-111, addendum "a refused checkpoint stores nothing"). A chunk without `size` (an older runner)
 is checked as before.
 
@@ -337,7 +337,9 @@ def put_chunk(
     )
     org_limit = limits.org_bytes if kind == "context" else limits.log_org_bytes
     if used + len(ct) > org_limit:
-        raise QuotaRefused(session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct))
+        raise QuotaRefused(
+            session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct), declared=size
+        )
     connection.execute(
         "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, %s, %s, %s)",
         (object_id, index, ct, context.chunk_hash(ct)),

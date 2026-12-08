@@ -2,7 +2,7 @@
 
 Additive. From about 10:00 UTC on 2026-12-08 the production hub refused up to about 180 checkpoints an hour above its
 object limit of 32 MiB (1 603 by 22:16 UTC), each only at the chunk that crossed the limit: each refusal read in the
-audit had first stored 15 chunks (30 MB) that nothing could complete and that waited for `contexts.expire` (ADR-111,
+audit had first stored 15 chunks (30 MiB) that nothing could complete and that waited for `contexts.expire` (ADR-111,
 addendum "a refused checkpoint stores nothing").
 
 ## Device API

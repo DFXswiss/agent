@@ -199,7 +199,8 @@ and nothing of E-66 is decided here.
 ## Addendum 2026-12-08: a refused checkpoint stores nothing
 **Measured** (production hub, 2026-12-08; the database figures read-only by an operator, the audit read through the
 platform): `hub.context_chunk` held 78 GB for about 19.5 GB of live chunks; 173 objects in state `uploading` held
-2 594 chunks (5.2 GB), all created that day. The TOAST counters since their last reset (its time is not known) name
+2 594 chunks (5.2 GB, the operator's measured sum; 2 594 full chunks of 2 097 180 bytes would be 5.44 GB, so not
+every chunk was full or the sum counts another unit), all created that day. The TOAST counters since their last reset (its time is not known) name
 238.7 million rows inserted and 247.1 million deleted, about 475 GB at about 2 KB a TOAST row.
 
 **Two sources of churn, one after the other.**

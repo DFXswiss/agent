@@ -5,8 +5,8 @@ extension point `<area>/device_state.py:SECTION`).
 (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, `AGENT_HUB_LOG_MAX_OBJECT_BYTES`). The section tells the runner that this hub
 accepts `size` in `PUT /v1/device/contexts/{object}/chunks/{index}` and refuses an object declared above its limit at
 the first chunk, before anything of it is stored (`agent_hub.contexts.store.put_chunk`). A runner sends `size` only to
-a hub with this section: an older hub refuses the unknown field. The limits are for the runner's log lines; the hub
-alone decides.
+a hub with this section: an older hub refuses the unknown field. No runner reads the two limits (`declares_size`
+reads only `api`); they name what the hub applies, and the hub alone decides.
 """
 
 from __future__ import annotations
