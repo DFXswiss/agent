@@ -4,10 +4,12 @@ Candidates are the devices assigned to the workgroup (`wg_device` without `unass
 assignments through the organization) that are active members of its org and whose `device.state` is `active`; a
 device is online while its `device_presence` row belongs to a connection that has not ended (`disconnected_at` NULL)
 and its `last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` before the hub clock (the presence rule of
-HUB-07, `agent_hub.stream.presence`; the row of an ended connection stays with the last contact time). The
-workgroup's VMs on a device come from `hub.vm` (rows reported by the runner; every state but `deleted`: `running`,
-`stopped`, any other counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a
-state of `OCCUPYING`); the sessions of the workgroup placed on the
+HUB-07, `agent_hub.stream.presence`; the row of an ended connection stays with the last contact time) and no
+platform operator closed it for new sessions (`device.placement_paused_at`, read here on every placement; ADR-075
+addendum 11: a closed device counts exactly as an offline one, also as a chosen device). The workgroup's VMs on a
+device come from `hub.vm` (rows reported by the runner; every state but `deleted`: `running`, `stopped`, any other
+counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`);
+the sessions of the workgroup placed on the
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
 explicit assignment batch delivered its keys) needs the wraps of the workgroup's and the org's current keys for itself
 (`key_wrap`) and, for a task, of its owner's current credential key (`with_owner`), else it counts with `keys`
@@ -195,7 +197,10 @@ def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
 
 def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[tuple[Any, ...]]:
     return connection.execute(
-        "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s,"
+        # a device a platform operator closed for new sessions counts as offline (`placement_paused_at`, ADR-075
+        # addendum 11)
+        "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
+        " AND d.placement_paused_at IS NULL,"
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
         " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"

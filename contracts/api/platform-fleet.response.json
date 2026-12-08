@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet.response.json",
   "title": "GET /v1/platform/fleet response",
-  "description": "Body of a successful response to GET /v1/platform/fleet (03-api.md section 4.11, 08-monitoring.md section 6.2): every device of the platform that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000: devices_truncated) and their VMs (workgroup, pool and work VMs, in device order, then kind and ID, at most 10 000: vms_truncated), each with its newest sample; the orgs they name with private and, for a private org, its founder. Operational data only: no name, no task, no title, no text.",
+  "description": "Body of a successful response to GET /v1/platform/fleet (03-api.md section 4.11, 08-monitoring.md section 6.2): every device of the platform that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000: devices_truncated) and their VMs (workgroup, pool and work VMs, in device order, then kind and ID, at most 10 000: vms_truncated), each with its newest sample; the orgs they name with private and, for a private org, its founder. Operational data only: no name, no task, no title, no text of an organization; the only text is the reason a platform operator wrote for the pause of a device.",
   "type": "object",
   "properties": {
     "devices": {
@@ -67,6 +67,17 @@
           },
           "agent_version": {
             "$ref": "../common.json#/$defs/version_text"
+          },
+          "pause": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/placement_pause"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null while the device is open for new sessions; else since when, which platform operator and why it is closed (PUT /v1/platform/devices/{device}/pause). online stays the presence: the scheduler counts a closed device as offline. Absent from an older hub"
           },
           "capacity": {
             "$ref": "../common.json#/$defs/capacity"

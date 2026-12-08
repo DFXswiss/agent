@@ -5,7 +5,7 @@ ended (`disconnected_at` NULL) and `last_heartbeat_at` is less than `AGENT_HUB_D
 (`is_online`, `online_devices`; other areas such as the scheduler and the device lists ask the same of the row). The
 row is never deleted: its `last_heartbeat_at` is the device's last contact time, which the device lists
 return as `last_seen_at` also while the device is offline (NULL only for a device that never connected since migration
-0091_device_presence_kept: a device offline when it ran has no row until it connects again). The device
+0092_device_presence_kept: a device offline when it ran has no row until it connects again). The device
 WebSocket (`agent_hub.stream.ws`) writes the rows:
 
 - `connect`: the device must be usable by the rule of the signature gate (`agent_hub.device.keys`: `active`, its

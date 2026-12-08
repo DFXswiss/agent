@@ -7,6 +7,7 @@
 // the name; negative cases from section 2.1. Runs on T1 and T2.
 import { expect, test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../fixtures/authenticator.ts';
+import { MD } from '../fixtures/nav.ts';
 import { anonymous, hubTablesContaining, onboard, onboardWithCode, operator, uuid } from '../fixtures/platform.ts';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 import { generateCode, inviteId, inviteSecrets, parseCode } from '../../../web/src/core/crypto/invite';
@@ -42,7 +43,14 @@ test('@E2E-01 @R-0.1 @R-0.5 @R-1.1 @R-1.2 @R-1.6 @R-1.7 @R-2.1 @R-2.3 @R-P.5 @R-
   );
   await page.goto('/platform/invites');
   await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('shell.platform-invites')).toBeVisible();
+  // the page is in the category "Platform" of the main navigation (ADR-765): its sub-navigation marks it current
+  await expect(page.getByTestId('shell.subnav.platform-invites')).toHaveAttribute('aria-current', 'page');
+  if (page.viewportSize()!.width >= MD) await expect(page.getByTestId('shell.nav.platform')).toBeVisible();
+  else {
+    await page.getByTestId('shell.bottom.more').click();
+    await expect(page.getByTestId('shell.more.platform')).toHaveAttribute('aria-current', 'page');
+    await page.getByTestId('shell.more.close').click();
+  }
   await page.getByTestId('platform-invites.open').click();
   await expect(page.getByTestId('platform-invites.expiry')).toHaveValue('72');
   await page.getByTestId('platform-invites.submit').click();

@@ -36,7 +36,7 @@ ADR-080 (test runs), ADR-083 (ordered prompt queue) and ADR-049 (the hub's next 
   `AGENT_HUB_DEVICE_ONLINE_SECONDS`; a smaller value stops the hub at start, fail-closed like every setting). A short
   network wobble or a runner restart (seconds to a minute) never triggers anything.
 - `hub.device.offline_since` (migration `0031_device_failure`): set to the hub time when the device goes offline (its
-  presence row ends by a disconnect or by the expiry job - since migration 0091_device_presence_kept the row stays with
+  presence row ends by a disconnect or by the expiry job - since migration 0092_device_presence_kept the row stays with
   `disconnected_at` set; only when it is not set yet), cleared when it
   connects. A device without presence row at migration time gets the migration time. Only hub times are used, never a
   device clock; a hub outage does not age devices (the expiry after a hub restart writes the restart time, and devices
@@ -66,7 +66,8 @@ ADR-080 (test runs), ADR-083 (ordered prompt queue) and ADR-049 (the hub's next 
 For every task whose newest main session is live on a failed device (interrupted, or idle/suspended), at each sweep:
 
 1. **Candidates** are the scheduler's for a new session of the task (ADR-075: devices assigned to the workgroup,
-   online, keys, the owner's credential key, credit, the task's chosen device and VM - the pin is applied first)
+   online - a device a platform operator closed for new sessions counts as offline, ADR-075 addendum 11 -, keys, the
+   owner's credential key, credit, the task's chosen device and VM - the pin is applied first)
    **without the failed device**. When the failed device belongs to an organization (`device.kind = 'org'`), only
    other devices of **that organization** qualify: a session on own hardware moves only to the organization's further
    own devices, never to DFX devices. A session on a DFX device moves to any candidate. A task pinned to the failed
