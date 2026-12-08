@@ -124,6 +124,34 @@ def test_add_names_the_record_whose_write_failed_after_it_may_have_taken_effect(
     assert list(state_of(hub).records) == [stored]
 
 
+def test_a_record_whose_first_answer_was_lost_is_answered_as_unchanged_on_the_resend(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record's own write: its first send takes effect, its answer is lost, the repeat is refused once for the rate
+    and the resend of the identical record is answered as unchanged (as the hub does): one record, one login."""
+    parallel_device(tool, hub, account)
+    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    handle = hub.handle
+    sends: list[str] = []
+
+    def lost_once(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        if method != "PUT" or not target.startswith("/v1/subscriptions/") or len(sends) >= 2:
+            return handle(method, target, headers, raw)
+        if not sends:
+            handle(method, target, headers, raw)  # only the first send is processed, its answer is lost
+        sends.append(target)
+        signed = (headers["Agent-Key"], headers["Agent-Nonce"], headers["Agent-Time"])  # the hub signs its refusal
+        return (*LIMITED[:2], signed, LIMITED[2])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(hub, "handle", lost_once)
+        code, added = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
+    assert code == 0, added
+    assert len(sends) == 2
+    assert list(state_of(hub).records) == [added["subscription_id"]]
+    assert len(relay(hub).requests) == 1
+
+
 def test_a_written_record_whose_login_the_hub_refused_is_named(tool: Tool, hub: HubFake, account: User) -> None:
     """The record is written, the hub refuses its login (verified, nothing sent): the failure names the record and the
     command that sends its login, no request; that command logs it in without a second record."""
