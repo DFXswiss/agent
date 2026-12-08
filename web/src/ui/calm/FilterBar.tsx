@@ -55,7 +55,7 @@ function FilterSelect(props: {
   const id = useId();
   return (
     <span className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={id} className="text-xs text-gray-700">
+      <label htmlFor={id} className="text-xs text-gray-600">
         {filter.label}
       </label>
       <select

@@ -1,6 +1,7 @@
 // A table that never scrolls sideways (ADR-796: no horizontal overflow). Each column has a priority: 1 is always
-// shown, 2 from `md`, 3 from `lg`. Below `md` each row is a stacked card with its cells as "label  value" lines; from
-// `md` it is a table whose cells break long words instead of widening it. One markup for both – the same cells, laid
+// shown, 2 from `md`, 3 from `lg`. Below `md` each row is a stacked card with its cells as "label: value" lines – the
+// label is the column header, taken from `data-label` by the cell's `before:` content, as the phone cards of the task
+// list do –; from `md` it is a table whose cells break long words instead of widening it. One markup for both – the same cells, laid
 // out by the breakpoint – so nothing is rendered twice (06-web.md section 12.3b); the roles are set explicitly because
 // a table laid out as blocks would lose them. A header may order the rows (`aria-sort`, a button); a cell may hold a
 // `UsageBar`. The table is for the bounded rows of a landing page (at most `limit`, 10) and marks its body with
@@ -47,9 +48,13 @@ export interface ResponsiveTableProps<T> {
   readonly testId?: string;
 }
 
-/** A cell per priority: a "label  value" line of the card below `md`, a table cell from its breakpoint. */
+/** A cell per priority: a "label: value" line of the card below `md` (the label left, from `data-label`, the value
+ *  right, at least a touch target high), a table cell from its breakpoint. */
 const CELL: Readonly<Record<Priority, string>> = {
-  1: 'grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 md:table-cell',
+  1:
+    'flex min-h-9 items-center justify-end gap-2 text-right before:mr-auto before:shrink-0 before:text-left ' +
+    'before:text-xs before:font-normal before:text-gray-600 before:content-[attr(data-label)] md:table-cell ' +
+    'md:min-h-0 md:text-left md:before:content-none',
   2: 'hidden md:table-cell',
   3: 'hidden lg:table-cell',
 };
@@ -106,7 +111,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
             <tr
               key={getKey(row)}
               role="row"
-              className={`flex min-w-0 flex-col gap-1 rounded-lg border border-gray-200 bg-white p-3 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`}
+              className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-3 py-1 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`}
               data-calm-item=""
               data-testid={`${testId}.row`}
               {...data}
@@ -120,9 +125,9 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                   } ${CELL[column.priority ?? 1]}`}
                   data-testid={`${testId}.cell`}
                   data-column={column.id}
+                  data-label={column.header}
                 >
-                  <span className="text-xs text-gray-600 md:hidden">{column.header}</span>
-                  <span className="min-w-0">{column.cell(row)}</span>
+                  {column.cell(row)}
                 </td>
               ))}
             </tr>

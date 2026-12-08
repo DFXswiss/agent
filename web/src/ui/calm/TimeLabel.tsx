@@ -83,7 +83,7 @@ export function TimeLabel({
       <span
         id={exactId}
         hidden={!open}
-        className="whitespace-nowrap tabular-nums text-gray-700"
+        className="whitespace-nowrap tabular-nums text-gray-600"
         data-testid={`${testId}.exact`}
       >
         {open && exactTime(at, options)}

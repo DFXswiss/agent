@@ -28,7 +28,7 @@ describe('StateLabel', () => {
     expect(badge).toHaveTextContent(/^Läuft$/);
     expect(badge).toHaveAttribute('data-tone', 'busy');
     expect(badge).toHaveAttribute('data-state', 'running');
-    expect(badge.className).toContain('bg-blue-100');
+    expect(badge.className).toContain('text-sm font-medium text-gray-900');
     expect(badge.querySelector('[aria-hidden="true"]')!.className).toContain('bg-blue-700');
   });
 
@@ -37,16 +37,16 @@ describe('StateLabel', () => {
     const badge = screen.getByTestId('subs.state');
     expect(badge).toHaveAttribute('data-tone', 'neutral');
     expect(badge).not.toHaveAttribute('data-state');
-    expect(badge.className).toContain('bg-gray-100');
+    expect(badge.querySelector('[aria-hidden="true"]')!.className).toContain('bg-gray-400');
   });
 
   it.each([
-    ['good', 'bg-green-100'],
-    ['warn', 'bg-amber-100'],
-    ['bad', 'bg-red-100'],
+    ['good', 'bg-green-600'],
+    ['warn', 'bg-yellow-500'],
+    ['bad', 'bg-red-600'],
   ] as const)('has the colours of the tone %s', (tone, colour) => {
     mount(<StateLabel label="State" tone={tone} />);
-    expect(screen.getByTestId('calm.state').className).toContain(colour);
+    expect(screen.getByTestId('calm.state').querySelector('[aria-hidden="true"]')!.className).toContain(colour);
   });
 });
 
@@ -68,7 +68,7 @@ describe('UsageBar', () => {
     mount(<UsageBar share={0.9} label="Used" tone="bad" number={false} testId="subs.usage" />);
     const meter = screen.getByTestId('subs.usage.bar');
     expect(meter).toHaveAttribute('aria-valuetext', '90%');
-    expect(meter.firstElementChild!.className).toContain('bg-red-700');
+    expect(meter.firstElementChild!.className).toContain('bg-red-600');
     expect(screen.getByTestId('subs.usage')).toHaveAttribute('data-tone', 'bad');
     expect(screen.queryByTestId('subs.usage.value')).toBeNull();
   });

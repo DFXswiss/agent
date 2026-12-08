@@ -111,7 +111,7 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
         />
       )}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <p className="text-sm text-gray-700" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
+        <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
           {active.length > 0
             ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
             : items.length === 1
@@ -157,7 +157,7 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
           items.length === 0 ? (
             props.empty
           ) : (
-            <p className="text-gray-700" data-testid={`${testId}.none`}>
+            <p className="text-sm text-gray-600" data-testid={`${testId}.none`}>
               {t('calm.list.none')}
             </p>
           )

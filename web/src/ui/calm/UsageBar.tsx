@@ -21,7 +21,7 @@ export function UsageBar({ share, label, tone = 'neutral', number = true, testId
   const part = Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0;
   const text = formatPercent(part, locale);
   return (
-    <span className="flex min-w-0 items-center gap-2" data-testid={testId} data-tone={tone}>
+    <span className="flex min-w-0 grow basis-24 items-center gap-2" data-testid={testId} data-tone={tone}>
       <span
         role="meter"
         aria-label={label}
@@ -36,7 +36,7 @@ export function UsageBar({ share, label, tone = 'neutral', number = true, testId
       </span>
       {number && (
         <span
-          className="shrink-0 text-sm tabular-nums text-gray-700"
+          className="shrink-0 text-sm tabular-nums text-gray-600"
           aria-hidden="true"
           data-testid={`${testId}.value`}
         >

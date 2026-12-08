@@ -52,7 +52,7 @@ function View({ summary, hint, children, open, onToggle, testId }: ViewProps) {
           />
         </svg>
         <span className="min-w-0 break-words font-medium">{summary}</span>
-        {hint !== undefined && <span className="text-sm text-gray-700">{hint}</span>}
+        {hint !== undefined && <span className="text-sm text-gray-600">{hint}</span>}
       </button>
       <div id={panel} hidden={!open} className="min-w-0 pb-2 pl-6" data-testid={`${testId}.panel`}>
         {open && children}

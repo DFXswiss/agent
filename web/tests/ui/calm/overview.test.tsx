@@ -171,16 +171,19 @@ describe('ResponsiveTable', () => {
     expect(rows[0]!.className).toContain('md:table-row');
     const cells = within(rows[1]!).getAllByRole('cell');
     expect(cells.map((cell) => cell.getAttribute('data-column'))).toEqual(['name', 'share', 'id']);
-    // a card line is "label  value": the label is the header and goes from md
-    expect(cells[0]).toHaveTextContent('NameSub 1');
-    expect(cells[0]!.firstElementChild!.className).toContain('md:hidden');
-    expect(cells[0]!.className).toContain('grid');
+    // a card line is "label: value": the label is the header, drawn from data-label below md only
+    expect(cells[0]).toHaveTextContent(/^Sub 1$/);
+    expect(cells[0]).toHaveAttribute('data-label', 'Name');
+    expect(cells[0]!.className).toContain('before:content-[attr(data-label)]');
+    expect(cells[0]!.className).toContain('md:before:content-none');
+    expect(cells[0]!.className).toContain('min-h-9');
     expect(cells[0]!.className).toContain('md:table-cell');
     expect(cells[0]!.className).toContain('[overflow-wrap:anywhere]');
     expect(cells[1]!.className).toContain('hidden md:table-cell');
     expect(cells[1]!.className).toContain('md:text-right');
     expect(cells[2]!.className).toContain('hidden lg:table-cell');
-    expect(cells[2]).toHaveTextContent('KeyS1');
+    expect(cells[2]).toHaveTextContent(/^S1$/);
+    expect(cells[2]).toHaveAttribute('data-label', 'Key');
     // a usage bar as a cell
     expect(within(cells[1]!).getByRole('meter', { name: 'Used of Sub 1' })).toHaveAttribute('aria-valuetext', '5%');
   });
