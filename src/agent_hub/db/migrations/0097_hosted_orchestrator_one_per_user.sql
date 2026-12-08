@@ -1,4 +1,4 @@
--- 0096_hosted_orchestrator_one_per_user: the database holds at most one hosted orchestrator per user (ADR-763
+-- 0097_hosted_orchestrator_one_per_user: the database holds at most one hosted orchestrator per user (ADR-763
 -- section 2; follow-up of 0088_hosted_orchestrator_tasks).
 --
 -- Since ADR-763 the hub creates a user's hosted orchestrator only while the user has none (`agents.hosted.check_new`

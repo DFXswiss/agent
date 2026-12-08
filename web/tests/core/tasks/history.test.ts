@@ -5,19 +5,25 @@ import { describe, expect, it } from 'vitest';
 import type { AuditRow } from '../../../src/core/monitoring/audit';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { setPage } from '../../../src/core/store/slices/pages';
 import {
   EVENT_PAGES,
   HISTORY_LIMIT,
   HISTORY_PAGES,
   historyEntries,
   type HistoryEntry,
+  historyKey,
+  HISTORY_KINDS,
   type HistoryPeople,
   historyTarget,
   LINKED_MAX,
   loadHistory,
   selectHistoryEvents,
+  showHistory,
 } from '../../../src/core/tasks/history';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { knownTaskFields } from '../../../src/core/tasks/fields';
+import { pagesKey } from '../../../src/core/tasks/paged-list';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskRow, taskWorld } from './world';
 
@@ -591,6 +597,7 @@ describe('loadHistory', () => {
           ? { events: [stored], next_before: 3, head: 9 }
           : { events: [], next_before: null, head: 9 },
       );
+    showHistory(t.store, t.wg, TASK);
     const source = await loadHistory(t.context, t.org, t.wg, TASK);
     expect(source.rows.map((row) => row.seq)).toEqual([2, 1]);
     expect(source).toMatchObject({ auditComplete: true, events: 1, eventsComplete: true });
@@ -607,6 +614,119 @@ describe('loadHistory', () => {
       { org: t.org, scope: t.wg, items: [] },
       { org: t.org, scope: t.wg, items: [] },
     ]);
+    // each kind is a paged list read to its start: a shown tab keeps its events in the bounded store
+    for (const kind of HISTORY_KINDS) {
+      expect(t.store.getState().pages[historyKey(t.wg, TASK, kind)]).toMatchObject({
+        status: 'ready',
+        before: null,
+        list: { scope: t.wg, query: { kinds: [kind], task: TASK } },
+      });
+    }
+  });
+
+  it('keeps a kind as a paged list while it reads and takes the boundary the store raised meanwhile', async () => {
+    const t = await taskWorld();
+    const metaKey = historyKey(t.wg, TASK, 'task.meta');
+    const fieldsKey = historyKey(t.wg, TASK, 'task.fields');
+    const during: unknown[] = [];
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }))
+      .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+        if (target.includes('kinds=task.meta')) {
+          // the list is there while the page is read (the store keeps its events), from the start
+          during.push(t.store.getState().pages[metaKey]?.before);
+          // the store dropped an event of the read at 6: it raised the boundary above it
+          setPage(t.store, metaKey, { before: 7 });
+          return { events: [], next_before: null, head: 9 };
+        }
+        // the tab was closed while the field values were read: their list is gone
+        t.store.update('pages', (pages) => {
+          const rest = { ...pages };
+          delete rest[fieldsKey];
+          return rest;
+        });
+        return { events: [], next_before: null, head: 9 };
+      });
+    showHistory(t.store, t.wg, TASK);
+    setPage(t.store, metaKey, { before: 4 });
+    const source = await loadHistory(t.context, t.org, t.wg, TASK);
+    // a new read starts its list from the start again
+    expect(during).toEqual([null]);
+    // the title's read reached the start, but an event of it was dropped: the history is not complete
+    expect(t.store.getState().pages[metaKey]!.before).toBe(7);
+    expect(source).toMatchObject({ eventsComplete: false, partialKinds: ['task.meta'] });
+    // the closed tab's list is not written again
+    expect(t.store.getState().pages[fieldsKey]).toBeUndefined();
+
+    // a read that stopped at its page limit keeps the higher of its stop and the raised boundary
+    const u = await taskWorld();
+    let seq = 1000;
+    u.client
+      .on(`GET /v1/orgs/${u.org}/audit`, () => ({ rows: [], next_before: null }))
+      .on(`GET /v1/scopes/${u.wg}/events`, (_body, target) => {
+        if (target.includes('kinds=task.meta')) setPage(u.store, historyKey(u.wg, TASK, 'task.meta'), { before: 995 });
+        seq -= 10;
+        return { events: [], next_before: seq, head: 1000 };
+      });
+    showHistory(u.store, u.wg, TASK);
+    await loadHistory(u.context, u.org, u.wg, TASK);
+    expect(u.store.getState().pages[historyKey(u.wg, TASK, 'task.meta')]!.before).toBe(995);
+  });
+
+  it("keeps its lists apart from the task's field list: a shown tab never makes the field values known", async () => {
+    const t = await taskWorld();
+    const row = { org_id: t.org, wg_id: t.wg, task_id: TASK };
+    expect(knownTaskFields(t.store.getState(), row)).toBeNull();
+    const close = showHistory(t.store, t.wg, TASK);
+    // the history's own list of `task.fields` says nothing about the task's field set (unknown, never "no value")
+    expect(knownTaskFields(t.store.getState(), row)).toBeNull();
+    // the task's own field list (`taskFieldsList` of fields.ts) read to the start without a set: known empty, and
+    // closing the tab keeps that
+    const fieldList = { org: t.org, scope: t.wg, query: { kinds: ['task.fields'], task: TASK } };
+    setPage(t.store, pagesKey(fieldList), { status: 'ready', before: null });
+    expect(knownTaskFields(t.store.getState(), row)).toEqual({ values: {}, labels: [] });
+    close();
+    expect(knownTaskFields(t.store.getState(), row)).toEqual({ values: {}, labels: [] });
+  });
+
+  it('creates the lists only for the shown tab: a reading without one, or after it closed, leaves none', async () => {
+    const t = await taskWorld();
+    const keys = HISTORY_KINDS.map((kind) => historyKey(t.wg, TASK, kind));
+    const shown = () => keys.filter((key) => t.store.getState().pages[key] !== undefined);
+    let close = () => {};
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }))
+      .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+        // the tab closes while the title is read, before the field values start
+        if (target.includes('kinds=task.meta')) close();
+        return { events: [], next_before: null, head: 9 };
+      });
+    close = showHistory(t.store, t.wg, TASK);
+    expect(shown()).toEqual(keys);
+    await loadHistory(t.context, t.org, t.wg, TASK);
+    expect(shown()).toEqual([]);
+    // a reading queued before the tab closed and started after it
+    await loadHistory(t.context, t.org, t.wg, TASK);
+    expect(shown()).toEqual([]);
+    // the registrations ended with the tab: closing twice changes nothing
+    close();
+    expect(shown()).toEqual([]);
+  });
+
+  it('records where the read of a kind stopped when its pages ran out', async () => {
+    const t = await taskWorld();
+    let seq = 1000;
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        seq -= 10;
+        return { events: [], next_before: seq, head: 1000 };
+      });
+    showHistory(t.store, t.wg, TASK);
+    expect(await loadHistory(t.context, t.org, t.wg, TASK)).toMatchObject({ eventsComplete: false });
+    // the title's read stopped after EVENT_PAGES pages: its boundary is the next page's
+    expect(t.store.getState().pages[historyKey(t.wg, TASK, 'task.meta')]!.before).toBe(1000 - 10 * EVENT_PAGES);
+    expect(t.store.getState().pages[historyKey(t.wg, TASK, 'task.fields')]!.before).toBe(1000 - 20 * EVENT_PAGES);
   });
 
   it('counts the events that failed verification, and the next readable one of that kind starts from locked', async () => {

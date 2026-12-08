@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { TITLE_PAGES } from '../../src/core/tasks/list';
 import { TaskLinks } from '../../src/ui/screens/task/TaskLinks';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { meta, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld } from './ticketing-kit';
@@ -367,6 +368,35 @@ describe('the links of a task', () => {
     await waitFor(() => expect(read()).toBe(150));
     // each other task is read once, also when its link is shown again
     expect(Math.max(...others.map((other) => t.client.of(`GET /v1/tasks/${other}`).length))).toBe(1);
+  });
+
+  it('pulls the titles of the shown links once for the list when it rests, never once per row', async () => {
+    const { t, own } = await world();
+    const others = Array.from(
+      { length: 60 },
+      (_, index) => `0190f000-0000-7000-8000-000000007${String(index).padStart(3, '0')}`,
+    );
+    // the other tasks are known, their titles are not: every link waits for the workgroup's title pages
+    putTasks(
+      t.store,
+      others.map((other) => taskRow(t, { task_id: other }) as TaskRow),
+    );
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({
+      links: others.map((other, index) => link(`p${index}`, TASK, other, 'relates', 'out', index % 60)),
+    }));
+    const pages: string[] = [];
+    let before = 5000;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+      if (target.includes('kinds=task.meta') && !target.includes('task=')) pages.push(target);
+      before -= 100;
+      return { events: [], next_before: before, head: 5000 };
+    });
+    show(t, own);
+    await waitFor(() => expect(items()).toHaveLength(60));
+    // nothing is pulled while the list is still changing; once it rests, one pull of at most TITLE_PAGES pages
+    await waitFor(() => expect(pages.length).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1000)));
+    expect(pages.length).toBeLessThanOrEqual(TITLE_PAGES);
   });
 
   it('reads the links again after a refused removal: a link removed elsewhere meanwhile is gone', async () => {

@@ -7,6 +7,7 @@ import { devices, type Locator, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { seedPeople } from '../helpers/director.ts';
 import { freshUser } from '../helpers/tasks.ts';
+import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
 import { visit } from '../helpers/whiteboard.ts';
 
@@ -27,6 +28,7 @@ const RATE = 7;
 const CHUNK = 50;
 
 async function instrument(page: Page): Promise<void> {
+  watchTitlePulls(page);
   await page.addInitScript(() => {
     const w = window as unknown as { __long: { start: number; duration: number }[] };
     w.__long = [];
@@ -61,7 +63,9 @@ async function createAll(api: PageUser, org: string, wg: string): Promise<void> 
 const number = (list: Locator, name: string) =>
   list.evaluate((node, key) => Number((node as HTMLElement).dataset[key]), name);
 
+/** The quiet window starts once everything is shown, the titles of the shown rows too (`titlesSettled`). */
 async function quiet(page: Page, label: string): Promise<void> {
+  await titlesSettled(page);
   const start = await probe(page, 0);
   await page.waitForTimeout(2000);
   const end = await probe(page, start.now);

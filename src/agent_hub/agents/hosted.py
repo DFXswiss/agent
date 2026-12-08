@@ -9,7 +9,7 @@ makes by hand; what is new here:
   with `orchestrator: true` creates the user's hosted orchestrator only while the user has none (`check_new` under the
   user's lock before the insert, `mark` in the same transaction); a second one is `409 orchestrator_unavailable` with
   reason `exists`, whatever the state of the first one's task, also under concurrent requests (the lock serialises the
-  creations of one user; the unique index on `user_id` of migration 0096_hosted_orchestrator_one_per_user holds it in
+  creations of one user; the unique index on `user_id` of migration 0097_hosted_orchestrator_one_per_user holds it in
   the database as well, and `mark` answers a row it meets with the same refusal). A repetition of the creating request
   answers it again (`replayed`). The user's other orchestrators (local agents, ADR-432) are not touched. The table of
   0053 (`hub.hosted_orchestrator`, one row per user) keeps naming it for the hub code of the previous release during a
@@ -70,7 +70,7 @@ _ANY = f"SELECT 1 FROM {ROWS} h WHERE h.user_id = %s LIMIT 1"
 
 THE_ONE_ORDER = "(t.state <> 'closed') DESC, h.created_at DESC, h.task_id DESC"
 """Which hosted orchestrator of a user is the one `view` names: the newest whose task is not closed, else the newest.
-`hub.hosted_orchestrator_task` holds at most one row per user (unique index of 0096_hosted_orchestrator_one_per_user),
+`hub.hosted_orchestrator_task` holds at most one row per user (unique index of 0097_hosted_orchestrator_one_per_user),
 so the order decides only for a user whose second one is a row only the table of 0053 names (`hosted_rows`; ADR-763
 section 4: nothing is closed or deleted automatically)."""
 
@@ -113,7 +113,7 @@ def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
 def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> None:
     """Record `task_id` as the user's hosted orchestrator (after `check_new`, in the creating transaction, under the
     user's lock; its number is 1, the default name "Orchestrator"); the table of 0053 names it for the previous hub
-    code. The unique index of `0096_hosted_orchestrator_one_per_user` holds one row per user in the database itself: a
+    code. The unique index of `0097_hosted_orchestrator_one_per_user` holds one row per user in the database itself: a
     row of the user that is there already, whichever path wrote it, is `409 orchestrator_unavailable` with reason
     `exists`, as in `check_new`, and nothing is written."""
     stored = connection.execute(

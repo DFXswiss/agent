@@ -1,4 +1,4 @@
-"""MIG-01 for migration 0096_hosted_orchestrator_one_per_user (ADR-763 section 2): on the previous schema with one row
+"""MIG-01 for migration 0097_hosted_orchestrator_one_per_user (ADR-763 section 2): on the previous schema with one row
 per user in `hub.hosted_orchestrator_task` it adds the unique index on `user_id` and changes no row; with a user that
 has two rows it fails loudly (`failed migrate`), applies nothing - no index, no version row - and keeps every row, and
 once the owner has decided (here: the extra row is gone) the next run applies it."""

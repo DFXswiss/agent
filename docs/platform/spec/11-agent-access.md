@@ -660,7 +660,7 @@ list and no way to create a second one. The page shows the orchestrator's state 
    `until` of a quota pause, `resumable`, `prompt_waiting`; `agent_hub.agents.hosted.status`). `orchestrators` holds the
    same entry while its task is not closed, else nothing (the web client of ADR-432 §7 during a rollout); `number` is
    1 for one created since ADR-763 (an older one keeps its number). `hub.hosted_orchestrator_task` holds at most one
-   per user (unique index, migration `0096_hosted_orchestrator_one_per_user`); a user with a second one that only
+   per user (unique index, migration `0097_hosted_orchestrator_one_per_user`); a user with a second one that only
    `hub.hosted_orchestrator` names (a row of a rollout) keeps both, and the hub names the newest whose task is not
    closed, else the newest (ADR-763 §4).
 2. **Creation** (only without one): `POST /v1/tasks` in the default workgroup of the user's private organization (the

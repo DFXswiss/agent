@@ -4,7 +4,7 @@ profile `orchestrator` (audit `task.create` with `orchestrator`); a second one i
 `exists`), also when the first one is closed and under concurrent creations; `GET /v1/me/orchestrator` always names
 the same one, with its task, newest main session and that session's agent (with its last use), also when its task is
 closed, and closing it keeps it the user's one (a prompt reopens it); the database holds one row per user (migration
-0096_hosted_orchestrator_one_per_user, `mark` answers a second one with `exists`); a user with a second one of the
+0097_hosted_orchestrator_one_per_user, `mark` answers a second one with `exists`); a user with a second one of the
 rollout keeps both and sees one; the profile never changes; the confirmation of its session pairing needs no
 pairing-tagged login (the browser session of the person suffices), every other pairing still does; a suspend keeps its
 orchestrator, stopped still revokes it. Attacks: another organization, an agent of the user, another user."""
@@ -100,7 +100,7 @@ def earlier(world: World, user: Actor, draft: OrgDraft, number: int) -> str:
 def rollout(world: World, user: Actor, draft: OrgDraft, device: Actor | None = None) -> tuple[str, str]:
     """One more hosted orchestrator of `user` as the hub code before 0088_hosted_orchestrator_tasks stored it during a
     rollout: only the table of 0053 names it (`hosted_rows`). `hub.hosted_orchestrator_task` holds at most one row per
-    user (0096_hosted_orchestrator_one_per_user), so this is the only way a user has two. Its task and session."""
+    user (0097_hosted_orchestrator_one_per_user), so this is the only way a user has two. Its task and session."""
     task, session = insert_session(world.hub, draft, user, device)
     execute(
         world.hub,
@@ -240,7 +240,7 @@ def test_concurrent_creations_yield_one(world: World) -> None:
 
 
 def test_the_database_holds_one_row_per_user(world: World) -> None:
-    """Migration 0096_hosted_orchestrator_one_per_user: the unique index on `user_id` refuses a second row of a user,
+    """Migration 0097_hosted_orchestrator_one_per_user: the unique index on `user_id` refuses a second row of a user,
     whatever writes it, and `mark` - also without `check_new` before it - answers it with `409 orchestrator_unavailable`
     (`exists`) and writes nothing, in neither table; another user's first one is recorded as before."""
     user = world.user()
