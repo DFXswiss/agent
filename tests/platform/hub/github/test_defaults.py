@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.github.support import NO_CONTRACT, Studio
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 
 
@@ -149,3 +150,11 @@ def test_a_default_goes_away_with_its_record(studio: Studio) -> None:
     assert studio.rows("SELECT count(*) FROM hub.github_default") == [(0,)]
     assert studio.rows("SELECT count(*) FROM hub.github_enablement") == [(0,)]
     assert studio.desk.client(studio.scene.device).get("/v1/device/state").json()["github_defaults"] == []
+    # rule E-66: the record's delete removed both defaults and the enablement by cascade; each is kept in row_history
+    pool = studio.desk.hub.pool
+    defaults = history(pool, "github_default", "delete")
+    assert sorted((row[3], row[4]) for row in defaults) == sorted([("org", studio.org), ("wg", studio.scene.wg)])
+    assert [row[4] for row in history(pool, "github_enablement", "delete")] == [studio.scene.wg]
+    # and the record itself, without its sealed secret, by its org
+    [record] = history(pool, "credential", "delete")
+    assert (record[1], "ct" in record[2], record[3], record[4]) == ({"id": record_id}, False, "org", studio.org)

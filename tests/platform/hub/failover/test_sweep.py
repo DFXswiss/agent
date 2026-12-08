@@ -26,6 +26,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows, hints
 
@@ -408,6 +409,15 @@ def test_the_deadline_counts_from_the_first_moment_offline(two: Desk) -> None:
         presence.went_offline(connection, [UUID(device.id)], first + timedelta(seconds=9))
         presence.went_offline(connection, [], first)
     assert two.rows("SELECT offline_since FROM hub.device WHERE id = %s", device.id) == [(first,)]
+    # rule E-66: a connect clears the time; the cleared time is kept in row_history (by the device)
+    with transaction(two.hub.pool) as connection:
+        presence.connect(connection, UUID(device.id), "a", first + timedelta(seconds=20), 30)
+    assert two.rows("SELECT offline_since FROM hub.device WHERE id = %s", device.id) == [(None,)]
+    kept = [row for row in history(two.hub.pool, "device") if "offline_since" in row[2]]
+    assert [(row[2]["offline_since"] is None, row[3], row[4]) for row in kept] == [
+        (True, "device", device.id),
+        (False, "device", device.id),
+    ]
 
 
 def context_object(desk: Desk, task: str, session: str) -> str:

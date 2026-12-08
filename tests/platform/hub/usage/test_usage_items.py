@@ -12,6 +12,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage.outbox import platform_work
 from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import item, usage_body
 from tests.platform.hub.tasks.support import frames
@@ -34,6 +35,15 @@ def test_usage_adds_the_delta_and_publishes_the_counters(meter: Meter, published
     assert meter.rows(f"SELECT {COUNTERS} FROM hub.usage_counter WHERE session_id = %s", session) == [
         (3, 200, 40, 10, 6, 14, 2000, "list_price", 5000, 200000, None, now)
     ]
+    # rule E-66: the replaced latest values (basis, context fill, provider) are kept in row_history (by the session);
+    # the added counters lose nothing
+    [(op, _key, old, kind, sel)] = history(meter.hub.pool, "usage_counter")
+    assert (op, set(old), kind, sel) == (
+        "update",
+        {"cost_basis", "context_used_tokens", "last_provider"},
+        "session",
+        session,
+    )
     # task readers see the counters live: one `session` frame per item, for the org, with row and newest transition
     sent = frames(published, "session")
     assert [frame["usage"]["requests"] for frame in sent] == [1, 3]

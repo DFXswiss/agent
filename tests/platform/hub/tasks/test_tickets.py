@@ -23,6 +23,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks import links, requests, service
 from tests.platform.hub.events.support import Json, Scene
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
@@ -392,6 +393,11 @@ def test_deleting_a_link(desk: Desk) -> None:
     assert writer.browser.delete(f"/v1/tasks/{hidden}/links/{other}").status_code == 404
     assert writer.browser.delete(f"/v1/tasks/{first}/links/{other}").status_code == 200
     assert desk.rows("SELECT count(*) FROM hub.task_link") == [(0,)]
+    # rule E-66: both removed links are kept in row_history, selected by their org; the list stays empty
+    kept = history(desk.hub.pool, "task_link", "delete")
+    assert [row[1]["id"] for row in kept] == [link, other]
+    assert {(row[3], row[4]) for row in kept} == {("org", desk.org)}
+    assert _links(writer, first).json() == {"links": []}
     # read on the path's task and write on the other task is enough (rights task:read + task:write)
     elsewhere = _capture(desk, admin, _second_wg(desk, reader))
     third = _link(admin, first, elsewhere, "relates").json()["link"]["link_id"]

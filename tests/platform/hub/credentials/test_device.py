@@ -17,6 +17,7 @@ from agent_hub.credentials import jobs, notices
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 
 NO_CONTRACT = {"contract": False}
@@ -199,6 +200,10 @@ def test_notices_of_ineligible_devices_are_hidden_and_pruned(desk: Desk) -> None
     assert jobs.prune_notices(desk.hub.app.state.hub) == 2
     assert desk.world.rows("SELECT owner_id::text FROM hub.credential_notice") == [(reader.id,), (reader.id,)]
     assert jobs.prune_notices(desk.hub.app.state.hub) == 0
+    # rule E-66: the pruned notices are kept in row_history (selected by their owner); the device still sees none
+    kept = history(desk.hub.pool, "credential_notice", "delete")
+    assert [(row[1]["owner_id"], row[3], row[4]) for row in kept] == [(writer.id, "user", writer.id)] * 2
+    assert writer.id not in _changed(client)
     assert [job.name for job in jobs.JOBS] == ["credentials.prune_notices"]
 
 

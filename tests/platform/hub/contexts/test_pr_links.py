@@ -16,6 +16,7 @@ from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -293,6 +294,16 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
     assert post(checkpoints, session) == (200, {"replayed": True})
     assert post(checkpoints, checkpoints.outbox.session()[1]) == (409, {"error": "id_conflict"})
     assert error(scene.writer.browser.delete(f"{links(checkpoints)}/1/{TAG}")) == (409, {"error": "id_conflict"})
+    # rule E-66: the person's link the device link replaced (its task, its person) is kept in row_history
+    [(op, _key, old, kind, sel)] = history(hub.pool, "pr_link")
+    assert (op, old["task_id"], old["linked_by"], old["session_id"], kind, sel) == (
+        "update",
+        linked_task,
+        scene.writer.id,
+        None,
+        "wg",
+        scene.wg,
+    )
 
 
 def test_a_person_removes_a_persons_link(checkpoints: Checkpoints) -> None:
@@ -305,6 +316,9 @@ def test_a_person_removes_a_persons_link(checkpoints: Checkpoints) -> None:
     assert error(agent_client(hub, UUID(scene.writer.id)).delete(path)) == (200, {"deleted": True})
     assert [(r[0], r[2], r[3]) for r in audit_rows(desk, "pr.unlinked")] == [("user", TAG, {"epoch": 1})]
     assert error(scene.writer.browser.delete(path)) == (404, {"error": "not_found"})
+    # rule E-66: the removed link is kept in row_history; the reads treat it as gone (404 above)
+    [(op, key, old, kind, sel)] = history(hub.pool, "pr_link", "delete")
+    assert (op, key["tag"], old["task_id"], kind, sel) == ("delete", TAG, task, "wg", scene.wg)
     for epoch, tag in (("0", TAG), ("2147483648", TAG), ("1", "short")):
         found = scene.writer.browser.delete(f"{links(checkpoints)}/{epoch}/{tag}", extensions=NOT_CONTRACT)
         assert error(found) == (404, {"error": "not_found"})

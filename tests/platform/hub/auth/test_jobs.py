@@ -19,6 +19,7 @@ from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, seed_invite
 from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.kept import history
 
 DAY = 24 * 3600
 USER_TABLES = (
@@ -174,6 +175,10 @@ def test_ceremonies_are_purged_after_one_day(browser: FakeBrowser) -> None:
     hub.clock.advance(2)
     assert jobs.purge_old_ceremonies(hub.app.state.hub) == 1
     assert rows(hub, "SELECT count(*) FROM hub.ceremony") == [(1,)]
+    # rule E-66: the purged ceremony is kept in row_history without its challenge and hub value
+    [(op, _key, old, _kind, _sel)] = history(hub.pool, "ceremony")
+    assert (op, old["kind"]) == ("delete", "login")
+    assert {"challenge", "hub_value"}.isdisjoint(old)
 
 
 def test_the_jobs_run_in_the_job_runner(browser: FakeBrowser, orphan: tuple[str, Account]) -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 from agent_hub.device import name_hint
 from agent_hub.stream import presence
 from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.kept import history
 
 
 def test_parse_name() -> None:
@@ -44,3 +45,7 @@ def test_record_name(hub: HubHarness) -> None:
         assert stored() == "Mac mini M4"
         name_hint.record_name(connection, device, "Mac mini M4 Pro")
         assert stored() == "Mac mini M4 Pro"
+    # rule E-66: every replaced name is kept in row_history (by the device)
+    names = [row[2]["name_hint"] for row in history(hub.pool, "device") if "name_hint" in row[2]]
+    assert names == [None, "Mac mini M4"]
+    assert {row[4] for row in history(hub.pool, "device")} == {str(device)}

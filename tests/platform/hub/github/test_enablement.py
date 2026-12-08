@@ -21,6 +21,7 @@ from agent_hub.github import identities
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.github.support import NO_CONTRACT, Studio
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 
 
@@ -59,6 +60,16 @@ def test_an_admin_enables_a_company_account_for_workgroups(studio: Studio, publi
     assert studio.rows("SELECT count(*) FROM hub.github_default") == [(0,)]
     assert studio.rows("SELECT count(*) FROM hub.github_enablement") == [(0,)]
     assert studio.desk.client(device).get("/v1/device/state").json()["github_enablement"] == []
+    # rule E-66: the enablement and the default that went with it are kept in row_history (by the workgroup)
+    pool = studio.desk.hub.pool
+    [enabled] = history(pool, "github_enablement", "delete")
+    assert (enabled[1], enabled[3], enabled[4]) == (
+        {"identity_id": record_id, "wg_id": studio.scene.wg},
+        "wg",
+        studio.scene.wg,
+    )
+    [default] = history(pool, "github_default", "delete")
+    assert (default[2]["identity_id"], default[3], default[4]) == (record_id, "wg", studio.scene.wg)
 
 
 @pytest.mark.parametrize("case", ["member", "personal", "unknown", "other_org_wg", "duplicate", "bad_id"])

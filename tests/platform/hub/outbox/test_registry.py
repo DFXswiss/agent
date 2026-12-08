@@ -24,6 +24,7 @@ from agent_hub.registry import OUTBOX_HANDLERS, RegistryError, discover
 from agent_hub.usage import outbox as usage_handlers
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.kept import archived
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox, new_vm
 
@@ -197,6 +198,11 @@ def test_old_receipts_are_pruned_except_the_newest_of_each_device(outbox: Outbox
     context = SimpleNamespace(clock=lambda: hub.clock() + timedelta(hours=1, seconds=1), pool=hub.pool)
     assert jobs.prune_receipts(context) == 1
     assert [row[0] for row in outbox.receipts()] == [2]
+    # rule E-66: the job is a move - the pruned receipt is in its archive, as it was
+    moved = archived(hub.pool, "outbox_receipt")
+    assert [(str(row["device_id"]), row["origin_seq"], row["item_kind"]) for row in moved] == [
+        (outbox.device.id, 1, "usage")
+    ]
     assert [row[0] for row in outbox.receipts(outbox.scene.other_device)] == [1]
     assert [job.name for job in jobs.JOBS] == ["outbox.prune_receipts"]
     assert jobs.JOBS[0].interval_seconds == 600

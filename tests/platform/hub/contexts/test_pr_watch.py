@@ -19,6 +19,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, e
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
+from tests.platform.hub.kept import history
 from tests.platform.hub.tasks.support import audit_rows
 
 TARGET = "/v1/device/pr-watch"
@@ -299,6 +300,11 @@ def test_a_link_that_moves_to_another_task_forgets_what_the_old_task_was_told(ch
     assert device_link(checkpoints, new_session, sealed=sealed(new_task, f"device:{new_session}"))[0] == 200
     assert desk.rows("SELECT state, told_key, told_session_id FROM hub.pr_link_watch") == [("conflict", None, None)]
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    # rule E-66: what the old task was told and the notice kept for it are in row_history (by the workgroup)
+    forgotten = [row[2] for row in history(desk.hub.pool, "pr_link_watch") if "told_session_id" in row[2]]
+    assert forgotten[-1] == {"told_key": KEY, "told_at": forgotten[-1]["told_at"], "told_session_id": old_session}
+    [(op, _key, old, kind, sel)] = history(desk.hub.pool, "pr_link_notice", "delete")
+    assert (op, old["task_id"], old["conflict_key"], kind, sel) == ("delete", old_task, NEWER, "wg", str(desk.wg))
 
 
 def test_a_failure_a_person_must_change_starts_nothing(

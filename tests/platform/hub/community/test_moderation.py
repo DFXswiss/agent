@@ -9,6 +9,7 @@ from psycopg import sql
 
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.community.conftest import Community, frames
+from tests.platform.hub.kept import history
 
 
 def query(community: Community, text: str, *params: Any) -> list[tuple[Any, ...]]:
@@ -38,6 +39,10 @@ def test_the_operator_grants_and_revokes_moderators(community: Community) -> Non
     assert root.post("/v1/community/moderators", json={"user": unknown, "granted": True}).json() == {
         "error": "not_found"
     }
+    # rule E-66: the revoked role is kept in row_history (hub-wide like the community); the list stays without it
+    [(op, key, old, kind, sel)] = history(community.hub.pool, "community_moderator")
+    assert (op, key, old["user_id"], kind, sel) == ("delete", {"user_id": member.id}, member.id, "hub", None)
+    assert root.get("/v1/community/moderators").json() == {"moderators": []}
     rows = query(
         community,
         "SELECT action, actor_kind, actor_id, target_id FROM hub.audit WHERE action LIKE"
@@ -68,6 +73,11 @@ def test_mute_and_unmute(community: Community, published: MemoryPublisher) -> No
     assert [item["user"] for item in mutes] == [noisy.id]
     assert founder.client.delete(f"/v1/community/mutes/{noisy.id}").json() == {"muted": False}
     assert noisy.post(sealed).json() == {"seq": 1}
+    # rule E-66: the mute and the unmute are kept in row_history; the member is unmuted for every reader
+    kept = [row for row in history(community.hub.pool, "community_member") if row[1] == {"user_id": noisy.id}]
+    assert [(row[0], row[2]["muted_by"]) for row in kept] == [("update", None), ("update", founder.id)]
+    assert {(row[3], row[4]) for row in kept} == {("hub", None)}
+    assert founder.client.get("/v1/community/mutes").json() == {"mutes": []}
     rows = query(
         community,
         "SELECT action, actor_id::text, target_id FROM hub.audit WHERE action LIKE 'community.%%mute' ORDER BY seq",
