@@ -44,6 +44,9 @@ export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/o/:org/w/:wg': HOME,
   'route:/o/:org/t/:task': TASK,
   'route:/o/:org/s/:session': TASK,
+  // "Who started whom" (ADR-715) came with develop after the work packages were written: the start tree of sessions
+  // goes with the session pages until the work-package document names it
+  'route:/o/:org/starts': TASK,
   'route:/o/:org/members': ORG,
   'route:/o/:org/devices': ORG,
   'route:/o/:org/github': ORG,
