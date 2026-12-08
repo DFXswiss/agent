@@ -342,6 +342,13 @@ def test_alongside_log_valid_chain_projections_and_readers() -> None:
     other = ctx.log({**section["other"], "founder": data["founder"]})  # a second org of the same user
     assert [{"seq": s.seq, "hash": s.head} for s in other.states] == section["other"]["heads"]
     assert sorted(wraps.revoked_agents([log.state, other.state])) == section["other"]["revoked_agents"]
+    # an agent of the older form that comes back `alongside` keeps its mark: the agent it replaced stays superseded
+    returning = ctx.log({**section["returning"], "founder": data["founder"]})
+    assert [{"seq": s.seq, "hash": s.head} for s in returning.states] == section["returning"]["heads"]
+    assert sorted(wraps.revoked_agents([returning.state])) == section["returning"]["revoked_agents"]
+    back = next(p for p in returning.state.principals.values() if p.parent is not None and p.joined_seq == 16)
+    assert not back.alongside
+    assert len(section["returning"]["revoked_agents"]) == 2
 
 
 def test_agent_wrap_cases_cred_readers_and_catch_up() -> None:

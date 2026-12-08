@@ -1,0 +1,319 @@
+"""U-HUB-subscriptions (summary, SUB-SUMMARY, ADR-091 sections 3b-3d): `GET /v1/me/subscriptions/summary` through the
+running hub with a real PostgreSQL against fixed readings - the own records with their readings and mirrored uses, the
+client's verdicts and name keys, the token files of a granted organization for the holder of the platform role
+`operator`, the course from the stored samples, the rights and the read log.
+
+The answer of the fixed scene is the shared fixture
+`contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`, and what the page and the agent tool
+must show of it is `subscriptions-summary.shown.json` beside this test (`shown`): the web test renders the page from
+the one and checks the other, the tool's test prints the summary from the one and checks the other, so page and tool
+show the same figures for the same readings. `AGENT_WRITE_FIXTURES=1` writes both files again (after a change of the
+rule).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import secrets
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.monitoring.rollup import bucket_start
+from agent_hub.subscriptions.summary import name_key
+from agent_runner.sync.http import MAX_RESPONSE_BYTES
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_quotas import _subscription
+from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.hub.usage.support import Meter, window
+
+FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
+SHOWN = Path(__file__).with_name("subscriptions-summary.shown.json")
+PRIMARY = "0193002d-0000-7000-8000-0000000000a1"
+POOL = "0193002d-0000-7000-8000-0000000000a2"
+NAMED = "0193002d-0000-7000-8000-0000000000a3"
+VIEW = "0193002d-0000-7000-8000-0000000000a4"
+SKIPPED = "0193002d-0000-7000-8000-0000000000a5"
+UNLOADED = "0193002d-0000-7000-8000-0000000000a6"
+
+
+def _record(meter: Meter, owner: Actor, record: str, *, primary: bool = False) -> None:
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, %s)",
+        record,
+        owner.id,
+        secrets.token_bytes(32),
+        secrets.token_bytes(64),
+        meter.hub.clock(),
+        meter.hub.clock(),
+        primary,
+    )
+
+
+def _use(meter: Meter, owner: Actor, record: str, *, pool: bool, orgs: list[str]) -> None:
+    meter.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, %s)",
+        record,
+        owner.id,
+        pool,
+        json.dumps(orgs),
+        meter.hub.clock(),
+    )
+
+
+def _reading(meter: Meter, owner: Actor, record: str, fetched: str, *windows: Json) -> None:
+    body = {**meter.quota_body(owner.id, *windows, fetched=fetched), "subscription_id": record}
+    assert meter.status("quota", body, meter.low) == ("ok", None)
+
+
+def _operator(keys: Keys, user: str) -> None:
+    """The platform log grants the organization the operator's subscriptions and `user` the role `operator`."""
+    log = PlatformLog()
+    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
+    log.add("org_operator_subscriptions", org=keys.org, granted=True)
+    log.add("role_grant", subject=user, role="operator")
+    insert_platform_entries(keys.hub.pool, log.entries, keys.hub.clock())
+
+
+def _scene(keys: Keys) -> dict[str, str]:
+    """The fixed readings (module docstring); the query of the page for them."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    for record in (PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNLOADED):
+        _record(meter, writer, record, primary=record == PRIMARY)
+    _use(meter, writer, POOL, pool=True, orgs=[])
+    _use(meter, writer, NAMED, pool=False, orgs=[keys.org])
+    clock = meter.hub.clock()
+    soon, later, week = (format_time(clock + timedelta(hours=hours)) for hours in (1, 2, 72))
+    earlier = format_time(bucket_start(clock) - timedelta(minutes=40))
+    assert meter.quota(writer.id, window("five_hour", 10, later), window("seven_day", 30, week), fetched=earlier) == (
+        "ok",
+        None,
+    )
+    fetched = meter.time(-60)
+    assert meter.quota(
+        writer.id,
+        window("five_hour", 40, later),
+        window("seven_day", 30, week),
+        window("weekly:Fable", 80, week),
+        fetched=fetched,
+    ) == ("ok", None)
+    _reading(meter, writer, POOL, fetched, window("five_hour", 20, later), window("seven_day", 100, soon))
+    _reading(meter, writer, VIEW, fetched, window("five_hour", 33, later), window("seven_day", 50, week))
+    _reading(meter, writer, SKIPPED, fetched, window("seven_day", 10, week))
+    _reading(meter, writer, UNLOADED, fetched, window("seven_day", 30, week))
+    keys.bill.platform(keys.issuer)
+    snapshot = [
+        _subscription("Seat-A", "usable", fetched_at=fetched, windows=[window("five_hour", 60, later)]),
+        _subscription(
+            "seat-b", "exhausted", fetched_at=fetched, until=later, windows=[window("seven_day", 100, later)]
+        ),
+    ]
+    assert keys.status("operator_quota", {"at": fetched, "subscriptions": snapshot}) == ("ok", None)
+    since = bucket_start(clock) - timedelta(hours=1)
+    return {
+        "skip": SKIPPED,
+        "unloaded": UNLOADED,
+        "names": f"{NAMED}:{name_key('seat-a')},{VIEW}:{name_key('View')}",
+        "since": format_time(since),
+        "until": format_time(since + timedelta(hours=1, minutes=30)),
+        "step": "1800",
+        # the chart's preview as long as its range (an hour; ADR-091 section 3d)
+        "ahead": "3600",
+    }
+
+
+def _summary(actor: Actor, **query: str) -> Any:
+    return actor.browser.get("/v1/me/subscriptions/summary", params=query)
+
+
+def percent(value: float | None) -> str | None:
+    """A share as the page writes it (`percent` of `web/src/ui/subscriptions/texts.ts`: one decimal, rounded half
+    up)."""
+    if value is None:
+        return None
+    rounded = math.floor(value * 10 + 0.5) / 10
+    return f"{int(rounded)}%" if rounded == int(rounded) else f"{rounded}%"
+
+
+def shown(answer: dict[str, Any]) -> dict[str, Any]:
+    """What the page and the tool show of an answer: per category its count, "usable now x of y", "net x% free" and
+    the next release, per subscription its "net x% free"."""
+    variants = {}
+    for name in ("general", "fable"):
+        found = answer[name]
+        variants[name] = {
+            "sections": [
+                {
+                    "category": section["category"],
+                    "subscriptions": len(section["subscriptions"]),
+                    "usable": section["usable"],
+                    "counted": section["counted"],
+                    "net": None if section["headline"] is None else percent(section["headline"]["free_percent"]),
+                    "next_release": section["next_release"],
+                }
+                for section in found["sections"]
+            ],
+            "accounts": [
+                {
+                    "key": item["key"],
+                    "net": None if item["figure"] is None else percent(item["figure"]["free_percent"]),
+                }
+                for item in found["subscriptions"]
+            ],
+        }
+    return {"variants": variants}
+
+
+def _fixture(path: Path, value: Any) -> None:
+    text = json.dumps(value, indent=2, sort_keys=True) + "\n"
+    if os.environ.get("AGENT_WRITE_FIXTURES") == "1":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    assert json.loads(path.read_text()) == value, f"{path} is not in step with the hub: AGENT_WRITE_FIXTURES=1"
+
+
+def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> None:
+    writer = keys.bill.meter.scene.writer
+    start = keys.hub.clock()
+    query = _scene(keys)
+    _operator(keys, writer.id)
+    response = _summary(writer, **query)
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["at"] == format_time(keys.hub.clock())
+    general = answer["general"]
+    by_key = {item["key"]: item for item in general["subscriptions"]}
+    # the records in the hub's order, then the token file that is no record (Seat-A is the record named seat-a)
+    assert set(by_key) == {PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNLOADED, "operator:seat-b"}
+    assert by_key[PRIMARY]["figure"] == {
+        "free_percent": 60 * 70 / 100,
+        "usable": True,
+        # the reset of its 5 hours, the tightest window
+        "at": format_time(start + timedelta(hours=2)),
+    }
+    assert [factor["window"] for factor in by_key[PRIMARY]["factors"]] == ["five_hour", "seven_day"]
+    # with the switch "Fable" off no Fable information at all (ADR-091 section 3a)
+    assert by_key[PRIMARY]["uncounted"] == []
+    assert by_key[POOL]["figure"]["usable"] is False
+    assert by_key[POOL]["state"] == "exhausted"
+    # the record named like the token file has the file's reading
+    assert by_key[NAMED]["figure"]["free_percent"] == 40.0
+    assert [factor["window"] for factor in by_key[NAMED]["factors"]] == ["fullest"]
+    # its reading is the file's, as that of a token file; a record's own is not
+    assert (by_key[NAMED]["by_file"], by_key["operator:seat-b"]["by_file"], by_key[PRIMARY]["by_file"]) == (
+        True,
+        True,
+        False,
+    )
+    assert (by_key[VIEW]["category"], by_key[SKIPPED]["verdict"], by_key[UNLOADED]["verdict"]) == (
+        "view",
+        "unverifiable",
+        "unloaded",
+    )
+    assert by_key[SKIPPED]["figure"] is None
+    assert by_key[UNLOADED]["figure"] is None
+    assert by_key["operator:seat-b"]["entry"]["label"] == "seat-b"
+    workspace, view = general["sections"]
+    assert (workspace["category"], workspace["counted"], workspace["usable"], workspace["unverifiable"]) == (
+        "workspace",
+        5,
+        2,
+        1,
+    )
+    assert workspace["headline"]["accounts"] == 4
+    assert view["headline"]["free_percent"] == 67 * 50 / 100
+    assert view["view_only"] == 1
+    # both used up (0 %): one rank, first
+    assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, "operator:seat-b"}
+    assert general["history"]["step"] == 1800
+    assert len(general["history"]["x"]) == 3
+    # with Fable the week of Fable binds the primary record
+    fable = {item["key"]: item for item in answer["fable"]["subscriptions"]}
+    assert fable[PRIMARY]["figure"]["free_percent"] == 60 * 20 / 100
+    assert [item["mark"] for item in general["preview"]["lines"][0]["milestones"]] == [50, 75, 100]
+    # the chart's preview: from the same now, an hour long; the milestones' preview keeps the 7 days
+    now = keys.hub.clock()
+    assert (general["ahead"]["from"], general["ahead"]["to"]) == (answer["at"], format_time(now + timedelta(hours=1)))
+    assert general["preview"]["to"] == format_time(now + timedelta(days=7))
+    _fixture(FIXTURES / "valid" / "fixed-readings.json", answer)
+    _fixture(SHOWN, shown(answer))
+    assert audit_rows(keys.bill.meter.desk, "read.me.subscriptions.summary")
+
+
+def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys: Keys) -> None:
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    query = _scene(keys)
+    # without the role the token files are not listed, the record named like one has no reading
+    general = _summary(writer, **query).json()["general"]
+    keys_listed = [item["key"] for item in general["subscriptions"]]
+    assert not any(key.startswith("operator:") for key in keys_listed)
+    assert {item["key"]: item for item in general["subscriptions"]}[NAMED]["measured_at"] is None
+    # another person sees none of the writer's subscriptions, whatever its query names
+    stranger = _summary(meter.scene.stranger, **query).json()
+    assert stranger["general"]["subscriptions"] == []
+    assert stranger["general"]["sections"] == []
+    assert stranger["general"]["history"]["lines"] == []
+    # no span: no course
+    plain = _summary(writer).json()
+    assert plain["general"]["history"] is None
+    assert plain["fable"]["history"] is None
+    refused = writer.browser.get(
+        "/v1/me/subscriptions/summary", params={"skip": "nope"}, extensions={"contract": False}
+    )
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "request_invalid"
+    # the route of the raw samples is gone: the summary gives the course (with a query, the pipeline refuses its
+    # parameters first: no route declares them)
+    gone = writer.browser.get("/v1/me/subscriptions/history", extensions={"contract": False})
+    assert gone.status_code == 404, gone.text
+
+
+def test_two_hundred_subscriptions_over_90_days_fit_into_one_answer(keys: Keys) -> None:
+    """2026-12-04 (the limit of 200 subscriptions per user): 200 subscriptions measured for 90 days, read with the
+    longest range of the page (6-hour steps, the newest sample before the span and 360 in it) - the raw samples alone
+    would be far more than the 8 MiB a signed client accepts; the summary sends figures only, so its one answer stays
+    below that, with every subscription and every step of the course."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    ids = [new_id() for _ in range(200)]
+    for record in ids:
+        _record(meter, writer, record)
+    step = 21600
+    until = datetime.fromtimestamp((int(meter.hub.clock().timestamp()) // step + 1) * step, UTC)
+    since = until - timedelta(days=90)
+    windows = [
+        window("five_hour", 12.5, format_time(until + timedelta(hours=1))),
+        window("seven_day", 40, format_time(until + timedelta(days=3))),
+        window("weekly:opus", 3, format_time(until + timedelta(days=3))),
+        window("weekly:claude-fable-5-2", 61, format_time(until + timedelta(days=3))),
+    ]
+    reading = {"fetched_at": format_time(since), "device_id": meter.low.id, "unreadable": False, "windows": windows}
+    state = {"usable": True, "binding": "seven_day", "release": None}
+    meter.execute(
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " SELECT c.id, c.owner_id, b, b, %s, %s, %s FROM hub.credential c CROSS JOIN generate_series(%s::timestamptz,"
+        " %s::timestamptz, interval '6 hours') b WHERE c.owner_id = %s AND c.kind = 'claude_subscription'",
+        Jsonb(reading),
+        Jsonb(state),
+        Jsonb(state),
+        since - timedelta(hours=6),
+        until - timedelta(hours=6),
+        writer.id,
+    )
+    response = _summary(writer, since=format_time(since), until=format_time(until), step=str(step))
+    assert response.status_code == 200, response.text
+    assert len(response.content) < MAX_RESPONSE_BYTES
+    general = response.json()["general"]
+    assert sorted(item["key"] for item in general["subscriptions"]) == sorted(ids)
+    [line] = general["history"]["lines"]
+    assert len(line["values"]) == 360

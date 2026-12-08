@@ -16,6 +16,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.subagents import instructions, turns, vm_retire
 from agent_runner.subagents.controller import SETTLE_S, install
+from agent_runner.terminal import attached
 from agent_runner.vm.extensions import retire_hooks
 
 from ..reconcile.rig import Rig
@@ -296,6 +297,24 @@ def test_a_child_whose_lock_is_held_is_kept_and_never_waited_for(rig: Rig) -> No
             child: True,
         }
         assert await turns_of.release(vm_id, [child]) == {child: True}
+
+    run(rig, body)
+
+
+def test_a_child_a_persons_terminal_connects_to_is_kept(rig: Rig) -> None:
+    """KONZEPT E-56, change of 2026-12-04: a person opening a window on a resting child is waking it; the VM move does
+    not end it under the person's eyes."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        turns_of = found.controller.turns
+        with attached.held(child):
+            assert await turns_of.rests(vm_id, [child]) == {child: False}
+            assert await turns_of.release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+        assert await turns_of.rests(vm_id, [child]) == {child: True}
 
     run(rig, body)
 

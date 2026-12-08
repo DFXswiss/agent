@@ -19,6 +19,9 @@ measure only). The token is created on the device and never printed here.
   own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
+  `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
+  subscriptions, "usable now: x of y", "net x% free", the next release; `agent_platform.subsummary`) - every figure of
+  "how much is left" is in `subscriptions summary`, never computed from the readings here.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
   `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
   selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
@@ -124,7 +127,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import devicereq, vnc
+from agent_platform import devicereq, subsummary, vnc
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox
@@ -451,12 +454,6 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resig
     return entry
 
 
-def shared_label(record_id: str) -> str:
-    """The label of another owner's subscription (ADR-703): `shared-` and the last eight characters of its record ID,
-    the random part of the UUIDv7 - stable, short and naming nobody (the web shows the whole ID as a second line)."""
-    return f"shared-{record_id[-8:]}"
-
-
 def _shared_entry(item: dict[str, Any], owner: str | None) -> dict[str, Any]:
     """A subscription of another owner as `list` shows it (module docstring): of an organization share its owner's ID
     and member name `owner` (ADR-754), never an address or a name of the subscription."""
@@ -464,7 +461,7 @@ def _shared_entry(item: dict[str, Any], owner: str | None) -> dict[str, Any]:
     reading.pop("device_id", None)
     return {
         "id": item["id"],
-        "label": shared_label(item["id"]),
+        "label": subsummary.shared_label(item["id"]),
         "owner_id": item.get("owner_id"),
         "owner": owner,
         "use": item["via"],
@@ -529,16 +526,12 @@ def _shared_groups(account: Account, shared: list[dict[str, Any]], named: bool) 
     return groups
 
 
-def shared_entries(listed: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every subscription of another owner of `list` (`overview`), once each, out of its groups."""
-    return [entry for group in listed["shared"] for entry in group["subscriptions"]]
-
-
 def overview(account: Account, named: bool = True) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, under `shared` grouped by organization (`_shared_groups`, ADR-754), and
     `shared_truncated` when the hub's bound left some out. Without `named` the organizations and owners of `shared` are
-    not read (the callers that need the entries only: `subscriptions history`, `OwnNames`, `kas_mailbox`)."""
+    not read (the callers that need the own entries only: `subsummary` for `summary` and `history`, `OwnNames`,
+    `kas_mailbox`)."""
     found, shared, truncated = listing(account)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
@@ -1120,7 +1113,9 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
-    return overview(account)
+    found = overview(account)
+    # the line of every category of the page, from the hub (`subscriptions summary` has every figure)
+    return {**found, "summary": subsummary.summary_lines(account, found["subscriptions"])}
 
 
 # --- who used how much (ADR-103) ---
@@ -1134,7 +1129,7 @@ def foreign_label(shown: dict[str, Any]) -> dict[str, Any]:
     if shown["primary"]:
         return shown
     kept = {key: value for key, value in shown.items() if key != "owner_id"}
-    return {**kept, "label": shared_label(shown["subscription_id"])}
+    return {**kept, "label": subsummary.shared_label(shown["subscription_id"])}
 
 
 class OwnNames:

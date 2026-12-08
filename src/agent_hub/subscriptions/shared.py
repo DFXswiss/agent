@@ -1,6 +1,6 @@
 """The subscriptions of other owners that the caller's sessions may use (ADR-703; 03-api.md section 4.8): the scope of
-`shared` in `GET /v1/me/subscriptions` (`agent_hub.subscriptions.usage.shared_rows`) and in `GET
-/v1/me/subscriptions/history` (`agent_hub.subscriptions.history`).
+`shared` in `GET /v1/me/subscriptions` (`agent_hub.subscriptions.usage.shared_rows`) and of the rows with the source
+`shared` the figures of `GET /v1/me/subscriptions/summary` count (`agent_hub.subscriptions.summary`).
 
 - `usable_by(connection, user, platform)`: every further `claude_subscription` record of another owner whose use
   mirror (`hub.subscription_use`, ADR-090 section 3) names an organization the caller is an active member of
@@ -16,8 +16,7 @@
   does (the operator's pool stays without owner).
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 
-This module imports nothing of the subscriptions area: `history` (imported by the outbox handlers) and `usage` both use
-it.
+This module imports nothing of the subscriptions area: `summary` and `usage` both use it.
 """
 
 from __future__ import annotations

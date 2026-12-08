@@ -33,11 +33,12 @@ plaintext of confidential content to the hub.
 | Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | §5.5 (no read-only rule since KONZEPT E-52) |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
+| OPAQUE | `@serenity-kit/opaque` (a WASM build of `opaque-ke`, pinned by version and hash) | the one crypto library besides WebCrypto (ADR-563 §11.1, `04-crypto.md` §1 and §4.17); only `src/core/crypto/opaque.ts` imports it |
 | Tests | Vitest, `@vitest/coverage-v8`, Playwright, `monocart-coverage-reports`, Testing Library | dev only |
 | Lint/format | ESLint (`--max-warnings 0`), Prettier (`singleQuote`, `printWidth 120`) as in the DFX `app` repo | dev only |
 
-No further **runtime** dependency without an ADR. Crypto is WebCrypto only (`04-crypto.md` §1). Node 24 LTS for
-build and test; npm with committed `package-lock.json`.
+No further **runtime** dependency without an ADR. Crypto is WebCrypto only, except OPAQUE through
+`@serenity-kit/opaque` (`04-crypto.md` §1). Node 24 LTS for build and test; npm with committed `package-lock.json`.
 
 ### 2.2 Directory layout (`web/`)
 
@@ -138,7 +139,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, last use; a hint when the hub cut the list at 100) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while that one is created or started, continued and approved in the background, then open its task page (ADR-320 §1a) | user |
+| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, created; a hint when the hub cut the list at 100; the last use of each one's agent stands only in the settings list "Connected agents", ADR-642) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while that one is created or started, continued and approved in the background, then open its task page (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
@@ -420,9 +421,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
   first two levels). The page shows every subscription of the user, measured centrally, showing everywhere what is
-  LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again –
-  `freePercent` of `core/credentials/quotas.ts`, the same for the operator's subscriptions of "Model access and
-  quotas") – in three levels
+  LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again – the hub's
+  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" uses the same rule in the
+  browser, `freePercent` of `core/credentials/quotas.ts`) – in three levels
   (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
   und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
   1. per category (below) ONE line, and per provider inside a category with several: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
@@ -431,9 +432,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      total 0 %); unreadable subscriptions are left out, and those that need their owner are named with their number
      ("action needed: 1") –, "usable now: X
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
-     subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
-     in the net free, not in X or N, not among the unreadable ones, not in the next release; they stand in the
-     category "View only", which shows no "usable now". A subscription whose record
+     subscription only to look at (the hub's category `view`: no own sessions, no pool, no organization) counts in
+     none of these: not in the net free, not in X or N, not among the unreadable ones, not in the next release; they
+     stand in the category "View only", which shows no "usable now". A subscription whose record
      does not verify (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and no need
      in the browser – and the line names them apart ("1 not verifiable"); one the browser only cannot load now (the hub
      or the own keys do not answer, or a log is missing) keeps its reading and the hub's need but counts as usable nowhere (ADR-091 §1). This line is the ONE count of
@@ -456,10 +457,11 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
   Amber at 30 % left or less, red at 10 % or
   less, a reading older than 60 minutes marked old. Data: `GET /v1/me/subscriptions` and every record opened in the
-  browser (name, note, address, logged in or not, use; ADR-090), for the platform role `operator` also the
-  token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
-  fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
-  stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
+  browser (name, note, address, logged in or not, use; ADR-090), and every figure from the hub's `GET
+  /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none; the query names the records that do
+  not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
+  token-file subscriptions of the granted organizations (a token file named like an own record, ignoring case, is not
+  listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
   (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
   "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
   by a sentence ("Shared subscription"), each with its ID as a small second line (ADR-073 `NoName`), counted once in
@@ -478,10 +480,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
   inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
-  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
+  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and the control "Sorted by" ("Sortiert nach", 2026-12-04, sorting only: "alphabetical" – the default,
+  the own subscription first, then by name –, "least free" – by the net free figure, none last – and "usable again" –
+  usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders`).
   The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
-  (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first
-  level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
+  (own sessions, the pool or organizations) and "View only" (the hub's category `view`, "Nur Ansicht") –, each with
+  its own first level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
   "usable now"; that of "View only" is the mean of its own figures, without "usable now"), "action needed", the next
   release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
   one with several lists a provider line each. The third level of the page adds what the former table showed and the
@@ -492,20 +496,22 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   sheet of §12.1/§12.3): a subscription's figure as the product of its counted windows with the numbers
   (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
   less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
-  the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
+  the sum, the count and the subscriptions left out and why (the hub's `factors` and the `subscriptions` of each
+  total, with their parts and why one is left out). The lines open and close with a button
   (`aria-expanded`). A subscription whose record does not verify (`unverifiable`, ADR-082 §9.14) has no use, so
   it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
   (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
   out). The page and its texts load lazily.
-  **"Net free" over time** (SUB-HISTORY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
+  **"Net free" over time** (SUB-HISTORY, SUB-SUMMARY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
   the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
   total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
   x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
-  sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". The browser computes every
-  point with the page's code from the hub's samples (`GET /v1/me/subscriptions/history`), at the step's end – now for
+  sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". Every point is the hub's
+  (`history` of `GET /v1/me/subscriptions/summary` with the range's span, ADR-091 §3e), at the step's end – now for
   the step that holds now, so its point is the total the categories show; a record used up until a release that has
-  passed by then is usable again, as the page's list computes it –; a step in which no subscription of a line was
-  measured in the step or at most 30 minutes before its end (now for the current step) is a gap. Read when shown, when
+  passed by then is usable again –; a step in which no subscription of a line was measured in the step or at most 30
+  minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now. Read
+  when shown, when
   the range changes and every minute; only the user reads it.
   **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
   below the course of "net free", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
@@ -546,19 +552,20 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
   top of the page (ADR-091 §3c) has next to its range switch the switch "Preview as long as the range" ("Vorschau
   gleich lang wie der Zeitraum"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
-  R – the course of the last R left of a line "now" in the middle, reaching the left end (the chart reads one step
+  R – the course of the last R left of a line "now" in the middle, reaching the left end (the page reads one step
   more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
-  days), moving with the page's clock and with ticks that never overlap –, on a light
-  background with the caption "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
-  release of an exhausted subscription), a dot where it reaches 100 % – the page's own total (`sections`) at each later
+  days), "now" the hub's time of each read and ticks that never overlap –, on a light background with the caption
+  "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
+  release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
   figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 h 30 min)" as a release is
   written, "already now", "not within 7 days"). The tooltip, the legend and the data table mark the foreseen values
   ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
-  "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end. Computed in the browser (`core/subscriptions/preview.ts`), no
-  route of its own; the agent tool's `subscriptions history --preview` gives the same rule over the 7 days of the
-  milestones.
+  "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end.
+  Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
+  – of `GET /v1/me/subscriptions/summary`, ADR-091 §3e); the agent tool's `subscriptions history --preview` and
+  `subscriptions summary` give the same rule over the 7 days of the milestones.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
   long), linked below the page's heading ("Who used how much") and from level 3 of each subscription of another owner
@@ -1426,6 +1433,16 @@ sessions and their usage, rows are memoized. The reachability of the sessions' d
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
 in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
 
+Below every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as the main
+session, is the button "tmux starten" (KONZEPT E-56, change of 2026-12-04; ADR-544 section "Change of 2026-12-04";
+`TmuxButton`): a link `dfx-agent://open?task=<task>&session=<session>`, outside the row's link to the session detail.
+The handler that `agent-platform window install` registered on the person's Mac opens Terminal attached to that
+session's Claude Code; the hub decides read or write there. When the browser keeps the focus for two seconds after the
+click (no handler took the link), the row says: "Kein Terminal aufgegangen? Einmal auf dem Mac im Terminal ausführen:
+agent-platform window install". The browser asks once whether it may open such a link, and macOS asks once whether
+"DFX Agent Link" may control Terminal; a refused one is said by the handler itself in an alert (ADR-544, "Change of
+2026-12-04" item 5), not by the page.
+
 ### 5.4 Operations tab
 
 `GET /v1/tasks/{task}/operations`, newest first; detail drawer shows transitions, decrypted params and result, with
@@ -1493,12 +1510,13 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   output, at most 16 MiB: "Load earlier output" reads the previous page newest first; a time slider replays up to the
   chosen offset – at most 2 MiB from a chunk boundary – into an off-screen terminal, then shows it; playback
   1×/4×/16×).
-- Main orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6): for the task owner of a running
-  (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this session
-  my main orchestrator" / "Diese Session als Hauptorchestrator" only when the hub says `available` (the owner's private
-  organization, a platform device); a session that is the orchestrator already says so. The dialog (loaded when it
+- An orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6, ADR-432): for the task owner of a
+  running (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this
+  session an orchestrator" / "Diese Session als Orchestrator" only when the hub says `available` (the owner's private
+  organization, a platform device); a session that is an orchestrator already says so. The dialog (loaded when it
   opens) asks for the session's keys, checks `device_sig` and the fingerprint under the device key of the verified
-  platform log (`pairing_mismatch` otherwise), names the session, its device, "Replaces “X”" and the full access, runs
+  platform log (`pairing_mismatch` otherwise), names the session, its device and the full access, says "It becomes one
+  of your orchestrators. Your other orchestrators stay connected." (it names no orchestrator to replace, ADR-432), runs
   the pairing-tagged passkey ceremony and the confirmation of §8.3, sends the signed handover and waits for the
   session's claim (connected / failed).
 
@@ -1807,7 +1825,9 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
 Shown to users with the role `inviter` and, while the root-signed switch `open_platform_invites` is on, to every user
-(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
+(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. The page
+"Invitations" is in the category "Platform" of the main navigation, shown only to these users
+([ADR-765](../adr/765-header-without-navigation.md)). Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired (windowed, newest first, paged with "Load more", §7.1), revoke.
 
 ### 7.5 Org switcher
@@ -1820,7 +1840,8 @@ screen says so. Private organizations are only created from a platform invitatio
 ### 7.6 Platform devices and VMs (`/platform/fleet`, `platform:admin`)
 
 Shown to platform admins: users whose verified platform log grants the role `operator` or `inviter` (the switch
-`open_platform_invites` grants nothing here); the header link "Devices and VMs" sits next to the platform invitations.
+`open_platform_invites` grants nothing here); "Devices and VMs" is the first page of the category "Platform" of the
+main navigation, next to the platform invitations ([ADR-765](../adr/765-header-without-navigation.md)).
 Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
 (`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
 
@@ -1969,8 +1990,8 @@ there).
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
   on "My subscriptions"), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
   of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
-  access over OpenRouter is available. Shares are what is left, as on the page "My subscriptions" (`freePercent`,
-  ADR-091 §3).
+  access over OpenRouter is available. Shares are what is left (`freePercent`), by the same rule as the hub's figures
+  of the page "My subscriptions" (ADR-091 §3 and §3e).
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), step P2): the
@@ -2247,13 +2268,15 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 - The navigation is a tree ([ADR-642](../adr/642-every-view-in-one-place.md), rule
   [E-61](../KONZEPT.md#e-61)): the main navigation shows the top level once – Home, Tasks, Orchestrator, AI
-  subscriptions ("KI-Abos"), Community, Organization, Monitoring and audit, Support (support persons) –, a category
-  leads to its first page and is the current item on each of its pages, and the pages of a category are a bar above
-  each of its pages (in the look of the light tab bar). The settings are the category "Account", reached from the
-  header; the tree with every page is ADR-642 §2.
+  subscriptions ("KI-Abos"), Community, Organization, Monitoring and audit, Support (support persons), Platform (the
+  platform roles) –, a category leads to its first page and is the current item on each of its pages, and the pages of
+  a category are a bar above each of its pages (in the look of the light tab bar). The settings are the category
+  "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
+  the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
+  is ADR-642 §2.
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
   orchestrator, ADR-320), Tasks (the overview of §5.1a, the category "Tasks"), Notifications, More; the other items of
-  the top level – AI subscriptions, Community, Organization, Monitoring and audit – the settings and the security page
+  the top level – AI subscriptions, Community, Organization, Monitoring and audit, Platform – and the security page
   under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar (the top level, then the
   workgroups of the active org) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
@@ -2314,7 +2337,11 @@ and `children`, which only lazily loaded screens use, are lazily added as well, 
 navigation tree of ADR-642 (categories, their sub-navigation and the new pages' entries and routes) took it to 225.6
 KiB (measured with `npm run build:check` on fd57121, develop at 224.0 KiB); the area `tasks`, which only lazily loaded
 screens use (the task overview and list, the task page, the task lines of the start page), is lazily added as well,
-which brings it to 223.9 KiB.
+which brings it to 223.9 KiB. The slot rules of the sign-in methods in the identity bundle and the AAD of the HPKE seal
+(AUTH-02, #615), which every sign-in runs, took it to 225.1 KiB (measured with `npm run build:check` on fe0dbd2c); the
+area `platform-fleet`, which only the lazily loaded platform overview uses, is lazily added as well (the label of its
+navigation entry is the area `platform-fleetnav`), which brings it to 224.0 KiB (measured on develop f212b33 with this
+change).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

@@ -255,6 +255,11 @@ def _shared_row(
     }
 
 
+def _entries(listed: Json) -> list[Json]:
+    """Every subscription of another owner of `list`, out of its groups."""
+    return [entry for group in listed["shared"] for entry in group["subscriptions"]]
+
+
 def _ids(listed: Json) -> list[tuple[str | None, list[str]]]:
     """The groups of `shared` of `list`: per group its organization and the IDs of its subscriptions in order."""
     return [(group["org_id"], [item["id"] for item in group["subscriptions"]]) for group in listed["shared"]]
@@ -367,7 +372,7 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
     finally:
         opened.close()
     assert [(group["org_id"], group["org"]) for group in quiet["shared"]] == [(acme, None), (beta, None)]
-    assert [(entry["owner_id"], entry["owner"]) for entry in subscriptions.shared_entries(quiet)] == [
+    assert [(entry["owner_id"], entry["owner"]) for entry in _entries(quiet)] == [
         (bob.id, None),
         (bob.id, None),
     ]
@@ -381,7 +386,7 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
     hub.restore("r_events")
     assert code == 0, partly
     assert [group["org"] for group in partly["shared"]] == ["Acme", None]
-    assert [entry["owner"] for entry in subscriptions.shared_entries(partly)] == ["Bob", None]
+    assert [entry["owner"] for entry in _entries(partly)] == ["Bob", None]
 
 
 def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(

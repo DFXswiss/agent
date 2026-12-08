@@ -2,13 +2,13 @@
 // usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left, and
 // "usable" or "not usable" and when.
 import {
-  type AccountFree,
   ageParts,
   FULLEST,
   type SubscriptionRow,
   unverifiable,
   untilParts,
 } from '../../core/subscriptions/subscriptions';
+import type { Figure } from '../../core/subscriptions/summary';
 import { createContext, useContext } from 'react';
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
@@ -93,11 +93,11 @@ export function useTexts() {
   };
 }
 
-/** "usable" or "not usable" and when: the text of the one figure of a subscription. One only to look at (`only`,
- *  `viewOnly`) is never "usable": its time is when its quota resets. */
+/** "usable" or "not usable" and when: the text of the one figure of a subscription (the hub's). One only to look at
+ *  (`only`, category `view`) is never "usable": its time is when its quota resets. */
 export function useWhen() {
   const { t, release } = useTexts();
-  return (figure: AccountFree, now: number, only = false): string =>
+  return (figure: Figure, now: number, only = false): string =>
     figure.at === null
       ? figure.usable || only
         ? ''

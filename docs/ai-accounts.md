@@ -949,9 +949,10 @@ The optional mailbox file is
 }
 ```
 
-`imap_port` is optional (default 993). The file must have mode `0600` (no
-group or other permission) and must never be committed to a repository; a
-file with other keys, empty values or a wider mode is refused. The connection
+`imap_port` is optional (default 993). The file must be a regular file of the
+current user with mode `0600` (no group or other permission) and must never be
+committed to a repository; a file of another user, with other keys, empty
+values or a wider mode is refused. The connection
 uses IMAPS with certificate verification and a 30 second socket timeout (a
 timeout is a failed check that is retried), opens `INBOX` and then the spam
 folder read-only and reads in each at most the newest 10 messages whose sender

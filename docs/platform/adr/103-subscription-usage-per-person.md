@@ -1,6 +1,7 @@
 # ADR-103: Who used how much of my subscriptions – tokens per person and subscription, an estimated share of the quota
 
-Status: Accepted (2026-11-26); amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner the
+Status: Accepted (2026-11-26); §4 note 2026-12-04 (how much is left is the hub's summary, ADR-091 §3e);
+amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner the
 caller's sessions may use is shown apart and named by its ID, never by its owner; amended by ADR-754 (2026-12-07):
 the note of ADR-703 - "My subscriptions" names the owner of an organization share, this page keeps the ID
 
@@ -96,6 +97,10 @@ The provider measures the quota per subscription only; nobody measures it per pe
 - Agent tool (E-04): `agent-platform subscriptions usage [--period five_hour|week|range] [--since] [--until]`, also
   reachable through the MCP server (`search`/`run`, KOR-63); own subscriptions carry the name and address as `list`
   shows them; `dfx_access` names `agent-platform billing --org`.
+- 2026-12-04 ([ADR-091](091-subscriptions-at-a-glance.md) §3e): this overview says who used how much, never how much
+  is left. "How much is left" - "net x% free", "usable now: x of y", the next release, when it is free again - is the
+  hub's `GET /v1/me/subscriptions/summary`, shown alike by the page "My subscriptions" and `agent-platform subscriptions
+  summary`; neither `estimated_percent` nor the windows of `subscriptions list` are added up into such a figure.
 
 ### 5. Change 2026-12-04: which subscription served each session, with every detail
 

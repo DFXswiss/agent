@@ -6,7 +6,7 @@ shared subscriptions are grouped by organization; the operator's pool stays with
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: `GET /v1/me/subscriptions` and its history also give, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared` (amended by ADR-754: one shared with an organization names its owner, and both group them by organization)
+- Summary: `GET /v1/me/subscriptions` also gives, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`; the hub's summary counts them in every figure (ADR-091 §3e)
 
 Extends [ADR-091](091-subscriptions-at-a-glance.md) (the page and its one count) and
 [ADR-103](103-subscription-usage-per-person.md) (the use per person) on the use of
@@ -70,14 +70,16 @@ The user decided (2026-12-03):
    bound left some out (ADR-086 §2; the agent tool gives the flag - the page links to "Who used how much" instead,
    §4). No owner ID (amended by ADR-754: `owner_id` of an organization share), no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together. The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
-3. **The history counts them.** `GET /v1/me/subscriptions/history` gives the samples of the same subscriptions as
-   `shared` (readings without the device), so the chart "net free" (ADR-091 §3c) and its preview stay the figure the
-   page shows. Read in pages (`cursor`, the bound of the signed clients), a page holds the own records and those of
-   `shared` together by ID - its own ones in `subscriptions`, its shared ones in `shared` -, so the cursor keeps
-   growing and up to 100 shared subscriptions over 90 days never make one page too large. The samples cover the whole
-   requested span, also the time before the subscription was shared with the caller (2026-12-07): they are the
-   measured percentages of the whole subscription without the device, the same figure the list gives now, and the
-   hub keeps no history of the use mirror to cut them by.
+3. **The figures count them.** Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
+   [ADR-091](091-subscriptions-at-a-glance.md) §3e): its answer lists the same subscriptions with the source
+   `shared`, by their ID, in "DFX Workspace", and counts them in the totals, the orders of "Sorted by", the
+   preview and - from their samples - the course, so the chart "net free" (ADR-091 §3c) stays the figure the page
+   shows. The course covers the whole requested span, also the time before the subscription was shared with the
+   caller (2026-12-07): its samples are the measured percentages of the whole subscription, the same figure the
+   list gives now, and the hub keeps no history of the use mirror to cut them by. The answer holds figures only: no
+   reading, no device, no owner. (As decided on 2026-12-03 the raw route
+   `GET /v1/me/subscriptions/history` gave their samples as `shared`, in pages with the own records; that route is
+   gone with ADR-091 §3e, and its paging with it.)
 4. **Web.** The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
    y" and the next release count them like the own ones (ADR-091 §3b stays the one count). On level 2 they follow the
    own subscriptions apart, under "Used by your tasks, owned by others" (amended by ADR-754: grouped by organization,
@@ -88,9 +90,8 @@ The user decided (2026-12-03):
    The web reads `mine`, `tasks` and `tasks_truncated` of the list no more; the agent tool keeps them (§5). Nothing
    is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
-   own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions history` counts them in
-   `workspace`, as the page. (Amended by ADR-754: `shared` is a list of groups `{org_id, org, subscriptions}`, the
-   operator's pool last, and an organization share carries `owner_id` and `owner`.)
+   own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions summary` and `subscriptions history` show the hub's figures, which
+   count them in `workspace`, as the page (each under its label, `shared` true).
 6. **Named the same everywhere.** A further record of another owner can serve the user's sessions only as one of
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
@@ -112,8 +113,9 @@ The user decided (2026-12-03):
   record ID to label them by, and they are being replaced by records (ADR-091 §3b).
 - A known limit while both exist: a second holder of the role `operator`, who does not own a pool record, may see one
   account twice - as another operator's pool record in `shared` and as the token file of the same account - and count
-  it twice in "DFX Workspace". The browser drops a token file only when it is named like one of the user's own
-  records (ADR-091 §3b), and a shared record carries no name (its name stays sealed), so the two cannot be matched.
+  it twice in "DFX Workspace". The hub's summary drops a token file only when it is named like one of the user's own
+  records (by the keys of the names the client sends, ADR-091 §3b and §3e; until 2026-12-04 the browser did), and a
+  shared record carries no name (its name stays sealed), so the two cannot be matched.
   Leaving the pool's shared records out for such a person would hide the pool records that have no token file. The
   overlap ends with the token files.
 - An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.

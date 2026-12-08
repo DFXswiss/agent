@@ -54,10 +54,10 @@ only.
    /v1/subscriptions/{id}` answer `404 not_found` to anybody else, a `PUT` of another person's record under its ID
    `409 id_conflict`, as before); the page offers no login, no link to
    "Manage subscriptions" and no use editor for a shared subscription; no command of the agent tool takes one.
-7. **One count (ADR-091 §3b).** Shared subscriptions keep counting in "DFX Workspace" as ADR-703 §4 decided - the
-   headline "net free", "usable now x of y", the next release and the course of "net free" (`GET
-   /v1/me/subscriptions/history`, `subscriptions history`) - each once, whatever its group. The grouping changes no
-   figure; page and tool count from the same answer.
+7. **One count (ADR-091 §3b, §3e).** Shared subscriptions keep counting in "DFX Workspace" as ADR-703 §4 decided - the
+   headline "net free", "usable now x of y", the next release and the course of "net free", all computed by the hub's
+   summary (`GET /v1/me/subscriptions/summary`, `subscriptions summary` and `subscriptions history`) - each once,
+   whatever its group. The grouping is the lists' only and changes no figure; the summary names no owner.
 8. **One source, no new route.** `GET /v1/me/subscriptions` is the one answer of page and tool. `GET
    /v1/orgs/{org}/quotas` keeps its job (the caller's own subscription and, for the operator, the token files of the
    platform devices, which have no owner record): it gets no shared subscriptions, which would make a second source of

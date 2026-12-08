@@ -229,6 +229,18 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
       data.alongside_valid.other.revoked_agents,
       'alongside other revoked',
     );
+    // an agent of the older form that comes back `alongside` keeps its mark: the agent it replaced stays superseded
+    const returning = await ctx.log({ ...data.alongside_valid.returning, founder: data.founder });
+    same(
+      returning.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.alongside_valid.returning.heads,
+      'alongside returning heads',
+    );
+    same(
+      [...wraps.revokedAgents([returning.state])].sort(),
+      data.alongside_valid.returning.revoked_agents,
+      'alongside returning revoked',
+    );
     // ADR-096: releases to support (read, write, revoked with rotation, archived)
     const support = await ctx.log({ ...data.support_valid, founder: data.founder });
     same(
