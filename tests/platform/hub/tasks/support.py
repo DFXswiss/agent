@@ -13,11 +13,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import httpx
 from psycopg.types.json import Jsonb
 
 from agent_hub.sessions.transitions import Applied, apply
+from agent_hub.stream.presence import record_load
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.events.support import Json, Scene
@@ -30,6 +32,9 @@ CAPACITY = {
     "vm_slots_free": 7,
     "pool_ready": 2,
 }
+LOAD = (25, 13)
+"""The load measurement a device of these suites reports unless a test says otherwise: CPU use and RAM use in percent
+(its score is 25; devices with the same score are ordered by their ID, ADR-819 section 4)."""
 HINT_SCHEMAS = {
     "session.start": "ws/device/session.start.json",
     "session.control": "ws/device/session.control.json",
@@ -69,8 +74,16 @@ class Desk:
         with self.hub.pool.connection() as connection, connection.transaction():
             connection.execute(query, params)
 
-    def online(self, device: Actor, capacity: Mapping[str, int] | None = None, *, seen: datetime | None = None) -> None:
-        """A presence row with a fresh heartbeat (or `seen`) and the reported capacity."""
+    def online(
+        self,
+        device: Actor,
+        capacity: Mapping[str, int] | None = None,
+        *,
+        seen: datetime | None = None,
+        load: tuple[int, int] | None = LOAD,
+    ) -> None:
+        """A presence row with a fresh heartbeat (or `seen`), the reported capacity and - unless `load` is None - the
+        load measurement of that heartbeat (CPU use and RAM use in percent, ADR-819), stored as the hub stores it."""
         now = self.hub.clock()
         self.execute(
             "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
@@ -81,6 +94,30 @@ class Desk:
             seen or now,
         )
         self.set_capacity(device, capacity or CAPACITY)
+        if load is not None:
+            self.measure(device, *load, at=seen)
+
+    def measure(self, device: Actor, cpu_use_pct: int, memory_use_pct: int, *, at: datetime | None = None) -> datetime:
+        """A load measurement of the device received at `at` (default: the hub's clock), through the hub's own
+        `record_load`. The history holds one row per device and time and the clock of a test may stand still, so a
+        further measurement at the hub's clock is stored one microsecond after the device's newest one (a measurement
+        at a given `at` that is stored already stays as it is). Returns the time it was stored with."""
+        when = at or self.hub.clock()
+        with self.hub.pool.connection() as connection, connection.transaction():
+            newest = connection.execute(
+                "SELECT max(measured_at) FROM hub.device_load WHERE device_id = %s", (device.id,)
+            ).fetchall()[0][0]
+            if at is None and newest is not None and newest >= when:
+                when = newest + timedelta(microseconds=1)
+            record_load(connection, UUID(device.id), when, cpu_use_pct, memory_use_pct)
+        return when
+
+    def load(self, device: Actor) -> tuple[int, datetime] | None:
+        """The current load score of the device and its time (`hub.device`); None without a measurement."""
+        ((value, measured_at),) = self.rows(
+            "SELECT load_score, load_measured_at FROM hub.device WHERE id = %s", device.id
+        )
+        return None if value is None else (int(value), measured_at)
 
     def offline(self, device: Actor) -> None:
         """The device's connection ends: the hub keeps the row with its last contact time

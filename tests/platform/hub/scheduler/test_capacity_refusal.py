@@ -362,13 +362,17 @@ def decide(desk: Desk, wg: str | None = None) -> object:
 
 def test_the_refusing_device_has_no_free_slot_until_its_next_heartbeat(desk: Desk) -> None:
     """Until the device reports again its stored capacity is older than the refusal: no free slot, for every
-    workgroup; afterwards its report counts."""
+    workgroup, and no candidate at all for the workgroup it refused; with its next heartbeat both end and its report
+    counts like that of every other device (ADR-819 section 5, point 7)."""
     device = desk.scene.device
     desk.offline(desk.scene.other_device)
     _, first = desk.started()
     refuse(desk, first)
     assert online_candidates(desk) == [(device.id, 0, True)]
-    assert decide(desk) == NoPlacement("capacity_exhausted")
+    waits = decide(desk)
+    assert waits == NoPlacement("capacity_exhausted")
+    assert isinstance(waits, NoPlacement)
+    assert waits.detail == f"not_eligible={device.id}:full,{desk.scene.other_device.id}:offline"
     other_wg = desk.scene.draft.default_wg
     desk.execute(
         "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) SELECT %s, device_id, assigned_seq"
@@ -379,30 +383,33 @@ def test_the_refusing_device_has_no_free_slot_until_its_next_heartbeat(desk: Des
     )
     assert online_candidates(desk, other_wg) == [(device.id, 0, False)]
     heartbeat(desk, device, CAPACITY)
-    assert online_candidates(desk) == [(device.id, CAPACITY["vm_slots_free"], True)]
+    assert online_candidates(desk) == [(device.id, CAPACITY["vm_slots_free"], False)]
     assert isinstance(decide(desk), Placement)
 
 
-@pytest.mark.parametrize(
-    ("vm", "free", "placed"),
-    [("running", 0, True), ("stopped", 0, False), ("assigning", 0, False), ("stopped", 1, True)],
-)
-def test_a_refusing_device_with_a_vm_of_the_workgroup(desk: Desk, vm: str, free: int, placed: bool) -> None:
-    """A running VM of the workgroup needs no slot, so the device stays a candidate; after the refusal a stopped VM
-    (its restart takes a slot) or one still starting no longer exempts the device from needing a free slot - no back
-    and forth while the device stays full."""
+@pytest.mark.parametrize(("vm", "estimate"), [("running", 2500), ("stopped", 6500), ("assigning", 8000)])
+def test_a_refusing_device_with_a_vm_of_the_workgroup(desk: Desk, vm: str, estimate: int) -> None:
+    """The refusal holds for one interval, whatever VM of the workgroup stands on the device: until its next heartbeat
+    the device is no candidate for the workgroup - also with a running VM, there is no last resort - and with that
+    heartbeat it is judged from its report again, where a VM of the workgroup is room without a free slot."""
     device = desk.scene.device
     desk.offline(desk.scene.other_device)
     _, first = desk.started()
     refuse(desk, first)
     desk.vm(device, vm)
-    heartbeat(desk, device, {**FULL, "vm_slots_free": free})
-    assert isinstance(decide(desk), Placement) is placed
+    waits = decide(desk)
+    assert waits == NoPlacement("capacity_exhausted")
+    assert isinstance(waits, NoPlacement)
+    assert waits.detail.startswith(f"not_eligible={device.id}:refused")
+    heartbeat(desk, device, FULL)
+    assert online_candidates(desk) == [(device.id, 0, False)]
+    assert decide(desk) == Placement(device.id, estimate)
 
 
-def test_a_stopped_vm_exempts_a_full_device_without_a_refusal(desk: Desk) -> None:
-    """Unchanged rule of 03-api.md section 4.6.2: a stopped VM of the workgroup makes a full device a candidate (the
-    runner may stop an idle VM of another workgroup); a later session of the workgroup there clears a refusal."""
+def test_a_refusal_ends_with_the_next_heartbeat_also_when_the_device_stays_full(desk: Desk) -> None:
+    """A stopped VM of the workgroup makes a full device a candidate (03-api.md section 4.6.2). After a refusal the
+    device is none until it reports; its next report - still without a free slot - makes it one again, and the waiting
+    attempt is placed there by the sweep."""
     device = desk.scene.device
     desk.offline(desk.scene.other_device)
     desk.vm(device, "stopped")
@@ -410,13 +417,13 @@ def test_a_stopped_vm_exempts_a_full_device_without_a_refusal(desk: Desk) -> Non
     assert decide(desk) == Placement(device.id, 6500)
     task, first = desk.started()
     refuse(desk, first)
-    heartbeat(desk, device, FULL)
+    assert online_candidates(desk) == [(device.id, 0, True)]
     assert decide(desk) == NoPlacement("capacity_exhausted")
-    heartbeat(desk, device, CAPACITY)
-    assert jobs.sweep(desk.hub.app.state.hub) == 1
+    assert desk.task(task)["state"] == "scheduling"
     heartbeat(desk, device, FULL)
     assert online_candidates(desk) == [(device.id, 0, False)]
     assert decide(desk) == Placement(device.id, 6500)
+    assert jobs.sweep(desk.hub.app.state.hub) == 1
     assert desk.task(task)["state"] == "starting"
 
 

@@ -1,0 +1,240 @@
+"""U-HUB-scheduler (load, ADR-819): the hub places a new session on the eligible device with the lowest stored load
+score, from the database - the score and its time on `hub.device`, judged fresh by the hub's clock - and logs the
+scores of all candidates; a device without a fresh score is no candidate, and a task waits with `load_unknown` when
+no device reports its load (03-api.md section 4.6.2, `agent_hub.scheduler.load`)."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import pytest
+
+from agent_hub.scheduler import jobs, load
+from agent_hub.scheduler.core import Decision, Load, NoPlacement, Placement
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.tasks.support import CAPACITY, LOAD, Desk
+
+
+def decide(desk: Desk, pin: load.Pin | None = None) -> Decision:
+    with desk.hub.pool.connection() as connection:
+        return load.decide(connection, desk.wg, desk.hub.clock(), 30, pin=pin)
+
+
+def stored(desk: Desk) -> dict[str, Load | None]:
+    with desk.hub.pool.connection() as connection:
+        found = load.candidates(connection, desk.wg, desk.hub.clock(), 30)
+    return {item.device_id: item.load for item in found}
+
+
+def placed_lines(caplog: pytest.LogCaptureFixture, word: str = "scheduler.placed") -> list[str]:
+    return [record.getMessage() for record in caplog.records if word in record.getMessage()]
+
+
+def devices(desk: Desk) -> tuple[Actor, Actor]:
+    """The two devices of the scene, the one with the smaller ID first."""
+    first, second = sorted([desk.scene.device, desk.scene.other_device], key=lambda actor: actor.id)
+    return first, second
+
+
+def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
+    desk: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The cases of ADR-626's table (97 %, 72 %, 12 %) on two devices at a time: the lower score takes the session,
+    although the other device has more free slots, a warm pool and a running VM of the workgroup."""
+    busy, idle = desk.scene.device, desk.scene.other_device
+    desk.vm(busy, "running")
+    desk.online(busy, CAPACITY, load=(97, 40))
+    desk.online(idle, {**CAPACITY, "vm_slots_free": 1, "pool_ready": 0}, load=(12, 5))
+    found = stored(desk)
+    assert {device_id: None if item is None else item.score for device_id, item in found.items()} == {
+        busy.id: 97,
+        idle.id: 12,
+    }
+    caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
+    _task, session = desk.started()
+    assert desk.session(session)["device_id"] == idle.id
+    assert placed_lines(caplog) == [
+        f"scheduler.placed session={session} device={idle.id} score=12 new_vm=yes pinned=no"
+        f" candidates={idle.id}:12,{busy.id}:97 not_eligible=-"
+    ]
+    # the next measurement turns the order around: 72 % against 97 %
+    desk.measure(idle, 5, 97)
+    desk.measure(busy, 72, 40)
+    _task, second = desk.started()
+    assert desk.session(second)["device_id"] == busy.id
+    assert desk.session(second)["estimate_ms"] == 2500  # its running VM: the estimate, never the order
+    assert placed_lines(caplog)[-1].endswith(
+        f"score=72 new_vm=no pinned=no candidates={busy.id}:72,{idle.id}:97 not_eligible=-"
+    )
+
+
+def test_equal_scores_are_ordered_by_the_device_id(desk: Desk) -> None:
+    first, second = devices(desk)
+    desk.online(first, {**CAPACITY, "vm_slots_free": 1, "pool_ready": 0}, load=(40, 10))
+    desk.vm(second, "running")
+    desk.online(second, CAPACITY, load=(10, 40))
+    assert decide(desk) == Placement(first.id, 8000)
+    # one point less on the other device and it takes the session
+    desk.measure(second, 10, 39)
+    assert decide(desk) == Placement(second.id, 2500)
+    # two full devices tie as well
+    desk.measure(first, 100, 100)
+    desk.measure(second, 100, 3)
+    assert decide(desk) == Placement(first.id, 8000)
+
+
+def test_the_score_is_read_from_the_device_and_no_history_is_read(desk: Desk) -> None:
+    """`Candidate.load` is the copy of the newest measurement on `hub.device`: its score and the hub's time of it."""
+    device = desk.scene.device
+    desk.hub.clock.advance(15)
+    at = desk.measure(device, 63, 47)
+    desk.online(desk.scene.other_device, load=None)
+    found = stored(desk)[device.id]
+    assert found == Load(score=63, measured_at=at)
+    assert found is not None
+    assert (found.cpu_use_pct, found.memory_use_pct) == (None, None)  # the placement needs the score alone
+    assert desk.load(device) == (63, at)
+
+
+def test_a_score_older_than_thirty_seconds_is_no_candidate(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
+    """A device that sends heartbeats without a measurement stays online, but its score ages: at 30 seconds it still
+    counts, at 31 it does not, however low it is (ADR-819 section 6)."""
+    idle, other = desk.scene.device, desk.scene.other_device
+    start = desk.hub.clock.advance(1)
+    desk.online(idle, load=(1, 1))
+    desk.online(other, load=(90, 20))
+    desk.hub.clock.advance(30)
+    desk.online(idle, load=None)  # a heartbeat without a measurement
+    desk.online(other, load=(90, 20))
+    assert desk.load(idle) == (1, start)
+    assert decide(desk) == Placement(idle.id, 3000)
+    desk.hub.clock.advance(1)
+    desk.online(idle, load=None)
+    desk.online(other, load=(90, 20))
+    caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
+    _task, session = desk.started()
+    assert desk.session(session)["device_id"] == other.id
+    assert placed_lines(caplog) == [
+        f"scheduler.placed session={session} device={other.id} score=90 new_vm=yes pinned=no"
+        f" candidates={other.id}:90 not_eligible={idle.id}:stale(31)"
+    ]
+    # its next measurement makes it a candidate again
+    desk.measure(idle, 2, 2)
+    assert decide(desk) == Placement(idle.id, 3000)
+
+
+def test_no_device_reports_its_load_the_task_waits_with_load_unknown(
+    desk: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Both devices are online, hold the keys and are paid, and neither has a fresh score: the task waits with
+    `load_unknown` (category `waiting_for_device`), the hub names the devices once, and the task is placed with the
+    first measurement that makes a device eligible."""
+    never, stale = desk.scene.device, desk.scene.other_device
+    desk.execute("UPDATE hub.device SET load_score = NULL, load_measured_at = NULL WHERE id = %s", never.id)
+    desk.hub.clock.advance(40)
+    desk.online(never, load=None)
+    desk.online(stale, load=None)
+    assert stored(desk)[never.id] is None
+    caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
+    task, session = desk.started()
+    detail = desk.task(task)
+    assert (detail["state"], detail["state_reason"]) == ("scheduling", "load_unknown")
+    assert desk.session(session)["device_id"] is None
+    names = ",".join(f"{actor.id}:{'none' if actor is never else 'stale(40)'}" for actor in devices(desk))
+    waiting = [f"scheduler.waiting session={session} reason=load_unknown not_eligible={names}"]
+    assert placed_lines(caplog, "scheduler.waiting") == waiting
+    # the same reason again logs nothing: once per change of the reason
+    assert jobs.sweep(desk.hub.app.state.hub) == 0
+    assert placed_lines(caplog, "scheduler.waiting") == waiting
+    assert placed_lines(caplog) == []
+    # the device that never reported one reports: it takes the session
+    desk.measure(never, 55, 20)
+    assert jobs.sweep(desk.hub.app.state.hub) == 1
+    assert desk.session(session)["device_id"] == never.id
+    assert desk.task(task)["state"] == "starting"
+    assert placed_lines(caplog) == [
+        f"scheduler.placed session={session} device={never.id} score=55 new_vm=yes pinned=no"
+        f" candidates={never.id}:55 not_eligible={stale.id}:stale(40)"
+    ]
+
+
+def test_a_device_without_a_fresh_score_beside_a_full_one_is_not_load_unknown(desk: Desk) -> None:
+    """One fresh score is enough to know the load: the reason is then the room."""
+    full = {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0}
+    desk.online(desk.scene.device, full)
+    desk.execute(
+        "UPDATE hub.device SET load_score = NULL, load_measured_at = NULL WHERE id = %s", desk.scene.other_device.id
+    )
+    desk.online(desk.scene.other_device, load=None)
+    assert decide(desk) == NoPlacement("capacity_exhausted")
+
+
+def test_a_chosen_device_is_the_only_candidate_whatever_its_score(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
+    """A device a person chose for a task takes it also at 100 % while another device idles; without a fresh score
+    it is not eligible either, and the task waits with `load_unknown`."""
+    loaded, idle = desk.scene.device, desk.scene.other_device
+    desk.online(loaded, load=(100, 60))
+    desk.online(idle, load=(0, 0))
+    pin = load.Pin(loaded.id)
+    assert decide(desk) == Placement(idle.id, 3000)
+    chosen = decide(desk, pin)
+    assert chosen == Placement(loaded.id, 3000)
+    assert isinstance(chosen, Placement)
+    assert chosen.detail == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100 not_eligible=-"
+    desk.hub.clock.advance(31)
+    desk.online(loaded, load=None)
+    desk.online(idle, load=(0, 0))
+    waits = decide(desk, pin)
+    assert waits == NoPlacement("load_unknown")
+    assert isinstance(waits, NoPlacement)
+    assert waits.detail == f"not_eligible={loaded.id}:stale(31)"
+
+
+def test_the_stored_load_of_a_row() -> None:
+    at = datetime(2026, 12, 8, 12, 0, 0, 500000, tzinfo=UTC)
+    assert load.stored_load(None, None) is None
+    assert load.stored_load(63, None) is None
+    assert load.stored_load(None, at) is None
+    assert load.stored_load(63, at) == Load(score=63, measured_at=at)
+    assert load.stored_load(63, at, 63, 47) == Load(score=63, measured_at=at, cpu_use_pct=63, memory_use_pct=47)
+    assert load.stored_load(63, at, None, 47) == Load(score=63, measured_at=at, memory_use_pct=47)
+
+
+def test_the_load_of_a_device_row_says_whether_it_is_fresh() -> None:
+    """The hub judges the age, so no client judges it a second time (ADR-819 section 9)."""
+    at = datetime(2026, 12, 8, 12, 0, 0, 500000, tzinfo=UTC)
+    found = Load(score=63, measured_at=at, cpu_use_pct=63, memory_use_pct=47)
+    served = {"score_pct": 63, "cpu_pct": 63, "memory_pct": 47, "measured_at": "2026-12-08T12:00:00.500Z"}
+    assert load.load_json(None, at) is None
+    assert load.load_json(found, at) == {**served, "fresh": True}
+    assert load.load_json(found, at + timedelta(seconds=30)) == {**served, "fresh": True}
+    assert load.load_json(found, at + timedelta(seconds=31)) == {**served, "fresh": False}
+    assert load.load_json(Load(score=7, measured_at=at), at) == {
+        "score_pct": 7,
+        "cpu_pct": None,
+        "memory_pct": None,
+        "measured_at": "2026-12-08T12:00:00.500Z",
+        "fresh": True,
+    }
+
+
+def test_the_columns_of_a_device_list_read_the_figures_of_the_newest_measurement(desk: Desk) -> None:
+    """`LOAD_COLUMNS`: the copy on the device and, by the primary key of the history, the two figures of that
+    measurement - never those of an older row."""
+    device = desk.scene.device
+    desk.hub.clock.advance(15)
+    desk.measure(device, 80, 10)
+    desk.hub.clock.advance(15)
+    at = desk.measure(device, 20, 47)
+    rows = desk.rows(f"SELECT {load.LOAD_COLUMNS} FROM hub.device d WHERE d.id = %s", device.id)
+    assert load.stored_load(*rows[0]) == Load(score=47, measured_at=at, cpu_use_pct=20, memory_use_pct=47)
+    assert desk.rows("SELECT count(*) FROM hub.device_load WHERE device_id = %s", device.id) == [(3,)]
+    assert LOAD == (25, 13)
+    never = desk.scene.other_device
+    desk.execute("UPDATE hub.device SET load_score = NULL, load_measured_at = NULL WHERE id = %s", never.id)
+    rows = desk.rows(f"SELECT {load.LOAD_COLUMNS} FROM hub.device d WHERE d.id = %s", never.id)
+    assert rows == [(None, None, None, None)]
+    assert load.stored_load(*rows[0]) is None
+    assert UUID(never.id)

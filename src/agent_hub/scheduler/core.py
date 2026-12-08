@@ -183,8 +183,9 @@ class Load:
     memory_use_pct: int | None = None
 
     def age_seconds(self, now: datetime) -> int:
-        """The whole seconds since the measurement, by the hub's clock (0 for a time ahead of it)."""
-        return max(int((now - self.measured_at).total_seconds()), 0)
+        """The seconds since the measurement, by the hub's clock, rounded up to whole seconds (0 for a time ahead of
+        it): a score that is no longer fresh is never named with an age of `LOAD_FRESH_SECONDS` or less."""
+        return max(-(-(now - self.measured_at) // timedelta(seconds=1)), 0)
 
     def fresh(self, now: datetime) -> bool:
         """The score was measured at most `LOAD_FRESH_SECONDS` before `now`."""
