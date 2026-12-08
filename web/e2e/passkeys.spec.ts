@@ -125,12 +125,21 @@ test('the hub refuses the last passkey when the list is stale, and removing this
 test('adding a passkey reports a refused user verification', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL! });
-  // last: Chromium keeps a refused user verification for later ceremonies of the page (Spike D)
-  const refusing = await addAuthenticator(page, { transport: 'usb', isUserVerified: false });
   await page.getByTestId('shell.settings').click();
+  // the platform passkey confirms the addition; the refusing authenticator is plugged in once that is done (first
+  // test), so it is the one asked to create the new passkey. Last: Chromium keeps a refused user verification for later
+  // ceremonies of the page (Spike D)
+  const refusing: { authenticator?: VirtualAuthenticator } = {};
+  await page.route('**/v1/passkeys/register/begin', async (route) => {
+    refusing.authenticator = await addAuthenticator(page, { transport: 'usb', isUserVerified: false });
+    await route.continue();
+  });
   await page.getByTestId('passkeys.add.other-device').click();
   await expect(page.getByTestId('passkeys.add.notice')).toHaveText('The passkey ceremony was cancelled – try again.');
+  await page.unroute('**/v1/passkeys/register/begin');
+  // the confirmation went through: the creation was asked for, and refused
+  expect(refusing.authenticator).toBeDefined();
   await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'idle');
-  expect(await refusing.credentials()).toHaveLength(0);
+  expect(await refusing.authenticator!.credentials()).toHaveLength(0);
   await expect(page.getByTestId('passkeys.item')).toHaveCount(1);
 });
