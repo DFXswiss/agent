@@ -374,7 +374,9 @@ counts as offline: the hub reads the switch from the database on every placement
 next session after a stop, the next attempt after a refusal, re-scheduling, the move after a device failure of §4.6.5),
 so a task whose chosen device is closed waits `placement_offline` and a workgroup whose every device is closed waits
 `device_offline`, exactly as with offline devices. Running sessions, their prompts and resumes, their subagents (which
-start on their parent's device) and their work VMs are not touched. Levels: (1) device with a VM of this workgroup
+start on their parent's device) and their work VMs are not touched. With `AGENT_HUB_CAPACITY_MOVE` on (ADR-631 §7,
+§8.3 `child_elsewhere`) a closed parent device has no room for a new subagent: it starts on another device with room,
+and only with none on its parent's device, also a closed one. Levels: (1) device with a VM of this workgroup
 in state `running`; (2) device with a `stopped` VM of this workgroup; (3) a new VM. A device with `vm_slots_free = 0`
 and no VM of the workgroup is skipped. **Order** (ADR-471 §4, ADR-626; `agent_hub.scheduler.core.ranked`, the first
 key that differs decides): a device that would take the session only as the last resort (level 4, below) after all

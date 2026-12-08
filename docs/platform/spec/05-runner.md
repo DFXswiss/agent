@@ -3133,8 +3133,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (running with room, restarted, or new). That is the choice within its
   parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
   device while it is not short and has room for the child, else a device with room, else the parent's device as
-  before; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631 addendum
-  5) always stays with its parent. A child placed on another device is reached through the hub (a child on another
+  before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  the scheduler's candidates and so has no room, and with the switch off a child starts on its parent's device also
+  when it is closed; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
+  addendum 5) always stays with its parent. A child placed on another device is reached through the hub (a child on another
   device, below). Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,
   pings and reads go through the runner - for a child on another device through the hub and the inbox, below), so
   nothing ties it to its parent's VM. New sandbox,

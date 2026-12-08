@@ -210,6 +210,45 @@ def test_without_a_device_with_room_the_child_stays_with_its_parent(ops: Ops, mo
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
+def _close(ops: Ops, device: Actor) -> None:
+    """A platform operator closed the device for new sessions (ADR-075 addendum 11)."""
+    ops.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        ops.hub.clock(),
+        ops.scene.writer.id,
+        device.id,
+    )
+
+
+def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops, moving: None) -> None:
+    """Review 1 of #675 at f0e999ac (ADR-075 addendum 11 as changed by ADR-631 section 7): with the switch on, a closed
+    parent device counts as offline among the scheduler's candidates, so a new child goes to a device with room - and
+    with none it still starts on its parent's device, also a closed one."""
+    _task, parent = ops.session()
+    _capacity(ops, ops.device, children=5)
+    _capacity(ops, ops.scene.other_device, children=2)
+    _close(ops, ops.device)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert answer.get("child_elsewhere") is True
+    assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+    _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+def test_with_the_switch_off_a_child_starts_on_its_closed_parent_device(ops: Ops) -> None:
+    """ADR-075 addendum 11: without `AGENT_HUB_CAPACITY_MOVE` a new subagent starts on its parent's device as before,
+    also on a closed device."""
+    _task, parent = ops.session()
+    _capacity(ops, ops.scene.other_device, children=5)
+    _close(ops, ops.device)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
 def test_a_child_in_a_dedicated_vm_stays_with_its_parent(ops: Ops, moving: None) -> None:
     """ADR-112: a test workgroup runs a task in a VM of its own, which its children share."""
     _task, parent = ops.session()
