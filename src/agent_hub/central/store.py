@@ -118,10 +118,8 @@ def serving(connection: Connection, root_key: bytes, function: str) -> list[UUID
     return _announced(connection, executors(connection, root_key), FEATURES[function])
 
 
-def is_platform_device(connection: Connection, device: UUID | None) -> bool:
+def is_platform_device(connection: Connection, device: UUID) -> bool:
     """The device is a platform device (not a device of an organization, ADR-538 section 6)."""
-    if device is None:
-        return False
     row = connection.execute("SELECT kind FROM hub.device WHERE id = %s", (device,)).fetchone()
     return row is not None and row[0] == "platform"
 

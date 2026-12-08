@@ -4,12 +4,16 @@ the steps (03-api.md section 8.3; the routing rule itself is tested in `tests/pl
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
+from agent_hub.central import device_state
 from agent_hub.central import store as central
+from agent_hub.device.access import DeviceView
+from agent_hub.device.state import StateRequest
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import Ops
@@ -27,6 +31,56 @@ def routed(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     monkeypatch.setattr(central, "route_operation", route)
     return calls
+
+
+def _section(ops: Ops, device: str, now: datetime) -> dict[str, Any]:
+    """The section `central` of the device's desired state at `now`."""
+    with ops.hub.pool.connection() as connection:
+        request = StateRequest(
+            connection=connection,
+            device_id=UUID(device),
+            view=cast(DeviceView, None),  # the section reads no view
+            now=now,
+            config=ops.hub.config,
+        )
+        return dict(device_state.provide(request)["central"])
+
+
+@pytest.mark.usefixtures("routed")
+def test_the_desired_state_lists_routed_operations(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The executor reads the open operations routed to it, the session's device what became of its routed ones -
+    open, or ended within the last hour (`agent_hub.central.device_state`)."""
+    _task, session = ops.session()
+    body = ops.request(session, "github.comment", dedupe="central-3")
+    assert ops.register(body).json()["executor_id"] == ops.scene.other_device.id
+    operation, executor, device = body["operation_id"], ops.scene.other_device.id, ops.device.id
+    # the scene's org devices stand in for a platform device and a central executor
+    monkeypatch.setattr(central, "is_platform_device", lambda _connection, _device: True)
+    monkeypatch.setattr(central, "is_executor", lambda _connection, found, _root: str(found) == executor)
+    now = ops.hub.clock()
+    taken = _section(ops, executor, now)
+    assert (taken["executor"], taken["routed"]) == (True, [])
+    [row] = taken["operations"]
+    assert {key: row[key] for key in ("operation_id", "session_id", "device_id", "type", "state")} == {
+        "operation_id": operation,
+        "session_id": session,
+        "device_id": device,
+        "type": "github.comment",
+        "state": "accepted",
+    }
+    assert row["params_event_id"] == str(body["params_event"]["header"]["id"])
+    seen = _section(ops, device, now)
+    assert (seen["executor"], seen["operations"]) == (False, [])
+    open_row = {"operation_id": operation, "executor_id": executor, "state": "accepted"}
+    assert seen["routed"] == [{**open_row, "error_code": None, "result_event_id": None}]
+    # given up: no longer the executor's work; the device still sees the outcome for an hour
+    ops.step(operation, "expired", error_code="timeout")
+    now = ops.hub.clock()
+    assert _section(ops, executor, now)["operations"] == []
+    assert [(item["state"], item["error_code"]) for item in _section(ops, device, now)["routed"]] == [
+        ("expired", "timeout")
+    ]
+    assert _section(ops, device, now + timedelta(hours=1, seconds=1))["routed"] == []
 
 
 def test_a_routed_operation_names_its_executor(

@@ -390,7 +390,7 @@ appears in no group. Query values outside their form are `400 request_invalid` w
 
 #### 4.6.2 Scheduler (deterministic)
 
-Candidates = devices assigned to the workgroup, `active`, online. **A device a platform operator closed for new
+Candidates = devices assigned to the workgroup, `active`, online; never a device a central certificate names (ADR-538 §1, step P1, §4.16a: a central executor runs no session VM). **A device a platform operator closed for new
 sessions** (`device.placement_paused_at`, `PUT /v1/platform/devices/{device}/pause`, §4.11; ADR-075 addendum 11)
 counts as offline: the hub reads the switch from the database on every placement (a new main session, the
 next session after a stop, the next attempt after a refusal, re-scheduling, the move after a device failure of §4.6.5),

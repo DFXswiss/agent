@@ -367,7 +367,8 @@ channel (`device.features`).
 
 ### 3. Device choice (hub, deterministic)
 Candidates are the active devices assigned to the workgroup (directly or through the organization, §5) that are
-active members of the org. For each candidate the hub knows from `hub.vm` and `hub.session` the workgroup's live VMs
+active members of the org (amended by [ADR-538](538-a-runner-is-only-hardware.md) §1, step P1: never a device a
+central certificate names, since a central executor runs no session VM). For each candidate the hub knows from `hub.vm` and `hub.session` the workgroup's live VMs
 on that device with their occupying sessions, and the sessions of the workgroup placed there that have no VM yet
 (*pending*). The *room* of a VM is `sessions_per_vm − occupying sessions` (unbounded without a limit); pending sessions
 use the room of the running VMs first.
