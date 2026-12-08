@@ -167,8 +167,11 @@ the review enforces the others (REVIEW.md "Calm pages").
   harmless ones: it is in a separated group at the end (a divider, the danger tone), and it asks for confirmation as
   it does today. *Reason:* six buttons of equal rank make the wrong one a matter of aim.
 - **C14 – The summary first.** A landing page opens with its summary: at most six figures that answer the page's main
-  question, then the overview list. *Reason:* that 21 of 61 subscriptions were full could only be found by counting;
-  the figure a person came for belongs at the top.
+  question, then the overview list. Every summary figure follows rule E-58 in exactly this way: it is a value the hub
+  delivers, or the plain number of rows the hub delivered, or the number of those rows that carry one exact value of
+  a field of the hub (a status, a category, a flag) – never a threshold, a level or a sum the client makes up; sorting
+  by a value of the hub is presentation. *Reason:* that 21 of 61 subscriptions were full could only be found by
+  counting; the figure a person came for belongs at the top.
 
 **Note on the search text (C4, C5).** Names and titles are sealed content the hub never sees (06-web.md, status
 paragraph and principle 1). A search text in the query would reach the hub when the address is reloaded or opened
@@ -184,7 +187,7 @@ extends the building block, it does not copy it (REVIEW.md "Use what already exi
 | Building block | What it does | Criteria |
 |---|---|---|
 | Overview | the summary figures (at most six) and an overview list of at most ten rows with the link "Show all {n}" | C3, C14 |
-| Sub-page shell | heading, back link, search, sort and the filter bar around the shared `WindowedList`; reads and writes its state in the address | C4 |
+| Sub-page shell | heading, back link, search, sort and the filter bar around the shared `WindowedList` – or around a body of the page's own where the full list is not one flat list of rows –; reads and writes its state in the address | C4 |
 | Filter bar | at most three visible controls, "More filters" with its count, chips of the active filters, "Reset" | C5 |
 | Disclosure | closed by default, keyboard-operable, opened by the address that names it | C6 |
 | Time label | relative time with the exact time on demand (focus and tap), and the log form `HH:MM:SS` | C7 |
@@ -215,8 +218,8 @@ blocks and pages.
 
 | Route | Before (measured) | After |
 |---|---|---|
-| `/subscriptions/usage` | 52 screens; every subscription with its sessions open; tables wider than their frame; unused subscriptions first; the rest of a session list only by a command | the figures that answer "which subscriptions are full, and who filled them", then the fullest ten; the full list and the sessions of a subscription on sub-pages; each breakdown behind a disclosure; a control instead of the command |
-| `/subscriptions/manage` | 19 screens, 380 buttons, no search, "Remove" beside the harmless actions, one heading for all | a summary by state and use, the ten that need attention first, the full list on a sub-page with search and filters; one action group per subscription with "Remove" apart |
+| `/subscriptions/usage` | 52 screens; every subscription with its sessions open; tables wider than their frame; unused subscriptions first; the rest of a session list only by a command | the figures the hub's answer gives (subscriptions, in use, unused, the period; no "full" count, which the hub does not deliver: C14), then the fullest ten with who filled them; the full list and the sessions of a subscription on sub-pages; each breakdown behind a disclosure; a control instead of the command |
+| `/subscriptions/manage` | 19 screens, 380 buttons, no search, "Remove" beside the harmless actions, one heading for all | a summary by state (the subscriptions per status), the ten that need attention first, the full list on a sub-page with search and filters; one action group per subscription with "Remove" apart |
 | `/subscriptions` | the subscriptions below two charts and a table; decimal point in percentages; six periods without a label | usable or not and what is left first; charts and formulas behind a disclosure; `?login=` still opens the login |
 | `/platform/fleet` | 68 screens, no control, raw states, IDs between names | one row per device with its state in words and its number of VMs; the VMs of a device on a sub-page; IDs behind the copy control |
 
@@ -225,7 +228,7 @@ The routes of their sub-pages follow `<landing>/<name>`; the change that builds 
 
 | Landing page | Sub-page | What it is |
 |---|---|---|
-| `/subscriptions` | `/subscriptions/all` | every subscription in its category on three levels, with "Fable" and "Sorted by"; it keeps the presentation of ADR-091 §3 instead of the sub-page shell, and its levels are closed when it opens |
+| `/subscriptions` | `/subscriptions/all` | every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total |
 | `/subscriptions/usage` | `/subscriptions/usage/all` | the full list of the subscriptions of the period (search, order, filters) |
 | `/subscriptions/usage` | `/subscriptions/usage/:subscription` | one subscription: its people, the tokens by kind and the sessions on request |
 | `/subscriptions/manage` | `/subscriptions/manage/all` | the full list of the user's subscriptions (search, order, filters by use and state) |

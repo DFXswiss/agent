@@ -439,8 +439,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   for a login or a check, or holds no token, has that one action as a button, and the login opens on the page.
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" – leads to the full list `/subscriptions/all`, which keeps everything described below: the
-  two categories, the three levels, every (i), "Sorted by" (in the address, `?sort=`) and the facts of the third
-  level. "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it. Below the list of
+  two categories, the three levels, every (i), the order ("Sort by", in the address, `?sort=`; until ADR-796 "Sorted
+  by") and the facts of the third level. It stands in the shell of every full list (`FullListPage` with a body of
+  its own, §12.3c: way back, heading, the marker of a full list) and has a search over the names of the subscriptions
+  (`#q=`): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
+  it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
+  their subscriptions. "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it. Below the list of
   the landing page, closed until asked for (`?charts=1`): the two charts described below, their range switch with the
   visible label "Time range". `?login=<id>` opens a login on either page. Every percentage follows the locale
   ("23,5 %" in German).
@@ -488,7 +492,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
   (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
   "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
-  by a sentence ("Shared subscription"), each with its ID as a small second line (ADR-073 `NoName`), counted once in
+  by a sentence ("Shared subscription"), each with its ID behind the copy control beside the name (`NameWithId`,
+  ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well, the
+  (i) of a total with a copy control per shared subscription; the accessible name of its bars keeps the ID, so a
+  screen reader tells several apart), counted once in
   the totals of "DFX Workspace" and listed apart below the own ones under "Used by your tasks, owned by others",
   grouped by the organization they are usable through ("Shared with the organization <name>", the first organization
   their use names, by organization ID) and the operator's pool last, without any action that changes them, their
@@ -504,7 +511,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
   inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
-  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and the control "Sorted by" ("Sortiert nach", 2026-12-04, sorting only: "alphabetical" – the default,
+  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and the control "Sort by" ("Sortieren nach"; 2026-12-04 as "Sorted by", the shared control of a full list since ADR-796; sorting only: "alphabetical" – the default,
   the own subscription first, then by name –, "least free" – by the net free figure, none last – and "usable again" –
   usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders`).
   The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
@@ -602,9 +609,11 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   running week or a span of days the user chooses (at most 92; an invalid span is refused before any request); it
   stands in the address (`?period=week`, a chosen span as `&from=&to=`, nothing for the 5-hour window) and the links
   between the three pages keep it.
-  - **The landing page** opens with six figures – subscriptions, full (100 % of the measured window used), nearly full
-    (10 % left or less), in use, unused, the period; for a chosen span, for which the provider measures no quota, a
-    dash instead of the two counts – and then the ten fullest subscriptions somebody used, one row each: the name (an
+  - **The landing page** opens with four figures – subscriptions (the rows of the hub's answer), in use (the rows the
+    hub lists people for), unused (the rows it lists none for) and the period. The page counts no "full" or "nearly
+    full": the hub delivers no such state (rule E-58, ADR-796 C14), so the bars of the rows – coloured as the share
+    left is on "My subscriptions" – and their order, the fullest first by the hub's measured share, carry it. Then the
+    ten fullest subscriptions somebody used, one row each: the name (an
     own one as in the list; a further one of another owner "Shared subscription", never its owner, its ID behind the
     copy control – ADR-703 §6, ADR-754 §9, also one the list does not hold –; another person's own one "Subscription
     of <name>", marked "your use only"), the used share of the measured window as a bar ("no measurement of this
@@ -614,8 +623,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
     its subscription.
   - **The full list** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`): every subscription of
     the answer as the same row, the fullest first, with a search (names of subscriptions and people), the orders
-    fullest, most tokens and name, and the filters use (in use, unused; visible), fill level and owner (behind "More
-    filters").
+    fullest, most tokens and name, and the filters use (in use, unused) and owner (my subscriptions, other
+    people's: the hub's `own`).
   - **One subscription** `/subscriptions/usage/:subscription` (list `subscriptions.usage.people`): the span, the
     measured use as a bar with the time of the reading and of the reset, that another person's subscription shows the
     user's own use only, the total of an own subscription used by several people (tokens, the measured use as its
@@ -1933,8 +1942,8 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 all still shown, in these places:
 
 - **The landing page** `/platform/fleet`: five figures – devices, online, VMs (the hub's `summary`), VMs that need
-  attention (the hub's count of memory alarms plus its counts of the VMs set aside on the listed devices) and devices
-  with low capacity – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+  attention (the hub's count of memory alarms, `summary.memory_alarms`, the count the page always showed; no sum of
+  the page's own, rule E-58) and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
   the number of its VMs, a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
   of the hub's shares. A click on a column orders the rows (a number with the most first, a second click turns it).
@@ -2092,11 +2101,12 @@ the section "Claude subscriptions" is its page "Manage subscriptions" (`/subscri
 there).
 
 **"Manage subscriptions" is a calm page** ([ADR-796](../adr/796-calm-pages.md), §12.3c). The landing page
-`/subscriptions/manage` opens with "Add a subscription" and "Add several subscriptions", then five figures –
-subscriptions, login needed (no token, or the provider no longer reads it), not verified (not verifiable or not
-checked yet), shared with sessions, only measured – and at most ten subscriptions, the ones that need attention first
-(a login the provider asks for, one never logged in, then the ones not verified, then the logged-in ones with the most
-room first); "Show all {n}" leads to the full list `/subscriptions/manage/all` (`FullListPage`, list
+`/subscriptions/manage` opens with "Add a subscription" and "Add several subscriptions", then six figures –
+the subscriptions of the list and, per state, the ones that carry exactly it (login needed, not logged in, not
+verifiable, not checked yet, logged in, in the words of the rows; rule E-58: numbers of rows, no rule of the page's
+own) – and at most ten subscriptions, the ones that need attention first
+(a login the provider asks for, one never logged in, then the ones not verifiable or not checked yet, then the
+logged-in ones with the most room first); "Show all {n}" leads to the full list `/subscriptions/manage/all` (`FullListPage`, list
 `subscriptions.manage`) with a search (name, address, note, mailbox), the orders "needs attention first", name and
 "most room", and the filters use and state. A subscription is one line: its name and address, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a

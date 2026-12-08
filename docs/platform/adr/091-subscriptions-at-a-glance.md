@@ -7,7 +7,10 @@ Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windo
 accordingly; "Sorted by"); amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts
 the subscriptions of other owners the user's sessions may use, from the hub's new `shared` of the list, counted by
 the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview"); amended by ADR-754 (2026-12-07):
-§5 - one shared with an organization names its owner to the organization's members
+§5 - one shared with an organization names its owner to the organization's members; amended by ADR-796
+(2026-12-08): §3 - the presentation of the page: `/subscriptions` opens with the hub's figures and the ten least free
+subscriptions, the three levels with every (i) are its full list `/subscriptions/all` (with a search over the names;
+"Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
