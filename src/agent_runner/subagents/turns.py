@@ -21,8 +21,10 @@ answers of `get_subagent_result`.
   a parent on another device is handed over the same way (`hand_over_waiting`, from `remote.Remote`).
 - **Turn end** (`work`, from `controller.Subagents.tick`): `GRACE_S` after the child became `idle` with its newest
   instruction's turn ended, the turn is handled once per daemon: a turn that ended with `StopFailure` fails the child
-  `agent_exited` (as before); otherwise, once settled (`SETTLE_S` after the end was first seen and the VM's journal
-  read up to the guest's head of that moment, at the latest `SETTLE_MAX_S`), the parent - when it has not ended - gets
+  `agent_exited` (as before; a `StopFailure` on a retryable model error does not end the instruction's turn while
+  the platform continues it, `model.retry`, `session_state`); otherwise, once settled (`SETTLE_S` after the end was
+  first seen and the VM's journal read up to the guest's head of that moment, at the latest `SETTLE_MAX_S`), the
+  parent - when it has not ended - gets
   the ping `subagent.finished` with a ping ID stable per child and instruction (`ping_id`; `ref` stays the child). A
   restart pings the last turn again with the same ID, which the guest recognises.
 - **Idle -> suspend**: a child `idle` for the device's idle time (`AGENT_RUNNER_SESSION_IDLE_SECONDS`, as a main

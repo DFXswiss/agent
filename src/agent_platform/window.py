@@ -830,11 +830,22 @@ instruction a turn began with (ADR-631 section 7, `agent_runner.subagents.remote
 and is no line of the window, as it is no row of the web's chat (`web/src/core/chat/timeline.ts`)."""
 
 
+def _skills(body: dict[str, Any]) -> str:
+    """The organization's skill set of a start (ADR-433 section 5): what was loaded, or why it could not be used."""
+    source = f"{body.get('repo')} @ {body.get('ref')}" if body.get("repo") else "the organization's setting"
+    if body.get("outcome") == "failed":
+        return f"! the organization's skills could not be used ({body.get('error')}): {source}"
+    count = len(body.get("skills") or [])
+    return f"  organization skills: {count} of {source} at {str(body.get('sha') or '')[:12]}"
+
+
 def _status(view: View, body: dict[str, Any]) -> str:
     if body.get("reason") == INSTRUCTION_MARK:
         return ""
     if body.get("state") == "waiting":
         return f"! an operation waits for {body.get('waiting_for')}: see the task in the browser"
+    if body.get("state") == "skills":
+        return _skills(body)
     reason = f" ({body.get('reason')})" if body.get("reason") else ""
     return f"{'!' if body.get('state') == 'failed' else ' '} session {body.get('state')}{reason}"
 

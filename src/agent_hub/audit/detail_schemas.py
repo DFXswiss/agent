@@ -627,6 +627,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "whiteboard.edit",
                         "whiteboard.delete",
                         "settings.workgroup",
+                        "settings.skills",
                         "rules.org",
                         "rules.workgroup",
                         "support.info",
@@ -2175,6 +2176,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "skills_unavailable",
                     ],
                 }
             ],
@@ -2296,6 +2298,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "skills_unavailable",
                     ],
                 }
             ],
@@ -2343,6 +2346,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_unreachable",
                         "local_session_removed",
                         "device_short",
+                        "skills_unavailable",
                     ],
                 }
             ],
@@ -2373,6 +2377,38 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
         },
         "required": ["reason", "model_access", "model_id"],
+    },
+    "session.skills": {
+        "properties": {
+            "outcome": [{"type": "string", "enum": ["loaded", "failed"]}],
+            "origin": [{"type": "string", "enum": ["org", "wg"]}],
+            "sha": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}],
+            "setting": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "skills": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "error": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "settings_unreadable",
+                        "github_not_connected",
+                        "source_unreachable",
+                        "source_not_found",
+                        "tree_truncated",
+                        "manifest_invalid",
+                        "path_invalid",
+                        "symlink",
+                        "skill_invalid",
+                        "size_exceeded",
+                        "guest_outdated",
+                    ],
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["outcome", "origin", "sha", "setting", "skills", "error"],
     },
     "session.stopped": {
         "properties": {
@@ -2470,6 +2506,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "whiteboard.edit",
                         "whiteboard.delete",
                         "settings.workgroup",
+                        "settings.skills",
                         "rules.org",
                         "rules.workgroup",
                         "support.info",

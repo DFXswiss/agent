@@ -22,7 +22,7 @@ from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.model import gateways
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.prompts.resume import Resumer, desired_of
+from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions.desired import Desired
 from agent_runner.subagents import consumers, instructions, remote, store, turns
 from agent_runner.subagents.controller import SETTLE_MAX_S, SETTLE_S
@@ -1155,11 +1155,10 @@ def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None
         async with env.pool.connection() as conn:
             assert await instructions.requested_model(conn, flash) == FLASH
             assert await instructions.requested_model(conn, plain) is None
-        resumer = Resumer(senv)
-        kept = await resumer._child_model(desired_of(senv, await found.stored(flash)))
+        kept = await child_model(senv, desired_of(senv, await found.stored(flash)))
         assert (kept.model_id_pref, kept.model_required) == (FLASH, True)
         unchanged = desired_of(senv, await found.stored(plain))
-        assert await resumer._child_model(unchanged) == unchanged
+        assert await child_model(senv, unchanged) == unchanged
         flash_row = await found.stored(flash)
         assert flash_row.model_id == FLASH
         assert await gateways.required_week(senv, flash_row) == FLASH

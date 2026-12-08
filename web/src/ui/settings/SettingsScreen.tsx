@@ -77,5 +77,7 @@ export const ConnectionsPage = () => <SettingsScreen page="connections" />;
 export const ManagePage = () => <SettingsScreen page="manage" />;
 /** The page "Model access" of the category "AI subscriptions" (`/subscriptions/access`). */
 export const AccessPage = () => <SettingsScreen page="access" />;
+/** The page "Organization skills" of the category "Organization" (`/o/:org/skills`, ADR-433 section 6). */
+export const OrgSkillsPage = () => <SettingsScreen page="skills" />;
 /** The page "Credit and usage" of the category "Organization" (`/o/:org/billing`). */
 export const BillingPage = () => <SettingsScreen page="billing" />;

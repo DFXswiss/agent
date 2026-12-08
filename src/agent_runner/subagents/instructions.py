@@ -90,7 +90,7 @@ async def add(
     requested_model: str | None = None,
 ) -> None:
     """Record an instruction once (a repeated call keeps the first row); `requested_model` is the `model_id` of the
-    request of a child whose parent runs on another device (`remote.Remote._start`, `0076_remote_children`)."""
+    request of a child whose parent runs on another device (`remote.Remote._start`, `0077_remote_children`)."""
     await conn.execute(
         "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, actor_id,"
         " created_at, delivered_at, requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s)"
