@@ -124,6 +124,15 @@ export const KIND_RULES: readonly KindRule[] = [
     rule(kind, 'wg', [USER], WG_WRITE, WG_ENTRY, WG_LEVEL),
   ]),
   rule('settings.workgroup', 'wg', [USER], WG_WRITE, { wg: 'scope_id' }),
+  // the organization's skill source or a workgroup's override, an admin's decision (ADR-433 section 1)
+  rule(
+    'settings.skills',
+    'org',
+    [USER],
+    ORG_ADMIN,
+    { wg: 'empty', task: 'empty', ref: 'set' },
+    "ref = the organization ID (its skill source) or a workgroup ID (that workgroup's override), ADR-433",
+  ),
   // the rules of the organization and of the workgroup for every new session there (ADR-478 section 2)
   rule('rules.org', 'org', [USER], ORG_ADMIN, { wg: 'empty', ...LEVEL_RULES }),
   rule('rules.workgroup', 'wg', [USER], WG_WRITE, { wg: 'scope_id', ...LEVEL_RULES }),

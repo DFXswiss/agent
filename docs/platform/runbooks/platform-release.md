@@ -55,7 +55,7 @@ a change. Each phase below runs only for what the plan names.
 | prepare | only when the hub changes: source and image of the commit, built beside the running hub (a stack change alone reuses the running image) | `releases/<commit>/` with its `.venv`, beside the running runner, only when the runner or an image changes |
 | hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
 | runners | - | only devices whose runner changes - the first of them alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back. A device whose runner does not change is not drained and not restarted |
-| images | - | golden and work image, each only when its bundle changes since it was built; the runner serves meanwhile. Then the host parts, each only when it differs: `workvm install` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device), on a device with work VMs) when its own code (`workvm_host`, §1.1) changed since the release it last ran with, and Claude Code on the host ([runner-installation.md §1](runner-installation.md#1-prerequisites)) when one is installed there and its version is not the golden's pin (one that is there and does not answer counts as another version; a host without Claude Code gets none: rule [E-62](../KONZEPT.md#e-62), a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none) |
+| images | - | golden and work image, each only when its bundle changes since it was built; the runner serves meanwhile. Then the host parts, each only when it differs: `workvm install` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device), on a device with work VMs) when its own code (`workvm_host`, §1.1) changed since the release it last ran with, and Claude Code on the host ([runner-installation.md §1](runner-installation.md#1-prerequisites)) when its version is not the golden's pin (one that is there and does not answer counts as another version) or, on a device of the legacy path (its login browser exists), when it is missing; a stripped host without Claude Code gets none: rule [E-62](../KONZEPT.md#e-62), a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none ([ADR-618](../adr/618-platform-release-in-minutes.md), amendment 2026-12-08) |
 | cleanup | - | devices that change, after their images: release directories other than `current`, `previous` and the release go |
 
 Every phase logs its duration; the last line names all of them, and one line per component names the decision.
@@ -117,7 +117,9 @@ own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.w
 and adds what the release needs; its pf reload
 pauses the work VMs' internet for seconds, work-vms.md §3), and `npm install -g @anthropic-ai/claude-code@<V>` as
 the administrator the release command signs in as (`sudo` names them), into the daemon's `PATH`, when the `claude`
-there is not the pin `<V>` of the release's `images/versions.json`. A changed `EXTRAS` takes effect with the next
+there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
+browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
+alone; a stripped device without it stays without (`claude=absent`, rule E-62). A changed `EXTRAS` takes effect with the next
 release that switches the runner. Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
 after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again, the way
 back failed or a fault left the switch's state unknown, 4 an image build or a host part failed (the new runner runs,

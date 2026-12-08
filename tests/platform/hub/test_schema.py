@@ -1297,6 +1297,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
         ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
+        ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1466,6 +1467,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
+                "skills.failed",  # ADR-433, migration 0098_skill_sets
             ],
         ),
         (
