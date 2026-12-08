@@ -7,8 +7,9 @@ Status: Accepted (2026-12-08)
 - Summary: which further subscriptions a session may run on and which the page "Subscriptions" and the agent tool list follow one rule of the hub (`agent_hub.subscriptions.shared.released_in`); the device state names, per shared subscription, the organizations it is released for, and the runner uses it only for those; a session whose subscription stops being released moves to another entry, is paused or fails, and never keeps the token
 
 Amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) (its known limit),
-[ADR-703](703-subscriptions-my-tasks-may-use.md) §1, [ADR-090](090-every-subscription-logged-in-centrally.md) §3 and
-[ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §8 (duplicates).
+[ADR-703](703-subscriptions-my-tasks-may-use.md) §1, [ADR-090](090-every-subscription-logged-in-centrally.md) §3,
+[ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §8 (duplicates) and
+[ADR-641](641-choose-the-model-of-every-task.md) §4 (the model picker's pool).
 
 ## Context
 
@@ -76,8 +77,10 @@ nothing is widened; where the placement took a subscription the list left out, t
      before this change, `Pool.unknown`: still read, so a session already on it stays by its sealed use, `Pool.former`)
      keep the existing rules (`Pool.ended`).
 5. **Roll-out.** Hub first (ADR-090 consequences): it sends `orgs` and `api` 5. A runner before this change ignores
-   `orgs`; it already gets only records the rule releases for one of its organizations, so case (a) ends for it as
-   soon as the hub is updated, case (b) with the runner's update. A runner of this change towards an older hub places
+   `orgs`; it already gets only records the rule releases for one of its organizations, so with the hub's update case
+   (a) ends where the device serves no other organization the use names, and case (c) on a platform device that serves
+   no granted organization. On a device that serves such a second organization - and for case (b) - they end only with
+   the runner's update, which therefore follows the hub's at once. A runner of this change towards an older hub places
    no new session on a shared subscription (rows without `orgs`) until the hub is updated - never more than released
    -, and a session already running on one keeps the former rules (no known end, §4).
 
