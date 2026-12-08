@@ -32,6 +32,8 @@ export const NOTIFICATION_KINDS = [
   'subscription.attention',
   // an answer or follow-up question on a task captured for another person, or its close (ADR-351)
   'task.reply',
+  // the organization's skill source could not be used for a session start (ADR-433), to the admins
+  'skills.failed',
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md
@@ -68,6 +70,7 @@ export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task'
   devices: ['org'],
   workgroups: ['org'],
   workgroup_settings: ['org', 'wg'],
+  org_skills: ['org'],
 };
 
 /** One row (`notification_row` of `contracts/api/objects.json`). */

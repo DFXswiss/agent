@@ -1,0 +1,37 @@
+{
+  "session_id": "01a1ee56-5e00-7003-8f1b-340691d99f03",
+  "task_id": "01a1ee56-5e00-7004-8f1b-340691d99f04",
+  "parent_session_id": null,
+  "depth": 0,
+  "harness": {
+    "context_markdown": "# Context\n\nOrganization: Example",
+    "skills": [
+      {
+        "name": "review-rules",
+        "files": [
+          {
+            "path": "SKILL.md",
+            "content_b64u": "LS0tCm5hbWU6IHJldmlldy1ydWxlcwpkZXNjcmlwdGlvbjogSG93IHdlIHJldmlldy4KLS0tCgpSZWFkIHRoZSBkaWZmLgo"
+          },
+          {
+            "path": "checklists/review.md",
+            "content_b64u": "LSB0ZXN0cwo"
+          }
+        ]
+      }
+    ]
+  },
+  "model": {
+    "access": "platform",
+    "model_id": "deepseek/deepseek-v4.1-flash-1017",
+    "env": {
+      "ANTHROPIC_MODEL": "deepseek/deepseek-v4.1-flash-1017"
+    }
+  },
+  "limits": {
+    "memory_max": 4294967296,
+    "cpu_quota": 200,
+    "tasks_max": 512,
+    "runtime_max_sec": 1800
+  }
+}

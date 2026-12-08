@@ -92,8 +92,13 @@ const BUTTON =
 
 export interface TaskCountersProps {
   readonly loaded: Loaded;
-  /** The chosen overview, status and urgency ("" = any). */
+  /** The chosen situation (field `overview`), status and urgency ("" = any). */
   readonly overview: string;
+  /**
+   * The board shows the situation figures but places its rows in the four overview columns instead of filtering by
+   * situation.
+   */
+  readonly overviewEnabled?: boolean;
   readonly status: string;
   readonly urgency: string;
   readonly onOverview: (overview: string) => void;
@@ -104,6 +109,7 @@ export interface TaskCountersProps {
 export function TaskCounters({
   loaded,
   overview,
+  overviewEnabled = true,
   status,
   urgency,
   onOverview,
@@ -119,6 +125,7 @@ export function TaskCounters({
     chosen: string,
     numbers: Readonly<Record<string, number>> | undefined,
     choose: (value: string) => void,
+    enabled = true,
   ) => (
     <div
       role="group"
@@ -132,6 +139,7 @@ export function TaskCounters({
           type="button"
           className={BUTTON}
           aria-pressed={chosen === value}
+          disabled={!enabled}
           onClick={() => choose(chosen === value ? '' : value)}
           data-testid={`dashboard.count.${name}.${value}`}
           data-count={numbers?.[value] ?? ''}
@@ -148,7 +156,7 @@ export function TaskCounters({
         {t('tasks.dashboard.total', { count: count(counts?.total) })}
       </p>
       {/* the start page's tiles of the open tasks first (the situations, HOT-53) */}
-      {group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview)}
+      {group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview, overviewEnabled)}
       {group('status', STATUSES, status, counts?.byStatus, onStatus)}
       {group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}
       {failed && (
