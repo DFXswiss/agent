@@ -230,7 +230,7 @@ The routes of their sub-pages follow `<landing>/<name>`; the change that builds 
 
 | Landing page | Sub-page | What it is |
 |---|---|---|
-| `/subscriptions` | `/subscriptions/all` | every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total |
+| `/subscriptions` | `/subscriptions/all` | every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total; the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared |
 | `/subscriptions/usage` | `/subscriptions/usage/all` | the full list of the subscriptions of the period (search, order, filters) |
 | `/subscriptions/usage` | `/subscriptions/usage/:subscription` | one subscription: its people, the tokens by kind and the sessions on request |
 | `/subscriptions/manage` | `/subscriptions/manage/all` | the full list of the user's subscriptions (search, order, filters by use and state) |

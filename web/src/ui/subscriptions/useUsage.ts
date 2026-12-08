@@ -134,8 +134,8 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
   return useMemo(() => {
     const byKey = new Map(rows.map((row) => [row.key, row]));
     // a further subscription of another owner is never named by its owner here (ADR-703 section 6; ADR-754 section 9:
-    // only "My subscriptions" names the owner of an organization share), also one the list does not hold (cut by its
-    // bound, or no longer shared); another person's own one is (ADR-103 section 3)
+    // only "My subscriptions" names the owner of an organization share), also one the list does not hold (no longer
+    // shared); another person's own one is (ADR-103 section 3)
     const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
     return {
       shared,

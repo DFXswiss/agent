@@ -107,10 +107,11 @@ COUNTS: dict[str, int] = {
     "community_messages": 2_000,
     "pr_links": 1_000,
     "task_links": 1_000,
+    "shared_subscriptions": 400,
     "subscriptions": 64,
     "subscription_sessions": 300,
     "subscription_people": 5,
-    "shared_subscriptions": 12,
+    "founder_subscriptions": 12,
     "fleet_devices": 4,
     "fleet_vms": 235,
     "fleet_orgs": 6,
@@ -430,6 +431,8 @@ class Seeder:
         lap("org")
         members = self.members(founder, org, counts)
         lap("members")
+        self.shared_subscriptions(org, members, counts["shared_subscriptions"])
+        lap("shared subscriptions")
         tasks = self.tasks(founder, org, counts["tasks"], 2 + counts["live_sessions"])
         lap("tasks")
         big = self.chat_task(founder, org, tasks[0], counts["chat_per_kind"], big_items=True)
@@ -976,6 +979,27 @@ class Seeder:
                 rows,
             )
 
+    def shared_subscriptions(self, org: Org, members: Sequence[Actor], count: int) -> None:
+        """`count` further subscriptions of the members, each released for the organization (rows without content: the
+        list of "My subscriptions" names them by their ID and opens none), so the founder's page lists them all - far
+        more than one window of `subscriptions.shared` (ADR-788 section 2 l)."""
+        at = now()
+        records = [(str(uuid7()), members[index % len(members)].id) for index in range(count)]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
+                [
+                    (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), at, at)
+                    for record, owner in records
+                ],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+                " VALUES (%s, %s, false, %s, %s)",
+                [(record, owner, Jsonb([org.id]), at) for record, owner in records],
+            )
+
     def task_of(self, session: str) -> str:
         with self.pool.connection() as connection:
             row = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session,)).fetchone()
@@ -1429,7 +1453,8 @@ class Seeder:
         their IDs (the order the user's client wrote them in) every third record is used up, every third partly used,
         every sixth has no reading but usage and every sixth is unused; `subscription_sessions` sessions of the user
         and of `subscription_people` members used them in the running five hours and week; the founder shares
-        `shared_subscriptions` of its own with the volume org, which the user's sessions used as well."""
+        `founder_subscriptions` of its own with the volume org, which the user's sessions used as well (beside the
+        `shared_subscriptions` of the members from `seed`, rows without content that nobody used: ADR-788)."""
         org, device = self.org, self.device
         if org is None or device is None:
             raise RuntimeError("the volume data set is not seeded")
@@ -1455,7 +1480,7 @@ class Seeder:
                         connection, subscription=record, owner=UUID(user_id), windows=windows, fetched_at=at,
                         device=UUID(device.id),
                     )  # fmt: skip
-            shared = self.shared_subscriptions(connection, counts["shared_subscriptions"], at)
+            shared = self.founder_subscriptions(connection, counts["founder_subscriptions"], at)
             people = [
                 user_id,
                 *(
@@ -1510,7 +1535,7 @@ class Seeder:
             cursor.executemany(USAGE_UPSERT, usage)
         return {"own": len(own), "shared": len(shared), "sessions": len(sessions), "people": len(people)}
 
-    def shared_subscriptions(self, connection: Connection, count: int, at: datetime) -> list[UUID]:
+    def founder_subscriptions(self, connection: Connection, count: int, at: datetime) -> list[UUID]:
         """`count` subscriptions of the founder shared with the volume org, with their readings (once: the founder's
         credential key lives only in this call): the founder's first `CK` epoch with its self-wrap through the hub's
         rotation, each record sealed under it and signed by the founder (`put_identity`), the mirror of its use

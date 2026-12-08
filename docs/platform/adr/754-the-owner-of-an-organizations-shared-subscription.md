@@ -1,7 +1,9 @@
 # ADR-754: The owner of an organization's shared subscription is shown, grouped by organization
 
-Status: Accepted (2026-12-07); amended by [ADR-796](796-calm-pages.md) (2026-12-08): §3 and §9 - the ID of a shared
-subscription is handed out by a copy control beside its name instead of standing on a second line
+Status: Accepted (2026-12-07); known limit resolved by
+[ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08); amended by
+[ADR-796](796-calm-pages.md) (2026-12-08): §3 and §9 - the ID of a shared subscription is handed out by a copy control
+beside its name instead of standing on a second line
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -30,7 +32,8 @@ only.
    both active members of, or the operator's pool while the platform log grants it. No second rule is added. A
    subscription that stops being usable for the caller - the owner withdraws the release (measure only), the caller or
    the owner leaves the organization, the record is deleted - drops out of the next answer, and with it its owner.
-   Which subscriptions sessions are placed on and how a member releases one do not change.
+   Which subscriptions sessions are placed on and how a member releases one do not change (amended by
+   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): the placement follows the same rule since).
 2. **The hub names the owner by ID, never by name.** Each row of `shared` carries `owner_id`: the owner's user ID
    while `via.orgs` names an organization (`Shared.owner_shown`), `null` when only the operator's pool makes it usable.
    Names are sealed with the organization's key (ADR-073): the hub cannot read them. The caller is a member of that
@@ -80,7 +83,9 @@ only.
   (`store.shared_for` takes a record when the device is eligible for its owner through any organization they share,
   while the list also requires the owner's active membership in the organization the use names, ADR-703 §1). A
   session may therefore run on a subscription the list leaves out; aligning both is a change of the placement inputs,
-  outside this decision.
+  outside this decision. (Resolved by [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08:
+  list and placement follow one rule, `shared.released_in`; the device state names per shared subscription the
+  organizations it is released for, and the runner uses it only for those.)
 
 ## Alternatives considered
 

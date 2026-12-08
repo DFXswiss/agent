@@ -526,9 +526,13 @@ account and platform of today, rounded up:
 - **Data set.** `subscription_sessions` (300) and `subscription_people` (5): 300 ended main sessions of old tasks used
   the subscriptions in the running five hours and week - the user and five members, several people per subscription,
   one in ten on a subscription of the founder. The rows go through the statement of the hub's outbox handler.
-- **Data set.** `shared_subscriptions` (12): subscriptions of another owner, the founder, shared with the volume org:
+- **Data set.** `founder_subscriptions` (12): subscriptions of another owner, the founder, shared with the volume org:
   sealed under a credential key of the founder's own (first epoch through the hub's rotation), with use mirror and
-  reading - the second group of "My subscriptions" and of "Who used how much".
+  reading - the second group of "My subscriptions" and of "Who used how much". They stand beside the
+  `shared_subscriptions` (400) of the members (ADR-788 section 2 l: rows without content or reading, which nobody
+  used), so the group "Shared with the organization" of the full list `/subscriptions/all` holds 412 and is windowed
+  (`list:subscriptions.shared`, measured there: the landing page shows the ten least free subscriptions only), and
+  "Who used how much" lists the founder's 12 alone.
 - **Data set.** `fleet_devices` (4, three online, beside the offline volume device), `fleet_orgs` (6 foreign
   organizations, four of them private) and `fleet_vms` (235): of 20 VMs 10 run for a workgroup, 3 wait in the pool,
   4 are work VMs, 2 are stopped and 1 is broken; one in 23 carries a memory alarm. The online devices are sampled

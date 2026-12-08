@@ -1,11 +1,17 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the page "My subscriptions" (KOR-68) with its full list and
 // the page "Who used how much" (ADR-103) for a member of a large org with many subscriptions – its own data only, so
-// the size of the org must not slow them down. The landing pages are measured once their overview is shown: the
-// figures and the first ten rows.
+// the size of the org must not slow them down – and, on the full list, the list of the shared subscriptions, every one
+// of them (ADR-788 section 2 l: 400 in the data set), windowed per group. The landing pages are measured once their
+// overview is shown: the figures and the first ten rows.
 import { test } from './fixtures.ts';
-import { openView } from './views.ts';
+import { measureHere, openView } from './views.ts';
 
-export const COVERS = ['route:/subscriptions', 'route:/subscriptions/all', 'route:/subscriptions/usage'];
+export const COVERS = [
+  'route:/subscriptions',
+  'route:/subscriptions/all',
+  'route:/subscriptions/usage',
+  'list:subscriptions.shared',
+];
 
 test('route:/subscriptions', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -22,6 +28,17 @@ test('route:/subscriptions/all', async ({ volume }, info) => {
     path: '/subscriptions/all',
     ready: (page) => page.getByTestId('subscriptions.sections'),
     primary: (page) => page.getByTestId('subscriptions.all.sort'),
+  });
+  // the shared subscriptions are inside the category "DFX Workspace" of the full list: opened by its line, as a
+  // person does (the calm landing page shows the ten least free ones only, ADR-796)
+  const page = volume.page;
+  const workspace = page.locator('[data-testid="subscriptions.section"][data-category="workspace"]');
+  const since = Date.now();
+  await workspace.locator('[aria-expanded]').first().click();
+  await measureHere(volume, info, since, {
+    id: 'list:subscriptions.shared',
+    ready: (shown) => shown.getByTestId('subscriptions.shared.list').first(),
+    primary: (shown) => shown.getByTestId('subscriptions.account.toggle').first(),
   });
 });
 

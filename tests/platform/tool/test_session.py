@@ -605,13 +605,17 @@ def request_unix(path: str, method: str, target: str, body: bytes | None = None,
 
 
 def serve(orch: Tool, path: str, client: Callable[[], Any]) -> Any:
-    """Run `mcp --socket` in this thread, `client` in another one, then stop the server with SIGTERM."""
+    """Run `mcp --socket` in this thread, `client` in another one, then stop the server with SIGTERM.
+
+    The client starts once the server's SIGTERM handler is set: the server binds its socket before, so the client never
+    meets a stale socket at `path`, and the SIGTERM never reaches the process with the default handler, which would end
+    the whole test process."""
     found: dict[str, Any] = {}
+    before = signal.getsignal(signal.SIGTERM)
 
     def run() -> None:
+        wait_for(lambda: signal.getsignal(signal.SIGTERM) is not before)
         try:
-            wait_for(lambda: os.path.exists(path) and stat.S_ISSOCK(os.lstat(path).st_mode) and os.lstat(path))
-            time.sleep(0.05)
             found["value"] = client()
         finally:
             os.kill(os.getpid(), signal.SIGTERM)

@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-03); amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md)
 (2026-12-07): the summary, §1, §2, §4, §5, the consequences and the alternatives for organization shares - one shared with an organization names its owner and the
 shared subscriptions are grouped by organization; the operator's pool stays without owner; amended by
+[ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08): §1 - the scope rule is also the rule
+of the placement; amended by
 [ADR-796](796-calm-pages.md) (2026-12-08): §2 - on "My subscriptions" the ID of a shared subscription is no second
 line any more but handed out by a copy control beside its name
 
@@ -41,21 +43,23 @@ The user decided (2026-12-03):
    after the second review of #703: the owner's client writes the mirror, so without this an outsider could name any
    organization and fill its members' lists; a device of that organization never fetches such a record), or puts it into the operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
-   there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. The runner's check
-   (`Pool.allowed` / `Pool.allows` of `agent_runner.model.operator`) has another job: on one device it decides whether
-   one session may bind one opened record, by the sealed use and the device's own fallback list of organizations,
-   neither of which the hub has; so the hub cannot call it. The hub's own selection by the mirror for the devices
-   (`store.SHARED` / `shared_for`) has another job too: which records a device fetches, by the device's organizations
-   and its key eligibility, ordered by ID, with no role check of the pool's owner. A mirror that
-   claims more than the sealed use lists a subscription the runner then refuses. Nothing is listed that no session of
+   there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. (Amended by
+   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08: this rule is
+   `shared.released_in`, the one rule of the list and of the placement; the device state, `store.shared_for`, asks it
+   with the device's organizations and names per record the organizations it is released for, keeping only the
+   device's key eligibility as its own condition - where a subscription runs, not whether.) The runner's check
+   (`Pool.allowed` of `agent_runner.model.operator`) has another job: on one device it decides whether one session may
+   bind one opened record, by the sealed use - on top of the organizations the hub names for it -, which the hub does
+   not have; so the hub cannot call it. A mirror that claims more than the sealed use lists a subscription the runner
+   then refuses. Nothing is listed that no session of
    the caller could use: no primary record of another person, no record "measure only", no use of another
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
    order, not what may be used.
-   The answer lists at most 100 of them, the newest changes first (`MAX_SHARED`, ADR-086 §2), and says so with
-   `shared_truncated` when the bound left some out; the page then notes that only the 100 most recently changed are
-   listed and counted, and `subscriptions list` gives the flag. The page shows them in a plain list, which that bound
-   keeps small (ADR-086 §1; amended by ADR-754: one plain list per organization they are usable through, the
-   operator's pool last).
+   The answer lists them, the newest changes first (amended by
+   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l, 2026-12-08: every one, no longer at most
+   100 with `shared_truncated` - what a session may be placed on is shown), and so do `subscriptions list` and the
+   counts. The page shows them grouped (amended by ADR-754: one list per organization they are usable through, the
+   operator's pool last), each group a windowed list (ADR-086 §1, list `subscriptions.shared`).
 2. **What is shown: numbers, never the owner** (amended by
    [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md), 2026-12-07: one shared with an organization
    the caller and the owner are both active members of names its owner, `owner_id`, shown by the member name; the
@@ -101,9 +105,9 @@ The user decided (2026-12-03):
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
    "Consumption", session detail) - it is named by its ID (the tool's label without `owner_id`; on the web "Shared
-   subscription" with its ID), never by its owner, also when the list does not hold it (cut by its bound, or no longer
-   shared). The clients decide this from the record's `primary` flag alone, without reading the list. Another person's
-   own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
+   subscription" with its ID), never by its owner, also when the list does not hold it (no longer shared; amended by
+   ADR-788 §2 l: the list is no longer cut). The clients decide this from the record's `primary` flag alone, without
+   reading the list. Another person's own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
    decided.
 
 ## Consequences
