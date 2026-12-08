@@ -546,8 +546,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   navigation right below Orchestrator, on phones under "More", current on each of its pages, which are its
   sub-navigation (§12.1).
   **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
-  top of the page (ADR-091 §3c) has next to its range switch the switch "Preview as long as the range" ("Vorschau
-  gleich lang wie der Zeitraum"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
+  top of the page (ADR-091 §3c) has next to its range switch the switch "Preview" ("Vorschau", until 2026-12-07
+  "Preview as long as the range"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
   R – the course of the last R left of a line "now" in the middle, reaching the left end (the page reads one step
   more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
   days), "now" the hub's time of each read and ticks that never overlap –, on a light background with the caption
