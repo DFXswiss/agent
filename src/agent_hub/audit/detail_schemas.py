@@ -2818,7 +2818,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "previous_blocked",
                     "reported_refused",
                     "reported_blocked",
-                ]
+                ],
+                "closed": [
+                    "state",
+                    "refused",
+                    "blocked",
+                    "claimed",
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                    "reported_refused",
+                    "reported_blocked",
+                ],
             },
             {
                 "required": ["previous_device_id", "previous_refused", "previous_blocked"],

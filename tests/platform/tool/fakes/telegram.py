@@ -5,7 +5,9 @@
   without it; and for every other kind with it); a bot another user's row claims (`claimed`: that user's serving
   device reported `ok`) is `409 id_conflict` with reason `bot_in_use` and nothing is stored, a bot another user only
   names is not; a write with another bot starts its state again (`unchecked`, zero counters, unclaimed:
-  `agent_hub.telegram.store.mirror`), and a deleted record frees it (its row is marked removed, E-66);
+  `agent_hub.telegram.store.mirror`), a new version of the same bot sets a reported state back to `unchecked` at the
+  time of the write and keeps the counters and the claim (the same function), and a deleted record frees it (its row
+  is marked removed, E-66);
 - `GET /v1/me/telegram`: `{"telegram": null}` without a record, else the state the device reported (`reports`, by
   default `unchecked` with zero counters);
 - `GET /v1/me/orchestrator`: `orchestrator` of the user (`hosted`, by default none).
@@ -24,7 +26,7 @@ from typing import Any, cast
 
 from tests.platform.contracts.harness import Contracts
 
-from ..hubfake import HubFake, Json, Request
+from ..hubfake import HubFake, Json, Request, now_ms_text
 
 KIND = "telegram_bot"
 PUT_REQUEST = "api/me-credential-put.request.json"
@@ -78,12 +80,20 @@ def install(hub: HubFake) -> None:
         if any(found.use[other] == bot_id for other in found.claimed if other != user):
             return 409, {"error": "id_conflict", "detail": {"reason": "bot_in_use"}}
         status, answer = original_put(request, plain, kind)
-        if status == 200 and found.use.get(user) != bot_id:
-            if user in found.use:
-                # another bot: the mirror's row starts again, unclaimed (`agent_hub.telegram.store.mirror`)
-                found.reports.pop(user, None)
-                found.claimed.discard(user)
-            found.use[user] = bot_id
+        if status != 200:
+            return status, answer
+        if found.use.get(user) == bot_id:
+            report = found.reports.get(user)
+            if report is not None and report["state"] != "unchecked":
+                # a new version of the same bot (a new token, a link): `unchecked` from now on, the counters and the
+                # claim kept, until the device checks it again (`agent_hub.telegram.store.mirror`)
+                found.reports[user] = {**report, "state": "unchecked", "state_at": now_ms_text()}
+            return status, answer
+        if user in found.use:
+            # another bot: the mirror's row starts again, unclaimed (`agent_hub.telegram.store.mirror`)
+            found.reports.pop(user, None)
+            found.claimed.discard(user)
+        found.use[user] = bot_id
         return status, answer
 
     def delete(request: Request, body: Any, kind: str) -> tuple[int, Any]:

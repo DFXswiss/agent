@@ -3650,7 +3650,7 @@ memory per owner and bot, forgotten at a restart): a `429` to any of them holds 
 every call raises `rate_limited` with the remaining wait before any request. Hermetic tests use a double of the Bot API
 with every answer form.
 
-**Bridge** (`agent_runner.telegram`, runner migration `0076_telegram`, tables `runner.telegram_poll`,
+**Bridge** (`agent_runner.telegram`, runner migration `0077_telegram`, tables `runner.telegram_poll`,
 `runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, 02-data-model.md §4), aligned by the
 reconcile step 9 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
@@ -3768,7 +3768,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    returns the remaining wait before it reads or sends anything. The gap rows of a chat are failed right before its
    gap text goes; while the pause holds they stay `pending`, and a `429` on the gap text puts them back to `pending` as
    they were. The text is read at send time from the session's local event
-   drafts (`sync.outbox`). `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
+   drafts (`sync.outbox`), newest first until a message settled for every chat it is due to; after a pass that
+   settled everything it read, the next pass reads only the drafts written since that pass's read started less one
+   minute (`mirror.Mark`, in memory per owner and session), while no row of a linked chat is open and the linked
+   chats are the same, so a pass without new output decrypts no draft. `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
    one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged.
    `telegram_out` holds only the message ID, the chat, the state and how many parts went out (stored after each
    part: a part whose sending was stored is never sent again; a crash between Telegram's answer and storing it sends
@@ -3787,7 +3790,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    `409` on a poll (another consumer of the token) → state `conflict` with backoff; `5xx`, timeouts, an unreachable
    Telegram and answers of the wrong form → backoff (`unreachable` on a poll). A send that fails with `429`, `5xx`, a
    timeout or an unreachable Telegram stays `pending` and is retried with backoff until its draft is gone (item 4: then
-   `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. `send_fixed`
+   `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. A send answered
+   with the wrong form (`invalid`) or `409` (`conflict`) waits with the same backoff, but fails the message for that
+   chat at its `MAX_ATTEMPTS`-th (8) attempt (`mirror.send`), without a gap text: that chat never gets the message,
+   the web conversation is the record, and its later messages go on. `send_fixed`
    answers `sent`, `later` (`rate_limited`: not delivered, kept for a later pass) or `dropped` (any other failure, not
    tried again; a `403` counts a blocked chat); fixed texts are stored before they are sent, so each goes at most once
    and none is lost to a pause - but the end-to-end notice, recorded after the send, which a crash between Telegram's

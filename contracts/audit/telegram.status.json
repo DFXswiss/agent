@@ -59,6 +59,10 @@
       "description": "a mismatch of another device than the row's last one: the three previous_* fields and the two reported_* fields together",
       "type": "object",
       "properties": {
+        "state": {},
+        "refused": {},
+        "blocked": {},
+        "claimed": {},
         "previous_device_id": {},
         "previous_refused": {},
         "previous_blocked": {},
@@ -71,7 +75,8 @@
         "previous_blocked",
         "reported_refused",
         "reported_blocked"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
       "description": "a report that replaced the counters or the device: the three previous_* fields together",

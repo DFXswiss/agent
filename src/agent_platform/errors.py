@@ -470,6 +470,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "No Telegram bot is connected, or the stored one cannot be opened: connect one with `agent-platform telegram "
         "connect`."
     ),
+    ("not_found", "account_not_linked"): (
+        "This Telegram account is not linked to the bot: list the linked accounts with their user IDs with "
+        "`agent-platform telegram status`."
+    ),
 }
 
 

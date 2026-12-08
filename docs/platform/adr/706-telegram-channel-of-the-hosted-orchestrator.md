@@ -2,7 +2,7 @@
 
 Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
 
-- [KONZEPT](../KONZEPT.md): [E-68](../KONZEPT.md#e-68), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
+- [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
 - Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
 
@@ -63,7 +63,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `accounts` the linked Telegram accounts (at most 10, unique `user_id`), `notice_confirmed_at` when the user confirmed
   the end-to-end notice (§5). One record per user (not a kind with several records).
 - `PUT /v1/me/credentials/telegram_bot` carries `bot_id` in plaintext next to the sealed record (required for this
-  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0097_telegram_bot`):
+  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0099_telegram_bot`):
   a bot can serve one user only, so two users' data never meet in one bot. The hub cannot see whose token it holds,
   and a bot's numeric ID is no secret, so a `bot_id` alone claims nothing: the claim holds once the serving device's
   `getMe` with the user's token named that bot (the device reports `ok`, the row becomes `claimed`), and a report
@@ -215,15 +215,17 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   connected again, sends nothing before the runner checked it. It keeps
   one row per message and chat with the number of parts sent, stored after each part, so each part goes at least once
   (a crash between Telegram's answer and storing the count sends that one part again; Telegram has no idempotency
-  key) (runner migration `0076_telegram`, tables
+  key) (runner migration `0077_telegram`, tables
   `runner.telegram_poll`, `runner.telegram_update`, `runner.telegram_out`, `runner.telegram_notice`;
   [05-runner.md](../spec/05-runner.md) §17.8) and reads the text at send time from the session's local event drafts;
   the runner tables hold no text.
 - The drafts are kept one hour: the outbox deletes the items the hub acknowledged whose `created_at` is older than one
   hour (`sync.outbox.prune`). A send that fails with `429`, `5xx`, a timeout or an unreachable Telegram stays pending
   and is retried until its draft is gone; an answer whose draft is gone before it went out is lost for Telegram – the
-  web conversation is the record – but never silently for a chat that had a pending row: that row is marked failed and
-  the chat gets one fixed text per gap that some answers could not be delivered there and are in the web. Gap texts go
+  web conversation is the record – but never silently for a chat that had a pending row when its draft is gone: that
+  row is marked failed and the chat gets one fixed text per gap that some answers could not be delivered there and are
+  in the web (a message that fails for a chat while its draft is still there – `400`, or the wrong form or `409` after
+  eight attempts, §6 – gets no such text). Gap texts go
   chat by chat: a chat's rows are failed right before its text goes; while the bot's pause holds the pass stops and
   the rest stays `pending`, and a gap text refused with `429` puts that chat's rows back to `pending`, so the next pass
   after the pause sends it. Where no row
@@ -252,8 +254,11 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   once after the pause - only these refusals are sent again, a timeout or a server error may have delivered the text,
   which is never sent again (at most once); `401` – state `token_revoked` (no polling, no sending
   until the record changes); `403` on a chat – that message `blocked` for that chat (counted); `400` on a send – that
-  message failed for that chat; `409` (another consumer of the same token) – state `conflict` with backoff; `5xx` and
-  timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`
+  message failed for that chat; `409` (another consumer of the same token) – state `conflict` with backoff on a poll;
+  `5xx` and timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone
+  (§5); a `sendMessage` answered with the wrong form (`invalid`) or `409` waits with the same backoff and fails the
+  message for that chat at its eighth attempt (`MAX_ATTEMPTS`), without a gap text – that chat never gets it, the web
+  conversation is the record; a `getMe`
   answer whose ID is not `bot_id` – state `mismatch`. A state the runner learned with a former record's token (a `401`
   the mirror got with it) is never written to the row of a newer record.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
@@ -352,10 +357,10 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 ## Consequences
 
 - Hub: credential kind `telegram_bot` (one per user, `bot_id` mirror), `hub.telegram_bot_use`, device request kind
-  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0097_telegram_bot`.
+  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0099_telegram_bot`.
 - Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds) and the bridge (a
-  reconcile step, the link, the inbound and the mirror; runner migration `0076_telegram`).
+  reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.
 - Web: the settings section "Telegram" and the mark "via Telegram".

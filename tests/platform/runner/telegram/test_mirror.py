@@ -8,6 +8,8 @@ Telegram client.
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Any
 
 import httpx
@@ -464,6 +466,82 @@ def test_only_the_record_get_me_confirmed_sends(store_dsn: str, monkeypatch: pyt
 
 
 CHAT_SESSION = "0193000c-0000-7000-8000-0000000000ee"
+
+
+async def older_drafts(rig: Rig) -> None:
+    """The drafts written so far were written ten minutes ago (well before a pass's mark less `MARGIN`)."""
+    for table in ("runner.outbox", "runner.outbox_held"):
+        await rig.rows(f"UPDATE {table} SET created_at = created_at - interval '10 minutes' RETURNING 1")
+
+
+def counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The kinds of the drafts the mirror decrypts, in the order it reads them."""
+    opened: list[str] = []
+    real = mirror.event_drafts
+
+    async def drafts(conn: Any, storage_key: bytes, since: Any, batch: int = 256) -> AsyncGenerator[dict[str, Any]]:
+        async with aclosing(real(conn, storage_key, since, batch)) as found:
+            async for draft in found:
+                opened.append(str(draft["header"]["kind"]))
+                yield draft
+
+    monkeypatch.setattr(mirror, "event_drafts", drafts)
+    return opened
+
+
+def test_a_pass_without_new_output_decrypts_no_draft(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The high-water mark: after a pass that settled everything, the next pass reads only the drafts written since its
+    read started (less `MARGIN`) - with no new output it decrypts none - and a new message is read alone."""
+    opened = counted(monkeypatch)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        await rig.tool()
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        await older_drafts(rig)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, "second")]
+        assert len(opened) == 3
+        opened.clear()
+        assert await once(rig) == 2.0
+        assert opened == []  # no new output: no draft decrypted
+        assert len(rig.bot.sent) == 2
+        await rig.output("third", "m3", ts="2026-11-25T10:02:00.000Z")
+        assert await once(rig) == 2.0
+        assert opened == ["session.output"]  # only the new one
+        assert rig.bot.sent[2:] == [(CHAT, "third")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_open_row_or_another_chat_reads_from_the_start_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mark holds only while no row is open and the chats are the same: a pass that leaves a row pending keeps no
+    mark, and a chat linked since the mark gets the older messages due to it."""
+    opened = counted(monkeypatch)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        await older_drafts(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(500, "Internal Server Error")]
+        assert await once(rig) == 2.0
+        assert (ALICE, MAIN) not in mirror._marks(rig.context)  # the row stays open: no mark
+        await due_now(rig)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first")]
+        assert (ALICE, MAIN) in mirror._marks(rig.context)
+        opened.clear()
+        both = [dict(TWO[0]), {**TWO[1], "linked_at": LINKED_AT}]
+        await rig.record(bot_body(accounts=both), version=2)
+        await rig.served()  # the poller checked version 2
+        assert await once(rig) == 2.0
+        assert opened == ["session.output"]  # another chat: read from the first link again
+        assert rig.bot.sent[1:] == [(SECOND_CHAT, "first")]
+
+    run(store_dsn, monkeypatch, body)
 
 
 def test_old_rows_are_pruned(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:

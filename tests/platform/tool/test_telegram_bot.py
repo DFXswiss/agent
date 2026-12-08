@@ -69,10 +69,16 @@ def with_accounts(tool: Tool, hub: HubFake, device: str, *users: int) -> None:
     the next version under the newest `CK`, authored and signed by the device that answered the link, stored as the
     hub stores the device's write (`PUT /v1/device/credentials/{owner}/telegram_bot`)."""
     with opened_account(tool) as account:
-        record, body = credentials.read_record(account, telegrambot.KIND)
+        _record, body = credentials.read_record(account, telegrambot.KIND)
+    assert body is not None
+    write_body(tool, hub, device, {**body, "accounts": [*body["accounts"], *(account_row(user) for user in users)]})
+
+
+def write_body(tool: Tool, hub: HubFake, device: str, new: dict[str, Any]) -> None:
+    """The next version of the stored record with the body `new`, authored and signed by `device` (`with_accounts`)."""
+    with opened_account(tool) as account:
+        record, _body = credentials.read_record(account, telegrambot.KIND)
         assert record is not None
-        assert body is not None
-        new = {**body, "accounts": [*body["accounts"], *(account_row(user) for user in users)]}
         epoch, key = account.cred_key()
         version = int(record["header"]["version"]) + 1
         header = new_header(
@@ -136,10 +142,15 @@ def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
     assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [555]
     report = {"state": "ok", "state_at": LINKED_AT, "refused": 2, "blocked": 1}
     fake.state(hub).reports[account.id] = report
-    # the same bot again keeps the reported state (the hub's mirror row is unchanged) and the accounts
+    fake.state(hub).claimed.add(account.id)
+    # the same bot again: a new version, so the hub's mirror row is `unchecked` again from the write on, with the
+    # counters and the claim kept (`agent_hub.telegram.store.mirror`), and the accounts stay
     code, same = connect(tool, "--confirm-notice")
     assert (code, same["version"]) == (0, 3)
-    assert tool.run("telegram", "status")[1]["state"] == {"bot_id": 123456789, **report}
+    state_after = tool.run("telegram", "status")[1]["state"]
+    assert state_after == {**state_after, "bot_id": 123456789, "state": "unchecked", "refused": 2, "blocked": 1}
+    assert state_after["state_at"] > LINKED_AT
+    assert account.id in fake.state(hub).claimed
     assert tool.run("telegram", "status")[1]["bot"]["accounts"] == [{"user_id": 555, "linked_at": LINKED_AT}]
     code, again = connect(tool, "--confirm-notice", token=OTHER_TOKEN)
     assert (code, again["version"], again["bot_id"]) == (0, 4, 987654321)
@@ -357,6 +368,25 @@ def test_status_of_a_record_that_does_not_open(tool: Tool, hub: HubFake, account
     assert tool.run("telegram", "status")[1]["bot"] == {"verified": False, "reason": "unverifiable"}
 
 
+def test_a_sealed_body_of_another_form_is_never_shown_linked_or_unlinked(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A record that opens and verifies, but whose body breaks the contract's rules (`valid_telegram_bot`: here a
+    `bot_id` that is not the number before the token's colon), is `params_invalid` for `status` and no bot for `link`
+    and `unlink`; nothing is written on it."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    with opened_account(tool) as opened_by:
+        _record, body = credentials.read_record(opened_by, telegrambot.KIND)
+    assert body is not None
+    write_body(tool, hub, device, {**body, "bot_id": 42, "accounts": [account_row(555)]})
+    stored = hub.credentials[(account.id, telegrambot.KIND)]["version"]
+    assert tool.run("telegram", "status")[1]["bot"] == {"verified": False, "reason": "params_invalid"}
+    assert tool.run("telegram", "unlink", "555")[1]["reason"] == "no_telegram_bot"
+    assert tool.run("telegram", "link")[1]["reason"] == "no_telegram_bot"
+    assert hub.credentials[(account.id, telegrambot.KIND)]["version"] == stored
+
+
 @pytest.mark.parametrize(
     "answer",
     [
@@ -398,7 +428,9 @@ def test_unlink_writes_the_next_version_without_the_account(tool: Tool, hub: Hub
     assert (done["version"], done["unlinked"]) == (3, 555)
     assert hub.credentials[(account.id, telegrambot.KIND)]["record"]["header"]["author"] != device
     assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [777]
-    assert tool.run("telegram", "unlink", "555")[1]["reason"] == "account_not_linked"
+    refused = tool.run("telegram", "unlink", "555")[1]
+    assert (refused["error"], refused["reason"]) == ("not_found", "account_not_linked")
+    assert "agent-platform telegram status" in refused["next"]
     for bad in ("0", "abc", str(2**53)):
         assert tool.run("telegram", "unlink", bad)[1]["error"] == "invalid_argument"
     no_token_anywhere(hub, done)

@@ -8,7 +8,8 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
 
 - `telegram status`: the stored bot as far as it may be shown - bot ID, username, the linked accounts (Telegram user
   ID and link time), the time of the notice's confirmation and the record's version, never the token or a chat ID
-  (`unverifiable` with its reason when the record does not open) - and the hub's state of the bot (`GET
+  (`verified` false with the reason `unverifiable` when the record does not open, `params_invalid` when it opens to a
+  body of another form; `link` and `unlink` then answer `no_telegram_bot`) - and the hub's state of the bot (`GET
   /v1/me/telegram`: `state`, `state_at`, `refused`, `blocked`; null without a bot), shown as it is.
 - `telegram connect --confirm-notice [--username NAME]`: the token from stdin only (trimmed; never an argument, never
   printed or logged), checked for the form `<bot ID>:<30-64 characters>`; `--confirm-notice` states that the user
@@ -108,12 +109,26 @@ def deep_link(username: str | None, code: str) -> str | None:
 # --- reading ---
 
 
-def shown(record: Mapping[str, Any] | None, body: Mapping[str, Any] | None) -> dict[str, Any] | None:
+def _read(account: Account) -> tuple[Mapping[str, Any] | None, dict[str, Any] | None, str]:
+    """The stored record, its body only when it opens and has the contract's form (`valid_telegram_bot`, as
+    `rules.stored` and `kas_mailbox` check theirs), and why the body is None: `unverifiable` (it does not open) or
+    `params_invalid` (it opened to another form). A body of another form is never shown, linked or written on."""
+    record, body = read_record(account, KIND)
+    if body is None:
+        return record, None, "unverifiable"
+    if not valid_telegram_bot(body):
+        return record, None, "params_invalid"
+    return record, body, ""
+
+
+def shown(
+    record: Mapping[str, Any] | None, body: Mapping[str, Any] | None, reason: str = "unverifiable"
+) -> dict[str, Any] | None:
     """What may be shown of the stored bot (module docstring): never the token, never a chat ID."""
     if record is None:
         return None
     if body is None:
-        return {"verified": False, "reason": "unverifiable"}
+        return {"verified": False, "reason": reason}
     return {
         "verified": True,
         "version": record["header"]["version"],
@@ -150,8 +165,8 @@ def hub_state(account: Account) -> dict[str, Any] | None:
 
 
 def status(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
-    record, body = read_record(account, KIND)
-    return {"bot": shown(record, body), "state": hub_state(account)}
+    record, body, reason = _read(account)
+    return {"bot": shown(record, body, reason), "state": hub_state(account)}
 
 
 # --- writing ---
@@ -211,7 +226,7 @@ def connect(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 def _unlink_once(account: Account, telegram_user: int) -> dict[str, Any]:
     """One attempt: the next version without the account, written only on the version it was built on."""
-    _record, base = read_record(account, KIND)
+    _record, base, _reason = _read(account)
     if base is None:
         raise PlatformError("not_found", reason="no_telegram_bot")
     accounts = [item for item in base["accounts"] if item["user_id"] != telegram_user]
@@ -274,7 +289,7 @@ def link(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     devicereq.check_wait(args.wait)
     if args.request is not None:
         return followed(account, devicereq.resume(account, args.request, (LINK_KIND,)), args.wait)
-    _record, body = read_record(account, KIND)
+    _record, body, _reason = _read(account)
     if body is None:
         raise PlatformError("not_found", reason="no_telegram_bot")
     if len(body["accounts"]) >= MAX_TELEGRAM_ACCOUNTS:

@@ -49,6 +49,25 @@ interface Ready {
  *  the interface (ADR-706 section 5). */
 const NOTICE_LOCALES: readonly Locale[] = ['en', 'de'];
 
+/** The notice's title and text in one of the two fixed languages (written out once each, not a list). */
+function NoticeText({ locale }: { readonly locale: Locale }) {
+  return (
+    <div lang={locale} className="flex flex-col gap-1" data-testid={`telegram.notice.${locale}`}>
+      <p className="font-medium">{translate(catalogs, locale, 'telegram-bot.notice.title')}</p>
+      <p>{translate(catalogs, locale, 'telegram-bot.notice.body')}</p>
+    </div>
+  );
+}
+
+/** The confirmation's sentence in one of the two fixed languages. */
+function NoticeConfirm({ locale }: { readonly locale: Locale }) {
+  return (
+    <span lang={locale} data-testid={`telegram.notice.confirm.${locale}`}>
+      {translate(catalogs, locale, 'telegram-bot.notice.confirm')}
+    </span>
+  );
+}
+
 type State =
   // the shown bot stays while it is read again, so an open link flow and its outcome stay visible
   | { readonly kind: 'loading'; readonly previous: Ready | null }
@@ -86,12 +105,8 @@ function ConnectForm({
         className="flex flex-col gap-2 rounded border border-amber-400 bg-amber-50 p-3"
         data-testid="telegram.notice"
       >
-        {NOTICE_LOCALES.map((locale) => (
-          <div key={locale} lang={locale} className="flex flex-col gap-1" data-testid={`telegram.notice.${locale}`}>
-            <p className="font-medium">{translate(catalogs, locale, 'telegram-bot.notice.title')}</p>
-            <p>{translate(catalogs, locale, 'telegram-bot.notice.body')}</p>
-          </div>
-        ))}
+        <NoticeText locale="en" />
+        <NoticeText locale="de" />
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
@@ -100,11 +115,8 @@ function ConnectForm({
             data-testid="telegram.notice.confirm"
           />
           <span className="flex flex-col gap-1">
-            {NOTICE_LOCALES.map((locale) => (
-              <span key={locale} lang={locale} data-testid={`telegram.notice.confirm.${locale}`}>
-                {translate(catalogs, locale, 'telegram-bot.notice.confirm')}
-              </span>
-            ))}
+            <NoticeConfirm locale="en" />
+            <NoticeConfirm locale="de" />
           </span>
         </label>
         <button

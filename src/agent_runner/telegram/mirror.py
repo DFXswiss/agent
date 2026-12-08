@@ -25,6 +25,14 @@ is never sent again and a part that failed is sent again at a later pass - each 
 between Telegram's answer and storing `parts_sent` sends that one part again at the next pass (Telegram has no
 idempotency key). The drafts are read newest first until a message that is settled for every chat it is due to.
 
+**High-water mark.** A pass that ends with every message it read settled for every chat it is due to keeps, in this
+daemon's memory per owner and session, the time its read started (`Mark`, the host's clock, which the device's own
+database that stamps the drafts' `created_at` shares) and the linked chats it served. While no row of a linked chat
+is open and the chats are the same, the next pass reads only the drafts written since that time less `MARGIN` (a
+writer's transaction that started before the read and committed after it), so a pass without new output decrypts no
+draft; an open row, another chat or another link time, and every pass that does not end that way, read from the
+session's start or the first link again. A restart forgets the marks.
+
 **Gaps.** A draft lives one hour after the hub took it (`sync.outbox.prune`). A pending row of a linked chat whose
 message is no longer among the drafts (the read went on to the oldest draft without finding it) is marked `failed`,
 and that chat gets the fixed gap text (`texts.GAP`) once per gap, chat by chat (`_gaps`): a chat's rows are marked
@@ -41,7 +49,8 @@ texts); `403` marks the message
 `blocked` for that chat and counts it; `401` sets the state `token_revoked` (the bridge stops polling and sending until
 the record changes); `400` fails the message for that chat (it would fail every time); a server error, a timeout or an
 unreachable Telegram keeps the message pending and waits `sync.backoff.Backoff` for that chat until its draft is gone
-(then a gap); an answer of the wrong form or a conflict waits the same way and fails the message after `MAX_ATTEMPTS`.
+(then a gap); an answer of the wrong form or a conflict waits the same way and fails the message for that chat at the
+`MAX_ATTEMPTS`-th attempt, without a gap text (the web conversation is the record), like a `400`.
 The later messages of a waiting chat wait behind it, so the order holds.
 """
 
@@ -50,7 +59,7 @@ from __future__ import annotations
 from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from agent_runner.orgs.db import session
 from agent_runner.sessions import records
@@ -70,6 +79,8 @@ KEEP_PENDING = frozenset({"server", "unreachable"})
 """Failures of a send (a `5xx`, a timeout, an unreachable Telegram) that keep the message pending with backoff until
 its draft is gone; `429` keeps it pending as well and pauses the bot."""
 DONE, RETRY = "done", "retry"
+MARKS = "_telegram_mirror_marks"
+"""The attribute of the daemon's context that holds the high-water marks (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -94,12 +105,35 @@ async def _settled(conn: Any, session_id: str, message: Message, chats: tuple[Ac
 
 
 @dataclass(frozen=True)
+class Mark:
+    """A high-water mark (module docstring): when the read of a pass that settled everything started, and for which
+    linked chats `(chat_id, linked_at)`."""
+
+    at: datetime
+    chats: frozenset[tuple[int, str]]
+
+
+def _chats(chats: tuple[Account, ...]) -> frozenset[tuple[int, str]]:
+    return frozenset((account.chat_id, account.linked_at) for account in chats)
+
+
+def _marks(context: Any) -> dict[tuple[str, str], Mark]:
+    """The marks of this daemon per `(owner, session_id)`."""
+    found = getattr(context, MARKS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, MARKS, found)
+    return cast(dict[tuple[str, str], Mark], found)
+
+
+@dataclass(frozen=True)
 class Due:
-    """What a pass has to do: the messages still due to a chat (oldest first) and the open rows `(message_id,
-    chat_id)` of linked chats whose draft is gone."""
+    """What a pass has to do: the messages still due to a chat (oldest first), the open rows `(message_id,
+    chat_id)` of linked chats whose draft is gone, and when the read started (the time of a new `Mark`)."""
 
     messages: list[Message]
     gone: frozenset[tuple[str, int]]
+    started: datetime
 
 
 def _output(draft: dict[str, Any], session_id: str) -> Message | None:
@@ -113,15 +147,22 @@ def _output(draft: dict[str, Any], session_id: str) -> Message | None:
     return Message(str(body.get("message_id", "")), str(header["ts"]), text)
 
 
-async def pending(context: Any, storage_key: bytes, current: LocalSession, chats: tuple[Account, ...]) -> Due:
+async def pending(
+    context: Any, storage_key: bytes, current: LocalSession, chats: tuple[Account, ...], mark: Mark | None = None
+) -> Due:
     """The messages of the session that are still due to a chat, oldest first, and the open rows whose draft is gone
     (module docstring). The drafts are read newest first until a message that is settled for every chat it is due to,
-    but on to the oldest draft while an open row's message was not seen: only a complete read proves a draft gone."""
+    but on to the oldest draft while an open row's message was not seen: only a complete read proves a draft gone.
+    `mark` (the high-water mark of the last pass) starts the read later while no row is open and the chats are the
+    same."""
     linked = {account.chat_id for account in chats}
+    started = datetime.now(UTC)  # before the read: a draft written after it is newer than the mark less `MARGIN`
     async with session(context.pool) as conn:
         unseen = {row for row in await store.open_out(conn, current.id) if row[1] in linked}
     found: list[Message] = []
     since = max(current.created_at, datetime.fromisoformat(min(a.linked_at for a in chats))) - MARGIN
+    if mark is not None and not unseen and mark.chats == _chats(chats):
+        since = max(since, mark.at - MARGIN)
     async with (
         session(context.pool) as conn,
         session(context.pool) as rows,
@@ -138,7 +179,7 @@ async def pending(context: Any, storage_key: bytes, current: LocalSession, chats
                 continue
             found.append(message)
     found.reverse()
-    return Due(found, frozenset(unseen))
+    return Due(found, frozenset(unseen), started)
 
 
 async def _gaps(
@@ -268,8 +309,10 @@ async def _mirror(
     chats: tuple[Account, ...],
     every: float,
 ) -> float:
-    """Send what is due to the linked chats (module docstring): `every`, or the wait of a `429`."""
-    due = await pending(context, storage_key, current, chats)
+    """Send what is due to the linked chats (module docstring): `every`, or the wait of a `429`. Only a pass that
+    settles everything it read keeps a new high-water mark; every other pass leaves none."""
+    marks = _marks(context)
+    due = await pending(context, storage_key, current, chats, marks.pop((owner, current.id), None))
     if due.gone:
         paused = await _gaps(context, owner, client, current.id, due.gone)
         if paused is not None:
@@ -292,4 +335,6 @@ async def _mirror(
                 return outcome
             if outcome == RETRY:
                 waiting.add(account.chat_id)
+    if not waiting:  # every message read is settled for every chat it is due to
+        marks[(owner, current.id)] = Mark(due.started, _chats(chats))
     return every
