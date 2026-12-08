@@ -110,7 +110,8 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
 - Device API (signed; upload and commit: the calling device is assigned to the session's workgroup **and** the main
   session runs or ran on it, rule E7):
   `PUT /v1/device/contexts/{object}/chunks/{index}` `{session_id, ct}` (idempotent for identical bytes, `409
-  id_conflict` otherwise); `POST /v1/device/contexts/{object}/commit` `{manifest, sig}` (verifies signature, session,
+  id_conflict` otherwise; an optional `size` of the whole object lets the hub refuse an object above its limit before
+  it stores a chunk, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); `POST /v1/device/contexts/{object}/commit` `{manifest, sig}` (verifies signature, session,
   chunks, digest; marks `complete` atomically; idempotent; one commit per task at a time); `GET
   /v1/device/contexts/{object}` → `{manifest, sig, created_at, completed_at}` and `GET
   /v1/device/contexts/{object}/chunks/{index}` → `{ct}` for any device assigned to the workgroup (a restore may run

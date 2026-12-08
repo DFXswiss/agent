@@ -71,6 +71,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "task_modes": lambda: OMIT,
     "restore_reports": lambda: OMIT,  # always provided by the sessions area (`agent_hub.contexts.start_failures`)
     "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
+    "contexts": lambda: OMIT,  # ADR-111: the object limits; `size` of a chunk upload is accepted
 }
 """The fields sections provide, with the value of a field no area provides."""
 

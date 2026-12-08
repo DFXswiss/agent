@@ -125,13 +125,16 @@ class Checkpoints:
         device: Actor | None = None,
         *,
         kind: str | None = None,
+        size: int | None = None,
         **options: Any,
     ) -> httpx.Response:
-        """`kind` None sends none (a checkpoint)."""
+        """`kind` None sends none (a checkpoint); `size` None declares no object size."""
         text = ct if isinstance(ct, str) else b64u_encode(ct)
-        body = {"session_id": session, "ct": text}
+        body: dict[str, Any] = {"session_id": session, "ct": text}
         if kind is not None:
             body["kind"] = kind
+        if size is not None:
+            body["size"] = size
         response: httpx.Response = self.client(device).put(
             f"/v1/device/contexts/{object_id}/chunks/{index}", json=body, **options
         )

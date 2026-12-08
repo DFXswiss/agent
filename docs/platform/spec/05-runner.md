@@ -1829,7 +1829,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
   scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step
   waits for a place - and ends a thread after 30 s without a step; separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
   its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
-  unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
+  unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` (with the object's sealed
+  `size` when the desired state carries the section `contexts`, so the hub refuses an object above its limit before
+  it stores a chunk; ADR-111, addendum "a refused checkpoint stores nothing") then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
   route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.

@@ -196,5 +196,48 @@ No migration and no change of the hub API or the contracts; the guest and the ru
 (ADR-072 addendum 2026-12-08). Nothing is deleted: the checkpoints already stored stay under the rules of section 1,
 and nothing of E-66 is decided here.
 
+## Addendum 2026-12-08: a refused checkpoint stores nothing
+**Measured** (production hub, 2026-12-08, the audit read-only): `hub.context_chunk` held 78 GB for about 19.5 GB of
+live chunks; 173 objects in state `uploading` held 2 594 chunks (5.2 GB), all created that day. The production hub
+already ran the object limit of 32 MiB (addendum above, B), while its release still exported the file history
+(addendum above, A, not yet released): long tasks kept producing checkpoints above 32 MiB. The hub refused each one only
+at the chunk that crossed the limit (`agent_hub.contexts.store.put_chunk`): the day had 1 603 audit rows
+`session.context_refused` up to 22:16 UTC, and each of the 57 read (21:30-22:16 UTC) names scope `object`, `used`
+31 457 700 - exactly 15 stored chunks of 2 097 180 bytes - and another object; 2 594 / 173 = 15.0 chunks per
+`uploading` object. The runner ends a refused object
+`refused`, keeps its copy and takes the next checkpoint at the next end of a turn or after `CONTEXT_INTERVAL_SECONDS`
+(600) of work under a new object ID, which is refused again after 15 chunks (one task: 38 turns, 29 refusals). The 15
+chunks wait for `contexts.expire` (6 hours without a chunk). Between 16:00 and 22:00 UTC the hub refused 150 to 180
+such objects an hour: about 5 GB an hour written into the TOAST of `hub.context_chunk` and deleted again, beside about
+2 MB per accepted checkpoint (sampled `session.context_saved`: 0.9 to 2.0 MB). That churn is what the TOAST counters
+show (238 million rows inserted, 247 million deleted) and what grew the file far beyond its live rows; it is not live
+data.
+
+**The change.** A chunk may name `size`, the sealed bytes of the whole object (its manifest's `size`). The hub refuses
+an object declared above its limit at the first chunk sent, before anything of it is stored, with the same
+`413 quota_exceeded` (scope `object`) and audit row as before. The hub tells a runner that it takes `size` with the
+device state section `contexts` (`api` and the two object limits, `agent_hub.contexts.device_state`); the runner
+sends `size` only to such a hub (`agent_runner.contexts.checkpoint.declares_size`), so a hub and a runner of
+different releases keep the behaviour of the older one. The hub decides alone: the runner sends what it has and keeps
+no limit of its own. Nothing is deleted that is not deleted today; what a refusal stored before stays until
+`contexts.expire`, as before.
+
+**Expected.** With this change the refused checkpoints write nothing into `hub.context_chunk`: 0 instead of 15 chunks
+per refusal (about 1 600 refusals on 2026-12-08; about 48 GB written and deleted if each held 15 chunks like those
+read), and the `uploading` objects hold only the
+uploads in progress instead of 5.2 GB. What remains of the churn is the accepted checkpoints themselves (each save
+writes the whole archive again, the commit deletes the one before, section 1), a few MB each; the reuse of that dead
+space is the autovacuum thresholds the open pull requests on this table set (migration `0097_context_chunk_autovacuum`).
+With both, the table stays near its live chunks - about 13 GB of checkpoints and 1.3 GB of logs on 2026-12-08, falling
+as tasks replace their old large checkpoints - plus the in-flight uploads, instead of 78 GB.
+
+**Open.** (1) Which part of a checkpoint above 32 MiB is not the file history is not measured: the hub holds only
+sealed chunks (ADR-003); the runner's log line `checkpoint_taken` names `history_bytes` and `stored_bytes` per
+checkpoint once the release of addendum A runs. (2) The audit shows about 1 000 refusals in the six hours before
+22:00 UTC, while 173 `uploading` objects were counted around 22:00; with `contexts.expire` at six hours both cannot
+hold at the same moment, and the hub has no other path that deletes an `uploading` object of an open task. The count
+per creation hour of the `uploading` objects would settle it. (3) What a closed task keeps (30 days, section 1) stays
+the owner's decision under rule E-66.
+
 ## Deviation from DESIGN.md
 None beyond ADR-001.

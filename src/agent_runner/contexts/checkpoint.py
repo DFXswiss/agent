@@ -70,7 +70,10 @@ the hub expired the interrupted upload (6 h): the object is `refused` (the local
 checkpoint becomes due again, so a new object with a new ID is uploaded (review no. 7). Any other refusal
 (`quota_exceeded`, `size_exceeded`, `forbidden`, ...) ends the object `refused` and keeps the local copy (log line
 `upload_refused`; a restore on this device still uses it, review no. 6). A missing commit never makes a checkpoint
-visible: the hub lists only committed objects.
+visible: the hub lists only committed objects. Every chunk names the object's sealed `size` when the last desired
+state carries the section `contexts` (`declares_size`): such a hub refuses an object above its limit at the first
+chunk sent, before it stores anything of it (ADR-111, addendum "a refused checkpoint stores nothing"). An older hub
+gets no `size` (it would refuse the unknown field) and refuses only the chunk that crosses its limit, as before.
 
 **Cache** (`evict`, review no. 12): the newest object of every task is always kept; an older object of a task is
 removed once it is no longer being uploaded (committed, refused or fetched); then, while the cache is over
@@ -85,6 +88,7 @@ import contextlib
 import os
 import shutil
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -120,6 +124,15 @@ RETRY_CODES = frozenset({"not_found", "unavailable", "rate_limited"})
 UPLOAD_RETRY_CODES = frozenset({"unavailable", "rate_limited"})
 EXPIRED_POINTERS = frozenset({"/manifest/chunks", "/manifest/size", "/manifest/digest"})
 """Commit refusals (`request_invalid` at these pointers) that mean the hub no longer holds every chunk."""
+SIZE_SECTION = "contexts"
+"""The section of `GET /v1/device/state` by which a hub says it takes the object's `size` with a chunk."""
+
+
+def declares_size(desired: Mapping[str, Any] | None) -> bool:
+    """Whether the desired state names the section `contexts` with an `api` of 1 or more (module docstring)."""
+    found = None if desired is None else desired.get(SIZE_SECTION)
+    api = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(api, int) and not isinstance(api, bool) and api >= 1
 
 
 def retry_delay(attempts: int) -> float:
@@ -478,15 +491,18 @@ class Checkpointer:
         env = self.env
         oid = obj.object_id
         chunks = int(obj.manifest["chunks"])
+        declared = declares_size(env.sessions.desired)
         commit = False
         try:
             for index in range(obj.uploaded, chunks):
                 data = await bulkio.run(env.cache.read_chunk, oid, index)
                 if data is None:
                     return await self._finish(obj, "refused", "upload_refused code=chunk_missing")
-                body: dict[str, str] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
+                body: dict[str, object] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
                 if obj.kind == "log":
                     body["kind"] = "log"
+                if declared:
+                    body["size"] = int(obj.manifest["size"])
                 await env.hub.request("PUT", f"/v1/device/contexts/{oid}/chunks/{index}", body)
                 async with env.sessions.transaction() as conn:
                     await store.uploaded(conn, oid, index + 1)

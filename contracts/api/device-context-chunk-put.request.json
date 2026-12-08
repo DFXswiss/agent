@@ -22,6 +22,12 @@
         "workspace"
       ],
       "description": "kind of the object, read with its first chunk (absent: context); a log is the output of a test run or a work VM job (ADR-080 section 3); a workspace is the copy of the workspace a test.run is handed to another device with (ADR-631 section 8: sealed with the task's scope key like a checkpoint and committed with a context manifest; only to a hub that sends capacity_move)"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "the sealed bytes of the whole object (the size of its manifest); the hub refuses an object declared above its limit at the first chunk sent, before it stores anything of it (413 quota_exceeded, scope object; ADR-111 addendum \"a refused checkpoint stores nothing\"). Sent only to a hub whose device state names the section contexts; absent: the hub refuses only the chunk that crosses the limit"
     }
   },
   "required": [

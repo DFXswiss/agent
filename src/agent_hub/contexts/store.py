@@ -16,6 +16,14 @@ requested}` (actor the device, result `denied`) in a transaction of its own, aft
 A checkpoint above the object limit - 32 MiB by default (ADR-111 addendum 2026-12-08, rule E-67) - is refused and
 stays on its runner device: the runner never completes a refused object (it ends it `refused` and keeps its local
 copy). The refusal deletes nothing; what the upload stored before stays like any unfinished upload.
+A chunk may declare `size`, the sealed bytes of the whole object (its manifest's `size`; a runner sends it to a hub
+whose device state names the section `contexts`, `agent_hub.contexts.device_state`): an object declared above its
+limit is refused at the first chunk it sends, before anything of it is stored, with the same `413` and audit row. On
+2026-12-08 the refusal came only at the chunk that crossed 32 MiB, so every refused checkpoint first stored 15 chunks
+(30 MB) that nothing could complete and `contexts.expire` removed 6 hours later - about 180 such objects an hour,
+5.4 GB an hour written into `hub.context_chunk` and deleted again (ADR-111, addendum "a refused checkpoint stores
+nothing"). A chunk without
+`size` (an older runner) is checked as before.
 
 **Commit** (`POST /v1/device/contexts/{object}/commit` `{manifest, sig}`, same rights; exactly ADR-072 section 3): the
 object must exist (`404`) and belong to the calling device (`403`); the manifest has the format of
@@ -265,8 +273,10 @@ def put_chunk(
     now: datetime,
     limits: Limits,
     kind: str = "context",
+    size: int | None = None,
 ) -> bool:
-    """Store one sealed chunk (module docstring); True when the identical chunk was stored before."""
+    """Store one sealed chunk (module docstring); True when the identical chunk was stored before. `size` is the sealed
+    size of the whole object the device declares (None: not declared)."""
     if len(ct) < context.MIN_CT_BYTES:
         raise _invalid("/ct")
     if len(ct) > (context.CHUNK_CT_BYTES if kind == "context" else runlog.CHUNK_CT_BYTES):
@@ -294,7 +304,8 @@ def put_chunk(
     if row[2] != "uploading":
         raise HubError("id_conflict")
     object_limit = limits.max_object_bytes if kind == "context" else limits.log_max_object_bytes
-    if row[3] + len(ct) > object_limit:
+    # a declared size above the limit is refused at the first chunk sent, so nothing of the object is stored
+    if row[3] + len(ct) > object_limit or (size is not None and size > object_limit):
         raise QuotaRefused(session, object_id, scope="object", limit=object_limit, used=int(row[3]), requested=len(ct))
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
     used = int(
