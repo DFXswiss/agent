@@ -51,9 +51,10 @@ on which the hub claims the bot, and the record it checked, `record_id` and `rec
 another record or an older version than its own with `409 version_conflict`, and the row stops being `served` until
 the hub takes a status again) goes to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the last report,
 once after every start of the daemon and before every poll (`serving`) - never while `unchecked`, the hub's own state
-until a device reports, never while the row belongs to another record or version than the cached one
-(`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed (`store.Poll.confirmed_version`), and from
-`report` never for a retired owner (`serving` asks for it); metadata only, never a token or a text.
+until a device reports and again after a new record version of the same bot, never while the row belongs to another
+record or version than the cached one (`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed
+(`store.Poll.confirmed_version`), and from `report` never for a retired owner (`serving` asks for it); metadata only,
+never a token or a text.
 """
 
 from __future__ import annotations
@@ -372,7 +373,8 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
 
 async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, store.Poll] | None:
     """The sync runtime and the owner's poll row when a status can be sent: enrolled, served, not `unchecked` - what
-    the hub shows until a device reports (`device-telegram-put.request.json`) -, unless `retired`, not retired, only
+    the hub shows until a device reports and again after a new record version of the same bot
+    (`device-telegram-put.request.json`) -, unless `retired`, not retired, only
     while the row belongs to the cached record (its version and ID: a state of a former record is never reported for a
     newer one or for a record connected again), and `ok` only for the record version `getMe` confirmed (never for a
     record this device has not checked yet: the hub claims the bot on `ok`)."""
