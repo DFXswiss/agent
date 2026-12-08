@@ -667,7 +667,7 @@ stays.
 
 #### 4.6.5 Device failure (KOR-58, ADR-087)
 
-- **Failed device.** Offline (no fresh heartbeat) since `device.offline_since` for at least
+- **Failed device.** Offline (no fresh heartbeat of a connection that has not ended, §6.2) since `device.offline_since` for at least
   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` (default 300, at least twice `AGENT_HUB_DEVICE_ONLINE_SECONDS`; hub clock only).
 - **Interrupted.** The job `failover.sweep` (15 s) marks the active sessions there (start chain, `working`, `resuming`,
   `stopping`): `session_row.interrupted_at` (null again once the session ended), audit
@@ -1195,7 +1195,13 @@ Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_
 A hint carries no content; the runner always fetches the data by signed HTTP. On (re)connect the runner first
 reconciles, then pushes its outbox, then pulls all cursors. Reconnect backoff: 1 s doubling to 30 s with ±20 %
 jitter, reset after 30 s of stable connection (legacy `cmd_sync` rule). Hub-side: a device is online while
-heartbeats arrive (30 s); the hub never queues hints for offline devices (reconcile covers them).
+heartbeats arrive (30 s); the hub never queues hints for offline devices (reconcile covers them). The hub keeps the time
+of a device's last heartbeat when its connection ends (disconnect, expiry of the online window, a hub restart, a newer
+connection that replaces it): every device row that carries `last_seen_at` returns it with `online: false` while the
+device is away, and `null` only for a device without an audited contact (for a device that was offline when hub
+migration `0095_device_presence_kept` ran, the last contact the hub recorded in its audit is carried over: the time the
+hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval after the last
+heartbeat; `device_presence.disconnected_at`, 02-data-model.md §2.1).
 
 ## 7. Guest control protocol (runner host ↔ guest agent)
 
@@ -1623,7 +1629,7 @@ same pair and kind under another link ID).
 | Invitation expiry | user 72 h, device 24 h, max 30 d (UI-selectable) |
 | Device request expiry | 15 min |
 | Event ciphertext | ≤ 256 KiB; terminal ≤ 64 KiB |
-| SSE heartbeat / WS heartbeat | 15 s / 15 s; device online window 30 s |
+| SSE heartbeat / WS heartbeat | 15 s / 15 s; device online window 30 s (a device's last heartbeat time is kept after it, §6.2) |
 | Open browser live streams | 8 per user and hub process (`429 rate_limited`, `Retry-After: 15`) |
 | MCP `request_operation` wait | 20 s; `get_operation` ≤ 30 s |
 | MCP reads per session (guest) | token bucket: burst 120, 2/s (`rate_limited`); journaled refusals per session: the same bucket |
