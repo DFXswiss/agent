@@ -59,7 +59,8 @@ test('@E2E-36 @R-3.5 @R-4.5 @R-P.5 @needs-vm an org device without the user’s 
           (
             await orchestrator.hubQuery<{ kind: string; state: string; online: boolean }>(
               `SELECT d.kind, d.state, p.device_id IS NOT NULL AS online FROM hub.device d
-                 LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.id = '${device}'`,
+                 LEFT JOIN hub.device_presence p ON p.device_id = d.id AND p.disconnected_at IS NULL
+                 WHERE d.id = '${device}'`,
             )
           )[0],
         { timeout: 60_000 },

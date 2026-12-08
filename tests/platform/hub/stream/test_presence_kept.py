@@ -1,0 +1,344 @@
+"""U-HUB-stream (presence kept): the hub keeps a device's last contact time (02-data-model.md section 2.1
+`device_presence`, 03-api.md sections 6.2 and 12, migration 0095_device_presence_kept).
+
+A disconnect, the expiry job and a newer connection end a presence row without deleting it: every device list returns
+the last heartbeat as `last_seen_at` with `online` false, `null` only for a device without a stored contact, and every
+reader that asks whether a device is online (scheduler, failover) treats the ended row as offline even while its last
+heartbeat lies within the online window. `device.disconnect` is audited once per going offline.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device import pull
+from agent_hub.failover import sweep, watchdog
+from agent_hub.models import dfx
+from agent_hub.platform import fleet
+from agent_hub.scheduler import load
+from agent_hub.sessions.effects import Effects
+from agent_hub.stream import presence
+from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.events.support import Scene
+from tests.platform.hub.stream.support import CAPACITY
+
+ONE = "hub-one"
+TWO = "hub-two"
+
+
+@pytest.fixture(autouse=True)
+def owned(hub: HubHarness, scene: Scene) -> None:
+    """The scene's org devices belong to the scene's org (the fixture inserts them with an unrelated owner,
+    `tests.platform.hub.stream.support.device_key`), so `presence.connect` accepts them."""
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.device SET owner_org = %s WHERE id = ANY(%s::uuid[])",
+            (scene.org, [scene.device.id, scene.other_device.id]),
+        )
+
+
+def _do(hub: HubHarness, work: Any, *args: Any, **kwargs: Any) -> Any:
+    with hub.pool.connection() as connection, connection.transaction():
+        return work(connection, *args, **kwargs)
+
+
+def _window(hub: HubHarness) -> int:
+    return hub.config.device_online_seconds
+
+
+def _connect(hub: HubHarness, device: UUID, instance: str) -> tuple[datetime, bool | None]:
+    now = hub.clock()
+    return now, _do(hub, presence.connect, device, instance, now, _window(hub))
+
+
+def _row(hub: HubHarness, device: UUID) -> tuple[Any, ...]:
+    with hub.pool.connection() as connection:
+        found = connection.execute(
+            "SELECT hub_instance, last_heartbeat_at, disconnected_at FROM hub.device_presence WHERE device_id = %s",
+            (device,),
+        ).fetchall()
+    assert len(found) == 1
+    return tuple(found[0])
+
+
+def _drained(hub: HubHarness, device: UUID) -> Any:
+    with hub.pool.connection() as connection:
+        row = connection.execute("SELECT inbox_drained FROM hub.device_presence WHERE device_id = %s", (device,))
+        return row.fetchone()[0]  # type: ignore[index]
+
+
+def _disconnects(hub: HubHarness, device: UUID) -> int:
+    with hub.pool.connection() as connection:
+        row = connection.execute(
+            "SELECT count(*) FROM hub.audit WHERE device_id = %s AND action = 'device.disconnect'", (device,)
+        ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def _listed(scene: Scene, device: UUID) -> dict[str, tuple[bool, str | None]]:
+    """`(online, last_seen_at)` of the device in every list that returns them, and `online` of the workgroup."""
+    seen: dict[str, tuple[bool, str | None]] = {}
+    org = scene.writer.browser.get(f"/v1/orgs/{scene.org}/devices")
+    assert org.status_code == 200, org.text
+    item = next(entry for entry in org.json()["devices"] if entry["device_id"] == str(device))
+    seen["org"] = (item["online"], item["last_seen_at"])
+    mine = scene.writer.browser.get("/v1/me/devices")
+    assert mine.status_code == 200, mine.text
+    item = next(entry for entry in mine.json()["devices"] if entry["device_id"] == str(device))
+    seen["me"] = (item["online"], item["last_seen_at"])
+    workgroup = scene.writer.browser.get(f"/v1/workgroups/{scene.wg}")
+    assert workgroup.status_code == 200, workgroup.text
+    item = next(entry for entry in workgroup.json()["devices"] if entry["device_id"] == str(device))
+    seen["workgroup"] = (item["online"], None)
+    hub = scene.world.hub
+    with hub.pool.connection() as connection:
+        devices, _more = fleet._devices(connection, hub.clock(), _window(hub))
+    item = next(entry for entry in devices if entry["device_id"] == str(device))
+    seen["fleet"] = (item["online"], item["last_seen_at"])
+    return seen
+
+
+def _offline_everywhere(hub: HubHarness, scene: Scene, device: UUID, last_seen: datetime) -> None:
+    expected = format_time(last_seen)
+    assert _listed(scene, device) == {
+        "org": (False, expected),
+        "me": (False, expected),
+        "workgroup": (False, None),
+        "fleet": (False, expected),
+    }
+    now, window = hub.clock(), _window(hub)
+    with hub.pool.connection() as connection:
+        assert not presence.is_online(connection, device, now, window)
+        assert presence.online_devices(connection, [device], now, window) == set()
+        candidates = load.candidates(connection, scene.wg, now, window)
+        candidate = next(item for item in candidates if item.device_id == str(device))
+        assert not candidate.online
+        assert candidate.catching_up
+        assert fleet._summary(connection, now, window)["online"] == 0
+
+
+def test_the_last_heartbeat_survives_a_disconnect(hub: HubHarness, scene: Scene) -> None:
+    device = UUID(scene.device.id)
+    connected, was_online = _connect(hub, device, ONE)
+    assert was_online is False
+    hub.clock.advance(5)
+    beat = hub.clock()
+    beaten = _do(hub, presence.heartbeat, device, instance=ONE, connected_at=connected, now=beat, capacity=CAPACITY)
+    assert beaten.current
+    _do(hub, pull.record_drained, device, [scene.wg])  # drained while connected: void once the connection ended
+    ended = hub.clock.advance(3)  # within the online window of the last heartbeat
+    assert _do(hub, presence.disconnect, device, ONE, connected, ended) is True
+    assert _row(hub, device) == (ONE, beat, ended)
+    _do(hub, pull.record_drained, device, [])  # a pull while away records nothing
+    assert _drained(hub, device) == [UUID(scene.wg)]
+    _offline_everywhere(hub, scene, device, beat)
+    # the connection ended once: a second disconnect and the expiry job audit nothing more
+    assert _do(hub, presence.disconnect, device, ONE, connected, hub.clock()) is False
+    hub.clock.advance(_window(hub) + 1)
+    assert _do(hub, presence.expire, hub.clock(), _window(hub)) == []
+    assert _disconnects(hub, device) == 1
+    assert _row(hub, device) == (ONE, beat, ended)
+    with hub.pool.connection() as connection:
+        offline_since = connection.execute("SELECT offline_since FROM hub.device WHERE id = %s", (device,)).fetchone()
+    assert offline_since == (ended,)
+
+
+def test_the_last_heartbeat_survives_the_expiry(hub: HubHarness, scene: Scene) -> None:
+    device = UUID(scene.device.id)
+    connected, _ = _connect(hub, device, ONE)
+    expired = hub.clock.advance(_window(hub))
+    assert _do(hub, presence.expire, expired, _window(hub)) == [device]
+    assert _row(hub, device) == (ONE, connected, expired)
+    _offline_everywhere(hub, scene, device, connected)
+    # a late heartbeat of the expired connection neither revives the row nor moves its time; it ends the socket
+    late = hub.clock.advance(1)
+    result = _do(hub, presence.heartbeat, device, instance=ONE, connected_at=connected, now=late, capacity=CAPACITY)
+    assert not result.current
+    assert _row(hub, device) == (ONE, connected, expired)
+    # the socket's own disconnect afterwards and the next expiry run do not audit the going offline again
+    assert _do(hub, presence.disconnect, device, ONE, connected, late) is False
+    assert _do(hub, presence.expire, hub.clock.advance(_window(hub)), _window(hub)) == []
+    assert _disconnects(hub, device) == 1
+
+
+def test_a_newer_connection_takes_the_row_over_and_its_end_keeps_the_time(hub: HubHarness, scene: Scene) -> None:
+    device = UUID(scene.device.id)
+    first, _ = _connect(hub, device, ONE)
+    hub.clock.advance(2)
+    second, was_online = _connect(hub, device, TWO)
+    assert was_online is True  # the first connection was online: no change of the online state
+    hub.clock.advance(1)
+    assert _do(hub, presence.disconnect, device, ONE, first, hub.clock()) is False  # the row is not the first one's
+    assert _row(hub, device) == (TWO, second, None)
+    assert _disconnects(hub, device) == 0
+    ended = hub.clock.advance(1)
+    assert _do(hub, presence.disconnect, device, TWO, second, ended) is True
+    assert _row(hub, device) == (TWO, second, ended)
+    assert _disconnects(hub, device) == 1
+    _offline_everywhere(hub, scene, device, second)
+
+
+def test_a_connect_after_an_ended_connection_announces_the_device_online(hub: HubHarness, scene: Scene) -> None:
+    device = UUID(scene.device.id)
+    first, _ = _connect(hub, device, ONE)
+    assert _do(hub, presence.disconnect, device, ONE, first, hub.clock.advance(1)) is True
+    hub.clock.advance(1)
+    # the ended row's heartbeat is still within the window, yet the device was offline: the connect is a change
+    again, was_online = _connect(hub, device, TWO)
+    assert was_online is False
+    assert _row(hub, device) == (TWO, again, None)
+    with hub.pool.connection() as connection:
+        assert presence.is_online(connection, device, hub.clock(), _window(hub))
+    assert _listed(scene, device)["org"] == (True, format_time(again))
+
+
+def _old_code(hub: HubHarness, statement: str, *params: object) -> int:
+    """A write of the previous hub code (before 0095_device_presence_kept); the number of rows it changed."""
+    with hub.pool.connection() as connection, connection.transaction():
+        return connection.execute(statement, params).rowcount
+
+
+def test_the_previous_hub_code_keeps_the_rule(hub: HubHarness, scene: Scene) -> None:
+    """During a rollout the previous hub code writes the rows without naming `disconnected_at` (migration
+    0095_device_presence_kept, trigger `device_presence_kept`): its connect counts as online, its heartbeat of an ended
+    connection finds no row, and its disconnect and expiry never delete the row of an ended connection."""
+    device = UUID(scene.device.id)
+    first, _ = _connect(hub, device, ONE)
+    assert _do(hub, presence.disconnect, device, ONE, first, hub.clock.advance(1)) is True
+    again = hub.clock.advance(1)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(  # the connect of the previous release (before 0095_device_presence_kept)
+            "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+            " VALUES (%s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
+            " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at,"
+            " inbox_drained = NULL",
+            (device, TWO, again, again),
+        )
+    assert _row(hub, device) == (TWO, again, None)
+    with hub.pool.connection() as connection:
+        assert presence.is_online(connection, device, hub.clock(), _window(hub))
+    ended = hub.clock.advance(1)
+    assert _do(hub, presence.disconnect, device, TWO, again, ended) is True
+    # its heartbeat of the ended connection finds no row (the socket closes) and changes nothing
+    heartbeat = (
+        "UPDATE hub.device_presence SET last_heartbeat_at = %s"
+        " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s RETURNING 1"
+    )
+    assert _old_code(hub, heartbeat, hub.clock.advance(1), device, TWO, again) == 0
+    # its disconnect and its expiry leave the row of the ended connection with its last contact time
+    disconnect = "DELETE FROM hub.device_presence WHERE device_id = %s AND hub_instance = %s AND connected_at = %s"
+    assert _old_code(hub, disconnect, device, TWO, again) == 0
+    expiry = "DELETE FROM hub.device_presence WHERE last_heartbeat_at <= %s"
+    assert _old_code(hub, expiry, hub.clock.advance(_window(hub) + 1)) == 0
+    assert _row(hub, device) == (TWO, again, ended)
+    # its delete of a connection that has not ended reports the row (it audits the going offline once) and the row
+    # comes back as ended with its last contact time
+    live, _ = _connect(hub, device, ONE)
+    gone = "DELETE FROM hub.device_presence WHERE device_id = %s RETURNING device_id"
+    assert _old_code(hub, gone, device) == 1
+    kept = _row(hub, device)
+    assert kept[:2] == (ONE, live)
+    assert kept[2] is not None
+    assert _old_code(hub, gone, device) == 0  # now ended: its next delete finds nothing
+
+
+def test_a_device_that_never_connected_has_no_last_contact(scene: Scene) -> None:
+    device = UUID(scene.other_device.id)
+    assert _listed(scene, device) == {
+        "org": (False, None),
+        "me": (False, None),
+        "workgroup": (False, None),
+        "fleet": (False, None),
+    }
+
+
+def test_the_failover_counts_an_ended_connection_as_offline(hub: HubHarness, scene: Scene) -> None:
+    device = UUID(scene.device.id)
+    connected, _ = _connect(hub, device, ONE)
+    ended = hub.clock.advance(1)
+    assert _do(hub, presence.disconnect, device, ONE, connected, ended) is True
+    failover = hub.config.device_failover_seconds
+    with hub.pool.connection() as connection, connection.transaction():
+        # the deadline has passed (moved back here), while the last heartbeat is still within the online window
+        connection.execute(
+            "UPDATE hub.device SET offline_since = offline_since - make_interval(secs => %s) WHERE id = %s",
+            (failover, device),
+        )
+    with hub.pool.connection() as connection:
+        assert str(device) in sweep.failed_devices(connection, hub.clock(), failover, _window(hub))
+
+
+def _interrupted(hub: HubHarness, scene: Scene) -> tuple[UUID, UUID]:
+    task, session = scene.start_session()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", (hub.clock(), session))
+    return UUID(task), UUID(session)
+
+
+def _interruption_ended(hub: HubHarness, session: UUID) -> Any:
+    with hub.pool.connection() as connection:
+        row = connection.execute("SELECT interruption_ended_at FROM hub.session WHERE id = %s", (session,)).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def test_an_ended_connection_does_not_end_an_interruption(hub: HubHarness, scene: Scene) -> None:
+    device = UUID(scene.device.id)
+    task, session = _interrupted(hub, scene)
+    connected, _ = _connect(hub, device, ONE)
+    ended = hub.clock.advance(1)
+    assert _do(hub, presence.disconnect, device, ONE, connected, ended) is True
+    _do(hub, sweep.resume, task, hub.clock(), _window(hub), Effects())
+    assert _interruption_ended(hub, session) is None
+    # the same device connected again is back in time
+    _connect(hub, device, TWO)
+    _do(hub, sweep.resume, task, hub.clock(), _window(hub), Effects())
+    assert _interruption_ended(hub, session) == hub.clock()
+
+
+def _watched(hub: HubHarness) -> list[UUID]:
+    now = hub.clock()
+    with hub.pool.connection() as connection:
+        rows = connection.execute(
+            watchdog._WATCHED,
+            (
+                list(watchdog.MAX_SECONDS),
+                list(watchdog.WAITING),
+                list(watchdog.HOLDING_REASONS),
+                now - timedelta(seconds=watchdog.PROMPT_SECONDS),
+                load.online_after(now, _window(hub)),
+            ),
+        ).fetchall()
+    return [UUID(str(row[0])) for row in rows]
+
+
+def test_the_watchdog_leaves_the_sessions_of_an_ended_connection_alone(hub: HubHarness, scene: Scene) -> None:
+    device = UUID(scene.device.id)
+    _task, session = scene.start_session()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", (session,))
+    connected, _ = _connect(hub, device, ONE)
+    assert UUID(session) in _watched(hub)
+    assert _do(hub, presence.disconnect, device, ONE, connected, hub.clock.advance(1)) is True
+    assert UUID(session) not in _watched(hub)
+
+
+def test_the_dfx_issuer_must_hold_a_connection_that_has_not_ended(hub: HubHarness, scene: Scene) -> None:
+    issuer = scene.world.device("platform")
+    device = UUID(issuer.id)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device, hub.clock())
+        )
+    connected, _ = _connect(hub, device, ONE)
+    with hub.pool.connection() as connection:
+        assert dfx.issuer(connection, hub.clock(), _window(hub)) == device
+    assert _do(hub, presence.disconnect, device, ONE, connected, hub.clock.advance(1)) is True
+    with hub.pool.connection() as connection:
+        assert dfx.issuer(connection, hub.clock(), _window(hub)) is None

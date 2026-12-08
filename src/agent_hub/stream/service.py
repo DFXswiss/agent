@@ -462,7 +462,7 @@ class StreamService:
 
     def _connect_time(self, device_id: UUID) -> datetime:
         """The connection time of a new socket, strictly after the last one of the device in this process: it
-        identifies the presence row of the socket (with the instance), so an old socket never removes a new row."""
+        identifies the presence row of the socket (with the instance), so an old socket never ends a new row."""
         now = self.context.clock()
         last = self._connected.get(device_id)
         if last is not None and now <= last:

@@ -85,7 +85,9 @@ export const loadModelScenario = (orchestrator: Orchestrator, scenario: unknown,
 export const connectedDevices = async (orchestrator: Orchestrator, since?: string): Promise<string[]> =>
   (
     await orchestrator.hubQuery<{ id: string }>(
-      `SELECT device_id::text AS id FROM hub.device_presence${since ? ` WHERE connected_at > '${since}'` : ''}`,
+      `SELECT device_id::text AS id FROM hub.device_presence WHERE disconnected_at IS NULL${
+        since ? ` AND connected_at > '${since}'` : ''
+      }`,
     )
   ).map((row) => row.id);
 

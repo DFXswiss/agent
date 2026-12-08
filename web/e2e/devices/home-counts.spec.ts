@@ -94,7 +94,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(tile(page, 'stuck')).toContainText('Failed – somebody has to give it a push');
   await expect(tile(page, 'result')).toContainText('Result ready');
   await expect(tile(page, 'working')).toContainText('Running');
-  await expect(tile(page, 'done')).toContainText('Closed since midnight – by a person, the system or the agent');
+  await expect(tile(page, 'done')).toContainText('Since midnight – not among the open ones');
   await expect(page.getByTestId('overview.total')).toContainText('4 open – across all your organizations');
 
   // a tile shows exactly its tasks

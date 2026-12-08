@@ -120,6 +120,17 @@ function label(w: OrgWorld, device: string, text: string) {
 }
 
 describe('device list', () => {
+  it('shows an offline device with the last contact time the hub kept, never "Never seen"', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[1] = hubRow(w.others.dev2.id, { online: false, last_seen_at: '2026-11-21T11:58:00.000Z' });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev2.id)).getByTestId('devices.item.version')).toBeVisible());
+    const away = item(w.others.dev2.id);
+    expect(within(away).getByTestId('devices.item.online')).toHaveTextContent('Offline');
+    expect(within(away).getByTestId('devices.item.last-seen')).toHaveTextContent('Last seen');
+    expect(within(away).getByTestId('devices.item.last-seen')).not.toHaveTextContent('Never seen');
+  });
+
   it('names a device without a label by its hardware name, a label always first', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     devices[0] = hubRow(w.others.dev1.id, { name_hint: 'MacBook Pro M4 Max' });

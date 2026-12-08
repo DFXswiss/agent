@@ -39,7 +39,9 @@ def _rows(hub: HubHarness, query: str, *params: object) -> list[tuple[Any, ...]]
 
 
 def _presence(hub: HubHarness, device: uuid.UUID) -> list[tuple[Any, ...]]:
-    return _rows(hub, "SELECT hub_instance FROM hub.device_presence WHERE device_id = %s", device)
+    """The row of the device's connection while it has not ended (an ended row stays, `test_presence_kept.py`)."""
+    query = "SELECT hub_instance FROM hub.device_presence WHERE device_id = %s AND disconnected_at IS NULL"
+    return _rows(hub, query, device)
 
 
 def _audit(hub: HubHarness, device: uuid.UUID) -> list[tuple[str, dict[str, Any]]]:
