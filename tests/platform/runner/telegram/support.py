@@ -67,6 +67,8 @@ LINKED_AT = "2026-11-21T12:00:00.000Z"
 OUTPUT_TS = "2026-11-25T10:00:00.000Z"
 VM = "vm-00000001"
 ORCHESTRATOR = {"name": "orchestrator", "operations": [], "reads": "all"}
+CONFIRMED = ("bot_id", "record_id", "record_version")
+"""The fields a report `ok` carries besides the status: the confirmed bot and the record version it checked."""
 Json = dict[str, Any]
 NORMAL = "normal"
 
@@ -193,10 +195,12 @@ def world() -> World:
 
 class TelegramHub(CredHub):
     """The credential hub with `PUT /v1/device/telegram/{owner}` (I5): `statuses` the taken reports without their
-    session and `bot_id`, `sessions` the session and `confirmed` the `bot_id` of every report (also a refused one);
+    session, `bot_id` and record, `sessions` the session, `confirmed` the `bot_id` and `checked_records` the record and
+    version of every report (also a refused one);
     `serving` (when set) the session the hub names - a report of another one is `403 device_not_assigned`, a report for
-    an owner without a record (no `bot_ids` entry) `404 not_found`, and an `ok` whose `bot_id` is not the stored one
-    `400 request_invalid`, as the hub's rules answer them."""
+    an owner without a record (no `bot_ids` entry) `404 not_found`, an `ok` of another record or an older version than
+    the stored one `409 version_conflict`, and an `ok` whose `bot_id` is not the stored one `400 request_invalid`, as
+    the hub's rules answer them."""
 
     routed: list[tuple[str, str]]
     """Every request the hub double answered, `(method, path)`."""
@@ -205,12 +209,15 @@ class TelegramHub(CredHub):
     sessions: list[str]
     confirmed: list[int | None]
     """The `bot_id` of every report (None without one); an `ok` must name the owner's stored one (`bot_ids`)."""
+    checked_records: list[tuple[str | None, int | None]]
+    """The `(record_id, record_version)` of every report (None without them); an `ok` of another record or an older
+    version than the stored one is `409 version_conflict` (`record_outdated`), as the hub answers it."""
     serving: str | None
 
     def setup(self) -> None:
         super().setup()
         self.statuses, self.status_refusals, self.sessions, self.serving = [], [], [], None
-        self.confirmed, self.routed = [], []
+        self.confirmed, self.routed, self.checked_records = [], [], []
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
         self.routed.append((method, urlsplit(target).path))
@@ -219,18 +226,35 @@ class TelegramHub(CredHub):
             self.check("api/device-telegram-put.request.json", body)
             self.sessions.append(body["session_id"])
             self.confirmed.append(body.get("bot_id"))
+            self.checked_records.append((body.get("record_id"), body.get("record_version")))
             if self.status_refusals:
                 return self.status_refusals.pop(0)
             if self.serving is not None and body["session_id"] != self.serving:
                 return 403, {"error": "device_not_assigned"}
             if parts[3] not in self.bot_ids:  # the serving device of an owner without a `telegram_bot` record
                 return 404, {"error": "not_found"}
-            if body["state"] == "ok" and body.get("bot_id") != self.bot_ids.get(parts[3]):  # the hub's claim rule
-                return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}
-            kept = {key: value for key, value in body.items() if key not in ("session_id", "bot_id")}
+            refused = self._confirmation_refused(parts[3], body) if body["state"] == "ok" else None
+            if refused is not None:
+                return refused
+            kept = {key: value for key, value in body.items() if key not in ("session_id", *CONFIRMED)}
             self.statuses.append((parts[3], kept))
             return 200, {}
         return super().route(method, target, body)
+
+    def _confirmation_refused(self, owner: str, body: Json) -> tuple[int, dict[str, Any]] | None:
+        """The hub's answer to an `ok` it does not take: of another record or an older version than the stored one
+        (`409 version_conflict`), or naming another bot than the stored one (`400 request_invalid` `/bot_id`); without
+        the record (deleted at the hub) `404 not_found`."""
+        record = self.records.get((owner, bot.KIND))
+        if record is None:
+            return 404, {"error": "not_found"}
+        stored = record["header"]
+        if body["record_id"] != stored["id"] or body["record_version"] < int(stored["version"]):
+            detail = {"expected": int(stored["version"]), "reason": "record_outdated"}
+            return 409, {"error": "version_conflict", "detail": detail}
+        if body["bot_id"] != self.bot_ids[owner]:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}
+        return None
 
 
 @dataclass

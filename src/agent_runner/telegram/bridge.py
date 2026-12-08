@@ -46,8 +46,10 @@ default): it gets no row and no task until the credential refresh brings its rec
   the backoff.
 - the **mirror** (`telegram.mirror.mirror_once`).
 
-**Status** (I5, `report`): `{session_id, state, refused, blocked}` (with `ok` also the `bot_id` that `getMe` confirmed:
-the hub claims the bot on it) goes to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the last report,
+**Status** (I5, `report`): `{session_id, state, refused, blocked}` (with `ok` also the `bot_id` that `getMe` confirmed,
+on which the hub claims the bot, and the record it checked, `record_id` and `record_version`: the hub refuses an `ok` of
+another record or an older version than its own with `409 version_conflict`, and the row stops being `served` until
+the hub takes a status again) goes to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the last report,
 once after every start of the daemon and before every poll (`serving`) - never while `unchecked`, the hub's own state
 until a device reports, never while the row belongs to another record or version than the cached one
 (`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed (`store.Poll.confirmed_version`), and from
@@ -341,13 +343,14 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
 
 async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
     """`PUT /v1/device/telegram/{owner}` with the status of `poll` and its session (with `ok` the `bot_id` that `getMe`
-    confirmed): `SENT` (the row is `served`), `REFUSED` (the row is no longer `served`; a `403` also retires the owner
-    here with the next candidate session) or `UNREACHABLE`."""
+    confirmed and the record and version it checked, `record_id` and `record_version`: the hub refuses an `ok` of an
+    older version, `409 version_conflict`): `SENT` (the row is `served`), `REFUSED` (the row is no longer `served`; a
+    `403` also retires the owner here with the next candidate session) or `UNREACHABLE`."""
     owner = poll.owner_id
     state, refused, blocked = poll.status
     body: dict[str, object] = {"session_id": poll.session_id, "state": state, "refused": refused, "blocked": blocked}
-    if state == "ok":
-        body["bot_id"] = poll.bot_id
+    if state == "ok":  # `_reportable`: only for the confirmed version of the cached record
+        body.update(bot_id=poll.bot_id, record_id=poll.record_id, record_version=poll.confirmed_version)
     try:
         await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
     except HubRefusal as refusal:
@@ -433,22 +436,30 @@ class Bridge:
                 ]
 
     async def stop(self, owner: str) -> None:
+        """End the owner's tasks and forget what this daemon learned for the owner: a later start checks the token with
+        `getMe` again and sends the status once at its first pass (`report` with `force`)."""
         found = self.tasks.pop(owner, [])
         for task in found:
             task.cancel()
         await asyncio.gather(*found, return_exceptions=True)
+        self.checked.pop(owner, None)
+        self.reported.discard(owner)
 
     async def poll_pass(self, owner: str, backoff: Backoff) -> float:
         return await poll_once(self.context, owner, backoff, self.checked)
 
-    async def mirror_pass(self, owner: str, _backoff: Backoff) -> float:
+    async def mirror_pass(self, owner: str, backoff: Backoff) -> float:
+        """One pass of the mirror; a pass that ran through resets the backoff, so a later failure waits from its start
+        again (the poller resets it after each `getUpdates` that Telegram answered)."""
         try:
-            return await mirror.mirror_once(self.context, owner, IDLE_S, MIRROR_S)
+            delay = await mirror.mirror_once(self.context, owner, IDLE_S, MIRROR_S)
         except Revoked:
             await _set_state(self.context, owner, "token_revoked")
             return IDLE_S
         except CredentialUnavailable:
             return IDLE_S
+        backoff.reset()
+        return delay
 
     async def loop(self, owner: str, step: Callable[[str, Backoff], Awaitable[float]]) -> None:
         """Run one pass after the other; a failing pass is logged and waits the backoff (one owner never ends the

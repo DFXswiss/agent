@@ -22,7 +22,7 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubTransportError
 from agent_runner.telegram import bot, bridge, linking, mirror, reconcile, store, tasks, texts
 
-from ..credentials.kit import ALICE, BOB
+from ..credentials.kit import ALICE, BOB, make_record
 from .support import (
     BOB_MAIN,
     BOB_ORG,
@@ -664,6 +664,93 @@ def test_the_fixed_texts() -> None:
     assert BOT_ID
     assert USER
     assert TOKEN
+
+
+def test_ok_names_the_record_version_it_checked(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With `ok` the status names the record and the version whose token `getMe` checked (`record_id`,
+    `record_version`); every other state names none. The hub refuses an `ok` of an older version than its own (`409
+    version_conflict`): the row is not `served` until the hub takes a status again, and once the newer version is
+    cached the next pass checks it with `getMe` and reports `ok` for it."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        cached = await bot.cached(rig.context, ALICE)
+        assert cached is not None
+        version, record_id = cached
+        assert await poll(rig) == 0.0
+        assert rig.hub.checked_records == [(record_id, version)]
+        async with rig.env.pool.connection() as conn:
+            await store.set_state(conn, ALICE, "unreachable")
+        assert await bridge.report(rig.context, ALICE)
+        assert rig.hub.checked_records[-1:] == [(None, None)]
+        async with rig.env.pool.connection() as conn:
+            await store.set_state(conn, ALICE, "ok")
+        # the owner wrote version 2 (a new token of the same bot); the device has not fetched it yet
+        newer = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=2, record_id=record_id)
+        rig.hub.records[(ALICE, bot.KIND)] = newer
+        assert await bridge.report(rig.context, ALICE)
+        assert rig.hub.checked_records[-1:] == [(record_id, 1)]
+        assert "code=version_conflict" in rig.env.log()
+        found = await row(rig)
+        assert (found.served, found.retired, found.reported[0]) == (False, False, "unreachable")
+        await cache.fetch(rig.context, ALICE, bot.KIND)
+        calls = len(rig.bot.calls)
+        assert await poll(rig) == 0.0
+        assert rig.bot.calls[calls] == "getMe"
+        assert rig.hub.checked_records[-1:] == [(record_id, 2)]
+        found = await row(rig)
+        assert (found.served, found.confirmed_version, found.reported[0]) == (True, 2, "ok")
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_mirrors_backoff_starts_again_after_a_pass(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mirror pass that ran through resets its backoff, so the next failure waits the first step again; a pass that
+    found the token revoked or the record unusable resets nothing."""
+
+    async def body(rig: Rig) -> None:
+        found = bridge.bridge_for(rig.context)
+        wait = backoff()
+        assert (wait.next(), wait.next()) == (1.0, 2.0)
+        assert await found.mirror_pass(ALICE, wait) == bridge.IDLE_S  # no row: nothing to mirror, the pass ran
+        assert wait.next() == 1.0
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        async with rig.env.pool.connection() as conn:
+            await store.reported(conn, ALICE, ("ok", 0, 0))
+        await rig.output("hello", "m1")
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        assert await found.mirror_pass(ALICE, wait) == bridge.IDLE_S  # `Revoked`: no reset
+        assert (await row(rig)).state == "token_revoked"
+        assert wait.next() == 2.0  # the step after the one above: not started again
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_stopped_owner_is_checked_and_reported_afresh(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`stop` forgets the version `getMe` confirmed and the report after the start: when the owner is served here again,
+    the first pass checks the token with `getMe` and the status is sent at once (`force`)."""
+
+    async def body(rig: Rig) -> None:
+        found = bridge.bridge_for(rig.context)
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        assert await found.poll_pass(ALICE, backoff()) == 0.0
+        found.reported.add(ALICE)
+        assert found.checked == {ALICE: 1}
+        await found.stop(ALICE)
+        assert (found.checked, found.reported) == ({}, set())
+        calls = len(rig.bot.calls)
+        assert await found.poll_pass(ALICE, backoff()) == 0.0
+        assert rig.bot.calls[calls] == "getMe"
+
+    run(store_dsn, monkeypatch, body)
 
 
 def test_the_counters_stop_at_the_bound_the_hub_takes(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:

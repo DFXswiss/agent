@@ -22,11 +22,15 @@ so a `bot_id` named without its token never keeps the bot from its owner:
   unchanged, else `400 request_invalid` (pointer `/bot_id`).
 - `report(...)`: `PUT /v1/device/telegram/{owner}` - `state`, `state_at` (when the state was last set), the counters,
   the reporting device and the claim (`CLAIMING`, `RELEASING`); an `Outcome` that says whether the row changed (an
-  unchanged report writes nothing), whether the state, the claim or the device changed (only that is audited) and
-  whether the report named another bot (stored as `mismatch`). A report `ok`
-  while another owner's row claims the bot is `409 id_conflict` (`bot_in_use`) and writes nothing.
+  unchanged report writes nothing), whether the state, the claim or the device changed (only that is audited; a change
+  of the device with the device and counters the row held before, so another device's counting afresh loses nothing)
+  and whether the report named another bot (stored as `mismatch`). A report `ok` while another owner's row claims the
+  bot is `409 id_conflict` (`bot_in_use`), one checked with another record or an older version of it than the stored
+  one (`hub.credential.version` of the row's `credential_id`) `409 version_conflict` (`record_outdated`); both write
+  nothing.
 - `status(connection, owner)`: `GET /v1/me/telegram` - `{bot_id, state, state_at, refused, blocked}` or None.
-- `claimed(connection, owner)`: whether the owner's row holds the claim (the `telegram.status` audit detail).
+- `claimed(connection, owner)`: whether the owner's row holds the claim (the `telegram.status` audit detail,
+  `audit_detail`).
 - `remove(connection, record_id, now)`: the record was deleted - its row stays, marked `removed_at` and unclaimed;
   `remove_owner(connection, owner, now)` the same for the owner's row when all records of a released orphaned
   registration go (`auth.jobs`).
@@ -39,6 +43,7 @@ same bot).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast, get_args
@@ -105,8 +110,9 @@ def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int, no
     return False
 
 
-def audit_detail(connection: Connection, owner: UUID) -> dict[str, Any]:
-    """The detail of a `telegram.status` audit row: the state and counters of the owner's row and its claim."""
+def audit_detail(connection: Connection, owner: UUID, previous: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The detail of a `telegram.status` audit row: the state and counters of the owner's row and its claim, and with
+    a change of the reporting device what the row held before (`Outcome.previous`)."""
     stored = status(connection, owner)
     assert stored is not None  # only after a write of the owner's row
     return {
@@ -114,6 +120,7 @@ def audit_detail(connection: Connection, owner: UUID) -> dict[str, Any]:
         "refused": stored["refused"],
         "blocked": stored["blocked"],
         "claimed": claimed(connection, owner),
+        **(previous or {}),
     }
 
 
@@ -137,13 +144,14 @@ def require_stored(connection: Connection, owner: UUID, bot_id: int | None) -> N
 
 @dataclass(frozen=True)
 class Report:
-    """A status report of the bridge: the state of the bot, the counters of refused and blocked updates and the
-    `bot_id` the device's `getMe` confirmed (required with `ok`)."""
+    """A status report of the bridge: the state of the bot, the counters of refused and blocked updates, and with `ok`
+    the `bot_id` the device's `getMe` confirmed and the record (`record_id`, `record_version`) whose token it used."""
 
     state: str
     refused: int
     blocked: int
     bot_id: int | None = None
+    record: tuple[UUID, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -151,27 +159,38 @@ class Outcome:
     """What `report` did: `changed` whether the row changed (an unchanged report writes nothing and is not audited),
     `mismatch` whether the report named another `bot_id` than the row's (the report is refused afterwards), `audited`
     whether the state, the claim or the reporting device changed (a change of the counters alone is stored without a
-    `telegram.status` row: a stranger who writes to the bot raises `refused` on every pass)."""
+    `telegram.status` row: a stranger who writes to the bot raises `refused` on every pass), `previous` when another
+    device than the one of the row's last report reports: that device and the counters the row held
+    (`previous_device_id`, `previous_refused`, `previous_blocked`) - another device counts afresh, so the audit row
+    keeps the former device's counters the report overwrote (E-66); None for the row's first report (no device, no
+    count before it)."""
 
     changed: bool
     mismatch: bool = False
     audited: bool = False
+    previous: Mapping[str, Any] | None = None
 
 
 def report(connection: Connection, owner: UUID, device: UUID, found: Report, now: datetime) -> Outcome | None:
-    """Store a report of the owner's bot (module docstring); None without a `telegram_bot` record. A report whose
-    confirmed `bot_id` is not the row's - the device confirmed another bot than the one the owner's write named, so the
-    plaintext `bot_id` is not the sealed token's - is stored as the state `mismatch` (the claim released, the counters
-    kept) and answered `mismatch`. `state_at` moves only with a new (or the first) state; the claim follows the state
-    (`CLAIMING`, `RELEASING`, else unchanged); a report that changes nothing writes nothing."""
+    """Store a report of the owner's bot (module docstring); None without a `telegram_bot` record. An `ok` checked
+    with another record or an older version of it than the stored one (`found.record`: a new token, a link, a `CK`
+    rotation or a record connected again came after the device's `getMe`) is `409 version_conflict` with reason
+    `record_outdated` and the stored version as `expected`, and writes nothing. A report whose confirmed `bot_id` is not
+    the row's - the device confirmed another bot than the one the owner's write named, so the plaintext `bot_id` is not
+    the sealed token's - is stored as the state `mismatch` (the claim released, the counters kept) and answered
+    `mismatch`. `state_at` moves only with a new (or the first) state; the claim follows the state (`CLAIMING`,
+    `RELEASING`, else unchanged); a report that changes nothing writes nothing."""
     row = connection.execute(
-        "SELECT state, refused, blocked, state_at, device_id, claimed, bot_id FROM hub.telegram_bot_use"
-        " WHERE owner_id = %s AND removed_at IS NULL FOR UPDATE",
+        "SELECT u.state, u.refused, u.blocked, u.state_at, u.device_id, u.claimed, u.bot_id, u.credential_id, c.version"
+        " FROM hub.telegram_bot_use u JOIN hub.credential c ON c.id = u.credential_id"
+        " WHERE u.owner_id = %s AND u.removed_at IS NULL FOR UPDATE OF u",
         (owner,),
     ).fetchone()
     if row is None:
         return None
-    state, refused, blocked, state_at, reporter, claimed, bot_id = row
+    state, refused, blocked, state_at, reporter, claimed, bot_id, record_id, version = row
+    if found.record is not None and (found.record[0] != record_id or found.record[1] < version):
+        raise HubError("version_conflict", detail={"expected": version, "reason": "record_outdated"})
     mismatch = found.bot_id is not None and found.bot_id != bot_id
     new_state, new_refused, new_blocked = (
         ("mismatch", refused, blocked) if mismatch else (found.state, found.refused, found.blocked)
@@ -192,7 +211,10 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
         if error.diag.constraint_name != BOT_CONSTRAINT:
             raise
         raise _in_use() from None
-    return Outcome(changed=True, mismatch=mismatch, audited=moved or (reporter, bool(claimed)) != (device, claim))
+    if reporter is None or reporter == device:  # before the first report the row holds no device and no count
+        return Outcome(changed=True, mismatch=mismatch, audited=moved or (reporter, bool(claimed)) != (device, claim))
+    previous = {"previous_device_id": str(reporter), "previous_refused": refused, "previous_blocked": blocked}
+    return Outcome(changed=True, mismatch=mismatch, audited=True, previous=previous)
 
 
 def claimed(connection: Connection, owner: UUID) -> bool:

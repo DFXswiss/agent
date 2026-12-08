@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/telegram.status.json",
   "title": "audit detail telegram.status",
-  "description": "detail of audit rows with action telegram.status: a change of the state, the claim or the reporting device of the owner's Telegram bot (ADR-706) - either the device of the owner's hosted orchestrator stored a report (PUT /v1/device/telegram/{owner}; actor the device: the state and the counters it reported and whether the row claims its bot afterwards, `claimed`; also a refused report whose confirmed bot_id was not the stored one, stored as the state mismatch with the claim released: result rejected), or a new version of the record with the same bot set the state back to unchecked (actor the writer of the record); a report that changes only the counters, or nothing (also the same mismatch again), writes no row; target the owner. Metadata only (02-data-model.md section 2.9): no token, no Telegram ID of a person, no text.",
+  "description": "detail of audit rows with action telegram.status: a change of the state, the claim or the reporting device of the owner's Telegram bot (ADR-706) - either the device of the owner's hosted orchestrator stored a report (PUT /v1/device/telegram/{owner}; actor the device: the state and the counters it reported and whether the row claims its bot afterwards, `claimed`; when the reporting device changed (not with the row's first report) also the former device and the counters the row held before, `previous_device_id`, `previous_refused` and `previous_blocked`, since the new device counts afresh and its counters replace them; also a refused report whose confirmed bot_id was not the stored one, stored as the state mismatch with the claim released: result rejected), or a new version of the record with the same bot set the state back to unchecked (actor the writer of the record); a report that changes only the counters, or nothing (also the same mismatch again), writes no row; target the owner. Metadata only (02-data-model.md section 2.9): no token, no Telegram ID of a person, no text.",
   "type": "object",
   "properties": {
     "state": {
@@ -25,6 +25,18 @@
     "claimed": {
       "type": "boolean",
       "description": "whether the owner's row claims its bot after the change (ADR-706 section 2)"
+    },
+    "previous_device_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "only when another device than the one of the row's last report reports (not with the row's first report): the device whose report the row held before"
+    },
+    "previous_refused": {
+      "$ref": "../common.json#/$defs/telegram_counter",
+      "description": "only when the reporting device changed: the counter refused the row held before (the former device's, which the new device's own counter replaces)"
+    },
+    "previous_blocked": {
+      "$ref": "../common.json#/$defs/telegram_counter",
+      "description": "only when the reporting device changed: the counter blocked the row held before"
     }
   },
   "required": [

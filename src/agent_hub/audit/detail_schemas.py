@@ -2761,6 +2761,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
             "blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
             "claimed": [{"type": "boolean"}],
+            "previous_device_id": [
+                {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                }
+            ],
+            "previous_refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "previous_blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
         },
         "required": ["state", "refused", "blocked", "claimed"],
     },

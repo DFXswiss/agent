@@ -323,19 +323,33 @@ class Bot:
         device: Actor | None = None,
         session: str | None = None,
         bot_id: int | None = None,
+        record_id: str | None = None,
+        record_version: int | None = None,
         **options: Any,
     ) -> httpx.Response:
         """The report of `device` for `session` (default: the session the hub names, `serving_session`, or the scene's
-        session without one); with `ok` the `bot_id` the device's `getMe` confirmed (default: the one the owner's row
-        names, as an honest device of an honest owner confirms it)."""
+        session without one); with `ok` the `bot_id` the device's `getMe` confirmed and the record and version it
+        checked (default: the ones the owner's row and its stored record name, as an honest device of an honest owner
+        confirms them; without a row `BOT_ID` and a new record at version 1)."""
         named = session or self.serving_session() or self.scene.session
         sent: Json = {"session_id": named, "state": state, "refused": refused, "blocked": blocked}
         if state == "ok":
             stored = self.rows(
-                "SELECT bot_id FROM hub.telegram_bot_use WHERE owner_id = %s AND removed_at IS NULL", self.user.id
+                "SELECT u.bot_id, u.credential_id::text, c.version FROM hub.telegram_bot_use u"
+                " JOIN hub.credential c ON c.id = u.credential_id WHERE u.owner_id = %s AND u.removed_at IS NULL",
+                self.user.id,
             )
-            sent["bot_id"] = bot_id if bot_id is not None else int(stored[0][0]) if stored else BOT_ID
+            row = stored[0] if stored else (BOT_ID, uuid7(), 1)
+            sent["bot_id"] = int(row[0]) if bot_id is None else bot_id
+            sent["record_id"] = str(row[1]) if record_id is None else record_id
+            sent["record_version"] = int(row[2]) if record_version is None else record_version
         return self.client(device).put(f"/v1/device/telegram/{owner or self.user.id}", json=sent, **options)
+
+    def stored_version(self) -> int:
+        """The version of the owner's stored `telegram_bot` record."""
+        return int(
+            self.rows("SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s", self.user.id, KIND)[0][0]
+        )
 
     def serving_session(self) -> str | None:
         """The newest main session of the user's hosted orchestrator (`hosted.newest_main`), None without."""

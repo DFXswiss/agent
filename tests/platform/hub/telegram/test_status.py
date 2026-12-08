@@ -175,7 +175,7 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     )
     assert (response.status_code, response.json()) == (
         400,
-        {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}},
+        {"error": "request_invalid", "detail": {"pointers": ["/bot_id", "/record_id", "/record_version"]}},
     )
     # `bot_id` belongs to `ok` only (S2)
     other_state = bot.client().put(
@@ -250,7 +250,7 @@ def test_no_device_and_no_other_user_reads_the_status(world: World, fleet: Fleet
     # every agent of the owner reads it as the owner does (reads stay open, ADR-320 section 3); none writes the status
     agent = stored_agent(bot.hub, uuid.UUID(bot.user.id)).client(bot.hub)
     assert bot.me(agent) == bot.me()
-    sent = {"state": "ok", "refused": 0, "blocked": 0, "bot_id": BOT_ID}
+    sent = {"state": "ok", "refused": 0, "blocked": 0, "bot_id": BOT_ID, "record_id": uuid7(), "record_version": 1}
     refused(agent.put(f"/v1/device/telegram/{bot.user.id}", json=sent, extensions=NO_CONTRACT), 403, "forbidden")
 
 
@@ -283,6 +283,84 @@ def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
         {"state": state, "refused": 0, "blocked": 0, "claimed": True}
         for state in ("ok", "unreachable", "ok", "conflict")
     ]
+
+
+def test_another_device_keeps_the_former_counters_in_the_audit(bot: Bot) -> None:
+    """E-66: a new reporting device counts afresh, so its report overwrites the former device's counters. The
+    `telegram.status` row of that change keeps the former device and its counters (`previous_*`); the row's first
+    report has no former device and carries none, and counter-only reports of one device still write no row."""
+    bot.created()
+    assert bot.status("ok", 0, 0).status_code == 200
+    for count in (3, 17):  # counters alone on the same device: stored, no row
+        bot.hub.clock.advance(1)
+        assert bot.status("ok", count, 2).status_code == 200
+    first = {"state": "ok", "refused": 0, "blocked": 0, "claimed": True}
+    assert [row[5] for row in audits(bot)] == [first]
+    moved = bot.other_device()
+    bot.hub.clock.advance(1)
+    insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
+    assert bot.status("ok", 0, 0, device=moved).status_code == 200
+    assert bot.stored()[0][3:5] == (0, 0)
+    handed = {**first, "previous_device_id": bot.device.id, "previous_refused": 17, "previous_blocked": 2}
+    assert audits(bot)[1:] == [("device", moved.id, moved.id, "user", bot.user.id, handed)]
+    # the new device's own counters alone write no row again
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 1, 0, device=moved).status_code == 200
+    assert len(audits(bot)) == 2
+    # and a state change on the same device carries no former device
+    assert bot.status("unreachable", 1, 0, device=moved).status_code == 200
+    assert audits(bot)[2][5] == {"state": "unreachable", "refused": 1, "blocked": 0, "claimed": True}
+
+
+def test_ok_names_the_record_version_it_checked(bot: Bot) -> None:
+    """With `ok` the device names the record and version its `getMe` checked. An older version than the stored one,
+    or another record, is `409 version_conflict` with reason `record_outdated` and the stored version as `expected`,
+    and writes nothing; the stored version and a newer one are taken. `record_id` and `record_version` come with `ok`
+    only (`400 request_invalid` with their pointers)."""
+    record = bot.created()
+    record_id = record["header"]["id"]
+    assert bot.put(bot.record(version=2, record_id=record_id), 1).status_code == 200
+    assert bot.stored_version() == 2
+    before = bot.stored()
+    outdated = {"error": "version_conflict", "detail": {"expected": 2, "reason": "record_outdated"}}
+    stale = bot.status("ok", 4, 0, record_version=1)
+    assert (stale.status_code, stale.json()) == (409, outdated)
+    other = bot.status("ok", 4, 0, record_id=uuid7(), record_version=2)
+    assert (other.status_code, other.json()) == (409, outdated)
+    assert bot.stored() == before
+    assert not bot.claimed()
+    assert audits(bot) == []  # the record's second version set nothing back: the state was `unchecked` already
+    # the stored version claims the bot; a newer one (the device's own write in flight) is taken as well
+    assert bot.status("ok", 4, 0, record_version=2).status_code == 200
+    assert bot.claimed()
+    assert bot.status("ok", 5, 0, record_version=3).status_code == 200
+    assert bot.stored()[0][2:5] == ("ok", 5, 0)
+    # a `CK` rotation writes the next version: the device's `ok` of the former one is refused until it checked it
+    assert bot.rotate(bot.record(version=2, record_id=record_id)).status_code == 200
+    refused(bot.status("ok", 5, 0, record_version=2), 409, "version_conflict")
+    assert bot.status("ok", 5, 0, record_version=3).status_code == 200
+    # the fields belong to `ok` only, and `ok` needs each of them
+    session = bot.scene.session
+    for extra, pointers in (
+        ({"record_version": 3}, ["/record_version"]),
+        ({"record_id": record_id}, ["/record_id"]),
+    ):
+        sent = {"session_id": session, "state": "unreachable", "refused": 0, "blocked": 0, **extra}
+        response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=sent, extensions=NO_CONTRACT)
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": pointers})
+    missing = {
+        "session_id": session,
+        "state": "ok",
+        "refused": 0,
+        "blocked": 0,
+        "bot_id": BOT_ID,
+        "record_id": record_id,
+    }
+    response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=missing, extensions=NO_CONTRACT)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/record_version"]})
+    zero = {**missing, "record_version": 0}
+    response = bot.client().put(f"/v1/device/telegram/{bot.user.id}", json=zero, extensions=NO_CONTRACT)
+    assert response.status_code == 400
 
 
 def test_a_hosted_orchestrator_without_a_main_session_serves_nobody(bot: Bot) -> None:
