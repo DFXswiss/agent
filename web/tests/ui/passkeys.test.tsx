@@ -269,58 +269,76 @@ describe('the recovery code in the settings (KOR-01, KOR-22)', () => {
       expect(screen.queryByTestId('passkeys.recovery')).toBeNull();
     }
   });
+});
 
-  it('touches no window when the slot is answered or refused after the test environment is gone', async () => {
-    // the order of a test file that ends before the hub answers, as on a loaded CI runner: the section is unmounted,
-    // the environment is torn down (no window), then the answer comes. A state update then reads `window.event` in
-    // React and fails with "window is not defined" outside of every test (#763, tests/ui/recover.test.tsx).
+describe('the settings page after it and its window are gone', () => {
+  it('sets no state when the hub answers or fails after the test environment was torn down', async () => {
+    // The order of a test file that ends before the hub answers, as on a loaded CI runner: the page is unmounted, the
+    // environment is torn down (no window), then the answers come. A state update then reads `window.event` in React
+    // and fails with "window is not defined" outside of every test (#763: RecoveryCode.tsx, SecurityActivity.tsx).
     const subtle = globalThis.crypto.subtle;
-    const deriveBits = subtle.deriveBits.bind(subtle);
     const tick = globalThis.setTimeout;
     for (const fails of [false, true]) {
       const hub = new SimHub();
       const auth = new FakeAuthenticator();
-      let settle: () => void = () => undefined;
-      let holding = false;
+      let open: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      const held: string[] = [];
+      // requests and key operations still running: the page has had its answers when both are 0
+      let running = 0;
+      const counted = async <T,>(work: () => Promise<T>): Promise<T> => {
+        running += 1;
+        try {
+          return await work();
+        } finally {
+          running -= 1;
+        }
+      };
       const { view } = await renderApp('/settings', { hub, auth }, async (made) => {
         const registration = await register(made.app.anon, auth, hub.addInvite());
         await giveRecoveryCode(hub, registration);
         await made.app.begin(await signIn({ anon: made.app.anon, credentials: auth, origin: ORIGIN }));
         await made.app.unlock(registration.identity);
-        // the real slot is read; its answer is held back until the environment is gone
-        const read = made.app.recoveryBundle.bind(made.app);
-        vi.spyOn(made.app, 'recoveryBundle').mockImplementation(async () => {
-          const bundle = await read();
-          await new Promise<void>((resolve) => {
-            settle = resolve;
-            holding = true;
-          });
-          if (fails) throw UNAVAILABLE;
-          return bundle;
-        });
+        hub.override.set('GET /v1/me/audit', () => ({ rows: [], next_before: null }));
+        // from here every answer of the hub waits for the gate (each request settles the hub's invitations first),
+        // and fails like a lost connection in the second round
+        const settle = hub.settle.bind(hub);
+        hub.settle = async () => {
+          held.push(`${hub.log.at(-1)!.method} ${hub.log.at(-1)!.target}`);
+          await gate;
+          if (fails) throw new TypeError('Failed to fetch');
+          return settle();
+        };
+        const request = made.app.client.request.bind(made.app.client);
+        vi.spyOn(made.app.client, 'request').mockImplementation((...args) => counted(() => request(...args)));
       });
-      await waitFor(() => expect(holding).toBe(true));
+      for (const name of ['importKey', 'deriveBits', 'digest', 'sign', 'verify', 'decrypt'] as const) {
+        const real = (subtle[name] as (...args: unknown[]) => Promise<unknown>).bind(subtle);
+        vi.spyOn(subtle, name).mockImplementation(((...args: unknown[]) => counted(() => real(...args))) as never);
+      }
+      // the loads of the recovery-code section and of the security activity are waiting for their answers
+      await waitFor(() =>
+        expect(held).toEqual(expect.arrayContaining(['GET /v1/me/bundles/recovery', 'GET /v1/me/audit?limit=100'])),
+      );
       expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'loading');
       view.unmount();
-      let derived = 0;
-      const derive = vi.spyOn(subtle, 'deriveBits').mockImplementation(async (...args) => {
-        const bits = await deriveBits(...args);
-        derived += 1;
-        return bits;
-      });
       const thrown: unknown[] = [];
       const record = (reason: unknown) => thrown.push(reason);
       process.on('unhandledRejection', record);
       vi.stubGlobal('window', undefined);
       try {
-        settle();
-        // the answer is checked against the identity (one key derivation), then the section would set its state
-        if (!fails) await vi.waitFor(() => expect(derived).toBe(1));
+        open();
+        // every answer was read and checked (requests, then key operations such as the recovery slot's check), then
+        // one more turn for what the page would do with it
+        await vi.waitFor(async () => {
+          await new Promise((resolve) => tick(resolve, 0));
+          expect(running).toBe(0);
+        });
         await new Promise((resolve) => tick(resolve, 0));
       } finally {
         vi.unstubAllGlobals();
         process.off('unhandledRejection', record);
-        derive.mockRestore();
+        vi.restoreAllMocks();
       }
       expect(thrown).toEqual([]);
     }
