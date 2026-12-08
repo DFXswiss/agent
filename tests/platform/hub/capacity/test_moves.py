@@ -33,6 +33,7 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import PushContext
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
+from agent_hub.scheduler.core import CPU_STEP_PCT
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -428,6 +429,44 @@ def test_no_device_with_room_keeps_the_task(moves: Moves) -> None:
     moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 2000})
     assert moves.run() == 0
     assert moves.mark(session).requested_at is None
+
+
+def test_starts_in_flight_make_a_device_short(moves: Moves) -> None:
+    """ADR-626's `cpu_over`: the CPU load the device reports is within its bound and its memory is not short, so a
+    slow work start alone does not make it short; a start in flight on it (`SESSION_LOAD_PCT` over its 4 cores) puts
+    its load over the bound, and the task moves."""
+    _task, session = moves.task()
+    moves.desk.online(moves.short, {**ROOM, "cpu_load_pct": 90, "cpus": 4})
+    moves.queue(moves.short)
+    with moves.desk.hub.pool.connection() as connection:
+        found = room.device(connection, moves.short.id, moves.now())
+    assert (found.starting, room.is_short(found, moves.now())) == (0, False)
+    assert moves.run() == 0
+    moves.desk.offline(moves.room)
+    moves.desk.started()
+    moves.desk.online(moves.room, ROOM)
+    with moves.desk.hub.pool.connection() as connection:
+        found = room.device(connection, moves.short.id, moves.now())
+    assert (found.starting, found.candidate().cpu_over, room.is_short(found, moves.now())) == (1, True, True)
+    assert moves.run() == 1
+    assert moves.mark(session).requested_at is not None
+
+
+def test_less_than_one_headroom_step_or_memory_short_is_no_room(moves: Moves) -> None:
+    """A candidate has room only at least one headroom step (`CPU_STEP_PCT`) below its CPU bound and not short of
+    memory, even when its free RAM covers the task (ADR-626's terms)."""
+    _task, session = moves.task()
+    moves.make_short()
+    moves.desk.online(moves.room, {**ROOM, "cpu_load_pct": 100 - CPU_STEP_PCT + 1})
+    assert moves.run() == 0
+    moves.desk.online(moves.room, {**ROOM, "vm_memory_budget_mib": 500000})
+    with moves.desk.hub.pool.connection() as connection:
+        assert room.device(connection, moves.room.id, moves.now()).capacity.memory_short
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    moves.desk.online(moves.room, {**ROOM, "cpu_load_pct": 100 - CPU_STEP_PCT})
+    assert moves.run() == 1
+    assert moves.mark(session).requested_at is not None
 
 
 # --- what keeps a task between its turns (section 2 and 5) ---

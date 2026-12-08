@@ -1,11 +1,14 @@
-"""Short and room (ADR-631 section 1), from the current inputs of the hub only: every hub process judges alike.
+"""Short and room (ADR-631 section 1) in the terms of ADR-626, from the current inputs of the hub only: every hub
+process judges alike.
 
-- A device is **short** (`is_short`) while it is over its bound and its VM start queue (VM-QUEUE, `hub.device_vm_queue`,
-  `agent_hub.monitoring.vm_queue`, not stale) holds a work start (kind `work`) that waits longer than
-  `SLOW_QUEUE_SECONDS`.
+- A device is **short** (`is_short`) while it is over its bound (`over_bound`) and its VM start queue (VM-QUEUE,
+  `hub.device_vm_queue`, `agent_hub.monitoring.vm_queue`, not stale) holds a work start (kind `work`) that waits longer
+  than `SLOW_QUEUE_SECONDS`.
 - A device **has room for a task** (`has_room`) when it is one of the scheduler's candidates for the task without the
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
-  tested, in scheduler order), it is not over its bound, and its free RAM covers the task's work VMs at their sizes
+  tested, in scheduler order), it is at least one headroom step (`CPU_STEP_PCT`) below its CPU bound with its starts
+  in flight (`Candidate.cpu_headroom_pct`), it is not short of memory (`Capacity.memory_short`), and its free RAM
+  covers the task's work VMs at their sizes
   (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task that its session's own device took
   within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start queue - or, while a move books it, at
   least the need stored at the release request, `release_need_mib`) plus everything already **booked** on it
@@ -13,11 +16,13 @@
   there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it and not yet started - a child
   placed for a parent elsewhere, a handed test run or CI check (`unstarted_mib`, the hook steps 4 and 5 fill).
 
-"Over its bound" and "free RAM" are today's capacity warning `Capacity.low` (the CPU load over the admission's bound,
-or less than 10 % of the RAM above the reserve free) and `Capacity.host_free_mib` (`memory_free_mib`, which already
-subtracts the work VMs waiting in the device's queue) - the order the scheduler uses (ADR-471). ADR-631 names the terms
-of ADR-626 (`cpu_over`, the headroom step); once that change is merged its terms replace `over_bound` and the room test
-of `has_room` here, and nowhere else.
+"Over its bound" is ADR-626's pair of keys the scheduler orders by (`agent_hub.scheduler.core`): the CPU load with the
+starts in flight over the admission's bound (`Candidate.cpu_over`: the device's sessions that do not work yet,
+`agent_hub.scheduler.load.starting`, each `SESSION_LOAD_PCT` of one core) or the memory half of the capacity warning
+(`Capacity.memory_short`). "Free RAM" is `Capacity.host_free_mib` (`memory_free_mib` less the work VMs waiting in the
+device's queue). A runner that reports no CPU load counts as on its bound (headroom 0, ADR-626), so it is never over it
+and never has room. A device is judged as the scheduler's `Candidate`: a candidate of `load.elsewhere` as it is, the
+task's own device with its starts in flight (`Device.candidate`).
 
 Both writers of a mark compute the candidates and their room first (`plan`, no lock), and only then, under the global
 audit lock, re-read the bookings and take the first candidate that still has room (`pick`): no round and no hub
@@ -38,7 +43,7 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.monitoring.read import SESSION_GRACE
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import Capacity, Placement, ranked
+from agent_hub.scheduler.core import CPU_STEP_PCT, Candidate, Capacity, Placement, ranked
 
 Connection = psycopg.Connection[Any]
 SLOW_QUEUE_SECONDS = 60
@@ -50,7 +55,8 @@ MIB = 1024 * 1024
 
 @dataclass(frozen=True)
 class Device:
-    """What the hub knows of a device for short and room: its kind, owning org, capacity and VM start queue."""
+    """What the hub knows of a device for short and room: its kind, owning org, capacity, VM start queue and starts in
+    flight."""
 
     device_id: str
     kind: str
@@ -58,14 +64,20 @@ class Device:
     capacity: Capacity
     queue: Mapping[str, Any] | None
     """The newest queue the device reported (`agent_hub.monitoring.vm_queue.queues`), None without one."""
+    starting: int = 0
+    """Its starts in flight (`agent_hub.scheduler.load.starting`, ADR-626)."""
 
     def source(self) -> load.Source:
         return load.Source(self.device_id, self.kind, self.owner_org)
 
+    def candidate(self) -> Candidate:
+        """The device as the scheduler judges its load (`Candidate.cpu_over`): its capacity and starts in flight."""
+        return Candidate(self.device_id, True, self.capacity, starting=self.starting)
 
-def over_bound(capacity: Capacity) -> bool:
-    """The device is over its bound: today's capacity warning `Capacity.low` (module docstring)."""
-    return capacity.low
+
+def over_bound(item: Candidate) -> bool:
+    """The device is over its bound (ADR-626, module docstring): `Candidate.cpu_over` or `Capacity.memory_short`."""
+    return item.cpu_over or item.capacity.memory_short
 
 
 def slow_work(queue: Mapping[str, Any] | None, now: datetime) -> list[Mapping[str, Any]]:
@@ -83,16 +95,24 @@ def waiting_work(queue: Mapping[str, Any] | None, now: datetime) -> set[str]:
 
 def is_short(device: Device, now: datetime) -> bool:
     """The device is short (module docstring)."""
-    return over_bound(device.capacity) and bool(slow_work(device.queue, now))
+    return over_bound(device.candidate()) and bool(slow_work(device.queue, now))
 
 
-def has_room(capacity: Capacity, need_mib: int, booked: int) -> bool:
-    """A candidate has room for a task that needs `need_mib` while `booked` MiB are booked on it (module docstring)."""
-    return not over_bound(capacity) and capacity.host_free_mib >= need_mib + booked
+def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
+    """A candidate has room for a task that needs `need_mib` while `booked` MiB are booked on it (module docstring): at
+    least one headroom step below its CPU bound with its starts in flight, not short of memory, and free RAM for the
+    need and the bookings."""
+    capacity = item.capacity
+    return (
+        item.cpu_headroom_pct() >= CPU_STEP_PCT
+        and not capacity.memory_short
+        and capacity.host_free_mib >= need_mib + booked
+    )
 
 
 def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -> dict[str, Device]:
     found = queues(connection, (UUID(str(row[0])) for row in rows), now)
+    starts = load.starting(connection, [str(row[0]) for row in rows])
     return {
         str(row[0]): Device(
             str(row[0]),
@@ -100,6 +120,7 @@ def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime)
             None if row[2] is None else str(row[2]),
             Capacity.of(row[3]),
             found.get(UUID(str(row[0]))),
+            starts.get(str(row[0]), 0),
         )
         for row in rows
     }
@@ -207,14 +228,15 @@ def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
 
 @dataclass(frozen=True)
 class Plan:
-    """The candidates of a task that may leave `source`, in scheduler order with their capacity, and the task's need;
-    computed without a lock (`plan`), taken under the audit lock (`pick`)."""
+    """The candidates of a task that may leave `source`, in scheduler order with the scheduler's `Candidate` of each
+    (capacity and starts in flight), and the task's need; computed without a lock (`plan`), taken under the audit lock
+    (`pick`)."""
 
     task_id: str
     source: str
     need_mib: int
     candidates: tuple[Placement, ...]
-    capacities: tuple[Capacity, ...]
+    judged: tuple[Candidate, ...]
 
 
 def plan(connection: Connection, task: Any, source: Device, now: datetime, online_seconds: int) -> Plan:
@@ -230,23 +252,23 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         online_seconds=online_seconds,
     )
     need = need_mib(connection, task.id, now)
-    ordered = [(item, fit) for item, fit in ranked(found.candidates) if has_room(item.capacity, need, 0)]
+    ordered = [(item, fit) for item, fit in ranked(found.candidates) if has_room(item, need, 0)]
     return Plan(
         str(task.id),
         source.device_id,
         need,
         tuple(Placement(item.device_id, item.estimate_ms(fit)) for item, fit in ordered),
-        tuple(item.capacity for item, _fit in ordered),
+        tuple(item for item, _fit in ordered),
     )
 
 
 def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | None = None) -> Placement | None:
     """The first candidate of the plan that still has room with the bookings read now (the caller holds the audit
     lock); the device `prefer` (a stored target) is tested first."""
-    pairs = list(zip(chosen.candidates, chosen.capacities, strict=True))
+    pairs = list(zip(chosen.candidates, chosen.judged, strict=True))
     pairs.sort(key=lambda pair: pair[0].device_id != prefer)
-    for placement, capacity in pairs:
+    for placement, item in pairs:
         booked = booked_mib(connection, placement.device_id, now, without=chosen.task_id)
-        if has_room(capacity, chosen.need_mib, booked):
+        if has_room(item, chosen.need_mib, booked):
             return placement
     return None
