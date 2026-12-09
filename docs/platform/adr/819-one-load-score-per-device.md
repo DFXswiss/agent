@@ -466,9 +466,9 @@ statement (REVIEW.md, "A changed rule, an old text"):
 - Web and tool: `web/tests/ui/devices.test.tsx` (28 uses), `monitoring.test.tsx`, `platform-fleet.test.tsx`,
   `web/tests/core/org/devices.test.ts`, `web/tests/core/monitoring/*`, `web/tests/core/platform/*`,
   `web/tests/ui/one-place.test.tsx`, `web/e2e/devices/capacity.spec.ts`, `tests/platform/tool/test_devices.py`.
-- `tests/platform/test_konzept.py:39`: the rule IDs must be gapless. E-67 is the entry of pull request #818; while
-  #818 is not merged, this pull request's suite needs `E-67` in `PENDING_RULES`, and whichever of the two merges
-  second removes it.
+- `tests/platform/test_konzept.py:39`: the rule IDs must be gapless. E-67 is the entry of pull request #818, which
+  was merged before this implementation was finished: the entry is in the concept document, so `PENDING_RULES` needs
+  no `E-67`.
 
 **Texts** (the old statement of the order or of the runner's refusal)
 
@@ -488,7 +488,7 @@ statement (REVIEW.md, "A changed rule, an old text"):
 
 ## Overlaps with open pull requests
 
-- **#818** (the hub chooses the subscription of a session): takes KONZEPT E-67 and ADR-818, edits `KONZEPT.md`
+- **#818** (the hub chooses the subscription of a session): takes [E-67](../KONZEPT.md#e-67) and ADR-818, edits `KONZEPT.md`
   (E-30, E-31, E-50, E-62, a new entry before part C, a row in part D) and `spec/01-requirements.md`. No code in
   common. Both pull requests insert at the same two places of `KONZEPT.md`; the second to merge resolves it by
   keeping both entries in number order.
