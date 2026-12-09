@@ -92,7 +92,9 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
    again: the pause and the continuation prompt record the person with the typed flag (`acting.TURN_TYPED`,
    `acting.continue_turn`, runner migration `0081_continuation_actor_typed`). The guess is not passed on to a child:
    a child's instruction from a typed turn and its sender line carry nobody (`subagents.turns.passed_on`), and a
-   child takes no person from a typed `subagent.request` (`acting.stamp`). That person is named as
+   child takes no person from a typed `subagent.request` (`acting.stamp`); the hub's child row and its audit row
+   `session.requested` keep the reported writer as `triggered_by` for the audit only, like every operation of the turn
+   (`agent_hub.sessions.attribution`): it decides no right, credential, co-author or sender line. That person is named as
    `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
    (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself. The name is
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
@@ -230,8 +232,9 @@ Older readers of a `github` body check a strict key list: an agent tool and a ca
 released record as unverifiable (`params_invalid`) until they are updated, which the same release does. "Make primary"
 on another own account moves the release with the primary role (`creds.move_github_release` in the agent tool,
 `moveGithubRelease` in the web): the release is taken off the record that stops being primary first and given to the
-new primary record afterwards, so a demoted record keeps no `use` that would count again once it is made primary again;
-a failure in between leaves less released, never more.
+new primary record afterwards, so a demoted record keeps no `use` that would count again once it is made primary again.
+A promotion the hub refuses gives the release back to the record that stays primary; a release that cannot be read for
+a fault of the hub promotes nothing; a failure after the promotion leaves less released, never more.
 
 ## Deviation from DESIGN.md
 None.

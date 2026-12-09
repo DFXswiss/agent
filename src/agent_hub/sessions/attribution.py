@@ -3,9 +3,11 @@
 `triggered_by` of `hub.operation` and `hub.session` is the person whose instruction the row follows from: for an
 operation the acting user the runner stamped on the turn (`POST /v1/device/operations`; for a typed turn the attached
 writer, a guess), for a main session the author of the prompt it was created for, for a child session the triggering
-person of the `subagent.request` that created it. That person decides no right: a session acts as the agent of its
-task, so what it may read and use follows from the task owner and the task's workgroup (ADR-636, which replaces the
-intersection of KOR-45).
+person of the `subagent.request` that created it - for a request of a typed turn that is the attached writer as the
+runner reported it, kept on the child's row and in its `session.requested` audit row for the audit only: the child
+itself takes no person from it (the runner's `acting.stamp`, `subagents.turns.passed_on`). That person decides no
+right: a session acts as the agent of its task, so what it may read and use follows from the task owner and the task's
+workgroup (ADR-636, which replaces the intersection of KOR-45).
 
 `None` is returned when the turn had several authors or none, when an older runner sent no attribution, and for an
 unknown ID; the audit then names no person.

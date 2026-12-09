@@ -70,6 +70,50 @@ def test_a_record_that_does_not_open_is_not_released(tool: Tool, hub: HubFake, a
     assert (code != 0, answer["error"], answer["reason"]) == (True, "not_found", "github_epoch_stale")
 
 
+def test_make_primary_moves_nothing_from_a_missing_or_unopenable_primary_record(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """`creds.github_release` (`github primary`, KONZEPT E-70 point 1B): no primary record, or one that does not open,
+    has no release to move; the promotion is still asked for (here of an unknown record, which the hub refuses)."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    unknown = "01930001-0000-7000-8000-0000000000cc"
+    assert tool.run("github", "primary", "--identity", unknown)[1]["hub_error"] == "not_found"  # no primary record
+    device_record(hub, account, device, "github", BODY, epoch=9)  # no credential key of that epoch
+    assert tool.run("github", "primary", "--identity", unknown)[1]["hub_error"] == "not_found"
+
+
+def test_a_refused_promotion_gives_the_release_back(tool: Tool, hub: HubFake, account: User) -> None:
+    """Review 1 at 4856950: the release taken off the primary record for the move is given back when the hub refuses
+    the promotion, so the record that stays primary keeps it."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    device_record(hub, account, device, "github", BODY)
+    assert tool.run("credentials", "release-github", "--wg", WG)[1]["wgs"] == [WG]
+    unknown = "01930001-0000-7000-8000-0000000000cc"
+    assert tool.run("github", "primary", "--identity", unknown)[1]["hub_error"] == "not_found"
+    assert tool.run("github", "status")[1]["wgs"] == [WG]
+
+
+def test_a_release_lost_after_the_promotion_names_its_remedy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at 4856950: the mark moved but the release could not be given to the new primary record - running
+    `github primary` again would only promote, so the answer names the release to give again."""
+    given: list[list[str]] = []
+    promoted: list[bool] = []
+
+    def release(_account: Any, _kind: str, args: Any) -> dict[str, Any]:
+        given.append(list(args.wg))
+        if args.wg:
+            raise PlatformError("hub_refused", reason="github_changed")
+        return {}
+
+    monkeypatch.setattr(creds, "github_release", lambda _account: ("old", [WG]))
+    monkeypatch.setattr(creds, "release_record", release)
+    with pytest.raises(PlatformError) as refused:
+        creds.move_github_release(cast(Any, object()), "new", lambda: promoted.append(True))
+    assert refused.value.fields == {"reason": "github_release_not_moved", "wgs": [WG]}
+    assert "credentials release-github --wg" in str(refused.value.to_json()["next"])
+    assert (given, promoted) == ([[], [WG]], [True])
+
+
 def test_a_version_written_meanwhile_is_never_overwritten(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

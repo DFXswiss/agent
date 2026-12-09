@@ -110,7 +110,9 @@ a ping notice (``hooks.py`` joins them). So a piece leaves room for all of them 
 SKILLS_PIECE_CHARS = SKILLS_PART_CHARS - 2 * (MAX_BACKTICK_RUN + 2 + 1)
 """The text of a piece (``skills_parts``): its two fence lines of at most ``MAX_BACKTICK_RUN + 2`` backticks and their
 line ends keep the fenced piece within ``SKILLS_PART_CHARS``."""
-GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
+GITHUB_CONNECTED = (
+    "- GitHub of the task owner: connected as {login}; it acts only in the workgroups the owner released it to"
+)
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"
     " platform asks the task owner to connect and then continues it. Do not explain what is missing and do not offer"

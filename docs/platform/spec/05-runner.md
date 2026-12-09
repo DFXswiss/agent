@@ -3046,7 +3046,8 @@ Pipeline for every `request_operation`:
    connected (on a device that may receive the connection, `github.identity.waiting_helps`, also a certified platform
    device while the platform key can bring the key, ADR-470; on any other device
    `identity_unavailable` at once) or the token is refused, else answered with `{login}` from the credential. The session's context and the harness state the owner's GitHub connection
-   (connected as `<login>` / not connected) and the rule: if the task needs GitHub, request the operation even
+   (connected as `<login>`, which acts only in the workgroups the owner released it to - KONZEPT E-70 point 1B / not
+   connected) and the rule: if the task needs GitHub, request the operation even
    without a connection; the platform obtains the connection from the user; do not explain what is missing and do
    not offer workarounds.
    **GitHub identity (KOR-47, ADR-078 §§2–4).** Every `github.*` check first resolves the identity the operation acts

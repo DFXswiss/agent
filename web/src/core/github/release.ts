@@ -82,15 +82,25 @@ export async function releaseGithub(context: RequestsContext, wgs: readonly stri
   await loadGithub(context);
 }
 
+const NOTHING = { id: null, wgs: [] } as const;
+
 /** The record ID of the primary `github` record and its release; none of either when there is none or it does not
- *  open (nothing of it can be read, carried or taken off). */
+ *  open (nothing of it can be read, carried or taken off). Any other failure of the hub fails the call, as the agent
+ *  tool's `creds.github_release`: a "make primary" that could not read the release never leaves it on the demoted
+ *  record. */
 async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; wgs: readonly string[] }> {
+  let answer: unknown;
   try {
-    const answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
+    answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
+  } catch (error) {
+    if (error instanceof HubError && error.code === 'not_found') return NOTHING;
+    throw error;
+  }
+  try {
     const { header, body } = await openGithubBody(context, isRecord(answer) ? answer.record : null);
     return { id: header.id, wgs: body.use?.wgs ?? [] };
   } catch {
-    return { id: null, wgs: [] };
+    return NOTHING;
   }
 }
 
@@ -98,7 +108,8 @@ async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; 
  * `promote` makes the own record `id` the primary one, and the release follows the mark (KONZEPT E-70 point 1B, twin
  * of the agent tool's `creds.move_github_release`): it is taken off the record that stops being primary first and
  * given to the new primary record afterwards, so a demoted record never keeps a release it no longer shows - made
- * primary again, it would release every own account once more. A failure in between leaves less released, never more.
+ * primary again, it would release every own account once more. A refused `promote` gives the release back to the record
+ * that stays primary; a failure after it leaves less released, never more.
  */
 export async function moveGithubRelease(
   context: RequestsContext,
@@ -106,8 +117,16 @@ export async function moveGithubRelease(
   promote: () => Promise<void>,
 ): Promise<void> {
   const { id: current, wgs } = await primaryRelease(context);
-  const moves = wgs.length > 0 && current !== id;
-  if (moves) await releaseGithub(context, []);
-  await promote();
-  if (moves) await releaseGithub(context, wgs);
+  if (wgs.length === 0 || current === id) {
+    await promote();
+    return;
+  }
+  await releaseGithub(context, []);
+  try {
+    await promote();
+  } catch (error) {
+    await releaseGithub(context, wgs);
+    throw error;
+  }
+  await releaseGithub(context, wgs);
 }

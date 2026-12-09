@@ -150,6 +150,16 @@ describe('moveGithubRelease', () => {
     expect(await opened(t, hub)).toEqual({ ...BODY, login: 'octo-two', use: { wgs: [t.wg] } });
   });
 
+  it('gives the release back to the record that stays primary when the promotion is refused', async () => {
+    const { t, hub } = await world();
+    await releaseGithub(t.context, [t.wg]);
+    const refused = async (): Promise<void> => {
+      throw new HubError('not_found', 404);
+    };
+    await expect(moveGithubRelease(t.context, OTHER, refused)).rejects.toMatchObject({ code: 'not_found' });
+    expect(await opened(t, hub)).toEqual({ ...BODY, use: { wgs: [t.wg] } });
+  });
+
   it('only promotes when nothing is released, the record is primary already or none opens', async () => {
     const { t, hub } = await world();
     let promoted = 0;
@@ -160,11 +170,20 @@ describe('moveGithubRelease', () => {
     await releaseGithub(t.context, [t.wg]);
     const puts = t.client.of('PUT /v1/me/credentials/github').length;
     await moveGithubRelease(t.context, ID, promote); // primary already
-    hub.failGet = new HubError('unavailable', 503);
-    await moveGithubRelease(t.context, OTHER, promote); // nothing can be read
     t.client.on('GET /v1/me/credentials/github', () => null);
-    await moveGithubRelease(t.context, OTHER, promote); // an answer without a record
+    await moveGithubRelease(t.context, OTHER, promote); // an answer without a record: none opens
+    t.client.on('GET /v1/me/credentials/github', () => {
+      throw new HubError('not_found', 404);
+    });
+    await moveGithubRelease(t.context, OTHER, promote); // no primary record
     expect(promoted).toBe(4);
     expect(t.client.of('PUT /v1/me/credentials/github')).toHaveLength(puts);
+    // the release cannot be read for a fault of the hub: nothing is promoted (the demoted record would keep it)
+    hub.failGet = new HubError('unavailable', 503);
+    t.client.on('GET /v1/me/credentials/github', () => {
+      throw hub.failGet;
+    });
+    await expect(moveGithubRelease(t.context, OTHER, promote)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(promoted).toBe(4);
   });
 });

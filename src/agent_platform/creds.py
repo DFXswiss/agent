@@ -379,15 +379,24 @@ def move_github_release(account: Account, identity: str, promote: Callable[[], o
     """`promote` makes the own record `identity` the primary one, and the release of the own connection follows the
     mark (KONZEPT E-70 point 1B, ADR-636): it is taken off the record that stops being primary first and given to the
     new primary record afterwards, so a demoted record never keeps a release it no longer shows - made primary again,
-    it would release every own account once more without a new release. A failure in between leaves less released,
-    never more."""
+    it would release every own account once more without a new release. A refused `promote` gives the release back
+    to the record that stays primary; a failure after it leaves less released, never more."""
     current, wgs = github_release(account)
     if not wgs or current == identity:
         promote()
         return
     release_record(account, GITHUB, SimpleNamespace(wg=[], none=True))
-    promote()
-    release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))
+    try:
+        promote()
+    except BaseException:
+        release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))
+        raise
+    try:
+        release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))
+    except PlatformError as error:
+        # the mark moved and the release did not: running `github primary` again would only promote, so the
+        # answer names the release to give again (`errors`, `github_release_not_moved`)
+        raise PlatformError("hub_refused", reason="github_release_not_moved", wgs=wgs) from error
 
 
 CLOUDFLARE_PAGES = "cloudflare_pages"
