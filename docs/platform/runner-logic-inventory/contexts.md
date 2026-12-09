@@ -15,11 +15,11 @@
 `src/agent_runner/contexts/involvement.py` | CT-22
 `src/agent_runner/contexts/outcomes.py` | CT-23
 `src/agent_runner/contexts/session_request.py` | none - registers the amender
-`src/agent_runner/contexts/restore.py` | CT-14, CT-15, CT-16, CT-17, CT-18, CT-19
+`src/agent_runner/contexts/restore.py` | CT-14, CT-15, CT-16, CT-17, CT-18, CT-19, DV-04
 `src/agent_runner/contexts/session_state.py` | CT-01, CT-16
 `src/agent_runner/contexts/shutdown.py` | none - ends own workers
 `src/agent_runner/contexts/tasks.py` | CT-02, CT-23
-`src/agent_runner/contexts/store.py` | CT-01, CT-04, CT-05, CT-12, CT-15, CT-16, CT-21, CT-22
+`src/agent_runner/contexts/store.py` | CT-01, CT-04, CT-05, CT-12, CT-15, CT-16, CT-21, CT-22, DV-04
 `src/agent_runner/contexts/vm_retire.py` | CT-05
 `src/agent_runner/sync/__init__.py` | none - empty file
 `src/agent_runner/sync/hints.py` | SE-30

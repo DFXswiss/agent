@@ -18,12 +18,12 @@
 - `src/agent_runner/ci/setup.py` | MQ-17
 - `src/agent_runner/ci/tasks.py` | MQ-15, MQ-16
 - `src/agent_runner/model/__init__.py` | none - empty file
-- `src/agent_runner/model/access.py` | MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-38, MQ-40, MQ-43, MQ-44
+- `src/agent_runner/model/access.py` | DV-01, DV-02, DV-03, MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-38, MQ-40, MQ-43, MQ-44
 - `src/agent_runner/model/catalog.py` | MQ-30, MQ-31
 - `src/agent_runner/model/dfxkey.py` | MQ-41
 - `src/agent_runner/model/exhaustion.py` | MQ-28, MQ-48
 - `src/agent_runner/model/fallback.py` | MQ-34, MQ-35, MQ-36
-- `src/agent_runner/model/gateways.py` | MQ-29, MQ-38, MQ-39, MQ-40, MQ-51
+- `src/agent_runner/model/gateways.py` | DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51
 - `src/agent_runner/model/hosted.py` | MQ-42
 - `src/agent_runner/model/journal.py` | none - handler registration only
 - `src/agent_runner/model/limits.py` | MQ-23, MQ-28, MQ-29, MQ-32
@@ -41,7 +41,7 @@
 - `src/agent_runner/model/session_state.py` | MQ-37
 - `src/agent_runner/model/tasks.py` | MQ-34, MQ-37, MQ-38
 - `src/agent_runner/model/uncounted.py` | MQ-40
-- `src/agent_runner/model/usage.py` | MQ-31, MQ-46
+- `src/agent_runner/model/usage.py` | DV-03, MQ-31, MQ-46
 - `src/agent_runner/quota/__init__.py` | none - empty file
 - `src/agent_runner/quota/account.py` | none - measuring and hashing
 - `src/agent_runner/quota/further.py` | MQ-47, MQ-49, MQ-50, MQ-51, MQ-52
@@ -604,7 +604,7 @@
 
 ### MQ-43  What the device remembers of a session's access and model
 - where: `src/agent_runner/model/access.py` `Provisions` (129), `_remember` (644), `stored_access` (654), `_audit` (687)
-- names: `agent_runner.model.access:Provisions`, `agent_runner.model.access:Provisions.models`, `agent_runner.model.access:Provisions.withdrawn`, `agent_runner.model.access:_remember`, `agent_runner.model.access:stored_access`, `agent_runner.model.access:_audit`
+- names: `agent_runner.model.access:Provisions`, `agent_runner.model.access:Provisions.withdrawn`, `agent_runner.model.access:_remember`, `agent_runner.model.access:stored_access`, `agent_runner.model.access:_audit`
 - kind: local-state
 - decides: from memory and `runner.session.model_label`/`model_key`: whether a switch is reported and with which cause, and whether a running session changes its model at its next turn (unknown after a daemon restart, so it keeps its model until the next resume).
 - inputs: per-daemon memory, local rows.

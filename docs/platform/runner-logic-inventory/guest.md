@@ -29,7 +29,7 @@
 - `src/agent_guest/mcp.py` | AG-01, AG-02, GU-07
 - `src/agent_guest/memory.py` | none - own process memory
 - `src/agent_guest/metrics.py` | none - measures and reports
-- `src/agent_guest/orchestrator.py` | GU-28, RV-07
+- `src/agent_guest/orchestrator.py` | DV-06, GU-28, RV-07
 - `src/agent_guest/peer.py` | none - socket owner lookup
 - `src/agent_guest/pings.py` | none - stores hub pings
 - `src/agent_guest/policy.py` | GU-01, GU-02, GU-04, GU-05

@@ -14,9 +14,9 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/sessions/clip.py` | SE-22
 - `src/agent_runner/sessions/consume.py` | SE-24
 - `src/agent_runner/sessions/consumers.py` | none - verified event storage
-- `src/agent_runner/sessions/desired.py` | SE-08
+- `src/agent_runner/sessions/desired.py` | DV-02, SE-08
 - `src/agent_runner/sessions/env.py` | none - collaborator bundle
-- `src/agent_runner/sessions/events.py` | SE-13
+- `src/agent_runner/sessions/events.py` | DV-04, SE-13
 - `src/agent_runner/sessions/extensions.py` | none - registry discovery only
 - `src/agent_runner/sessions/failover.py` | none - parsing hub answer
 - `src/agent_runner/sessions/failure.py` | none - formatting failure details
@@ -35,7 +35,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/sessions/stop.py` | AS-02
 - `src/agent_runner/sessions/tasks.py` | none - task wiring only
 - `src/agent_runner/subagents/__init__.py` | none - empty
-- `src/agent_runner/subagents/controller.py` | SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59
+- `src/agent_runner/subagents/controller.py` | DV-05, SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59
 - `src/agent_runner/subagents/executors.py` | none - executor wiring only
 - `src/agent_runner/subagents/extensions.py` | none - registry discovery only
 - `src/agent_runner/subagents/guest_features.py` | SE-12
@@ -482,7 +482,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: the task's model it sent; the outcome through the next transition's `model_id`.
 - two devices differ: after a daemon restart the memory is empty and a cleared task model is not applied; with different catalogs the "default" resolves to different models.
 - verdict: moves
-- why: the hub knows the task's model and the session's model; it should order "resume session S on model M" (pull request #818).
+- why: the hub knows the task's model and the session's model; it should order "resume session S on model M" (pull request #818); `develop` #791 removed the switch of a running session, so of this code only `Deliverer._send_ready` is left, and the item closes with the package that names the model of a resumed session).
 - adr538: P3
 - risk: medium
 
