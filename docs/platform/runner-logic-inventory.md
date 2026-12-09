@@ -20,9 +20,13 @@ session content) to decisions.
 
 "Device" is the code that runs on a device: the runner `src/agent_runner` on its host (also the CI controller
 `agent-ci` and the Mac controller) and the guest agent `src/agent_guest` in each of its VMs, with the legacy modules the
-runner imports (`agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`).
-`src/agent_platform` (the agent tool) and `src/agent_doubles` (test doubles) do not run on a device in production and
-are not part of it.
+runner imports (`agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`) and the two
+`a38_review` and `local_ci` call (`readme_only`, `object_ids`); the modules `account_login` imports for its sign-in
+(`ai_accounts`, `drivers`, `private_file`, `token_keepalive`) are loaded but never called by the runner. The agent
+tool `src/agent_platform` is installed in each VM as well (`/opt/agent-orch`), where the guest runs it for a hosted
+orchestrator; it acts there as the user's client of the hub and falls under rule E-58 and
+[frontend-logic-inventory.md](frontend-logic-inventory.md), not under this inventory (ADR-820 section 1, open
+decision D-820-6). `src/agent_doubles` (test doubles) does not run on a device in production.
 
 Every module of the runner and the guest was read completely, by area; each area has its own file with every item in
 full (where, the names that carry it, kind, what it decides, inputs, what the hub knows today, the consequence when two
@@ -54,10 +58,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 135 | 10 | 4 | 149 |
 | medium | 189 | 21 | 13 | 223 |
-| low | 79 | 19 | 79 | 177 |
-| total | 403 | 50 | 96 | 549 |
+| low | 80 | 19 | 78 | 177 |
+| total | 404 | 50 | 95 | 549 |
 
-549 items in 749 modules; 310 modules decide nothing (their line in the module table names why).
+549 items in 751 modules; 311 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -109,7 +113,7 @@ are their own tasks already and only referenced here.
 | [WP-30](runner-logic-inventory/work-packages.md) | GitHub request budget and answer cache are held once per account | 7 | WP-00, WP-27, ADR-538 P4, ADR-538 P6 (GA-15) | planned |
 | [WP-31](runner-logic-inventory/work-packages.md) | Mail, debug sign-in, Pages deployments and released credentials: one central release check | 11 | WP-00, ADR-538 P4, ADR-538 P7 (CR-34, CR-46) | planned |
 | [WP-32](runner-logic-inventory/work-packages.md) | Key, wrap and setting remnants that leave the device with the strip | 8 | WP-16, WP-02, WP-00, ADR-538 P5 (CR-52), ADR-538 P6, ADR-538 P7 (CR-50, CR-57, SE-61) | planned |
-| [WP-33](runner-logic-inventory/work-packages.md) | Organization skill sets: the source, the pin and the read are decided centrally | 2 | WP-00, WP-26, ADR-538 P4, ADR-538 P7 | planned |
+| [WP-33](runner-logic-inventory/work-packages.md) | Organization skill sets: the source, the pin and the read are decided centrally | 3 | WP-00, WP-26, ADR-538 P4, ADR-538 P7 | planned |
 | [WP-34](runner-logic-inventory/work-packages.md) | Telegram bridge: the hub names the server of a bot, the central executor admits, links, delivers and mirrors | 14 | WP-00, WP-07, WP-13, WP-17, WP-24, ADR-538 P4, ADR-538 P6 (TG-05, TG-12), ADR-538 P7 (TG-06, TG-07, TG-08, TG-13, TG-14) | planned |
 | [WP-LOAD](runner-logic-inventory/work-packages.md) | One load score per device | 16 | - | own task, pull request #819 |
 | [WP-SUB](runner-logic-inventory/work-packages.md) | The hub chooses the subscription of a session | 11 | - | own task, pull request #818 |
@@ -121,7 +125,7 @@ lowers that file's `ceiling` in the same pull request.
 
 `tests/platform/test_runner_decisions.py` keeps this picture true (ADR-820 §6):
 
-- every module of `src/agent_runner`, `src/agent_guest` and the seven legacy modules the runner imports has a line in
+- every module of `src/agent_runner`, `src/agent_guest` and the nine legacy modules of ADR-820 section 1 has a line in
   the module table below, and that line names every item the allow-list gives the module's names;
 - every name of the device code with the shape of a decision (a function named after a choice, ranking, estimate,
   fallback, retry, admission, schedule, election or policy; a numeric module or class constant named after a time
@@ -390,7 +394,7 @@ covers that.
 | GU-16 | medium | moves | retry-policy, threshold, local-state | `src/agent_guest/delivery.py` `Delivery._watch` (716), `Delivery._tools_missing` (732); `src/agent_guest/config.py` `load_config` (137); `src/agent_guest/sessions.py` `SessionManager.restart` (837) | after 25 s without the agent's `tools/list` the agent is started again with a new token, at most twice; then the session ends `agent_start_failed`. | WP-10 |
 | GU-20 | medium | moves | schedule, threshold, measure-decide, local-state | `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (65, 76) | when the directories, user and harness file of an ended session are removed: a subagent at once; a main session 1 h after an export that began after its end, 15 min under disk pressure (below 30 % free), 7 days in any case; every minute. | WP-10 |
 | GU-22 | medium | moves | measure-decide, local-state | `src/agent_guest/draftpr.py` `observe` (154), `event` (178), `_first` (141), `checkout_repo` (87); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127) | whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`. | WP-10 |
-| GU-31 | medium | moves | policy-check, measure-decide | `src/agent_cli/a38_review.py` `check_comment` (2375), `select_review_comment` (1710), `second_run_status` (1624), `_covering_review_heads` (2073), `review_rules_bound` (1976), `parse_review_block` (177); reached from `src/agent_runner/github/a38.py`, `src/agent_runner/ci/github.py` `_block_ok`, `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/github/text_rules.py` | whether a review comment would count for the A38 guard (author, posted after the head commit, lanes, prompt sentence, markdown-only rule, covered head) before `github.comment` posts it; and, through `parse_review_block`, which head a comment names for the holds in the runner. | WP-29 |
+| GU-31 | medium | moves | policy-check, measure-decide | `src/agent_cli/a38_review.py` `check_comment` (2375), `select_review_comment` (1710), `second_run_status` (1624), `_covering_review_heads` (2073), `review_rules_bound` (1976), `parse_review_block` (177); `src/agent_cli/readme_only.py` `pull_is_markdown_only` (the markdown-only rule); reached from `src/agent_runner/github/a38.py`, `src/agent_runner/ci/github.py` `_block_ok`, `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/github/text_rules.py` | whether a review comment would count for the A38 guard (author, posted after the head commit, lanes, prompt sentence, markdown-only rule, covered head) before `github.comment` posts it; and, through `parse_review_block`, which head a comment names for the holds in the runner. | WP-29 |
 | GU-34 | medium | moves | threshold, retry-policy, admit | `src/agent_guest/delivery.py` `Delivery.deliver` (424), `Delivery._wait_ready` (526), `Delivery._refuse` (659) | how long a prompt waits for a starting session (120 s) and for the agent program to accept it, how often typing is retried (3), and that the prompt is refused `delivery_failed` after that. | WP-10 |
 | GU-35 | medium | moves | policy-check, choose | `src/agent_guest/contexts.py` `_transcript` (423) | which files of the agent program's directory go into a checkpoint: the conversation, its companion directory and its todos, but not the agent program's file history (since develop d20d3fd, #797), and never settings, credentials or hooks. | WP-11 |
 | MI-04 | medium | moves | threshold, admit | `src/agent_runner/config.py` `_INTEGERS` (156, 177); used in `workvm/service.py` (708), `mac/service.py` (136) | After how many seconds a `workvm.request` or `mac.request` that found no room fails instead of waiting. | WP-00 |
@@ -516,6 +520,7 @@ covers that.
 | WV-13 | medium | stays | measure-decide | `src/agent_runner/workvm/manager.py` `WorkVms.pressure_pass` (1692) | that idle work VMs are stopped when the host's really free memory falls below the reserve. | - |
 | WV-19 | medium | stays | admit, measure-decide, threshold | `src/agent_runner/workvm/manager.py` `WorkVms._availability` (850), `WorkVms._ready_image` (864), `WorkVms._volume_back` (881) | refuses every start (`workvm_unavailable`) without slots, a ready image, the volume or the boundary, and waits up to 90 s for the volume. | - |
 | WV-21 | medium | stays | policy-check, threshold | `src/agent_runner/workvm/firewall.py` `BLOCKED_V4` (157), `BLOCKED_V6` (181), `resolvers` (197), `_render` (276), `watch_script` (343); `service.py` `BANDWIDTH_MBIT` (81) | what a work VM may reach: only the tunnel interface, never private or special ranges, never port 25, fixed public resolvers, fixed state limits; the watcher kills the slot accounts' processes without the hook. | - |
+| AD-04 | low | moves | policy-check | `src/agent_guest/skills.py` `check` (106), `imitates` (89) | that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files or a set over the size bounds, or a `SKILL.md` that imitates a line only the platform writes. | WP-33 |
 | AG-01 | low | moves | threshold, fallback | `src/agent_guest/mcp.py` `forward_query` (200); `src/agent_guest/mcp_tools/_forward/__init__.py` `read` (71), `waiting_read` (129), `workvm` (162); `src/agent_guest/mcp_tools/request_operation.py` `wait_for` (80), `ask` (87); `src/agent_guest/control_routes/pending.py` `wait` (72) | after how many seconds without the runner's answer a read tool ends with the tool error `timeout` (10 s, 20 s without a named wait, at most 33 s), a work VM or browser tool ends with `timeout` (the call's `wait_seconds`, 30 s when it names none, at most 33 s), and `request_operation` answers `pending` instead of the result (20 s, for `mail.find` up to 320 s). | WP-10 |
 | AG-02 | low | moves | retry-policy | `src/agent_guest/mcp.py` `McpServer.tools_listed` (339), `McpServer._report_again` (354) | that a report the control process could not take (`unavailable`) is repeated every second, at most 30 times, and then dropped; without the report the watcher of GU-16 counts the tools as missing and starts the agent again. | WP-10 |
 | AR-02 | low | moves | schedule | `src/agent_runner/sync/ws.py` `WsClient._next_beat` (286), `HEARTBEAT_S` (136) | that the heartbeat frame with the capacity, the sessions and the VMs is sent every 15 s, and earlier only when a VM changed its state. | WP-17 |
@@ -614,7 +619,6 @@ covers that.
 | VM-37 | low | removed | schedule | `src/agent_runner/vm/tasks.py` `run_pool` (181), constants (50-52) | that refill, switch, clean-up, test-VM deletion, replace and rebuild run every 60 s and after each assignment, in this order. | WP-01 |
 | VM-57 | low | removed | threshold, measure-decide | `src/agent_runner/threads.py` `Watch.check` (125) | that an alert line is written above 2048 threads and re-armed below 1536. | WP-01 |
 | WV-37 | low | removed | choose | `src/agent_runner/workvm/manager.py` `WorkVms._start` (3691-3692) | which user an implicitly started VM is attributed to: the session's acting user at that moment, read on the device. | WP-03 |
-| AD-04 | low | stays | policy-check | `src/agent_guest/skills.py` `check` (106), `imitates` (89) | that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files or a set over the size bounds, or a `SKILL.md` that imitates a line only the platform writes. | - |
 | AG-03 | low | stays | schedule | `src/agent_guest/control_routes/journal_checkpoint.py` `tick` (26), `startup` (36) | that the journal's write-ahead log is copied into the database every 5 s, which bounds the journal records (events and operation requests of the sessions) a crash of the VM's kernel can take with it. | - |
 | AG-04 | low | stays | choose | `src/agent_guest/transcript.py` `TranscriptFollower._candidates` (495), `TranscriptFollower._choose` (508), `TranscriptFollower.step` (539) | which conversation file of the session's project directory is read and reported as the session's conversation ID: at first the one of the stored ID, otherwise the regular file of the session user with the newest change time; a newer file replaces the current one after that was read to its end. | - |
 | AR-01 | low | stays | schedule | `src/agent_runner/inbox/pull.py` `Inbox.loop` (373), `PERIOD_S` (57) | that the inbound events are pulled every 30 s, besides every pull a hint or a reconnect asks for, and that a failed pull is tried again only after that period. | - |
@@ -628,7 +632,7 @@ covers that.
 | CT-28 | low | stays | schedule, threshold, policy-check | `src/agent_runner/sync/outbox.py` `prune` (643), `purge_recordings` (588); `src/agent_runner/sync/tasks.py` `purge_recordings` (51) | that acknowledged items are kept for 1 hour, and that unsent `session.terminal` events are deleted before the first push (rule E-46). | - |
 | CT-33 | low | stays | measure-decide, threshold, local-state | `src/agent_runner/store/pool.py` `store_size` (418), `session_connections` (407), `read_connections` (413), `open_store` (444), `StorePool.putconn` (355); `src/agent_runner/store/cluster.py` `ensure_connections` (429), `ensure_files` (466), `ensure_durable` (410) | the number of database connections from the host's memory (or `STORE_CONNECTIONS`), the read lane's share, how long a request waits, when a connection is retired, and the cluster's durability and file limits. | - |
 | CT-36 | low | stays | admit, threshold, schedule | `src/agent_runner/metrics/outbox.py` `OutboxSink.offer` (195) | that samples wait while the WebSocket is closed or the outbox backlog is 1000 or more (other items go first), and that samples older than 48 h are deleted. | - |
-| DV-06 | low | stays | admit, policy-check | `src/agent_guest/orchestrator.py` `Orchestrator.telegram` (520), `TELEGRAM_REFUSALS` (105), `CAUSE_RE` (112); `src/agent_guest/control_routes/orchestrator.py` `telegram` (87) | that a text is handed to the orchestrator's tool only for the session the guest holds as claimed orchestrator, in a running state and with a known task; and which control code each refusal of the tool becomes (`state_conflict`, `request_invalid`, `id_conflict`, everything else `unavailable` = outcome unknown), which the runner uses to keep, drop or repeat the text (TG-07). | - |
+| DV-06 | low | stays | admit, policy-check | `src/agent_guest/orchestrator.py` `Orchestrator.telegram` (520), `TELEGRAM_COMMAND` (104), `TELEGRAM_REFUSALS` (105), `CAUSE_RE` (112); `src/agent_guest/control_routes/orchestrator.py` `telegram` (87) | that a text is handed to the orchestrator's tool only for the session the guest holds as claimed orchestrator, in a running state and with a known task; and which control code each refusal of the tool becomes (`state_conflict`, `request_invalid`, `id_conflict`, everything else `unavailable` = outcome unknown), which the runner uses to keep, drop or repeat the text (TG-07). | - |
 | GB-38 | low | stays | local-state | `src/agent_runner/github/snapshot.py` `fresh`, `remove` (85-102) | that an operation works in an empty scratch directory of its own and removes it when it ends. | - |
 | GU-04 | low | stays | policy-check | `src/agent_guest/policy.py` `Policy._paths` (373), `Policy._check_write` (405); `src/agent_guest/files.py` `path_ok` (165); `src/agent_guest/sandbox/settings.py` `EDIT_DENIED_PATHS` (105) | whether a file tool call stays inside the workspace, and which names (the agent program's instruction and configuration files, `.git`, `.gitconfig`) are never written, imported or exported. | - |
 | GU-05 | low | stays | policy-check | `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (206-215), `_ask` (152); `src/agent_guest/policy.py` `question_text` (201) | that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied. | - |
@@ -726,7 +730,9 @@ covers that.
 | `src/agent_cli/account_login.py` | GU-32, GU-36 |
 | `src/agent_cli/keys.py` | none - signed text formats |
 | `src/agent_cli/local_ci.py` | none - report block parsing |
+| `src/agent_cli/object_ids.py` | none - format: the shape of a commit ID |
 | `src/agent_cli/pg.py` | GU-33 |
+| `src/agent_cli/readme_only.py` | GU-31 |
 | `src/agent_cli/store.py` | none - exception type only |
 | `src/agent_guest/__init__.py` | none - version constant only |
 | `src/agent_guest/__main__.py` | none - command line entry |

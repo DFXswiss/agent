@@ -67,7 +67,7 @@ section 6, the exception for a decision the inventory missed). Line numbers refe
 - inputs: the `harness.skills` of the session request.
 - hub knows today: the outcome of the start.
 - two devices differ: guests of different goldens refuse different sets, so a set starts on one VM and fails on another.
-- verdict: stays
-- why: the guest is the last party before the files reach the session's sandbox; it protects the sandbox and the harness lines of the platform from content it installs (the protected names, the imitated platform lines, the memory bounds), which is the interlock of ADR-820 section 3 item 4 and fails loudly. The bounds are the same as the sender's (`skills.manifest`), so the checks agree while both run the same release.
+- verdict: moves
+- why: the checks are a rule on content (`policy-check`), not a physical necessity of ADR-820 section 3: the rule and its bounds are the sender's (`skills.manifest`, WP-33), so the hub - for the sealed set the central executor - checks a set once and sends the rule's parameters (protected segments, platform lines, size bounds) with it; the guest applies what it is sent (ADR-820 section 1, D-820-5), refuses loudly where it is missing and decides nothing of its own.
 - adr538: none
 - risk: low

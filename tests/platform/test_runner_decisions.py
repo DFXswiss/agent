@@ -50,8 +50,12 @@ LEGACY_MODULES = (
     "agent_cli.a38_review",
     "agent_cli.a38_errors",
     "agent_cli.local_ci",
+    "agent_cli.readme_only",
+    "agent_cli.object_ids",
 )
-"""The legacy modules the runner imports (ADR-820 section 1); they run on the device with it."""
+"""The legacy modules whose code runs on the device (ADR-820 section 1): the seven the runner imports and the two
+`a38_review` and `local_ci` call. The modules `account_login` imports (`ai_accounts`, `drivers`, `private_file`,
+`token_keepalive`) are loaded but never called from the part the runner uses (`Mailbox` and its helpers)."""
 
 NOT_A_DECISION = {
     "transport": "a mechanic of reaching the hub, a VM or a process (request timeout, reconnect, poll of an I/O)",

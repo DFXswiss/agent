@@ -31,7 +31,7 @@
 - hub knows today: the frames as they arrive; its scheduler and its failover jobs work with their own time constants (`src/agent_hub/failover/jobs.py`), and no place was found where it sends the interval to the device.
 - two devices differ: a device with a longer interval is placed on older capacity figures and is taken for lost later or earlier than the hub's failover time assumes.
 - verdict: moves
-- why: the hub sends the heartbeat interval with the answer to the connect or with the device state, next to its own failover time; the device keeps a default only until the first answer.
+- why: the hub sends the heartbeat interval with the answer to the connect or with the device state, next to its own failover time; until the connect answer names it the device sends no heartbeat frame of its own schedule, and a missing interval fails `decision_missing heartbeat_interval`.
 - adr538: none
 - risk: low
 

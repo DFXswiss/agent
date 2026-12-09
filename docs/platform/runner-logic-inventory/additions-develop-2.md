@@ -82,7 +82,7 @@ Every hunk of the diff fc9d22e..ffdd2a3 of the device packages (`src/agent_runne
 - risk: medium
 
 ### DV-06  The guest admits a Telegram text from its own view of the orchestrator and classes the tool's refusals
-- where: `src/agent_guest/orchestrator.py` `Orchestrator.telegram` (520), `TELEGRAM_REFUSALS` (105), `CAUSE_RE` (112); `src/agent_guest/control_routes/orchestrator.py` `telegram` (87)
+- where: `src/agent_guest/orchestrator.py` `Orchestrator.telegram` (520), `TELEGRAM_COMMAND` (104), `TELEGRAM_REFUSALS` (105), `CAUSE_RE` (112); `src/agent_guest/control_routes/orchestrator.py` `telegram` (87)
 - names: `agent_guest.orchestrator:Orchestrator.telegram`, `agent_guest.orchestrator:TELEGRAM_REFUSALS`, `agent_guest.orchestrator:TELEGRAM_COMMAND`
 - kind: admit, policy-check
 - decides: that a text is handed to the orchestrator's tool only for the session the guest holds as claimed orchestrator, in a running state and with a known task; and which control code each refusal of the tool becomes (`state_conflict`, `request_invalid`, `id_conflict`, everything else `unavailable` = outcome unknown), which the runner uses to keep, drop or repeat the text (TG-07).

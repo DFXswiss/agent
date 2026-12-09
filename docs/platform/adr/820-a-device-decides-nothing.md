@@ -6,7 +6,7 @@ on the device, as section 7 lists.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
-- Summary: Rule E-62 took credentials and session content off the runner device; rule E-70 takes every decision off the device as well. A device of the platform - the runner on its host and the guest agent in each of its VMs - measures and reports, executes what the hub sends and reports back; every choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and sent as a result. What stays on the device is a closed list of physical necessities. Where the device cannot carry out an instruction it fails visibly instead of falling back on a rule of its own. The inventory `runner-logic-inventory.md` lists every decision the device makes today with its verdict and the work packages that move them; the guard `tests/platform/test_runner_decisions.py` fails on every new one.
+- Summary: Rule E-62 took credentials and session content off the runner device; rule E-70 takes every decision off the device as well. A device of the platform - the runner on its host and the guest agent in each of its VMs - measures and reports, executes what the hub sends and reports back; every choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and sent as a result. What stays on the device is a closed list of physical necessities. Where the device cannot carry out an instruction it fails visibly instead of falling back on a rule of its own. The inventory `runner-logic-inventory.md` lists every decision the device makes today with its verdict and the work packages that move them; the guard `tests/platform/test_runner_decisions.py` fails on every new name of the device that has the shape of a decision, and the review rule covers what the scan cannot see.
 
 The owner, 2026-12-08: „Stell bitte auch sicher, dass nicht andere Logik-Sachen, die ganz klar zum Hub gehören, auf dem
 lokalen Gerät sind. Bitte alles gründlich prüfen und sicherstellen, dass alles, was grundsätzlich zentral gehört, auch
@@ -33,8 +33,15 @@ das zu tun, was der Hub ihnen vorgibt.“ (Numbered after its pull request, `adr
 - **Device** means the code that runs on a device of the platform: the runner (`src/agent_runner`, also the CI
   controller `agent-ci` of a pool device and the Mac controller) on its host, and the guest agent (`src/agent_guest`)
   in each of its VMs. The legacy modules the runner imports (`agent_cli.pg`, `keys`, `account_login`, `store`,
-  `a38_review`, `a38_errors`, `local_ci`) count with the runner. The central executor of ADR-538 is not a device in
-  this sense: it is central.
+  `a38_review`, `a38_errors`, `local_ci`) and the two that `a38_review` and `local_ci` call (`readme_only`,
+  `object_ids`) count with the runner. The modules `account_login` imports for its sign-in (`ai_accounts`, `drivers`,
+  `private_file`, `token_keepalive`) are loaded with it but never called by the runner, which uses only `Mailbox` and
+  its helpers; they do not count. The central executor of ADR-538 is not a device in this sense: it is central.
+- The agent tool (`src/agent_platform`) is installed on the device as well: the golden copies it to `/opt/agent-orch`
+  of each VM, where the guest runs it for a hosted orchestrator (`spec/05-runner.md` section 17.4). There it acts as
+  the user's client of the hub, as on a laptop, not as logic of the device; it falls under the client rule
+  [E-58](../KONZEPT.md#e-58) and `frontend-logic-inventory.md`, not under this decision. Whether its copy in the
+  guest should count as device is open (section 8, D-820-6).
 - **Centrally** means the hub. Where a decision needs content the hub must not read (zero-knowledge hub, ADR-003,
   [§5](../KONZEPT.md#k-5)) - for example the size declaration in a session's script or the text of a comment - it is made by the
   central executor of ADR-538, or, while ADR-538 §4a keeps a check on content in the session's guest, by the guest
@@ -68,7 +75,8 @@ Only these, each named with its reason in the inventory:
    reacts to - never by choosing another way itself.
 
 Measuring and reporting the device's own state is not a decision and stays; using it locally to choose, refuse or
-schedule is a decision and moves.
+schedule is a decision and moves. A name that decides nothing at all is no decision either: the name of a protocol,
+a format or a parser, and a test vector (the reasons `format` and `test` of section 6).
 
 ### 4. How the hub gives the decision
 
@@ -94,13 +102,14 @@ be carried out.
 ### 6. The guard
 
 - `tests/platform/test_runner_decisions.py` scans the code of section 1 - `src/agent_runner`, `src/agent_guest` and
-  the seven legacy modules the runner imports - for the shapes a decision takes: a function named after a choice,
+  the nine legacy modules of section 1 - for the shapes a decision takes: a function named after a choice,
   ranking, estimate, fallback, retry, admission, schedule, election or policy; a numeric module or class constant named
   after a time limit, interval, retry, hold, window, share or threshold, also one bound by tuple unpacking; a `min` or
   `max` with `key=`; a call of `random`, also through an alias or a function imported from it. It checks every runner
   setting (`agent_runner.config.NAMES`) as well.
 - Every name it finds is listed in one file of `tests/platform/runner_decisions/`: `not-decisions.json` with one of
-  the reasons of section 3 why it decides nothing (`transport`, `bound`, `physics`, `format`, `crypto`, `test`),
+  the reasons of section 3 why it decides nothing (`transport`, `bound`, `physics`, `crypto` of its list, `format` and
+  `test` of its last paragraph),
   `stays.json` with an inventory item of the verdict `stays`, or the file of the work package that holds its item
   (`WP-00.json`, ..., `WP-SUB.json`) for the verdicts `moves` and `removed`. A name no file holds fails the suite (a
   new decision); a listed name the scan no longer finds fails as well (a stale entry), so the lists shrink with every
@@ -146,6 +155,8 @@ The simplest reading of the owner's words is applied; each can be changed by the
   organization's admin keeps there (section 1).
 - **D-820-5 Content checks.** A decision that needs sealed content is made by the central executor or by the guest from
   a rule the hub sends, not by the hub application, which stays blind.
+- **D-820-6 The agent tool in the guest is a client.** The copy of `src/agent_platform` the guest runs for a hosted
+  orchestrator is the user's client of the hub and falls under E-58, not under this decision (section 1).
 
 ## Consequences
 

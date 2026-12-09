@@ -2121,7 +2121,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Vorgabe nicht ausführen, scheitert es sichtbar; es weicht nie still auf eine eigene Regel aus. „Zentral“ heisst der
   Hub; wo die Entscheidung Inhalte braucht, die der Hub nicht lesen darf, der zentrale Ausführungsdienst von
   [E-62](#e-62). Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum
-  Review-Befund, und `tests/platform/test_runner_decisions.py` schlägt bei jeder neuen Entscheidung auf dem Gerät an.
+  Review-Befund, und `tests/platform/test_runner_decisions.py` schlägt bei jedem neuen Namen auf dem Gerät an, der
+  die Form einer Entscheidung hat (ein Netz, kein Beweis: den Rest findet der Review).
 - **Wortlaut:** „Stell bitte auch sicher, dass nicht andere Logik-Sachen, die ganz klar zum Hub gehören, auf dem lokalen
   Gerät sind. Bitte alles gründlich prüfen und sicherstellen, dass alles, was grundsätzlich zentral gehört, auch zentral
   abläuft. Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu

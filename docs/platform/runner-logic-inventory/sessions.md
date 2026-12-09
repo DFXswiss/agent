@@ -482,7 +482,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: the task's model it sent; the outcome through the next transition's `model_id`.
 - two devices differ: after a daemon restart the memory is empty and a cleared task model is not applied; with different catalogs the "default" resolves to different models.
 - verdict: moves
-- why: the hub knows the task's model and the session's model; it should order "resume session S on model M" (pull request #818); `develop` #791 removed the switch of a running session, so of this code only `Deliverer._send_ready` is left, and the item closes with the package that names the model of a resumed session).
+- why: the hub knows the task's model and the session's model; it should order "resume session S on model M" (pull request #818); `develop` #791 removed the switch of a running session, so of this code only `Deliverer._send_ready` is left, and the item closes with the package that names the model of a resumed session.
 - adr538: P3
 - risk: medium
 
