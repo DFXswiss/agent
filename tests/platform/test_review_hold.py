@@ -587,7 +587,8 @@ def test_without_an_app_nothing_is_delegated_and_no_status_is_read() -> None:
 
 def test_a_release_pull_request_is_never_delegated() -> None:
     """ADR-817: the release pull request runs its suites here, also when the controller checks it under its release
-    rule; its statuses are not even read. ADR-854: only the label `CI` or ready for review starts them."""
+    rule; its statuses are not even read. ADR-854: only the label `CI` starts them; ready for review is no request for
+    them."""
     for state in ("pending", "failure", "success"):
         github = GitHub()
         github.set(STATUSES, 200, [status(state=state)])
