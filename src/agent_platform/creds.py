@@ -390,7 +390,11 @@ def move_github_release(account: Account, identity: str, promote: Callable[[], o
     try:
         promote()
     except BaseException:
-        release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))
+        try:
+            release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))
+        except PlatformError as error:
+            # the mark did not move and the release could not be given back: the answer names it, as below
+            raise PlatformError("hub_refused", reason="github_release_not_given_back", wgs=wgs) from error
         raise
     try:
         release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))

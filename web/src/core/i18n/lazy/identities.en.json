@@ -3,6 +3,7 @@
   "load-failed": "The GitHub accounts could not be loaded: {reason}",
   "unverified": "The organization is being checked…",
   "failed": "The change failed: {reason}",
+  "release-not-given-back": "The account did not become primary, and the release taken off for the change could not be given back: the connection acts in no workgroup. Check these workgroups again under the release of your GitHub connection and save:",
   "release-not-moved": "The account is primary now, but its release could not be written: the connection acts in no workgroup. Check these workgroups again under the release of your GitHub connection and save:",
   "outdated": "Some devices of this organization must be updated first.",
   "outdated.devices": "Some devices of this organization must be updated first: {devices}.",

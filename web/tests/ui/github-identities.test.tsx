@@ -188,6 +188,32 @@ describe('own accounts in the settings', () => {
     expect(screen.queryByTestId('github.accounts.failed')).toBeNull();
   });
 
+  it('names the release that could not be given back after a refused promotion (ADR-636)', async () => {
+    const { t, hub } = await setup();
+    const primary = await sealed(t, { body: { ...BODY, use: { wgs: [t.wg] } } });
+    own(hub, OWN, primary, { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    let stored: unknown = primary;
+    const puts: unknown[] = [];
+    t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+    t.client.on('PUT /v1/me/credentials/github', (body) => {
+      puts.push(body);
+      if (puts.length > 1) throw new HubError('forbidden', 403); // the give-back
+      stored = (body as { record: unknown }).record;
+      return { version: 2 };
+    });
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    settings(t);
+    const items = await screen.findAllByTestId('github.accounts.item');
+    fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+    const alert = await screen.findByTestId('github.accounts.release-not-moved');
+    expect(alert).toHaveAttribute('data-promoted', 'false');
+    expect(alert).toHaveTextContent('did not become primary');
+    expect(screen.getByTestId(`github.accounts.release-not-moved.${t.wg}`).textContent).not.toBe('');
+  });
+
   it("lists only the user's own accounts, never a company account of the organization", async () => {
     const { t, hub } = await setup();
     own(hub, OWN, await sealed(t), { primary: true });

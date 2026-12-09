@@ -179,6 +179,20 @@ describe('moveGithubRelease', () => {
     await expect(moved).rejects.toMatchObject({ code: 'github_release_not_moved', wgs: [t.wg] });
   });
 
+  it('names the workgroups when the release cannot be given back after a refused promotion', async () => {
+    const { t, hub } = await world();
+    await releaseGithub(t.context, [t.wg]);
+    const refused = async (): Promise<void> => {
+      hub.failPut = [new HubError('forbidden', 403)]; // the give-back is refused as well
+      throw new HubError('not_found', 404);
+    };
+    await expect(moveGithubRelease(t.context, OTHER, refused)).rejects.toMatchObject({
+      code: 'github_release_not_given_back',
+      wgs: [t.wg],
+      promoted: false,
+    });
+  });
+
   it('promotes nothing when the key of the primary record cannot be read for a fault of the hub', async () => {
     const { t } = await world();
     await releaseGithub(t.context, [t.wg]);

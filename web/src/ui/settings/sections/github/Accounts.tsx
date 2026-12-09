@@ -78,8 +78,9 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  // "make primary" moved the mark but not the release (`ReleaseNotMoved`): the workgroups to release it to again
-  const [notMoved, setNotMoved] = useState<readonly string[] | null>(null);
+  // "make primary" took the release off but could not write it again (`ReleaseNotMoved`): the workgroups to release it
+  // to again, whether the mark moved or not
+  const [notMoved, setNotMoved] = useState<ReleaseNotMoved | null>(null);
   const releasable = useReleasable();
   const userId = useStore((current) => current.me.userId, app.store);
   // the user's own: every identity but the company accounts (only those are owned by the organization) of this user
@@ -100,7 +101,7 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
       refresh();
     } catch (caught) {
       if (caught instanceof ReleaseNotMoved) {
-        setNotMoved(caught.wgs);
+        setNotMoved(caught);
         refresh();
       } else setFailed(requestErrorCode(caught));
     } finally {
@@ -188,9 +189,9 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
         ))}
       </ul>
       {notMoved !== null && (
-        <div role="alert" data-testid="github.accounts.release-not-moved">
-          <p>{t('identities.release-not-moved')}</p>
-          {notMoved.map((wg) => (
+        <div role="alert" data-testid="github.accounts.release-not-moved" data-promoted={notMoved.promoted}>
+          <p>{t(notMoved.promoted ? 'identities.release-not-moved' : 'identities.release-not-given-back')}</p>
+          {notMoved.wgs.map((wg) => (
             <p key={wg} className="pl-4" data-testid={`github.accounts.release-not-moved.${wg}`}>
               <WorkgroupLabel
                 org={releasable.get(wg)}

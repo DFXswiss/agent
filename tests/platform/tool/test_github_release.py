@@ -114,6 +114,29 @@ def test_a_release_lost_after_the_promotion_names_its_remedy(monkeypatch: pytest
     assert (given, promoted) == ([[], [WG]], [True])
 
 
+def test_a_release_that_cannot_be_given_back_names_its_remedy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 at c2f5b90: the hub refuses the promotion and the release taken off for the move cannot be given back -
+    running `github primary` again would find no release, so the answer names the workgroups instead."""
+    given: list[list[str]] = []
+
+    def release(_account: Any, _kind: str, args: Any) -> dict[str, Any]:
+        given.append(list(args.wg))
+        if args.wg:
+            raise PlatformError("hub_refused", reason="github_changed")
+        return {}
+
+    def refused() -> None:
+        raise PlatformError("hub_refused", reason="not_found")
+
+    monkeypatch.setattr(creds, "github_release", lambda _account: ("old", [WG]))
+    monkeypatch.setattr(creds, "release_record", release)
+    with pytest.raises(PlatformError) as failed:
+        creds.move_github_release(cast(Any, object()), "new", refused)
+    assert failed.value.fields == {"reason": "github_release_not_given_back", "wgs": [WG]}
+    assert "credentials release-github --wg" in str(failed.value.to_json()["next"])
+    assert given == [[], [WG]]
+
+
 def test_a_version_written_meanwhile_is_never_overwritten(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

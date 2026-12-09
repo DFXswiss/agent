@@ -90,14 +90,18 @@ export async function releaseGithub(context: RequestsContext, wgs: readonly stri
 
 const NOTHING = { id: null, wgs: [] } as const;
 
-/** The mark moved, but the release could not be given to the new primary record: the connection is released to no
- *  workgroup now, and `wgs` names the workgroups to release it to again (the agent tool's `github_release_not_moved`). */
+/** The release taken off for a move could not be written again: the connection is released to no workgroup now, and
+ *  `wgs` names the workgroups to release it to again. `promoted`: the mark moved, but the release could not be given to
+ *  the new primary record (the agent tool's `github_release_not_moved`); else the promotion was refused and the release
+ *  could not be given back (`github_release_not_given_back`). */
 export class ReleaseNotMoved extends RequestError {
   readonly wgs: readonly string[];
+  readonly promoted: boolean;
 
-  constructor(wgs: readonly string[]) {
-    super('github_release_not_moved');
+  constructor(wgs: readonly string[], promoted: boolean) {
+    super(promoted ? 'github_release_not_moved' : 'github_release_not_given_back');
     this.wgs = wgs;
+    this.promoted = promoted;
   }
 }
 
@@ -128,8 +132,8 @@ async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; 
  * of the agent tool's `creds.move_github_release`): it is taken off the record that stops being primary first and
  * given to the new primary record afterwards, so a demoted record never keeps a release it no longer shows - made
  * primary again, it would release every own account once more. A refused `promote` gives the release back to the record
- * that stays primary; a release that cannot be given afterwards is `ReleaseNotMoved` with its workgroups (less released,
- * never more). A primary record this device cannot open has no release to move: it keeps its `use` (ADR-636, Rollout).
+ * that stays primary; a release that cannot be given back, or given afterwards, is `ReleaseNotMoved` with its
+ * workgroups (less released, never more). A primary record this device cannot open has no release to move: it keeps its `use` (ADR-636, Rollout).
  * The three writes read nothing back (`writeRelease`), so only a failed write counts as one; the caller reads the
  * settings state again afterwards.
  */
@@ -147,12 +151,16 @@ export async function moveGithubRelease(
   try {
     await promote();
   } catch (error) {
-    await writeRelease(context, wgs);
+    try {
+      await writeRelease(context, wgs);
+    } catch {
+      throw new ReleaseNotMoved(wgs, false);
+    }
     throw error;
   }
   try {
     await writeRelease(context, wgs);
   } catch {
-    throw new ReleaseNotMoved(wgs);
+    throw new ReleaseNotMoved(wgs, true);
   }
 }

@@ -233,7 +233,8 @@ released record as unverifiable (`params_invalid`) until they are updated, which
 on another own account moves the release with the primary role (`creds.move_github_release` in the agent tool,
 `moveGithubRelease` in the web): the release is taken off the record that stops being primary first and given to the
 new primary record afterwards, so a demoted record keeps no `use` that would count again once it is made primary again.
-A promotion the hub refuses gives the release back to the record that stays primary; a release that cannot be read for
+A promotion the hub refuses gives the release back to the record that stays primary (a give-back that fails as well is
+`github_release_not_given_back` with its workgroups); a release that cannot be read for
 a fault of the hub promotes nothing; a release that cannot be given to the new primary record afterwards leaves less
 released, never more, and the answer names its workgroups (`github_release_not_moved`, the web's `ReleaseNotMoved`).
 Limit: a primary record the promoting client cannot open (no key of its epoch, an author that no longer writes) has no
