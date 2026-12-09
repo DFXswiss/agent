@@ -1,0 +1,20 @@
+# GUEST-FSCRYPT – contract changes
+
+Additive. The guest encrypts each session folder with fscrypt under a key the runner derives from the task key, so
+the task wipe of ADR-776, which destroys the task key, leaves only ciphertext of the folder (ADR-776 section 4).
+
+## Guest API
+- `guest/sessions-create.request.json`: new optional `fs_key`, the session folder's key - 64 bytes as 86 base64url
+  characters without padding (`^[A-Za-z0-9_-]{86}$`). The guest adds it to the file system's keyring and sets an
+  fscrypt v2 policy on the new, empty session directory before anything is written there; on a resume it adds the key
+  again. A refusal of the kernel is `sandbox_failed`. The runner sends it with every start and resume, only to a guest
+  of this change (`agent_runner.subagents.guest_features.FSCRYPT`); an older guest gets no key and keeps the folder as
+  before.
+- `POST /v1/contexts/{id}/stage`: new optional header `X-Folder-Key` (the same key): the staging directory is encrypted
+  with it; a malformed key is `400 request_invalid`, a refusal of the kernel `503 unavailable`.
+- `guest/session-control.request.json` (`purge`, ADR-776): `503 unavailable` has the new `detail.cause` `key_left`
+  while the kernel keeps the folder key of the session's directory or staging (files still in use); the runner asks
+  again as for `journal_unacked` and `user_left`.
+- Guest change file: `src/agent_guest/contract_changes/GUEST-FSCRYPT.json`.
+- Fixtures: `guest/sessions-create.request/valid/folder-key.json`,
+  `guest/sessions-create.request/invalid/folder-key-short.json`.

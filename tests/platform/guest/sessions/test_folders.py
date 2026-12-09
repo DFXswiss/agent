@@ -12,6 +12,8 @@ import errno
 import hashlib
 import os
 import secrets
+import struct
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ import pytest
 
 from agent_guest import contexts, fscrypt, sessions
 from agent_guest.control import ControlContext
+from agent_guest.state import StateError
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import SESSION, request
 from tests.platform.guest.sessions.test_contexts import exported_archive
@@ -34,6 +37,7 @@ class FakeKernel:
         self.added = 0
         self.policies: dict[int, bytes] = {}
         self.fail: dict[int, int] = {}
+        self.busy = False
 
     def ioctl(self, fd: int, request: int, arg: Any, mutate: bool = False) -> Any:
         if request in self.fail:
@@ -56,7 +60,16 @@ class FakeKernel:
             identifier = bytes(arg[8:24])
             if identifier not in self.keys:
                 raise OSError(errno.ENOKEY, "no key")
+            if self.busy:  # files still in use: removed only in part
+                arg[40:44] = struct.pack("=I", fscrypt.REMOVAL_FILES_BUSY)
+                return 0
             del self.keys[identifier]
+            return 0
+        if request == fscrypt.GET_POLICY_EX:
+            found = self.policies.get(os.fstat(fd).st_ino)
+            if found is None:
+                raise OSError(errno.ENODATA, "no policy")
+            arg[8:32] = fscrypt._POLICY.pack(2, 1, 4, 3, bytes(4), found)
             return 0
         raise AssertionError(hex(request))
 
@@ -136,12 +149,109 @@ def test_the_purge_removes_the_key_and_waits_while_the_kernel_refuses(
     manager.stop(SESSION)
     context.journal.ack(context.journal.head)
     kernel.fail[fscrypt.REMOVE_KEY] = errno.EBUSY
-    assert manager.purge(SESSION) == "user_left"  # asked again: the folder stays until its key is gone
+    assert manager.purge(SESSION) == "key_left"  # asked again: the folder stays until its key is gone
     assert Path(manager.paths.session_dir(SESSION)).exists()
     del kernel.fail[fscrypt.REMOVE_KEY]
+    kernel.busy = True  # removed only in part (files still in use): asked again as well
+    assert manager.purge(SESSION) == "key_left"
+    assert kernel.keys
+    assert Path(manager.paths.session_dir(SESSION)).exists()
+    kernel.busy = False
     assert manager.purge(SESSION) is None
     assert kernel.keys == {}
     assert not Path(manager.paths.session_dir(SESSION)).exists()
+
+
+def test_a_start_that_fails_after_its_folder_was_encrypted_takes_the_key_with_it(
+    manager: sessions.SessionManager, kernel: FakeKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(errno.EPERM, "refused")
+
+    monkeypatch.setattr(manager.system, "chown", refuse)
+    with pytest.raises(sessions.SessionError, match="sandbox_failed"):
+        manager.create(request(fs_key=key_text(secrets.token_bytes(64))))
+    assert kernel.keys == {}
+    assert not Path(manager.paths.session_dir(SESSION)).exists()
+
+
+def test_a_policy_the_kernel_refuses_takes_the_added_key_with_it(
+    manager: sessions.SessionManager, kernel: FakeKernel
+) -> None:
+    kernel.fail[fscrypt.SET_POLICY] = errno.EIO
+    with pytest.raises(sessions.SessionError, match="sandbox_failed"):
+        manager.create(request(fs_key=key_text(secrets.token_bytes(64))))
+    assert kernel.keys == {}
+    kernel.fail[fscrypt.REMOVE_KEY] = errno.EIO  # also when the key cannot be removed: the refusal stays
+    with pytest.raises(sessions.SessionError, match="sandbox_failed"):
+        manager.create(request(session_id=RESUME, fs_key=key_text(secrets.token_bytes(64))))
+
+
+def test_a_staging_that_is_never_used_takes_its_key_with_it(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, kernel: FakeKernel
+) -> None:
+    raw = exported_archive(manager, context, control_client)
+    before = set(kernel.keys)
+    headers = {"Content-Type": "application/x-tar", fscrypt.KEY_HEADER: key_text(secrets.token_bytes(64))}
+    assert control_client.request("POST", f"/v1/contexts/{RESUME}/stage", raw=raw, headers=headers).status == 200
+    assert set(kernel.keys) > before
+    with pytest.raises(StateError, match="not_found"):  # the purge of a session the guest never started
+        manager.purge(RESUME)
+    assert set(kernel.keys) == before
+    assert control_client.request("POST", f"/v1/contexts/{RESUME}/stage", raw=raw, headers=headers).status == 200
+    kernel.busy = True
+    assert manager.purge(RESUME) == "key_left"  # asked again while the kernel keeps it
+    kernel.busy = False
+    root = manager.paths.sessions_root
+    assert control_client.request("POST", f"/v1/contexts/{RESUME}/stage", raw=raw, headers=headers).status == 200
+    assert contexts.prune(root, time.time() + contexts.STAGE_TTL_SECONDS + 1) == [RESUME]  # never used: pruned
+    assert set(kernel.keys) == before
+
+
+def test_a_staging_whose_session_folder_uses_the_same_key_leaves_the_key(
+    manager: sessions.SessionManager, kernel: FakeKernel
+) -> None:
+    root = manager.paths.sessions_root
+    key = secrets.token_bytes(64)
+    staging = Path(contexts.stage_root(root)) / RESUME
+    staging.mkdir(parents=True)
+    identifier = fscrypt.add_key(root, key)
+    fscrypt.set_policy(str(staging), identifier)
+    (Path(root) / RESUME).mkdir()  # the session's own directory, encrypted with the same key
+    assert contexts.drop_session(root, RESUME) is True
+    assert not staging.exists()
+    assert identifier in kernel.keys  # the session's purge removes it
+    staging.mkdir()
+    fscrypt.set_policy(str(staging), identifier)
+    (Path(root) / RESUME).rmdir()
+    assert contexts.drop_session(root, RESUME) is True
+    assert identifier not in kernel.keys
+    assert contexts.drop_session(root, RESUME) is True  # nothing there: nothing to do
+
+
+def test_an_unfinished_extraction_names_its_session_and_takes_its_key_with_it(
+    manager: sessions.SessionManager, kernel: FakeKernel
+) -> None:
+    root = manager.paths.sessions_root
+    unfinished = Path(contexts.stage_root(root)) / f"{contexts.NEW_PREFIX}{RESUME}.0123abcd"
+    unfinished.mkdir(parents=True)
+    identifier = fscrypt.add_key(root, secrets.token_bytes(64))
+    fscrypt.set_policy(str(unfinished), identifier)
+    assert contexts.prune(root, time.time() + contexts.STAGE_TTL_SECONDS + 1) == [unfinished.name]
+    assert identifier not in kernel.keys
+
+
+def test_a_stage_whose_policy_the_kernel_refuses_takes_the_added_key_with_it(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, kernel: FakeKernel
+) -> None:
+    raw = exported_archive(manager, context, control_client)
+    before = set(kernel.keys)
+    kernel.fail[fscrypt.SET_POLICY] = errno.EIO
+    headers = {"Content-Type": "application/x-tar", fscrypt.KEY_HEADER: key_text(secrets.token_bytes(64))}
+    reply = control_client.request("POST", f"/v1/contexts/{RESUME}/stage", raw=raw, headers=headers)
+    assert reply.json()["error"] == "unavailable"
+    assert set(kernel.keys) == before
+    assert not list(Path(contexts.stage_root(manager.paths.sessions_root)).iterdir())
 
 
 def test_a_session_without_a_folder_key_is_purged_as_before(

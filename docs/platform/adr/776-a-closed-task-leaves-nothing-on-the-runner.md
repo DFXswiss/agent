@@ -71,7 +71,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    serialized reconcile run; a guest that does not answer in time (it may still be removing a large workspace) counts
    as not purged yet and is asked again by the next attempt. Records the runner has not acknowledged yet must still reach it: while one is left the guest
    removes nothing and answers `503 unavailable` (`detail.cause` `journal_unacked`; `user_left` when the user could
-   not be removed). A purged session is unknown to the guest (`404`, counted purged). A deleted VM took its sessions
+   not be removed; `key_left` while the kernel keeps a session folder's key, section 4). A purged session is unknown to the guest (`404`, counted purged). A deleted VM took its sessions
    with its disk. A session on a stopped VM, on a guest before this change (`taskwipe.guest.PURGE`, change file
    `contract_changes/ADR-776.json`), whose guest answered `503` or whose guest did not answer within the control
    timeout is `guest_left`: the attempt stops here and the

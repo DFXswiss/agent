@@ -606,7 +606,7 @@ class SessionManager:
             os.makedirs(self.paths.sessions_root, mode=0o755, exist_ok=True)
             # The base stays root's (0711): a session cannot replace work/ or home/ by links that root code follows.
             os.mkdir(base, BASE_MODE)
-            undo.append(lambda: shutil.rmtree(base, ignore_errors=True))
+            undo.append(lambda: fscrypt.drop(self.paths.sessions_root, base))  # its folder key goes too
             os.chmod(base, BASE_MODE)
             folder_key = self._encrypt(base, data)
             for sub in ("work", "home", "home/.claude"):
@@ -1402,13 +1402,15 @@ class SessionManager:
         state_conflict`` for a session that has not ended, ``not_found`` for an unknown one (also once purged). None
         when everything went, else why the runner must ask again: ``journal_unacked`` while the runner has not
         acknowledged a journal record of the session (nothing is removed: the records still have to reach the host),
-        ``user_left`` when its user could not be removed. A context staged for the session (``contexts.stage``,
-        outside its directory) goes in the unknown and the purged case: the runner counts ``not_found`` as purged.
-        The journal's freed pages are zeroed (``secure_delete``) and its WAL is emptied after the deletion
-        (``Journal.truncate``), so nothing of the session is left in the database files."""
+        ``user_left`` when its user could not be removed, ``key_left`` while the kernel keeps the folder key of its
+        directory or staging (ADR-776 section 4: files still in use). A context staged for the session
+        (``contexts.stage``, outside its directory) goes in the unknown and the purged case: the runner counts
+        ``not_found`` as purged. The journal's freed pages are zeroed (``secure_delete``) and its WAL is emptied after
+        the deletion (``Journal.truncate``), so nothing of the session is left in the database files."""
         session = self.context.state.session(session_id)
         if session is None:
-            self._discard_staged(session_id)
+            if not self._discard_staged(session_id):
+                return "key_left"
             raise StateError("not_found")
         if session.state not in FINAL_STATES:
             raise StateError("state_conflict")
@@ -1420,6 +1422,8 @@ class SessionManager:
         if unacked is not None:
             return "journal_unacked"
         task_id = task_id or self.task_id(session_id)  # before `_remove` takes the meta file
+        if not self._lock_folder(session_id):
+            return "key_left"
         if not self._remove(session):
             return "user_left"
         with journal.transaction() as db:
@@ -1429,12 +1433,12 @@ class SessionManager:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)
         journal.truncate()
-        self._discard_staged(session_id)
-        return None
+        return None if self._discard_staged(session_id) else "key_left"
 
-    def _discard_staged(self, session_id: str) -> None:
-        """Remove the context staged for ``session_id`` (also an unreadable one; the ID is a checked UUID)."""
-        shutil.rmtree(f"{contexts.stage_root(self.paths.sessions_root)}/{session_id}", ignore_errors=True)
+    def _discard_staged(self, session_id: str) -> bool:
+        """Remove the context staged for ``session_id`` (also an unreadable one; the ID is a checked UUID) with its
+        folder key (``contexts.drop_session``); False when the kernel kept the key."""
+        return contexts.drop_session(self.paths.sessions_root, session_id)
 
     def _remove(self, session: Session) -> bool:
         """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next
@@ -1463,10 +1467,14 @@ class SessionManager:
         text = data.get("fs_key")
         if text is None:
             return None
+        identifier = None
         try:
             identifier = fscrypt.add_key(self.paths.sessions_root, fscrypt.decode_key(text))
             fscrypt.set_policy(base, identifier)
         except (ValueError, fscrypt.FscryptError):
+            if identifier is not None:  # the base has no policy yet: its undo cannot find the key
+                with contextlib.suppress(fscrypt.FscryptError):
+                    fscrypt.remove_key(self.paths.sessions_root, identifier)
             raise SessionError("sandbox_failed") from None
         return identifier.hex()
 
@@ -1483,15 +1491,15 @@ class SessionManager:
 
     def _lock_folder(self, session_id: str) -> bool:
         """Remove the folder key of the session from the file system's keyring (its plaintext leaves the caches); True
-        when it is gone or the session has none, False when the kernel refused (the next run asks again)."""
+        when it is gone or the session has none, False when the kernel refused or removed it only in part (files still
+        in use: the next run asks again)."""
         found = self._meta(session_id).get("folder_key")
         if not isinstance(found, str):
             return True
         try:
-            fscrypt.remove_key(self.paths.sessions_root, bytes.fromhex(found))
+            return fscrypt.remove_key(self.paths.sessions_root, bytes.fromhex(found))
         except (ValueError, fscrypt.FscryptError):
             return False
-        return True
 
     def cleanup_loop(self, interval: float = CLEANUP_INTERVAL_SECONDS) -> None:
         while not self._closed.wait(interval):

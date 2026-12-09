@@ -112,6 +112,8 @@ WORK = "work"
 TRASH = ".replaced"
 TRANSCRIPT_TOPS = frozenset({"projects", "todos", "file-history"})
 STAGE_DIR = ".contexts"
+NEW_PREFIX = ".new-"
+"""An unfinished extraction: ``.new-<session>.<hex>`` (``stage``)."""
 MAX_STAGE_BYTES = 16 * 1024 * 1024 * 1024
 MAX_CONTEXT_JSON = 1024 * 1024
 MAX_LINK = 4096
@@ -587,9 +589,26 @@ def prune(sessions_root: str, now: float, ttl: float = STAGE_TTL_SECONDS) -> lis
         except OSError:
             continue
         if age > ttl:
-            shutil.rmtree(path, ignore_errors=True)
+            drop(sessions_root, path, _staged_session(name))
             removed.append(name)
     return removed
+
+
+def _staged_session(name: str) -> str:
+    """The session of a staging's name: the session ID, or `.new-<session>.<hex>` of an unfinished extraction."""
+    return name.removeprefix(NEW_PREFIX).split(".", 1)[0]
+
+
+def drop(sessions_root: str, path: str, session_id: str) -> bool:
+    """Remove a staging (or an unfinished extraction) of ``session_id`` and its folder key (ADR-776 section 4,
+    ``fscrypt.drop``) - the key stays while the session's own directory, encrypted with the same key, exists: the
+    session's purge removes it then. False when the kernel kept the key."""
+    return fscrypt.drop(sessions_root, path, keep_key=os.path.isdir(f"{sessions_root}/{session_id}"))
+
+
+def drop_session(sessions_root: str, session_id: str) -> bool:
+    """``drop`` the staging of ``session_id`` (the ID is a checked UUID)."""
+    return drop(sessions_root, f"{stage_root(sessions_root)}/{session_id}", session_id)
 
 
 def check_context(data: bytes) -> dict[str, Any]:
@@ -704,14 +723,11 @@ def stage(
     section 4, `fscrypt`): the restore moves its files into the session directory, encrypted with the same key."""
     root = _ensure_root(sessions_root)
     prune(sessions_root, now)
-    temporary = f"{root}/.new-{uuid.uuid4().hex}"
+    temporary = f"{root}/{NEW_PREFIX}{session_id}.{uuid.uuid4().hex}"
     os.mkdir(temporary, 0o700)
     try:
         if key is not None:
-            try:
-                fscrypt.set_policy(temporary, fscrypt.add_key(sessions_root, key))
-            except fscrypt.FscryptError:
-                raise FilesError("unavailable") from None
+            _encrypt_staging(sessions_root, temporary, session_id, key)
         tree = os.open(temporary, files.DIR_FLAGS)
         try:
             owner = files.Owner(os.getuid(), os.getgid())
@@ -724,9 +740,23 @@ def stage(
         shutil.rmtree(target, ignore_errors=True)
         os.rename(temporary, target)
     except BaseException:
-        shutil.rmtree(temporary, ignore_errors=True)
+        drop(sessions_root, temporary, session_id)
         raise
     return {"files": done.files, "bytes": done.bytes}
+
+
+def _encrypt_staging(sessions_root: str, temporary: str, session_id: str, key: bytes) -> None:
+    """The empty ``temporary`` encrypted with the session's folder ``key``; a refusal is ``FilesError unavailable``,
+    and a key added before the refusal leaves the kernel again (unless the session's directory uses it)."""
+    identifier = None
+    try:
+        identifier = fscrypt.add_key(sessions_root, key)
+        fscrypt.set_policy(temporary, identifier)
+    except fscrypt.FscryptError:
+        if identifier is not None and not os.path.isdir(f"{sessions_root}/{session_id}"):
+            with contextlib.suppress(fscrypt.FscryptError):
+                fscrypt.remove_key(sessions_root, identifier)
+        raise FilesError("unavailable") from None
 
 
 def staged(sessions_root: str, session_id: str) -> Staged | None:
@@ -740,7 +770,9 @@ def staged(sessions_root: str, session_id: str) -> Staged | None:
 
 
 def discard(found: Staged) -> None:
-    shutil.rmtree(found.path, ignore_errors=True)
+    """Remove a staging after its use (``drop``: its key goes with it unless the session's directory exists)."""
+    root = os.path.dirname(found.path)
+    drop(os.path.dirname(root), found.path, os.path.basename(found.path))
 
 
 # -- restore -------------------------------------------------------------------------------------------------------

@@ -16,6 +16,7 @@ import ctypes
 import errno
 import fcntl
 import os
+import shutil
 import struct
 
 KEY_BYTES = 64
@@ -101,9 +102,16 @@ def set_policy(directory: str, identifier: bytes) -> None:
         os.close(fd)
 
 
-def remove_key(mount: str, identifier: bytes) -> None:
-    """Remove the key from the file system (its files' plaintext leaves the caches); a key that is not there is no
-    error."""
+REMOVAL_FILES_BUSY = 0x1
+"""`FSCRYPT_KEY_REMOVAL_STATUS_FLAG_FILES_BUSY`: the key left the keyring, but files still open keep it in use."""
+REMOVAL_OTHER_USERS = 0x2
+"""`FSCRYPT_KEY_REMOVAL_STATUS_FLAG_OTHER_USERS`: only this user's claim went, another user's keeps the key."""
+
+
+def remove_key(mount: str, identifier: bytes) -> bool:
+    """Remove the key from the file system (its files' plaintext leaves the caches); True when it is gone completely
+    (a key that is not there counts as gone), False when the kernel removed it only in part (files still in use, or
+    another user's claim) - the caller asks again later."""
     arg = bytearray(
         _KEY_SPEC.pack(KEY_SPEC_TYPE_IDENTIFIER, 0, identifier + bytes(16)) + _REMOVE_TAIL.pack(0, bytes(20))
     )
@@ -113,20 +121,53 @@ def remove_key(mount: str, identifier: bytes) -> None:
     except OSError as error:
         if error.errno != errno.ENOKEY:
             raise FscryptError("remove_key", error) from None
+        return True
     finally:
         os.close(fd)
+    flags = _REMOVE_TAIL.unpack_from(arg, _KEY_SPEC.size)[0]
+    return not flags & (REMOVAL_FILES_BUSY | REMOVAL_OTHER_USERS)
 
 
-def encrypted(directory: str) -> bool:
-    """Whether `directory` has an encryption policy."""
-    arg = bytearray(struct.pack("=Q", 24) + bytes(24))  # policy_size, then the policy
-    fd = _fd(directory)
+def policy_identifier(directory: str) -> bytes | None:
+    """The identifier of the key of `directory`'s v2 policy; None for a directory without a policy (or with another
+    version) and for one that is not there."""
+    arg = bytearray(struct.pack("=Q", _POLICY.size) + bytes(_POLICY.size))  # policy_size, then the policy
+    try:
+        fd = _fd(directory)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise FscryptError("get_policy", error) from None
     try:
         fcntl.ioctl(fd, GET_POLICY_EX, arg, True)
     except OSError as error:
         if error.errno in (errno.ENODATA, errno.ENOTTY, errno.EOPNOTSUPP):
-            return False
+            return None
         raise FscryptError("get_policy", error) from None
     finally:
         os.close(fd)
-    return True
+    version, *_modes, identifier = _POLICY.unpack_from(arg, 8)
+    return identifier if version == POLICY_V2 else None
+
+
+def encrypted(directory: str) -> bool:
+    """Whether `directory` has an encryption policy of this module (v2)."""
+    return policy_identifier(directory) is not None
+
+
+def drop(mount: str, directory: str, *, keep_key: bool = False) -> bool:
+    """Remove `directory` (a session folder or a staging) and then the key of its policy from the file system,
+    unless `keep_key` (another directory with the same key is in use); True when both went, False when the kernel
+    kept the key (`remove_key`, or a refusal) - the caller asks again. A directory without a policy is only
+    removed."""
+    try:
+        identifier = policy_identifier(directory)
+    except FscryptError:
+        identifier = None
+    shutil.rmtree(directory, ignore_errors=True)
+    if identifier is None or keep_key:
+        return True
+    try:
+        return remove_key(mount, identifier)
+    except FscryptError:
+        return False

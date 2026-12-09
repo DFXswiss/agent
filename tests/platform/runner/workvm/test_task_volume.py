@@ -11,6 +11,7 @@ import pytest
 
 from agent_runner import taskkeys
 from agent_runner.github import snapshot
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.taskwipe import folders
 from agent_runner.workvm import jobs, records
@@ -79,6 +80,22 @@ def test_a_refused_opening_writes_nothing(world: World) -> None:
 
     world.run(body)
     assert world.started == []  # no job, no mirror after the refusal
+    assert any("volume_failed" in line for line in world.logs)
+
+
+def test_a_volume_that_does_not_open_when_the_vm_is_obtained_tears_the_vm_down(world: World) -> None:
+    world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+
+    async def body(vms: WorkVms) -> list[str]:
+        with pytest.raises(OperationFailed) as refused:
+            await vms.request(session(), {})
+        assert (refused.value.code, refused.value.message) == ("workvm_unavailable", VOLUME_FAILED)
+        async with vms.deps.db.connection() as conn:
+            rows = await (await conn.execute("SELECT state, delete_reason FROM runner.workvm")).fetchall()
+        return [f"{state} {reason}" for state, reason in rows]
+
+    assert world.run(body) == ["deleted failed"]  # never left assigned to its scope
+    assert world.started == []
     assert any("volume_failed" in line for line in world.logs)
 
 

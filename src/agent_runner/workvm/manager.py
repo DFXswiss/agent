@@ -1278,7 +1278,11 @@ class WorkVms:
             triggered_by=triggered_by,
             kind=kind,
         )
-        await self.open_volume(vm, session.task_id)
+        try:
+            await self.open_volume(vm, session.task_id)
+        except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
+            await self.delete(vm, reason="failed")
+            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED) from None
         return vm
 
     async def open_volume(self, vm: WorkVm, task_id: str) -> None:
