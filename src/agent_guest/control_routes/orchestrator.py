@@ -17,6 +17,10 @@
   ``state_conflict`` not claimed or not running or the tool found no hosted orchestrator of the session's task,
   ``request_invalid`` a text the tool refuses, ``id_conflict`` a prompt with that ID was sent before, ``unavailable``
   the tool failed: an unknown outcome; the tool's code as ``detail.cause``)
+* ``POST /v1/sessions/{id}/orchestrator/telegram/voice`` (ADR-835) - as ``.../telegram`` for a voice message
+  ``{audio, prompt_id}`` (b64u, at most ``VOICE_MAX_BODY``) the guest transcribes first; audio that is no base64url
+  ``request_invalid`` (``/audio``), no transcript ``request_invalid`` with the cause ``untranscribable`` or
+  ``voice_too_long`` (nothing was sent)
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)
@@ -45,6 +49,8 @@ UUID = {"id": "common.json#/$defs/uuid"}
 RELAY_ANSWER_MAX_BODY = 12 * 1024 * 1024
 IMPORT_MAX_BODY = 2 * 1024 * 1024
 """An imported state of at most 1 MiB as b64u with its frame (``orchestrator.STATE_MAX_BYTES``)."""
+VOICE_MAX_BODY = 28 * 1024 * 1024
+"""A voice message of at most ``transcribe.MAX_AUDIO_BYTES`` (20 MiB) as b64u (27962027 characters) with its frame."""
 
 
 def keys(context: ControlContext, request: Request) -> Response:
@@ -88,6 +94,20 @@ def telegram(context: ControlContext, request: Request) -> Response:
     try:
         result = orchestrator.orchestrator(context).telegram(
             request.params["id"], request.data["text"], request.data["prompt_id"]
+        )
+    except OrchestratorError as error:
+        raise HttpError(error.code, cause=error.cause) from None
+    return json_response(result)
+
+
+def telegram_voice(context: ControlContext, request: Request) -> Response:
+    try:
+        audio = orchestrator.b64u_decode(request.data["audio"])
+    except ValueError:  # binascii.Error: a length base64url cannot have
+        raise HttpError("request_invalid", detail=["/audio"]) from None
+    try:
+        result = orchestrator.orchestrator(context).telegram_voice(
+            request.params["id"], audio, request.data["prompt_id"]
         )
     except OrchestratorError as error:
         raise HttpError(error.code, cause=error.cause) from None
@@ -187,6 +207,14 @@ ROUTES = [
         telegram,
         request_schema="guest/orchestrator-telegram.request.json",
         path_params=UUID,
+    ),
+    Route(
+        "POST",
+        "/v1/sessions/{id}/orchestrator/telegram/voice",
+        telegram_voice,
+        request_schema="guest/orchestrator-telegram-voice.request.json",
+        path_params=UUID,
+        max_body=VOICE_MAX_BODY,
     ),
     Route(
         "POST",

@@ -1,0 +1,8 @@
+{
+  "summary": "The guest transcribes a Telegram voice message of the user's linked account offline and hands the transcript to its claimed hosted orchestrator as a prompt (POST /v1/sessions/{id}/orchestrator/telegram/voice, ADR-835).",
+  "parts": [
+    "contracts/guest/INDEX.json",
+    "contracts/guest/orchestrator-telegram-voice.request.json",
+    "contracts/guest/orchestrator-telegram-voice.response.json"
+  ]
+}

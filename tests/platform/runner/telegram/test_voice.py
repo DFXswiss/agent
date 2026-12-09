@@ -1,0 +1,343 @@
+"""ADR-835 (Telegram step 2), inbound: a voice message of a linked account is downloaded and handed to the guest for its
+transcription; files get the fixed text that they are not accepted yet; the bounds and every outcome of the download and
+of the guest's transcription.
+
+As `test_inbound`: the poller runs for real (`bridge.poll_once`) against the Bot API double (with `getFile` and the
+download) through the runner's own Telegram client, the store is a real PostgreSQL, the guest is the delivery's double.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_runner.guestlink import client as guestlink
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.telegram import bridge, client, inbound, media, store, texts
+from agent_runner.telegram.bot import Account, Bot
+from agent_runner.telegram.media import VOICE_MAX_SECONDS, Voice
+
+from .support import CHAT, EVENT, MAIN, USER, Rig, guest, message, ok, refusal, run
+from .test_inbound import kept_unknown, poll, ready, row, updates
+
+AUDIO = b"OggS\x00fake-opus-audio"
+OVER = client.FILE_MAX_BYTES + 1
+"""One byte over Telegram's download bound."""
+
+
+def voice(update_id: int, file_id: str = "v1", *, duration: int = 12, size: int | None = None, **extra: Any) -> Any:
+    """An update with a voice message of the linked account (as Telegram sends it: `file_id`, `duration`,
+    `file_size`)."""
+    found: dict[str, Any] = {
+        "file_id": file_id,
+        "file_unique_id": f"u-{file_id}",
+        "duration": duration,
+        "mime_type": "audio/ogg",
+    }
+    if size is not None:
+        found["file_size"] = size
+    return message(update_id, None, extra={"voice": found, **extra})
+
+
+def test_a_voice_message_is_downloaded_and_handed_over_for_its_transcription(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The audio reaches the guest's voice route with the update's event ID; nothing is answered in the chat (the
+    orchestrator's answer comes by the mirror), and its caption is not read."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.updates = [voice(1, size=len(AUDIO), caption="not the prompt")]
+        assert await poll(rig) == 0.0
+        assert delivery.env.voices == [(MAIN, AUDIO)]
+        assert delivery.env.handed == []
+        assert rig.bot.sent == []
+        assert (await updates(rig))[1] == (store.ACCEPTED, 0, EVENT)
+        assert [call for call in rig.bot.calls if call in ("getFile", "download")] == ["getFile", "download"]
+        assert "not the prompt" not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_files_get_the_text_that_they_are_not_accepted_yet(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A document, a photo and an audio file wait for the owner's decision D-835-2: one fixed text each, nothing is
+    downloaded or handed over."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [
+            message(1, None, extra={"document": {"file_id": "d1", "file_unique_id": "d"}, "caption": "see attached"}),
+            message(2, None, extra={"photo": [{"file_id": "p1", "file_unique_id": "p", "width": 1, "height": 1}]}),
+            message(3, None, extra={"audio": {"file_id": "a1", "file_unique_id": "a", "duration": 3}}),
+        ]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)] * 3
+        assert (delivery.env.handed, delivery.env.voices) == ([], [])
+        assert "getFile" not in rig.bot.calls
+        assert {state for state, _a, _e in (await updates(rig)).values()} == {store.ANSWERED}
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    ("update", "text"),
+    [
+        (voice(1, duration=VOICE_MAX_SECONDS + 1), texts.VOICE_TOO_LONG),
+        (voice(1, size=client.FILE_MAX_BYTES + 1), texts.FILE_TOO_LARGE),
+    ],
+    ids=["too_long", "too_large"],
+)
+def test_a_voice_message_over_a_bound_telegram_names_is_answered_before_any_download(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, update: Any, text: str
+) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [update]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, text)]
+        assert "getFile" not in rig.bot.calls
+        assert delivery.env.voices == []
+        assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.updates = [voice(1, duration=VOICE_MAX_SECONDS, size=client.FILE_MAX_BYTES)]
+        assert await poll(rig) == 0.0
+        assert delivery.env.voices == [(MAIN, AUDIO)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    ("scripted", "text"),
+    [
+        ({"getFile": [ok({"file_path": "voice/v1.oga", "file_size": OVER})]}, texts.FILE_TOO_LARGE),
+        ({"download": [httpx.Response(200, content=b"\0" * OVER)]}, texts.FILE_TOO_LARGE),
+        ({"getFile": [refusal(400, "Bad Request: file is too big")]}, texts.FILE_TOO_LARGE),
+        ({"getFile": [refusal(400, "Bad Request: wrong file_id")]}, texts.NOT_DELIVERED),
+        ({"download": [refusal(400, "Bad Request")]}, texts.NOT_DELIVERED),
+    ],
+    ids=["get_file_size", "download_cap", "too_big", "wrong_file", "download_refused"],
+)
+def test_a_voice_message_telegram_will_not_give_gets_its_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]], text: str
+) -> None:
+    """Larger than Telegram's bound by `getFile`'s size, by the download's cap or by Telegram's own refusal: "too
+    large"; any other `400`: "not delivered". Nothing was handed over."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.scripted.update(scripted)
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, text)]
+        assert delivery.env.voices == []
+        assert (await updates(rig))[1] == (store.ANSWERED, 0, None)
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("failure", ["unreachable", "timeout", "server", "rate_limited"])
+def test_a_download_that_fails_for_now_keeps_the_update(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Telegram unreachable, a timeout, a server error or a `429`: nothing was handed over, so the update is kept
+    without an unknown outcome and downloaded again at a later pass (after the bot's pause)."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        answer: Any = {
+            "unreachable": "unreachable",
+            "timeout": "timeout",
+            "server": httpx.Response(502, content=b"bad gateway"),
+            "rate_limited": refusal(429, retry_after=3),
+        }[failure]
+        rig.bot.scripted["download"] = [answer]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) > 0
+        assert delivery.env.voices == []
+        found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, 1, False)]
+        assert "voice_download_failed owner=" in rig.env.log()
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert delivery.env.voices == [(MAIN, AUDIO)]
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_revoked_token_on_the_download_stops_the_bridge(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.scripted["getFile"] = [refusal(401, "Unauthorized")]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert (await row(rig)).state == "token_revoked"
+        assert delivery.env.voices == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    ("cause", "text"),
+    [
+        ("untranscribable", texts.UNTRANSCRIBABLE),
+        ("voice_too_long", texts.VOICE_TOO_LONG),
+        ("invalid_argument", texts.NOT_DELIVERED),
+    ],
+)
+def test_a_voice_message_the_guest_did_not_transcribe_gets_its_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, cause: str, text: str
+) -> None:
+    """The guest's `request_invalid`: nothing was sent, so the chat is told why - or "may not have arrived" once an
+    earlier hand-over of the update had an unknown outcome."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid", cause=cause)] * 2
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, text)]
+        assert (await updates(rig))[1][0] == store.ANSWERED
+        await kept_unknown(rig, 2)
+        rig.bot.updates = [voice(2)]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent[1:] == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[2][0] == store.UNCERTAIN
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_unknown_outcome_hands_the_same_voice_message_over_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lost answer of the guest (the transcription may have been sent as a prompt): the audio is downloaded again and
+    handed over with the same event ID; the hub's `prompt_taken` settles it without a second prompt."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        taken = GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")
+        delivery.env.failures = [GuestUnreachable("orchestrator"), taken]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == 0.0
+        assert len(delivery.env.voices) == 2
+        assert len(set(delivery.env.prompt_ids)) == 1
+        assert rig.bot.calls.count("download") == 2
+        assert (await updates(rig))[1][0] == store.ACCEPTED
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_guest_without_the_voice_route_keeps_the_voice_message(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A golden with the change `ADR-706` but not `ADR-835` takes no voice message: it is kept (nothing downloaded) as
+    a text for an older guest is, until the golden is current or `MAX_HOLDS` ends it."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch, voice=False)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == bridge.HOLD_S
+        assert "getFile" not in rig.bot.calls
+        assert delivery.env.voices == []
+        assert (await updates(rig))[1][:2] == (store.HELD, 2)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_ended_orchestrator_gets_not_running_for_a_voice_message(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        assert "getFile" not in rig.bot.calls
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_classify_tells_voice_messages_and_files_apart() -> None:
+    linked = Bot(version=1, bot_id=1, accounts=(Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),))
+    found = inbound.classify(voice(1, size=99), linked)
+    assert (found.action, found.voice) == (inbound.VOICE, Voice(file_id="v1", duration=12, size=99))
+    forwarded = voice(1, forward_origin={"type": "hidden_user", "date": 1})
+    assert inbound.classify(forwarded, linked).action == inbound.TEXT_ONLY
+    edited = voice(1)
+    edited["edited_message"] = edited.pop("message")
+    assert inbound.classify(edited, linked).action == inbound.TEXT_ONLY
+    both = message(1, None, extra={"voice": voice(1)["message"]["voice"], "document": {"file_id": "d"}})
+    assert inbound.classify(both, linked).action == inbound.VOICE
+    assert inbound.classify(message(1, None, extra={"photo": []}), linked).action == inbound.FILES
+    stranger = voice(1)
+    stranger["message"]["from"]["id"] = 9999
+    assert inbound.classify(stranger, linked).action == inbound.REFUSE
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        None,
+        "voice",
+        {"duration": 3},
+        {"file_id": "", "duration": 3},
+        {"file_id": 7, "duration": 3},
+        {"file_id": "x" * (client.FILE_ID_MAX_CHARS + 1), "duration": 3},
+        {"file_id": "v1"},
+        {"file_id": "v1", "duration": -1},
+        {"file_id": "v1", "duration": True},
+    ],
+)
+def test_a_voice_of_another_form_is_no_voice_message(found: object) -> None:
+    assert media.voice_of({} if found is None else {"voice": found}) is None
+
+
+@pytest.mark.parametrize(("size", "expected"), [(None, None), (-5, None), (0, 0), (7, 7), ("7", None)])
+def test_a_voice_messages_size_is_kept_only_when_telegram_names_one(size: object, expected: int | None) -> None:
+    found: dict[str, object] = {"file_id": "v1", "duration": 0}
+    if size is not None:
+        found["file_size"] = size
+    assert media.voice_of({"voice": found}) == Voice(file_id="v1", duration=0, size=expected)
+
+
+def test_the_bounds_of_runner_and_guest_are_equal() -> None:
+    """The guest checks the decoded audio against the runner's bounds; its transcription bound is the runner's wait."""
+    from agent_guest import transcribe  # noqa: PLC0415 - the guest's module, only for the comparison
+    from agent_platform import tasks  # noqa: PLC0415
+
+    assert transcribe.MAX_SECONDS == media.VOICE_MAX_SECONDS == 600
+    assert transcribe.MAX_AUDIO_BYTES == client.FILE_MAX_BYTES
+    assert transcribe.TIMEOUT_SECONDS == guestlink.TRANSCRIBE_TIMEOUT_S
+    assert transcribe.PROMPT_MAX == tasks.PROMPT_MAX
+    assert guestlink.VOICE_TIMEOUT_S > transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS

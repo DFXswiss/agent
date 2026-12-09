@@ -42,6 +42,12 @@ session users (and Claude Code) can neither read the key nor start the tool.
   prompt with that ID: the Telegram message was handed over before, by this device after a lost answer or by another
   device that served the bot) is ``id_conflict``; anything else is
   ``unavailable``, whose outcome the runner treats as unknown.
+* ``telegram_voice(session_id, audio, prompt_id)`` (``POST /v1/sessions/{id}/orchestrator/telegram/voice``, ADR-835): a
+  voice message of the user's linked account. The same checks as a text, then the guest transcribes the audio
+  (``transcribe``: offline, in a sandboxed unit of its own, never as ``agent-orch``) and hands the transcript, after the
+  fixed first line, to the tool exactly as a text. No transcript is ``request_invalid`` with the cause
+  ``untranscribable`` or ``voice_too_long`` (nothing was sent). The audio and the transcript are the user's content:
+  never on a command line, in a log or in the journal.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session
   ``stopping``, ``stopped``, ``failed`` or unknown; never for a suspend or the orchestrator's own reload: the hub keeps
@@ -80,6 +86,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from agent_guest import transcribe
 from agent_guest.journal import JournalError, canonical
 from agent_guest.state import INACTIVE_STATES
 
@@ -102,6 +109,9 @@ RELOAD_POLL_SECONDS = 1.0
 RELOAD_MAX_SECONDS = 24 * 3600.0
 SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 TELEGRAM_COMMAND = ("telegram-prompt", "--session")
+TELEGRAM_ANSWER = "guest/orchestrator-telegram.response.json"
+TELEGRAM_VOICE_ANSWER = "guest/orchestrator-telegram-voice.response.json"
+"""The contracts of the answer of a Telegram text and of a voice message (ADR-835): the same fields."""
 TELEGRAM_REFUSALS = {
     "not_orchestrator": "state_conflict",
     "orchestrator_starting": "state_conflict",
@@ -364,6 +374,8 @@ class Orchestrator:
     monotonic: Callable[[], float] = time.monotonic
     depth: Callable[[str], int | None] | None = None
     task: Callable[[str], str | None] | None = None
+    transcriber: transcribe.Transcriber | None = None
+    """The transcription of a voice message (None: ``transcribe.LinuxTranscriber``; the tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _reloading: set[str] = field(default_factory=set, init=False)
 
@@ -517,8 +529,8 @@ class Orchestrator:
 
     # -- Telegram (runner) ------------------------------------------------------------------------------------------
 
-    def telegram(self, session_id: str, text: str, prompt_id: str) -> dict[str, Any]:
-        """The text as a prompt of the orchestrator's own task, signed by its tool (module docstring)."""
+    def _telegram_task(self, session_id: str) -> str:
+        """The task of the claimed orchestrator's running session ``session_id`` (module docstring, ``telegram``)."""
         with self._lock:
             record = self.record()
             if record is None or record.session_id != session_id:
@@ -528,6 +540,31 @@ class Orchestrator:
             task_id = self.task(session_id) if self.task is not None else _task(self.context, session_id)
             if task_id is None:
                 raise OrchestratorError("state_conflict")
+            return task_id
+
+    def telegram(self, session_id: str, text: str, prompt_id: str) -> dict[str, Any]:
+        """The text as a prompt of the orchestrator's own task, signed by its tool (module docstring)."""
+        return self._telegram_prompt(session_id, self._telegram_task(session_id), text, prompt_id)
+
+    def telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
+        """A voice message: its transcript (``transcribe``, outside the lock: it takes minutes) as the prompt's text
+        after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). No transcript
+        is ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long``: nothing was sent. The session
+        is checked before the transcription (nothing is transcribed for a session that cannot take it) and again
+        after it (it may have ended meanwhile)."""
+        self._telegram_task(session_id)
+        transcriber = self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
+        try:
+            transcript = transcriber.transcribe(audio)
+        except transcribe.TranscribeFailed as failed:
+            raise OrchestratorError("request_invalid", failed.code) from None
+        text = transcribe.prompt_text(transcript)
+        task_id = self._telegram_task(session_id)
+        return self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)
+
+    def _telegram_prompt(
+        self, session_id: str, task_id: str, text: str, prompt_id: str, answer_schema: str = TELEGRAM_ANSWER
+    ) -> dict[str, Any]:
         given = {"session_id": session_id, "task_id": task_id, "text": text, "prompt_id": prompt_id}
         try:
             result = self.tool.run(list(TELEGRAM_COMMAND), given)
@@ -535,7 +572,7 @@ class Orchestrator:
             cause = failed.code if CAUSE_RE.fullmatch(failed.code) else "tool_failed"
             raise OrchestratorError(TELEGRAM_REFUSALS.get(cause, "unavailable"), cause) from None
         answer = {name: result.get(name) for name in ("event_id", "scope_seq", "session_id")}
-        if self.context.schemas.errors("guest/orchestrator-telegram.response.json", answer):
+        if self.context.schemas.errors(answer_schema, answer):
             raise OrchestratorError("unavailable", "tool_failed")
         return answer
 

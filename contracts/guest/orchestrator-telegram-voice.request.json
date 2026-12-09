@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/orchestrator-telegram-voice.request.json",
+  "title": "guest POST /v1/sessions/{id}/orchestrator/telegram/voice request",
+  "description": "Request of POST /v1/sessions/{id}/orchestrator/telegram/voice: a voice message the runner received over Telegram from the user's linked account, for the claimed hosted orchestrator of the session (ADR-835). The guest transcribes the audio offline and hands the transcript, after a fixed first line, to the orchestrator's agent tool exactly as a text of POST .../orchestrator/telegram; the audio and the transcript are the user's content and are never logged or journaled (05-runner.md section 17.8). The answer is that route's (orchestrator-telegram-voice.response.json).",
+  "type": "object",
+  "properties": {
+    "audio": {
+      "type": "string",
+      "description": "the OGG/Opus bytes of the voice message as base64url without padding: at most 20 MiB (Telegram's download bound, 27962027 characters); the guest decodes it strictly and refuses anything else as request_invalid",
+      "minLength": 2,
+      "maxLength": 27962027,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "prompt_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the ID of the prompt event, as for a text (orchestrator-telegram.request.json, ADR-706)"
+    }
+  },
+  "required": [
+    "audio",
+    "prompt_id"
+  ],
+  "additionalProperties": false
+}

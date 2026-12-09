@@ -1,0 +1,76 @@
+"""U-RUN-guestlink client: `orchestrator_telegram_voice` (`POST /v1/sessions/{id}/orchestrator/telegram/voice`,
+ADR-835), the call the runner's Telegram bridge makes for a voice message of the user: the request it sends, the answer
+it returns, its read limit and its failures."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_guest import orchestrator, transcribe
+from agent_runner.guestlink import client as client_module
+from agent_runner.guestlink.client import GuestClient
+from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused
+
+from .conftest import Guest
+from .test_client import SESSION, mock
+from .test_telegram import ANSWER, PROMPT_ID
+
+AUDIO = b"OggS\x00\xff\xfe fake opus"
+
+
+def call(handler: Any) -> Any:
+    async def body() -> Any:
+        async with mock(handler) as client:
+            return await client.orchestrator_telegram_voice(SESSION, AUDIO, PROMPT_ID)
+
+    return asyncio.run(body())
+
+
+def test_the_audio_goes_as_base64url_in_the_body_and_the_answer_names_the_prompt() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=ANSWER)
+
+    assert call(handler) == ANSWER
+    request = seen[0]
+    assert (request.method, request.url.path) == ("POST", f"/v1/sessions/{SESSION}/orchestrator/telegram/voice")
+    body = json.loads(request.content)
+    assert set(body) == {"audio", "prompt_id"}
+    assert body["prompt_id"] == PROMPT_ID
+    assert "=" not in body["audio"]
+    assert base64.urlsafe_b64decode(body["audio"] + "=" * (-len(body["audio"]) % 4)) == AUDIO
+    # the guest transcribes for up to its own bound, then runs the tool: the runner waits for both
+    assert request.extensions["timeout"]["read"] == client_module.VOICE_TIMEOUT_S
+    assert client_module.VOICE_TIMEOUT_S > transcribe.TIMEOUT_SECONDS + orchestrator.TOOL_TIMEOUT_SECONDS
+
+
+def test_an_answer_of_another_shape_is_a_protocol_error() -> None:
+    with pytest.raises(GuestProtocolError):
+        call(lambda request: httpx.Response(200, json={**ANSWER, "scope_seq": "3"}))
+
+
+@pytest.mark.parametrize("cause", ["untranscribable", "voice_too_long"])
+def test_no_transcript_is_request_invalid_with_its_cause(cause: str) -> None:
+    with pytest.raises(GuestRefused) as refused:
+        call(lambda request: httpx.Response(400, json={"error": "request_invalid", "detail": {"cause": cause}}))
+    assert (refused.value.error, refused.value.cause) == ("request_invalid", cause)
+
+
+def test_the_real_guest_takes_the_body_and_refuses_a_session_that_is_no_orchestrator(guest: Guest) -> None:
+    async def body() -> GuestRefused:
+        async with GuestClient(guest.socket, guest.token) as client:
+            with pytest.raises(GuestRefused) as refused:
+                await client.orchestrator_telegram_voice(SESSION, AUDIO, PROMPT_ID)
+            return refused.value
+
+    refused = asyncio.run(body())
+    # the body passes the guest's contract: the refusal is the session's, not the request's
+    assert (refused.status, refused.error) == (404, "not_found")

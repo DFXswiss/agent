@@ -138,7 +138,8 @@ def test_install_reads_every_pin_from_versions_json() -> None:
 
 def test_every_download_is_verified_before_use() -> None:
     text = INSTALL.read_text(encoding="utf-8")
-    assert text.count("$(fetch ") == 5  # Claude Code (2), Node, every wheel of the agent tool, py-spy
+    # Claude Code (2), Node, every wheel of the agent tool, py-spy, the transcription engine's source and model
+    assert text.count("$(fetch ") == 7
     assert 'sha256sum -c --status || die "sha256 mismatch for $url"' in text
     assert len(re.findall(r"^\s*curl ", text, re.MULTILINE)) == 1  # only inside fetch()
 
@@ -171,8 +172,28 @@ def test_install_places_the_specified_artefacts() -> None:
         'find "$tool_dir.part" -type d -exec chmod 0750 {} +',
         'find "$tool_dir.part/lib" -type f -exec chmod 0640 {} +',
         "runuser -u agent-orch -- /usr/bin/python3 -I -c",
+        # the transcription of Telegram voice messages (ADR-835 section 3)
+        "install -y -q --no-install-recommends opus-tools libgomp1 build-essential cmake",
+        "apt-mark manual opus-tools libgomp1",
+        "--target whisper-cli",
+        'install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli',
+        'install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin',
+        "purge -y -q --autoremove build-essential cmake",
     ):
         assert fragment in text, fragment
+
+
+def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:
+    """`agent_guest.transcribe` runs the engine and the model of `ENGINE_DIR`, by the script the image installs."""
+    from agent_guest import transcribe  # noqa: PLC0415 - the guest's constants, only for the comparison
+
+    text = INSTALL.read_text(encoding="utf-8")
+    assert f"{transcribe.ENGINE_DIR}/whisper-cli" in text
+    assert f"{transcribe.ENGINE_DIR}/ggml-small.bin" in text
+    script = (IMAGES / "files" / transcribe.SCRIPT.lstrip("/")).read_text(encoding="utf-8")
+    assert '"$ENGINE_DIR/whisper-cli" -m "$ENGINE_DIR/ggml-small.bin"' in script
+    # the build tools are removed in the same step that installed them
+    assert text.index("build-essential cmake\n") < text.index("purge -y -q --autoremove build-essential cmake")
 
 
 def test_install_never_starts_the_guest_services() -> None:

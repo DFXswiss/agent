@@ -29,6 +29,11 @@ VERSION_KEYS = {
     "py_spy",
     "py_spy_wheel_url",
     "py_spy_wheel_sha256",
+    "whisper_cpp",
+    "whisper_cpp_tarball_url",
+    "whisper_cpp_tarball_sha256",
+    "whisper_model_url",
+    "whisper_model_sha256",
     "ubuntu_image_url",
     "ubuntu_image_digest",
 }
@@ -89,6 +94,20 @@ def test_node_tarball_matches_the_node_version(versions: dict[str, str]) -> None
     node = versions["node"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", node)
     assert versions["node_tarball_url"] == f"https://nodejs.org/dist/v{node}/node-v{node}-linux-arm64.tar.xz"
+
+
+def test_whisper_pins_name_the_version_and_a_fixed_model_revision(versions: dict[str, str]) -> None:
+    """The transcription engine (ADR-835 section 3): the source tarball of the pinned tag and the model `small` of one
+    revision of its repository, never a moving branch."""
+    whisper = versions["whisper_cpp"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", whisper)
+    assert versions["whisper_cpp_tarball_url"] == (
+        f"https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v{whisper}.tar.gz"
+    )
+    assert re.fullmatch(
+        r"https://huggingface\.co/ggerganov/whisper\.cpp/resolve/[0-9a-f]{40}/ggml-small\.bin",
+        versions["whisper_model_url"],
+    )
 
 
 @pytest.mark.parametrize("key", sorted(key for key in VERSION_KEYS if key.endswith("_sha256")))

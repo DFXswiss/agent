@@ -25,6 +25,7 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-320 section 4) |
 | `orchestrator_import(session_id, state)` | `POST /v1/sessions/{id}/orchestrator/import` |
 | `orchestrator_telegram(session_id, text, prompt_id)` | `POST /v1/sessions/{id}/orchestrator/telegram` (Telegram) |
+| `orchestrator_telegram_voice(session_id, audio, prompt_id)` | `POST /v1/sessions/{id}/orchestrator/telegram/voice` |
 | `answer_relay(pending_id, answer)` | `POST /v1/relay/{id}/answer` (the hub's answer to a `hub.relay` record) |
 | `metrics()` | `GET /v1/metrics` |
 | `profile(request)` | `POST /v1/profile` (a py-spy profile of the control or API process, 05-runner.md section 5.6) |
@@ -51,6 +52,7 @@ from typing import Any
 import httpx
 
 from agent_guest import profiler
+from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
 from agent_runner.httpshare import guest_transport
 
@@ -76,6 +78,11 @@ TELEGRAM_TIMEOUT_S = 120.0 + TELEGRAM_MARGIN_S
 (`agent_guest.orchestrator.TOOL_TIMEOUT_SECONDS`, which the runner cannot import; a test keeps the two equal), whose
 hub requests go through the relay, then answers (`TELEGRAM_MARGIN_S`). Another job than `ORCHESTRATOR_TIMEOUT_S` (the
 keys call and a relay answer of up to 8 MiB): this one must outlast the whole tool run and its answer."""
+TRANSCRIBE_TIMEOUT_S = 420.0
+"""The guest's bound of one transcription (`agent_guest.transcribe.TIMEOUT_SECONDS`; a test keeps the two equal)."""
+VOICE_TIMEOUT_S = TRANSCRIBE_TIMEOUT_S + TELEGRAM_TIMEOUT_S
+"""Read limit of a Telegram voice message handed to the hosted orchestrator (ADR-835): the guest transcribes it (at
+most `TRANSCRIBE_TIMEOUT_S`), then runs the agent tool as for a text (`TELEGRAM_TIMEOUT_S` with its margin)."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""
@@ -449,11 +456,28 @@ class GuestClient:
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram"
         body = {"text": text, "prompt_id": prompt_id}
         answer = await self._json("orchestrator", "POST", path, json=body, timeout=TELEGRAM_TIMEOUT_S)
-        event_id, scope_seq, session = (answer.get(key) for key in ("event_id", "scope_seq", "session_id"))
-        if not isinstance(event_id, str) or type(scope_seq) is not int or not isinstance(session, str):
-            raise GuestProtocolError("orchestrator")
-        return {"event_id": event_id, "scope_seq": scope_seq, "session_id": session}
+        return _prompt_answer(answer)
+
+    async def orchestrator_telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
+        """Hand a voice message the user sent over Telegram (its OGG/Opus bytes) to the session's claimed hosted
+        orchestrator (ADR-835): the guest transcribes it and the orchestrator's tool signs the transcript as a prompt
+        of its own task with the event ID `prompt_id`. Answers and refusals as `orchestrator_telegram`, and
+        `request_invalid` with the cause `untranscribable` or `voice_too_long` when the guest transcribed nothing
+        (nothing was sent). The audio is the user's content: only in the body, never in a log line or an error."""
+        path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram/voice"
+        body = {"audio": b64u_encode(audio), "prompt_id": prompt_id}
+        answer = await self._json("orchestrator", "POST", path, json=body, timeout=VOICE_TIMEOUT_S)
+        return _prompt_answer(answer)
 
     async def answer_relay(self, pending_id: str, answer: Mapping[str, Any]) -> None:
         path = f"/v1/relay/{_segment(pending_id, 'relay')}/answer"
         await self._json("relay", "POST", path, json=dict(answer), timeout=ORCHESTRATOR_TIMEOUT_S)
+
+
+def _prompt_answer(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """`{event_id, scope_seq, session_id}` of the guest's answer to a Telegram hand-over (`GuestProtocolError`
+    otherwise)."""
+    event_id, scope_seq, session = (answer.get(key) for key in ("event_id", "scope_seq", "session_id"))
+    if not isinstance(event_id, str) or type(scope_seq) is not int or not isinstance(session, str):
+        raise GuestProtocolError("orchestrator")
+    return {"event_id": event_id, "scope_seq": scope_seq, "session_id": session}

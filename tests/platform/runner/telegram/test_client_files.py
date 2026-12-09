@@ -1,0 +1,169 @@
+"""U-RUN-telegram: `getFile` and the bounded download of the runner's Telegram client (ADR-835 section 4) against
+`httpx.MockTransport` - the path and size of a file, the download with its cap, the error kinds, the bot's pause and the
+token canary in exceptions and logs."""
+
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+import pytest
+
+from agent_runner.telegram.client import (
+    API_URL,
+    DOWNLOAD_TIMEOUT_S,
+    FILE_ID_MAX_CHARS,
+    FILE_MAX_BYTES,
+    File,
+    FileTooLarge,
+    Pause,
+    TelegramClient,
+    TelegramError,
+    TelegramOptions,
+)
+
+from .test_client import TOKEN, Telegram, assert_clean, call, failure, logs, ok, refused
+
+__all__ = ["logs"]  # the autouse fixture of test_client: no captured line holds the token or the URL
+
+PATH = "voice/file_7.oga"
+
+
+def test_get_file_posts_the_file_id_and_returns_path_and_size() -> None:
+    telegram = Telegram(ok({"file_id": "f1", "file_unique_id": "u1", "file_size": 2048, "file_path": PATH}))
+    assert call(telegram, lambda client: client.get_file("f1")) == File(path=PATH, size=2048)
+    (request,) = telegram.requests
+    assert (request.method, request.url.path) == ("POST", f"/bot{TOKEN}/getFile")
+    assert telegram.body() == {"file_id": "f1"}
+
+
+@pytest.mark.parametrize("size", [None, -1, "2048", True])
+def test_get_file_without_a_usable_size_names_none(size: object) -> None:
+    result: dict[str, object] = {"file_id": "f1", "file_path": PATH}
+    if size is not None:
+        result["file_size"] = size
+    assert call(Telegram(ok(result)), lambda client: client.get_file("f1")) == File(path=PATH, size=None)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        [],
+        {"file_id": "f1"},
+        {"file_path": 7},
+        {"file_path": "../bot/secret"},
+        {"file_path": "/etc/passwd"},
+        {"file_path": ".hidden/file"},
+        {"file_path": "a/b/c/d/e"},
+        {"file_path": "voice/file 7.oga"},
+        {"file_path": ""},
+    ],
+)
+def test_get_file_with_a_result_of_the_wrong_form_is_invalid(result: object) -> None:
+    assert failure(Telegram(ok(result)), lambda client: client.get_file("f1")).kind == "invalid"
+
+
+@pytest.mark.parametrize("file_id", ["", "x" * (FILE_ID_MAX_CHARS + 1)])
+def test_get_file_refuses_a_file_id_out_of_range_before_any_request(file_id: str) -> None:
+    telegram = Telegram()
+    with pytest.raises(ValueError, match="file ID"):
+        call(telegram, lambda client: client.get_file(file_id))
+    assert telegram.requests == []
+
+
+def test_get_file_refused_by_telegram_keeps_its_kind_and_description() -> None:
+    telegram = Telegram(refused(400, description="Bad Request: file is too big"))
+    error = failure(telegram, lambda client: client.get_file("f1"))
+    assert (error.kind, error.description) == ("bad_request", "Bad Request: file is too big")
+
+
+def test_download_gets_the_file_below_the_bots_file_path() -> None:
+    telegram = Telegram(httpx.Response(200, content=b"OggS-audio"))
+    assert call(telegram, lambda client: client.download(PATH)) == b"OggS-audio"
+    (request,) = telegram.requests
+    assert (request.method, request.url.host) == ("GET", "api.telegram.org")
+    assert request.url.path == f"/file/bot{TOKEN}/{PATH}"
+    assert str(request.url).startswith(API_URL)
+    assert request.extensions["timeout"]["read"] == DOWNLOAD_TIMEOUT_S
+
+
+def test_download_takes_exactly_the_limit_and_refuses_one_byte_more() -> None:
+    assert call(Telegram(httpx.Response(200, content=b"a" * 8)), lambda client: client.download(PATH, 8)) == b"a" * 8
+    error = failure(Telegram(httpx.Response(200, content=b"a" * 9)), lambda client: client.download(PATH, 8))
+    assert isinstance(error, FileTooLarge)
+    assert (error.kind, error.description) == ("bad_request", "file_too_large")
+
+
+def test_the_default_bound_is_telegrams_20_mib() -> None:
+    assert FILE_MAX_BYTES == 20 * 1024 * 1024
+    data = b"\0" * (FILE_MAX_BYTES + 1)
+    assert isinstance(failure(Telegram(httpx.Response(200, content=data)), lambda c: c.download(PATH)), FileTooLarge)
+
+
+def test_an_empty_download_is_invalid() -> None:
+    assert failure(Telegram(httpx.Response(200, content=b"")), lambda client: client.download(PATH)).kind == "invalid"
+
+
+@pytest.mark.parametrize(
+    ("answer", "kind"),
+    [
+        (refused(404, description="Not Found"), "invalid"),
+        (refused(401, description="Unauthorized"), "unauthorized"),
+        (httpx.Response(502, content=b"<html>bad gateway</html>"), "server"),
+        (httpx.Response(404, content=b"x" * 100), "invalid"),
+    ],
+)
+def test_a_refused_download_takes_the_kind_of_its_status(answer: httpx.Response, kind: str) -> None:
+    assert failure(Telegram(answer), lambda client: client.download(PATH)).kind == kind
+
+
+def test_a_refusal_larger_than_the_bound_is_classified_without_its_body() -> None:
+    error = failure(Telegram(httpx.Response(500, content=b"y" * 20)), lambda client: client.download(PATH, 8))
+    assert (error.kind, error.description) == ("server", None)
+
+
+def test_a_download_that_fails_in_transport_is_unreachable_without_the_url() -> None:
+    error = failure(Telegram(httpx.ReadTimeout), lambda client: client.download(PATH))
+    assert error.kind == "unreachable"
+    assert_clean(error)
+
+
+def test_a_429_of_a_download_pauses_the_bot_and_a_paused_bot_downloads_nothing() -> None:
+    now = [100.0]
+    pause = Pause(clock=lambda: now[0])
+    telegram = Telegram(refused(429, parameters={"retry_after": 7}))
+
+    async def body() -> None:
+        options = TelegramOptions(transport=httpx.MockTransport(telegram), pause=pause)
+        async with TelegramClient(TOKEN, options) as client:
+            with pytest.raises(TelegramError) as first:
+                await client.download(PATH)
+            assert (first.value.kind, first.value.retry_after) == ("rate_limited", 7.0)
+            now[0] += 2
+            with pytest.raises(TelegramError) as second:
+                await client.download(PATH)
+            assert (second.value.kind, second.value.retry_after) == ("rate_limited", 5.0)
+
+    asyncio.run(body())
+    assert len(telegram.requests) == 1
+
+
+@pytest.mark.parametrize("path", ["../secret", "/abs", "a//b", ".x", "a b", ""])
+def test_download_refuses_a_path_of_another_form_before_any_request(path: str) -> None:
+    telegram = Telegram()
+    with pytest.raises(ValueError, match="file path"):
+        call(telegram, lambda client: client.download(path))
+    assert telegram.requests == []
+
+
+def test_a_closed_client_downloads_nothing() -> None:
+    telegram = Telegram()
+
+    async def body() -> None:
+        client = TelegramClient(TOKEN, TelegramOptions(transport=httpx.MockTransport(telegram)))
+        await client.aclose()
+        with pytest.raises(RuntimeError, match="closed"):
+            await client.download(PATH)
+
+    asyncio.run(body())
+    assert telegram.requests == []

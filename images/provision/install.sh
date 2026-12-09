@@ -156,6 +156,29 @@ install -d -m 0700 -o root -g root /opt/agent-guest/bin
 install -m 0700 -o root -g root "$CACHE/py-spy/py_spy-$py_spy_version.data/scripts/py-spy" /opt/agent-guest/bin/py-spy
 [ "$(/opt/agent-guest/bin/py-spy --version)" = "py-spy $py_spy_version" ] || die "py-spy version mismatch"
 
+# The transcription of Telegram voice messages (ADR-835 section 3, agent_guest/transcribe.py): whisper.cpp (MIT) built
+# from its pinned source, the multilingual model `small` (MIT) and opusdec (opus-tools) for the OGG/Opus audio; readable
+# by every account (the guest runs it with a dynamic user). The build tools leave the image again.
+whisper_version=$(version whisper_cpp)
+log "whisper.cpp $whisper_version"
+apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends opus-tools libgomp1 build-essential cmake
+apt-mark manual opus-tools libgomp1 >/dev/null
+source_tarball=$(fetch "$(version whisper_cpp_tarball_url)" "$(version whisper_cpp_tarball_sha256)" "whisper.cpp.tar.gz")
+model=$(fetch "$(version whisper_model_url)" "$(version whisper_model_sha256)" "ggml-small.bin")
+rm -rf "$CACHE/whisper.cpp"
+install -d -m 0755 "$CACHE/whisper.cpp"
+tar -xzf "$source_tarball" -C "$CACHE/whisper.cpp" --strip-components=1 --no-same-owner
+cmake -S "$CACHE/whisper.cpp" -B "$CACHE/whisper.cpp/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+  -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF >/dev/null
+cmake --build "$CACHE/whisper.cpp/build" -j "$(nproc)" --target whisper-cli >/dev/null
+install -d -m 0755 -o root -g root /opt/agent-transcribe
+install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli
+install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin
+rm -rf "$CACHE/whisper.cpp"
+apt-get -o DPkg::Lock::Timeout=300 purge -y -q --autoremove build-essential cmake
+/opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"
+command -v opusdec >/dev/null || die "opusdec is missing"
+
 # The agent tool of the main orchestrator (05-runner.md section 17.4, key-model.md KM-37): its sources from the bundle
 # and its pinned wheels, unpacked (no pip in the image); readable and executable only by root and agent-orch.
 log "agent tool"

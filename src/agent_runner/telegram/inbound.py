@@ -16,9 +16,11 @@ account that is not linked yet; a `/start@<name>` only when `<name>` is the bot'
 (`linking.start_argument`), otherwise it is text like any other. A bare `/start` (no code) of a linked account is
 settled without an answer and counts neither as a wrong code nor `refused`; any other `/start` of a linked account that
 links nothing (a wrong code, which still counts as a miss of that sender, a barred sender, no open request) is settled
-without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). An
-authorized private message of another
-kind (voice, audio, photo, document, sticker, video, an `edited_message`, any message without text, and a forwarded
+without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). A
+voice message of a linked account (`media.voice_of`, ADR-835) is a prompt too, whose text the guest transcribes
+(`VOICE`); a document, a photo or an audio file (`FILES`) gets the fixed text that files are not accepted yet (the
+owner's decision D-835-2 is open). An authorized private message of another
+kind (sticker, video, an `edited_message`, any other message without text, and a forwarded
 message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer; a service
 message in that chat (`SERVICE_FIELDS`: a message pinned, a setting changed) is settled without an answer and not
 counted `refused`. Everything
@@ -51,7 +53,16 @@ offers it again):
   at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent, and this text never
   will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest, `unavailable`, an
   outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the hub refuses a repeat
-  (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above). An update
+  (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above).
+- **voice** (ADR-835): the same path as a prompt, with three differences. A voice message longer than
+  `media.VOICE_MAX_SECONDS` or larger than Telegram's download bound by its named size gets its fixed text at once
+  ("too long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
+  `.../orchestrator/telegram/voice`) takes it; an older golden keeps it like any prompt. Right before each hand-over the
+  audio is downloaded (`media.fetch`, held in memory for that hand-over only): `FileTooLarge` and Telegram's own
+  refusal of a file that is too big get the "too large" text, any other `400` "not delivered", a `401` raises
+  `Revoked`, every other failure keeps the update (nothing was handed over). The guest transcribes it and its tool
+  signs the transcript as the prompt; the guest's `request_invalid` with the cause `untranscribable` or
+  `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text - nothing was sent. An update
   found `delivering` (the daemon stopped
   after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the fixed "not
   delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome. Such an update
@@ -90,13 +101,22 @@ from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
-from agent_runner.telegram import linking, store, texts
+from agent_runner.telegram import linking, media, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
-from agent_runner.telegram.client import TelegramClient, TelegramError, integer
+from agent_runner.telegram.client import FileTooLarge, TelegramClient, TelegramError, integer
 from agent_runner.telegram.store import Poll
 from agent_runner.vm import records as vm_records
 
 REFUSE, TEXT_ONLY, START, PROMPT, IGNORE = "refuse", "text_only", "start", "prompt", "ignore"
+VOICE, FILES = "voice", "files"
+"""A voice message (a prompt whose text the guest transcribes) and a file (not accepted yet; ADR-835)."""
+HANDED = frozenset({PROMPT, VOICE})
+"""The verdicts whose update is handed over to the orchestrator."""
+REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
+"""`detail.cause` of the guest's `request_invalid` for a voice message that is not transcribed (nothing was sent), with
+its fixed text."""
+TOO_BIG = "too big"
+"""What Telegram's description of a `400` of `getFile` says for a file over its download bound ("file is too big")."""
 SERVICE_FIELDS = frozenset(
     {
         "new_chat_members",
@@ -141,6 +161,9 @@ PROMPT_TAKEN = "prompt_taken"
 GUEST = guest_features.Change("ADR-706")
 """The guest change that brings the route `.../orchestrator/telegram` with `prompt_id`
 (`contract_changes/ADR-706.json`): an older golden gets no Telegram text."""
+VOICE_GUEST = guest_features.Change("ADR-835")
+"""The guest change that brings the route `.../orchestrator/telegram/voice` and the transcription
+(`contract_changes/ADR-835.json`): an older golden gets no voice message."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
 
@@ -152,6 +175,8 @@ class Verdict:
     chat_id: int = 0
     text: str = field(default="", repr=False)
     """The message text of a `/start` (never in a `repr`)."""
+    voice: media.Voice | None = None
+    """The voice message of a `VOICE` verdict."""
 
 
 @dataclass(frozen=True)
@@ -227,9 +252,23 @@ def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
     account = bot.account(user_id)
     if account is None or account.chat_id != chat_id:
         return Verdict(REFUSE)
+    return _of_account(update, message, text, (user_id, chat_id))
+
+
+def _of_account(update: Mapping[str, Any], message: Mapping[str, Any], text: object, ids: tuple[int, int]) -> Verdict:
+    """What a message of a linked account in its own chat is (module docstring)."""
+    user_id, chat_id = ids
     if any(name in message for name in SERVICE_FIELDS):
         return Verdict(IGNORE, user_id, chat_id)
-    if not isinstance(text, str) or not text.strip() or "forward_origin" in message:
+    # an edit never carries a prompt, and a forwarded message was written or spoken by another person
+    if not isinstance(update.get("message"), Mapping) or "forward_origin" in message:
+        return Verdict(TEXT_ONLY, user_id, chat_id)
+    voice = media.voice_of(message)
+    if voice is not None:
+        return Verdict(VOICE, user_id, chat_id, voice=voice)
+    if media.has_file(message):
+        return Verdict(FILES, user_id, chat_id)
+    if not isinstance(text, str) or not text.strip():
         return Verdict(TEXT_ONLY, user_id, chat_id)
     return Verdict(PROMPT, user_id, chat_id, text)
 
@@ -412,7 +451,8 @@ async def _prompt(item: _Item) -> bool:
     if waiting is not None:
         return waiting
     row = await vm_running(deliverer.env, current)
-    if row is None or not await guest_features.current_guest(item.context.pool, current.vm_id, GUEST):
+    change = GUEST if item.verdict.voice is None else VOICE_GUEST
+    if row is None or not await guest_features.current_guest(item.context.pool, current.vm_id, change):
         return await _hold(item)
     return await _hand_over(item, deliverer.env, row)
 
@@ -462,12 +502,24 @@ async def _resume(item: _Item, deliverer: Deliverer) -> None:
 
 
 async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> bool:
-    """Store `delivering`, then let the guest sign the text as a prompt of its own task (module docstring)."""
+    """Store `delivering`, then let the guest sign the text as a prompt of its own task (module docstring); a voice
+    message is downloaded first and handed over for its transcription."""
+    voice = item.verdict.voice
+    audio = b""
+    if voice is not None:
+        fetched = await _audio(item, voice)
+        if isinstance(fetched, bool):
+            return fetched
+        audio = fetched
     # the event ID is stored with the first hand-over and reused by every later one (`handle`)
     await _mark(item.context, item.owner, item.update_id, store.DELIVERING, item.prompt_id)
+    session_id = item.poll.session_id
     try:
         async with await env.client(row) as guest:
-            answer = await guest.orchestrator_telegram(item.poll.session_id, item.verdict.text, item.prompt_id)
+            if voice is None:
+                answer = await guest.orchestrator_telegram(session_id, item.verdict.text, item.prompt_id)
+            else:
+                answer = await guest.orchestrator_telegram_voice(session_id, audio, item.prompt_id)
     except GuestRefused as refused:
         return await _refused(item, refused)
     except (GuestError, RunnerError) as error:
@@ -480,6 +532,23 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     return True
 
 
+async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
+    """The audio of a voice message (`media.fetch`), or the outcome of the update when it cannot be had (module
+    docstring): nothing was handed over for this attempt, so a failure keeps the update without an unknown outcome."""
+    try:
+        return await media.fetch(item.client, voice)
+    except FileTooLarge:
+        return await _final(item, texts.FILE_TOO_LARGE)
+    except TelegramError as error:
+        if error.kind == "unauthorized":
+            raise Revoked from None
+        log_line(item.context, f"voice_download_failed owner={item.owner} kind={error.kind}")
+        if error.kind == "bad_request":
+            too_big = TOO_BIG in (error.description or "").lower()
+            return await _final(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_DELIVERED)
+        return await _hold(item)
+
+
 async def _refused(item: _Item, refused: GuestRefused) -> bool:
     if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
         return await _final(item, texts.NOT_RUNNING)
@@ -490,7 +559,7 @@ async def _refused(item: _Item, refused: GuestRefused) -> bool:
     if refused.error in KEEP:
         return await _hold(item)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
-        return await _final(item, texts.NOT_DELIVERED)
+        return await _final(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))
     return await _hold(item, unknown=True)
 
 
@@ -524,6 +593,12 @@ async def _act(item: _Item, bot: Bot) -> bool:
         return await _answer(item, texts.TEXT_ONLY)
     if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
+    if action == FILES:  # the sealed upload waits for the owner's decision D-835-2 (ADR-835)
+        return await _answer(item, texts.FILES_NOT_YET)
+    voice = item.verdict.voice
+    early = None if voice is None else media.too_long_or_large(voice)
+    if early is not None:
+        return await _final(item, early)
     return await _prompt(item)
 
 
@@ -546,7 +621,7 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
         # makes it no `/start` of this bot any more, `linking.start_argument`): the owed text goes to its sender
         verdict = _as_start(update)
     item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed)
-    if item.unknown and item.verdict.action != PROMPT:
+    if item.unknown and item.verdict.action not in HANDED:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
         # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat
         # that is no longer linked

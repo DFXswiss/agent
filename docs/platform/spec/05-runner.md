@@ -3663,8 +3663,11 @@ the chat texts it handles are session content under ADR-538 §4a / P7
 
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
 no inbound port; it asks only for the update kinds `message` and `edited_message` - a `channel_post` would only be
-refused, and one that arrives anyway is) and `sendMessage`
-(plain text, no parse mode, no link preview: `link_preview_options` `{"is_disabled": true}`). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
+refused, and one that arrives anyway is), `sendMessage`
+(plain text, no parse mode, no link preview: `link_preview_options` `{"is_disabled": true}`) and, for a voice message
+(ADR-835), `getFile` and the download of its path (`GET <API>/file/bot<token>/<path>`, the path of plain segments
+only, read with a hard cap of `client.FILE_MAX_BYTES` = 20 MiB, Telegram's own download bound: a larger answer is
+`FileTooLarge`, its bytes not kept). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
 units, preferably after a blank line, a line break or a space, never inside a character, and leaves out a part of only
 whitespace (Telegram refuses an empty text with `400`). Telegram's answers are a
 closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409,
@@ -3734,9 +3737,21 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    it settled to the next one.
    - Only a `message` with text from a person (`from.is_bot` false) in a private chat whose sender is in the record's
      `accounts` with that chat is a prompt. A sender who is not linked, a group, a supergroup, a channel post, a bot or
-     any other update gets no answer (counted `refused`). A voice message, an audio, a photo, a file, a sticker, a
+     any other update gets no answer (counted `refused`). A voice message of a linked account (`voice` with a
+     `file_id` and a `duration`, not forwarded, not edited; ADR-835) is a prompt as well, whose text the guest
+     transcribes: one over 10 minutes by its `duration` (`media.VOICE_MAX_SECONDS`) or over 20 MB by its `file_size`
+     gets the fixed "too long" or "too large" text before anything is downloaded; else, right before each hand-over
+     (the session runs and its golden has the guest change `ADR-835`, else the update is kept as for an older guest),
+     the runner downloads the audio (`media.fetch`: `getFile`, then the download; in memory for that hand-over only,
+     never on disk or in a log) and hands it to `POST /v1/sessions/{id}/orchestrator/telegram/voice` `{audio,
+     prompt_id}` with the event ID of the text path. A file over the bound (by `getFile`'s size, the cap, or Telegram's
+     "file is too big") gets "too large", any other `400` "not delivered", a `401` stops the bridge
+     (`token_revoked`), every other failure of the download keeps the update without an unknown outcome. The guest's
+     `request_invalid` with the cause `untranscribable` or `voice_too_long` gets that fixed text (nothing was sent);
+     every other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed
+     text that files are not accepted yet (the sealed upload waits for the owner's decision D-835-2). A sticker, a
      video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text messages the user writes reach the orchestrator; a service message in
+     account gets the fixed text that only text and voice messages reach the orchestrator; a service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
    - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),

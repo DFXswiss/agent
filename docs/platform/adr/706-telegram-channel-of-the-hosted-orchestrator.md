@@ -475,7 +475,10 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 
 ## Follow-up
 Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately:
-[ADR-835](835-telegram-voice-messages-and-files.md) (proposed, its decisions D-835-1 to D-835-3 open).
+[ADR-835](835-telegram-voice-messages-and-files.md) (voice messages built; files open until the owner's decision
+D-835-2). Since ADR-835 a voice message of a linked account is a prompt (its transcript), a document, a photo or an
+audio file gets the fixed text that files are not accepted yet, and the text-only answer of §1 names text and voice
+messages.
 
 ## Deviation from E-62 / ADR-538 (open owner decision)
 E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and

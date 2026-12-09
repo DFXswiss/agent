@@ -1,0 +1,208 @@
+"""U-GST-orchestrator: a Telegram voice message for the claimed hosted orchestrator (ADR-835; ``POST
+/v1/sessions/{id}/orchestrator/telegram/voice``, ``Orchestrator.telegram_voice``): only the claimed orchestrator's
+running session gets it, the guest transcribes it (the engine is a fake here, ``test_transcribe`` has the real unit's
+command line) and hands the transcript after the fixed first line to the tool exactly as a text, no transcript is
+``request_invalid`` with its cause, and neither audio nor transcript reaches a command line, journal or log."""
+
+from __future__ import annotations
+
+import base64
+from collections.abc import Callable
+
+import pytest
+
+from agent_guest import transcribe
+from agent_guest.control import ControlContext
+from agent_guest.orchestrator import Orchestrator, Record
+from agent_guest.state import Session
+from agent_guest.transcribe import TranscribeFailed
+from tests.platform.guest.conftest import SESSION_ID, ControlClient
+from tests.platform.guest.orchestrator.conftest import KEYS, OTHER_ID, FakeTool, set_state
+from tests.platform.guest.orchestrator.test_routes import claim
+from tests.platform.guest.orchestrator.test_telegram import (
+    ANSWER,
+    COMMAND,
+    PROMPT_ID,
+    TASK_ID,
+    ready,
+    refused,
+)
+
+__all__ = ["ready"]  # the fixture of test_telegram: the claimed orchestrator of the idle session
+
+AUDIO = b"OggS\x00fake-opus"
+TRANSCRIPT = "Please look at the failing build, the secret word is zebra-quartz."
+PATH = f"/v1/sessions/{SESSION_ID}/orchestrator/telegram/voice"
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+BODY = {"audio": b64u(AUDIO), "prompt_id": PROMPT_ID}
+
+
+class FakeTranscriber:
+    """The engine's double: the transcript, or the failure, of every call; the audio it got."""
+
+    def __init__(self, transcript: str = TRANSCRIPT, fail: str | None = None) -> None:
+        self.transcript = transcript
+        self.fail = fail
+        self.audio: list[bytes] = []
+        self.during: list[Callable[[], None]] = []
+
+    def transcribe(self, audio: bytes) -> str:
+        self.audio.append(audio)
+        for action in self.during:
+            action()
+        if self.fail is not None:
+            raise TranscribeFailed(self.fail)
+        return self.transcript
+
+
+@pytest.fixture
+def engine(ready: Orchestrator) -> FakeTranscriber:
+    found = FakeTranscriber()
+    ready.transcriber = found
+    return found
+
+
+def test_the_transcript_goes_to_the_tool_as_the_text_after_the_fixed_line(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert engine.audio == [AUDIO]
+    assert tool.calls[-1] == ("telegram-prompt", "--session")
+    text = f"{transcribe.LINE}\n\n{TRANSCRIPT}"
+    assert tool.inputs[-1] == {"session_id": SESSION_ID, "task_id": TASK_ID, "text": text, "prompt_id": PROMPT_ID}
+
+
+@pytest.mark.parametrize("code", [transcribe.UNTRANSCRIBABLE, transcribe.VOICE_TOO_LONG])
+def test_no_transcript_is_request_invalid_with_its_cause_and_sends_nothing(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, code: str
+) -> None:
+    engine.fail = code
+    calls = len(tool.calls)
+    error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert (error.code, error.cause) == ("request_invalid", code)
+    assert len(tool.calls) == calls
+
+
+def test_another_session_is_not_found_and_nothing_is_transcribed(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    calls = len(tool.calls)
+    assert refused(lambda: ready.telegram_voice(OTHER_ID, AUDIO, PROMPT_ID)).code == "not_found"
+    ready._save(Record(SESSION_ID, "keys", KEYS, "x"))
+    assert refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID)).code == "state_conflict"
+    assert engine.audio == []
+    assert len(tool.calls) == calls
+
+
+def test_a_session_that_stopped_during_the_transcription_gets_nothing(
+    ready: Orchestrator, engine: FakeTranscriber, context: ControlContext, tool: FakeTool
+) -> None:
+    """The transcription takes minutes: the session is checked again after it."""
+    engine.during = [lambda: set_state(context, "stopping")]
+    calls = len(tool.calls)
+    assert refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID)).code == "state_conflict"
+    assert engine.audio == [AUDIO]
+    assert len(tool.calls) == calls
+
+
+def test_the_default_engine_is_the_sandboxed_unit(
+    ready: Orchestrator, tool: FakeTool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made: list[FakeTranscriber] = []
+
+    def factory() -> FakeTranscriber:
+        made.append(FakeTranscriber())
+        return made[-1]
+
+    monkeypatch.setattr(transcribe, "LinuxTranscriber", factory)
+    assert ready.transcriber is None
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert [engine.audio for engine in made] == [[AUDIO]]
+
+
+def test_a_refusal_of_the_tool_keeps_its_code_as_the_cause(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    tool.fail[COMMAND] = "prompt_taken"
+    error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert (error.code, error.cause) == ("id_conflict", "prompt_taken")
+
+
+def test_an_answer_of_the_tool_outside_the_voice_contract_is_unavailable(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    tool.answers[COMMAND] = {"ok": True, **ANSWER, "scope_seq": 0}
+    error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert (error.code, error.cause) == ("unavailable", "tool_failed")
+
+
+# -- the control route -------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("orch", "session")
+def test_the_route_over_the_control_socket(
+    control_client: ControlClient, context: ControlContext, tool: FakeTool, orch: Orchestrator, session: Session
+) -> None:
+    reply = control_client.request("POST", PATH, BODY)
+    assert (reply.status, reply.json()) == (404, {"error": "not_found"})
+    claim(control_client, context)
+    orch.task = {SESSION_ID: TASK_ID}.get
+    engine = FakeTranscriber()
+    orch.transcriber = engine
+    tool.answers[COMMAND] = {"ok": True, **ANSWER}
+    reply = control_client.request("POST", PATH, BODY)
+    assert (reply.status, reply.json()) == (200, ANSWER)
+    assert engine.audio == [AUDIO]
+    engine.fail = transcribe.UNTRANSCRIBABLE
+    reply = control_client.request("POST", PATH, BODY)
+    assert (reply.status, reply.json()) == (400, {"error": "request_invalid", "detail": {"cause": "untranscribable"}})
+    engine.fail = None
+    tool.fail[COMMAND] = "hub_unreachable"
+    reply = control_client.request("POST", PATH, BODY)
+    assert (reply.status, reply.json()) == (503, {"error": "unavailable", "detail": {"cause": "hub_unreachable"}})
+    # a length base64url cannot have: refused before the engine runs
+    reply = control_client.request("POST", PATH, {"audio": "AAAAA", "prompt_id": PROMPT_ID})
+    assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
+    for body in (
+        {},
+        {"audio": BODY["audio"]},
+        {"prompt_id": PROMPT_ID},
+        {"audio": "", "prompt_id": PROMPT_ID},
+        {"audio": "QUJD=", "prompt_id": PROMPT_ID},
+        {"audio": "QU+/", "prompt_id": PROMPT_ID},
+        {**BODY, "text": "hi"},
+        {"audio": 5, "prompt_id": PROMPT_ID},
+        {"audio": BODY["audio"], "prompt_id": "not-a-uuid"},
+    ):
+        assert control_client.request("POST", PATH, body).status == 400, body
+    assert len(engine.audio) == 3
+    reply = control_client.request("POST", f"/v1/sessions/{OTHER_ID}/orchestrator/telegram/voice", BODY)
+    assert reply.status == 404
+
+
+@pytest.mark.usefixtures("orch", "session")
+def test_audio_and_transcript_reach_no_journal_and_no_log(
+    control_client: ControlClient,
+    context: ControlContext,
+    tool: FakeTool,
+    orch: Orchestrator,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    claim(control_client, context)
+    orch.task = {SESSION_ID: TASK_ID}.get
+    orch.transcriber = FakeTranscriber()
+    tool.answers[COMMAND] = {"ok": True, **ANSWER}
+    assert control_client.request("POST", PATH, BODY).status == 200
+    tool.fail[COMMAND] = "internal"
+    assert control_client.request("POST", PATH, BODY).status == 503
+    with context.journal.transaction() as db:
+        dumped = "\n".join(db.iterdump())
+    captured = capfd.readouterr()
+    for place in (dumped, captured.out, captured.err):
+        assert "zebra-quartz" not in place
+        assert BODY["audio"] not in place
