@@ -1,7 +1,7 @@
 # ADR-352: Bringing the base into task branches in seconds, and keeping them current
 
 Status: Accepted (2026-12-01); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-69](../KONZEPT.md#e-69)): the keeper acts with the identity of the task's operations while the task owner still
+[E-70](../KONZEPT.md#e-70)): the keeper acts with the identity of the task's operations while the task owner still
 writes in the workgroup (`credentials.acting.writing_owner`, skip `owner_gone`), not for the person of the last turn;
 amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the keeper acts with the identity of the task owner;
 amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
@@ -225,5 +225,6 @@ session that failed or stopped ([ADR-608](608-every-session-on-a-pull-request-le
 conflict state, not once per base tip. A later head whose conflicting files differ on the same tip renews the row of
 that tip (new head, files and time, so a new notice ID) and is told again; the same named files on a new head are the
 same conflict and are not told again - unless the pull request was read `clean` in between: a fixed conflict that
-comes back is a new one, also in files the session was told before; a conflict without a file list (a fork's, or one too large to compute) is new on
-every new head (ADR-608 section 2).
+comes back is a new one, also in files the session was told before; a conflict without a file list (one too large to compute, or a fork's row from
+before c92f3ca0 - since then a fork's conflict has its files like any other) is new on every new head (ADR-608
+section 2).

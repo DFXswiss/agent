@@ -20,6 +20,7 @@ export const KINDS = [
   'personal_rules',
   'kas',
   'cloudflare_pages',
+  'telegram_bot',
 ];
 /** No own limit in the specification; bounded by the signed request body limit of 03-api.md section 1. */
 export const MAX_CT_BYTES = 1024 * 1024;

@@ -3,7 +3,7 @@
 Status: Accepted (2026-12-02); amends [ADR-352](352-base-into-task-branches-in-seconds.md) sections 3 and 5; amended by
 [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): a conflict notice also reaches a
 session in a turn, a session on another device and a failed task, once per conflict state; amended by
-[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-69](../KONZEPT.md#e-69)): the GitHub read of the
+[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-70](../KONZEPT.md#e-70)): the GitHub read of the
 moved-target check uses the task owner's identities while the owner writes in the workgroup, and the person of the
 last turn is the answer's attribution in the audit only.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the keeper's GitHub reads with the person's identity, its merge commit and the moved-target check run in the central executor, never on a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
@@ -78,9 +78,16 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   until `released.txt` can be trusted it says "repair of a duplicate: the review decides which files are unreleased".
 - **A pull request from the identity's fork** (step 7, `keeper.watch`): the keeper never merges into a fork, so before
   this nothing told such a task of a conflict. Every round reads GitHub's `mergeable` of the pull request; when GitHub
-  reports that it no longer merges, the row `conflict` is written for the base tip and the notice - naming
-  `github.rebase` with the fork, since `github.merge_base` does not take a fork - is handed over, once per base tip,
-  retried while it could not be handed over, waking a suspended session. A task is told of a conflict this way whether
+  reports that it no longer merges, the row `conflict` is written for the base tip and the notice is handed over, once
+  per base tip, retried while it could not be handed over, waking a suspended session. Amended by c92f3ca0
+  (2026-12-08): GitHub's `mergeable` false only starts the check - the conflict counts once the merge of the current
+  base tip into the head confirms it, read in the repository, which holds the fork's head commit (GitHub keeps the
+  answer of an older tip until it recomputed, and such answers told conflicts that did not exist); the row names the
+  conflicting files; and the notice no longer names
+  `github.rebase` - the owner's rule allows only a signed merge commit, no rebase and no forced push - but moving the
+  pull request into the repository with a new branch name and merging its base there, since `github.merge_base` does
+  not take a fork. Once the task moved it so (a branch of the task in the repository at its head commit,
+  `keeper.moved`), its conflict is told no more, on no base tip. A task is told of a conflict this way whether
   it is idle, waiting for a person or suspended; a turn in progress gets it in the first round after the turn.
 - The sender line `PLATFORM_BRANCH` names a conflict or a migration renumbering, not a movement.
 - ADR-352 section 5 is amended: after a merge the tests the repository requires for the new head run at once; the
@@ -170,8 +177,11 @@ gets it in the first round after the turn" are replaced. The central watch
 ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md), `github.watch`) reads every linked pull
 request of an open task, a fork's included, and tells its conflict to the task's session in any state: idle or
 suspended through the keeper's round as before, in a turn at once - the guest holds the notice for the agent's next
-step (#498) -, and for a session that failed or stopped through the hub, which starts the next session for it. A fork's
-conflict has no file list (the keeper computes no merge into a fork), so it is told again on every new head, but not
-while the notice already handed for it still waits for the agent (ADR-608 section 2). The keeper's own round of a
+step (#498) -, and for a session that failed or stopped through the hub, which starts the next session for it. Since
+c92f3ca0 (2026-12-08) a fork's conflict has its file list like any other: the merge of the current base tip into the
+fork's head is computed in the repository, which holds that head (the keeper still never merges into a fork), so a new
+head with the same files is the same conflict (ADR-608 section 2). Before, it had none and was told again on every new
+head. The keeper's own round of a
 fork's pull request keeps its rule of once per base tip; the watch writes into the same row, so a conflict is told once
-by whichever reaches the session first.
+by whichever reaches the session first. Once the task moved the fork's pull request into the repository (`keeper.moved`,
+c92f3ca0), neither tells its conflict again.

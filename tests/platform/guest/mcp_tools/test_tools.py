@@ -199,7 +199,7 @@ def test_invalid_arguments_are_params_invalid_and_not_forwarded(
         ("get_operation", "wait-31", {"operation_id": CHILD_ID, "wait_seconds": 31}),
         ("get_subagent_result", "session-in-arguments", {"session_id": CHILD_ID, "caller": SESSION_ID}),
         ("request_operation", "params-array", {"type": "task.set_title", "params": []}),
-        ("request_operation", "no-params", {"type": "task.set_title"}),
+        ("request_operation", "params-json-number", {"type": "task.set_title", "params_json": 1}),
         ("get_whiteboard", "org-with-id", {"level": "org", "task_id": TASK_ID}),
         ("get_whiteboard", "workgroup-with-id", {"level": "workgroup", "task_id": TASK_ID}),
         ("get_whiteboard", "task-without-id", {"level": "task"}),

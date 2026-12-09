@@ -130,7 +130,12 @@ TABLES = {
         # subagent's last accepted prompt
         "resume_reason",
         "prompt_turn",
-        # 0077_session_turn_typed (ADR-636): the current turn holds text typed into the pane
+        # 0078_session_model_binding (ADR-791): the provider family and model the session is bound to, and whether
+        # this device ended it for being served across families
+        "bound_family",
+        "bound_model_id",
+        "model_crossed",
+        # 0079_session_turn_typed (ADR-636): the current turn holds text typed into the pane
         "turn_typed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
@@ -188,7 +193,7 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
-        # 0078_operation_actor_typed (ADR-636): the operation came from a typed turn
+        # 0080_operation_actor_typed (ADR-636): the operation came from a typed turn
         "actor_typed",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
@@ -284,7 +289,7 @@ TABLES = {
     "operator_binding": ["session_id", "file_name", "bound_at"],
     "billing_meter": ["vm_id", "measured_through"],
     "operator_origin": ["session_id", "bound_at"],
-    # actor_id: 0040; actor_typed: 0079_continuation_actor_typed (ADR-636)
+    # actor_id: 0040; actor_typed: 0081_continuation_actor_typed (ADR-636)
     "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
     # 0022 (KOR-50, ADR-081 sections 2-4): used-up and refused accesses, the model pauses of main sessions
     "access_limit": ["access_key", "kind", "until", "readable", "limited_at", "identity"],
@@ -300,10 +305,10 @@ TABLES = {
         "suspended",
         "resumed_at",
         "actor_id",  # 0040 (HOT-28)
-        "actor_typed",  # 0079_continuation_actor_typed (ADR-636)
+        "actor_typed",  # 0081_continuation_actor_typed (ADR-636)
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
-    # 0079_continuation_actor_typed (ADR-636): whether that turn was typed
+    # 0081_continuation_actor_typed (ADR-636): whether that turn was typed
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
@@ -440,6 +445,31 @@ TABLES = {
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
     # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
     "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
+    # the Telegram bridge of the hosted orchestrator: IDs, offsets, states and counters only (0077_telegram)
+    "telegram_poll": [
+        "owner_id",
+        "session_id",
+        "session_created_at",
+        "record_version",
+        "record_id",
+        "bot_id",
+        "update_offset",
+        "state",
+        "refused",
+        "blocked",
+        "reported_state",
+        "reported_refused",
+        "reported_blocked",
+        "retired",
+        "served",
+        "confirmed_version",
+        "linked_version",
+        "linked_record",
+        "updated_at",
+    ],
+    "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "owed", "updated_at"],
+    "telegram_out": ["session_id", "message_id", "chat_id", "state", "parts_sent", "attempts", "next_at", "updated_at"],
+    "telegram_notice": ["owner_id", "user_id", "sent_at"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)

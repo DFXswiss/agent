@@ -1,4 +1,4 @@
-"""`credentials release-github` against the hub double (KONZEPT E-69 point 1B, ADR-636): the owner releases the own
+"""`credentials release-github` against the hub double (KONZEPT E-70 point 1B, ADR-636): the owner releases the own
 GitHub connection - the primary `github` record the device wrote when it made the connection - to exactly these
 workgroups, or to none; only the release changes, the token is never asked for or printed, a version a device wrote
 meanwhile is never overwritten, and `github status` shows the released workgroups."""

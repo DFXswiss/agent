@@ -103,9 +103,9 @@ Later change (#613, ADR-070 addendum): the person of the interrupted turn that s
 again when the continuation is stored (`credentials.acting.still_acting`); a person whom the verified log no longer
 gives `wg:write` on the session's workgroup is not taken over, and the continuation acts for nobody.
 
-Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-69](../KONZEPT.md#e-69)):
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-70](../KONZEPT.md#e-70)):
 no person acts in a turn any more. A continuation keeps the person of the interrupted turn (and whether that turn was
-typed) for the audit only (`credentials.acting.continue_turn`, migration `0079_continuation_actor_typed`); its access
+typed) for the audit only (`credentials.acting.continue_turn`, migration `0081_continuation_actor_typed`); its access
 comes from the task, so a continuation without a person keeps the same access. The same holds for section 7: the
 signing key is one of a record of the same account that the task owner may use (`commit.account_signer`), not one
 the acting user may use.

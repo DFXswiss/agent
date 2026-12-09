@@ -13,7 +13,7 @@ import { noteResponse } from '../../src/core/store/slices/requests';
 import { setGithub } from '../../src/core/store/slices/github';
 import { Composer } from '../../src/ui/composer/Composer';
 import { section, GithubSection } from '../../src/ui/settings/sections/github';
-import { remaining } from '../../src/ui/settings/sections/github/ConnectFlow';
+import { remaining } from '../../src/ui/countdown/CodeExpiry';
 import { actor, type Actor } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';

@@ -1,6 +1,6 @@
 # ADR-083: Who speaks in a shared session
 
-Status: Accepted (2026-11-24); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-69](../KONZEPT.md#e-69)): the sender line
+Status: Accepted (2026-11-24); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-70](../KONZEPT.md#e-70)): the sender line
 names the sender for the conversation and the audit; what the turn may do follows from its task, not from the sender.
 Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): GitHub operations act with an identity of the task or of the task owner, never with the instructing person's own account (the Context below describes the state before).
 

@@ -1170,6 +1170,13 @@
           },
           "minItems": 0,
           "maxItems": 10
+        },
+        "channel": {
+          "type": "string",
+          "description": "ADR-706: the way the prompt came, set only by the hosted orchestrator's agent tool for a text of a linked Telegram account (telegram); absent for a prompt from the web or an agent as before",
+          "enum": [
+            "telegram"
+          ]
         }
       },
       "required": [

@@ -266,7 +266,9 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     # ADR-094 section 4 (KOR-51)
     "github.list_reviews": TypeRules({"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")),
-    "github.get_checks": TypeRules({"repo": REPO, "ref": REF, "github_identity": UUID}, ("repo", "ref")),
+    "github.get_checks": TypeRules(
+        {"repo": REPO, "ref": REF, "github_identity": UUID, "wait_seconds": _range(0, 1800)}, ("repo", "ref")
+    ),
     # FIX-03: the commits of a pull request with GitHub's verification
     "github.list_commits": TypeRules({"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")),
     # ADR-552: the logs of the failed jobs of GitHub Actions runs (exactly one of run_id, ref, number), and a re-run

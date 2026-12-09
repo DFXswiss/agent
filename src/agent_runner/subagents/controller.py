@@ -16,7 +16,9 @@
   access can serve it the operation fails before the start with the reason (`model_refusal`: `model_not_allowed`, or
   `budget_exceeded`). A child that names no model runs on the task's model as a required model when the parent's entry
   carries one (`model_required`, ADR-641 section 2; checked by `model_refusal` the same way), else on the parent's
-  model; a child that only waits for a used-up access fails `model_quota_exhausted` at its start. The request amender
+  model and family: it takes its parent's binding (`inherited`, ADR-791 section 2), so the same task never mixes
+  provider families without a model someone chose; a child that only waits for a used-up access fails
+  `model_quota_exhausted` at its start. The request amender
   (`amend`, `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID =
   operation ID) with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent
   session, which works on an instruction of the acting user of the `subagent.request`, `operation.actor_id`), the
@@ -97,6 +99,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
+from agent_runner.prompts.resume import desired_of
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.env import SessionEnv
@@ -231,6 +234,20 @@ def child_desired(
     )
 
 
+async def inherited(env: Any, parent: LocalSession, desired: Desired) -> Desired:
+    """The child of `child_desired` with its parent's binding (ADR-791 section 2) when it names no model of its own
+    and the task has none: it runs on the parent's model and family (`access.binding`: what the parent's own walk
+    stored on this device, else the hub's binding of the parent - a parent that ran since before the binding is bound
+    at the hub first). A requested model or the task's model is one a person chose: the child's own first resolution
+    binds it to that model's family. An unbound parent leaves the child as it is."""
+    if desired.model_required:
+        return desired
+    family, model = await access.binding(env, desired_of(env, parent))
+    if family is None:
+        return desired
+    return replace(desired, bound_family=family, bound_model_id=model)
+
+
 async def model_refusal(env: Any, desired: Desired) -> tuple[str, str] | None:
     """Why the child cannot get an access for its requested model (`model.access.refusal` of a probe that binds
     nothing), None when it can or when it did not ask for a model."""
@@ -327,7 +344,9 @@ class Subagents:
             if known.parent_id == parent.id and known.task_id == parent.task_id:
                 return {"session_id": child}
             raise OperationFailed("upstream_error", message="The hub named another session as the child.")
-        desired = child_desired(self.env.desired, parent, child, ctx.params.get("model_id"))
+        desired = await inherited(
+            self.env, parent, child_desired(self.env.desired, parent, child, ctx.params.get("model_id"))
+        )
         if await self._in_task_vm(parent):
             # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
             desired = replace(desired, vm_dedicated=True)

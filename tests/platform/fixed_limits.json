@@ -446,6 +446,7 @@
    "MAX_KEYS": "answer"
   },
   "src/agent_hub/http/routing.py": {
+   "ANON_LIMITS": "rate",
    "max_body": "size"
   },
   "src/agent_hub/invites/orgs.py": {
@@ -583,9 +584,6 @@
   "src/agent_hub/subscriptions/sessions.py": {
    "SERVED_MAX": "answer"
   },
-  "src/agent_hub/subscriptions/shared.py": {
-   "SHARED_ANSWER": "answer"
-  },
   "src/agent_hub/subscriptions/summary.py": {
    "MAX_AHEAD_S": "time"
   },
@@ -614,6 +612,9 @@
   "src/agent_hub/tasks/routes.py": {
    "EXCLUDED_MAX": "answer",
    "WG_MAX": "answer"
+  },
+  "src/agent_hub/telegram/store.py": {
+   "COUNTER_MAX": "integer"
   },
   "src/agent_hub/telemetry/cli.py": {
    "MAX_DAYS": "time"
@@ -1389,6 +1390,32 @@
    "MAX_FRAME_BYTES": "size",
    "MAX_LIST_ITEMS": "page"
   },
+  "src/agent_runner/telegram/client.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_DESCRIPTION_CHARS": "size",
+   "MAX_POLL_TIMEOUT_S": "time",
+   "MAX_RETRY_AFTER_S": "time",
+   "TEXT_MAX_UNITS": "external",
+   "UPDATE_LIMIT": "page"
+  },
+  "src/agent_runner/telegram/forms.py": {
+   "MAX_ACCOUNTS": "open",
+   "MAX_BOT_ID": "integer"
+  },
+  "src/agent_runner/telegram/inbound.py": {
+   "MAX_HOLDS": "retry"
+  },
+  "src/agent_runner/telegram/linking.py": {
+   "MAX_MISSES": "retry",
+   "MAX_SENDERS": "rate"
+  },
+  "src/agent_runner/telegram/mirror.py": {
+   "MAX_ATTEMPTS": "retry"
+  },
+  "src/agent_runner/telegram/store.py": {
+   "COUNTER_MAX": "integer",
+   "OPEN_LIMIT": "page"
+  },
   "src/agent_runner/vm/cli.py": {
    "MAX_PORT": "integer"
   },
@@ -1536,6 +1563,21 @@
    "INVOLVED_MAX": "answer",
    "SESSIONS_MAX": "answer",
    "TASKS_MAX": "answer"
+  },
+  "src/agent_hub/webhooks/deliveries.py": {
+   "MAX_NUMBER": "integer"
+  },
+  "src/agent_hub/webhooks/routes.py": {
+   "MAX_BODY": "size"
+  },
+  "src/agent_hub/webhooks/store.py": {
+   "FEED_LIMIT": "page",
+   "MAX_ACTIVE": "rate",
+   "MAX_LISTED": "page",
+   "lag_max": "time"
+  },
+  "src/agent_runner/github/events.py": {
+   "MAX_PAGES": "page"
   }
  },
  "slices": {
@@ -2318,6 +2360,7 @@
    "/$defs/release_request/oneOf/0/properties/within_s/maximum": "time",
    "/$defs/release_request/oneOf/1/properties/within_s/maximum": "time",
    "/$defs/seq/maximum": "integer",
+   "/$defs/telegram_counter/maximum": "integer",
    "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade/properties/sessions/maxItems": "answer"
   },
@@ -2342,6 +2385,9 @@
   "contracts/credentials/mailbox.json": {
    "/properties/imap_port/maximum": "integer",
    "/properties/use/properties/wgs/maxItems": "answer"
+  },
+  "contracts/credentials/telegram_bot.json": {
+   "/properties/accounts/maxItems": "open"
   },
   "contracts/events/objects.json": {
    "/$defs/attachment_ref/properties/bytes/maximum": "size",
@@ -2530,6 +2576,9 @@
    "/properties/models/additionalProperties/properties/max_output/maximum": "integer"
   },
   "contracts/ops/objects.json": {
+   "/$defs/actions_job/properties/excerpts/items/properties/line/maximum": "integer",
+   "/$defs/actions_job/properties/excerpts/maxItems": "size",
+   "/$defs/actions_job/properties/steps/maxItems": "answer",
    "/$defs/cloudflare_smoke/properties/attempts/maximum": "retry",
    "/$defs/cloudflare_smoke/properties/status/anyOf/0/maximum": "integer",
    "/$defs/dfx_debug_where/oneOf/0/properties/value/anyOf/1/maxItems": "answer",
@@ -2549,6 +2598,7 @@
    "/$defs/params_github_commit/properties/decisions/maxItems": "answer",
    "/$defs/params_github_commit/properties/paths/maxItems": "answer",
    "/$defs/params_github_create_issue/properties/labels/maxItems": "answer",
+   "/$defs/params_github_get_checks/properties/wait_seconds/maximum": "time",
    "/$defs/params_github_get_issue/properties/comments_page/maximum": "time",
    "/$defs/params_github_get_issue/properties/comments_per_page/maximum": "time",
    "/$defs/params_github_list_issues/properties/labels/maxItems": "answer",
@@ -2557,8 +2607,8 @@
    "/$defs/params_github_list_pull_requests/properties/page/maximum": "time",
    "/$defs/params_github_list_pull_requests/properties/per_page/maximum": "time",
    "/$defs/params_github_update_issue/properties/labels/maxItems": "answer",
-   "/$defs/params_mac_request/properties/duration_minutes/maximum": "time",
    "/$defs/params_github_update_pull_request/properties/labels/maxItems": "answer",
+   "/$defs/params_mac_request/properties/duration_minutes/maximum": "time",
    "/$defs/params_mail_find/properties/limit/maximum": "page",
    "/$defs/params_mail_find/properties/wait_seconds/maximum": "time",
    "/$defs/params_review_verdict/properties/evidence/maxItems": "size",
@@ -2570,20 +2620,17 @@
    "/$defs/result_dfx_debug/properties/rows/maxItems": "answer",
    "/$defs/result_dfx_debug/properties/rows_total/maximum": "page",
    "/$defs/result_github_get_checks/properties/check_runs/maxItems": "page",
-   "/$defs/result_github_list_commits/properties/commits/maxItems": "external",
-   "/$defs/result_github_push/properties/commits/maxItems": "answer",
-   "/$defs/result_github_rebase/properties/written/maxItems": "answer",
-   "/$defs/workvm_need/properties/cpus/maximum": "integer",
-   "/$defs/workvm_need/properties/disk_gib/anyOf/0/maximum": "integer",
-   "/$defs/workvm_need/properties/memory_mib/maximum": "integer",
-   "/$defs/workvm_need/properties/sources/maxItems": "answer",
    "/$defs/result_github_get_checks/properties/statuses/maxItems": "page",
+   "/$defs/result_github_get_checks/properties/waited_seconds/maximum": "time",
    "/$defs/result_github_get_issue/properties/assignees/maxItems": "answer",
    "/$defs/result_github_get_issue/properties/comments/maxItems": "answer",
    "/$defs/result_github_get_issue/properties/comments_next_page/anyOf/0/maximum": "time",
    "/$defs/result_github_get_issue/properties/labels/maxItems": "answer",
+   "/$defs/result_github_get_job_logs/properties/jobs/maxItems": "answer",
+   "/$defs/result_github_get_job_logs/properties/runs/maxItems": "answer",
    "/$defs/result_github_get_pull_request/properties/comments/maxItems": "answer",
    "/$defs/result_github_get_pull_request/properties/files/maxItems": "answer",
+   "/$defs/result_github_list_commits/properties/commits/maxItems": "external",
    "/$defs/result_github_list_identities/properties/co_authors/maxItems": "answer",
    "/$defs/result_github_list_identities/properties/identities/maxItems": "open",
    "/$defs/result_github_list_issues/properties/issues/items/properties/assignees/maxItems": "answer",
@@ -2596,23 +2643,24 @@
    "/$defs/result_github_list_reviews/properties/reviews/maxItems": "page",
    "/$defs/result_github_list_reviews/properties/verdicts/maxItems": "page",
    "/$defs/result_github_merge_base/properties/conflicts/maxItems": "answer",
+   "/$defs/result_github_push/properties/commits/maxItems": "answer",
    "/$defs/result_github_rebase/properties/commits/maximum": "answer",
+   "/$defs/result_github_rebase/properties/written/maxItems": "answer",
    "/$defs/result_github_update_issue/properties/labels/maxItems": "answer",
+   "/$defs/result_github_update_pull_request/properties/labels/maxItems": "answer",
    "/$defs/result_mac_request/properties/cpus/maximum": "integer",
    "/$defs/result_mac_request/properties/disk_gib/maximum": "integer",
    "/$defs/result_mac_request/properties/memory_gib/maximum": "integer",
-   "/$defs/result_github_update_pull_request/properties/labels/maxItems": "answer",
    "/$defs/result_mail_find/properties/messages/maxItems": "page",
    "/$defs/result_mail_find/properties/waited_seconds/maximum": "time",
    "/$defs/result_test_run/properties/exit_code/anyOf/0/maximum": "integer",
    "/$defs/result_workvm_request/properties/cpus/maximum": "integer",
    "/$defs/result_workvm_request/properties/disk_gib/maximum": "integer",
    "/$defs/result_workvm_request/properties/memory_mib/maximum": "size",
-   "/$defs/actions_job/properties/excerpts/items/properties/line/maximum": "integer",
-   "/$defs/actions_job/properties/excerpts/maxItems": "size",
-   "/$defs/actions_job/properties/steps/maxItems": "answer",
-   "/$defs/result_github_get_job_logs/properties/jobs/maxItems": "answer",
-   "/$defs/result_github_get_job_logs/properties/runs/maxItems": "answer"
+   "/$defs/workvm_need/properties/cpus/maximum": "integer",
+   "/$defs/workvm_need/properties/disk_gib/anyOf/0/maximum": "integer",
+   "/$defs/workvm_need/properties/memory_mib/maximum": "integer",
+   "/$defs/workvm_need/properties/sources/maxItems": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_audit/oneOf/0/properties/detail/properties/rule/maximum": "integer",
@@ -2741,6 +2789,19 @@
   "contracts/api/workgroup-pr-involvement.response.json": {
    "/properties/involved/maxItems": "answer",
    "/properties/tasks/maxItems": "answer"
+  },
+  "contracts/api/device-github-events.response.json": {
+   "/properties/events/maxItems": "page",
+   "/properties/hooks/maxItems": "answer"
+  },
+  "contracts/api/platform-github-hooks-create.response.json": {
+   "/properties/rotated/maxItems": "answer"
+  },
+  "contracts/api/platform-github-hooks.response.json": {
+   "/properties/hooks/maxItems": "page"
+  },
+  "contracts/audit/github_hook.create.json": {
+   "/properties/rotated/maximum": "answer"
   }
  }
 }

@@ -14,7 +14,7 @@
   `credentials release-dfx-debug --wg <wg>... | --none` changes only the release; it does the job of `mailbox release`
   for the one `dfx_debug` record of the user, which has no `--id` and no hub release mirror (ADR-110 section 2). The
   list shows the API URL and the released workgroups, never the address or the signature.
-- `credentials release-github --wg <wg>... | --none` (KONZEPT E-69, ADR-636): the same job for the own GitHub
+- `credentials release-github --wg <wg>... | --none` (KONZEPT E-70, ADR-636): the same job for the own GitHub
   connection (the primary `github` record, `use.wgs`): only in these workgroups do the agents of the user's tasks act
   with it. Both commands are `release_record` for their kind: the record is opened (also when the device that made a
   connection wrote it), changed and sealed again as the user, pinned to the version read; `github status` and the list
@@ -69,7 +69,7 @@ import subprocess
 from collections.abc import Mapping
 from typing import Any, cast
 
-from agent_platform import devicereq, githubapp, identities
+from agent_platform import githubapp, identities
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -77,6 +77,7 @@ from agent_platform.credentials import (
     MAX_RELEASES,
     PRINTABLE_RE,
     SOURCES,
+    author_key,
     put_record,
     revocable,
     valid_body,
@@ -153,16 +154,11 @@ class Unverifiable(Exception):
 def _author_key(account: Account, author: object) -> bytes:
     """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor, any other active
     agent of the user that no verified log revokes (ADR-432) or an entitled device; a record of a replaced agent is
-    re-signed by the rotation of `CK` (`credkey`)."""
-    if isinstance(author, str) and author in (account.user_id, account.actor):
-        return account.key_of(author)
-    sibling = account.sibling_key(author)
-    if sibling is not None:  # any other active agent of the user (ADR-432)
-        return sibling
-    found = devicereq.device_keys(account, author) if isinstance(author, str) else None
+    re-signed by the rotation of `CK` (`credkey`). The rule is `credentials.author_key`."""
+    found = author_key(account, author)
     if found is None:
         raise Unverifiable("author_not_writer")
-    return found[1]
+    return found
 
 
 def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
@@ -318,7 +314,7 @@ def _not_releasable(kind: str, code: str) -> PlatformError:
 
 def release_record(account: Account, kind: str, args: Any) -> dict[str, Any]:
     """The one job of `credentials release-dfx-debug` and `credentials release-github`: release the user's record of
-    `kind` - the debug sign-in (ADR-110 section 2) or the own GitHub connection, its primary record (KONZEPT E-69,
+    `kind` - the debug sign-in (ADR-110 section 2) or the own GitHub connection, its primary record (KONZEPT E-70,
     ADR-636) - to exactly these workgroups (`--none`: to none), so the agents of the user's tasks there may use it.
     The record - also one the device that made a GitHub connection wrote - is opened, its release (`use.wgs`) changed
     and sealed again as the user; the secret is not asked for again. A missing record or one that does not open is

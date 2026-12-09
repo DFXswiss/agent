@@ -611,15 +611,20 @@ def test_a_session_resumed_meanwhile_gets_its_sentence_without_a_second_resume(s
 
 
 def test_an_operator_file_without_another_one_pauses_its_session(store_dsn: str, tmp_path: Path) -> None:
+    """DFX access would be allowed, but the session is bound to the Claude family (ADR-791): it waits for the earliest
+    release of its own family and is never moved to DFX access."""
+
     async def body(found: FKit) -> None:
         sid = await running(found)
         await mark(found, limits.operator_key("a"))
         await mark(found, limits.operator_key("b"))
         await fallback.run_once(found.deliverer)
-        assert controls(found, sid) == ["interrupt", "suspend"]
-        assert found.guest.texts()[-1].startswith(
-            "The platform switched this session's model access from the organization's Claude subscription to DFX"
-        )
+        assert "suspend" in controls(found, sid)
+        assert found.guest.texts() == []
+        assert found.credentials() == []
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.until, pause.dfx_choice) == (datetime.fromtimestamp(AT + HOUR, UTC), False)
 
     run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1)))
 
@@ -723,10 +728,10 @@ def test_the_move_to_another_access_keeps_the_person_of_the_interrupted_turn(
     run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True)))
 
 
-def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_dsn: str) -> None:
+def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_dsn: str, tmp_path: Path) -> None:
     """HOT-28: the turn of bob waits for model quota; the daemon restarts meanwhile (a new deliverer, nothing held in
-    memory) and the session's turn state changes; once the task's consent allows another access the session is
-    resumed and continued - for bob, from the recorded pause."""
+    memory) and the session's turn state changes; once the task's consent allows another access of its family (the
+    organization's pool, ADR-791) the session is resumed and continued - for bob, from the recorded pause."""
 
     async def body(found: FKit) -> None:
         sid = await running(found)
@@ -753,7 +758,7 @@ def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_ds
             {"cause": "model", "continuation_id": prompt_id, "triggered_by": BOB}
         ]
 
-    run(store_dsn, None, body, desired_state=state(entry(1)))
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
 
 
 async def typed(found: FKit, sid: str, value: bool) -> None:
@@ -762,7 +767,7 @@ async def typed(found: FKit, sid: str, value: bool) -> None:
         await conn.execute("UPDATE runner.session SET turn_typed = %s WHERE id = %s", (value, sid))
 
 
-def test_a_wait_of_a_typed_turn_continues_it_as_a_typed_turn_of_its_writer(store_dsn: str) -> None:
+def test_a_wait_of_a_typed_turn_continues_it_as_a_typed_turn_of_its_writer(store_dsn: str, tmp_path: Path) -> None:
     """ADR-636 point 5: the waiting turn was typed into the pane, bob its attached writer. The model pause records bob
     with the typed flag, keeps both while the turn state changes, and the continuation names bob for the audit and is
     a typed turn again: its operations are stamped typed (a commit never names the guess, a child never gets it)."""
@@ -786,10 +791,12 @@ def test_a_wait_of_a_typed_turn_continues_it_as_a_typed_turn_of_its_writer(store
         op = await continued_request(found.kit.session_env, await vm_row(found), sid, prompt_id)
         assert (op.actor_id, op.actor_typed) == (BOB, True)
 
-    run(store_dsn, None, body, desired_state=state(entry(1)))
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
 
 
-def test_a_wait_whose_resume_fails_ends_its_pause_and_hands_nothing_over(store_dsn: str, monkeypatch: Any) -> None:
+def test_a_wait_whose_resume_fails_ends_its_pause_and_hands_nothing_over(
+    store_dsn: str, tmp_path: Path, monkeypatch: Any
+) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found)
         await mark(found, OWN)
@@ -802,4 +809,4 @@ def test_a_wait_whose_resume_fails_ends_its_pause_and_hands_nothing_over(store_d
         assert await found.pause_row(sid) is None
         assert found.guest.sent() == []
 
-    run(store_dsn, None, body, desired_state=state(entry(1)))
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
