@@ -349,6 +349,7 @@ class Resumer:
             await self.starter._provision(guest, session.id, credential)
             async with env.transaction() as conn:
                 await records.update(conn, session.id, model_access=choice.access, model_id=choice.model_id)
+            carry.done(env, session.id)
         await env.vms.touch(row.id)
 
     @staticmethod

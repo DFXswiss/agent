@@ -318,6 +318,7 @@ class Starter:
             guest_made[0] = True
             await self._create(guest, request, row.id)
             await self._provision(guest, sid, credential)
+            carry.done(env, sid)
             # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
             await self._step(sid, "sandbox_ready")
             self.observe(sid, "sandbox")
@@ -359,6 +360,7 @@ class Starter:
                 await self._create(guest, request, row.id)
                 await self._provision(guest, sid, credential)
                 await self._set(sid, model_access=fitted.access, model_id=fitted.model_id)
+                carry.done(env, sid)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason in FINAL_REASONS:

@@ -84,24 +84,26 @@ def note(context: Any, session_id: str, model: str | None) -> None:
 
 
 def taken(context: Any, session_id: str) -> tuple[bool, str | None, bool]:
-    """`(noted, model, changed)` of the session, removed: whether the restore amender noted a transcript and its
-    model, and whether `before` found its model preference changed."""
+    """`(noted, model, changed)` of the session: whether the restore amender noted a transcript and its model (both
+    removed), and whether `before` found its model preference changed (kept until `done`)."""
     found = notes(context)
-    changed = session_id in found.changed
-    found.changed.discard(session_id)
-    return session_id in found.restored, found.restored.pop(session_id, None), changed
+    return session_id in found.restored, found.restored.pop(session_id, None), session_id in found.changed
 
 
 def before(env: Any, desired: Desired) -> None:
-    """Called by the start and the resume before the access is resolved again: note whether the session's model
+    """Called by the start and the resume before the access is resolved again: note when the session's model
     preference differs from the one its last resolution by this daemon was made with (`access.Provisions.models`);
-    unknown after a restart of the daemon, which then keeps the model as `prompts.deliver` does (ADR-641 section 3)."""
+    unknown after a restart of the daemon, which then keeps the model as `prompts.deliver` does (ADR-641 section 3).
+    The note stays until the model of a start or resume is recorded (`done`): the resolution overwrites the preference
+    it compares with at once, so an attempt that fails after it and is tried again still knows of the change."""
     prior = None if env.context is None else access.provisions(env.context).models.get(desired.session_id)
-    changed = notes(env.context).changed
     if prior is not None and prior != (desired.model_id_pref, desired.model_required):
-        changed.add(desired.session_id)
-    else:
-        changed.discard(desired.session_id)
+        notes(env.context).changed.add(desired.session_id)
+
+
+def done(env: Any, session_id: str) -> None:
+    """The model of the session's start or resume is recorded: a changed preference reached it (`before`)."""
+    notes(env.context).changed.discard(session_id)
 
 
 def continues(request: dict[str, Any]) -> bool:

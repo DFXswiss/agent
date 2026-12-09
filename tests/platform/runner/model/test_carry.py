@@ -19,8 +19,9 @@ from typing import Any
 from agent_runner.model import access, carry, fallback, limits
 from agent_runner.model.catalog import AccessPolicy, load_catalog
 from agent_runner.model.limits import EXHAUSTED, Limit
-from agent_runner.prompts.resume import RESUMED, Resumer
+from agent_runner.prompts.resume import RESUMED, Resumer, desired_of
 from agent_runner.sessions import records
+from agent_runner.sessions.start import Starter
 
 from ..sessions.kit import desired, session_id
 from .fallback_kit import AT, HOUR, FKit, entry, fallback_kit, state
@@ -156,6 +157,13 @@ def test_a_cleared_task_model_reaches_the_continued_conversation(store_dsn: str,
         async with found.env.pool.connection() as conn:
             await records.update(conn, sid, claude_session_id=CLAUDE)
         found.set_desired(state(entry(1)))
+        # an attempt that resolved the access and fitted its request but failed before the model was recorded (the
+        # guest could not be reached): the resolution forgot the earlier preference, the note of the change stays
+        senv = found.kit.session_env
+        attempt = desired_of(senv, await found.stored(sid))
+        choice, _credential = await Starter(senv)._model(attempt)
+        request: dict[str, Any] = {"resume_claude_session_id": CLAUDE, "model": {"access": choice.access}}
+        assert (await carry.fit(senv, attempt, choice, request)).model_id == OPUS
         cleared = await resume_idle(found, sid)
         assert cleared["model"]["model_id"] == OPUS
         assert f"session_id={sid} access=subscription from={SONNET} to={OPUS} reason=default" in found.log()
@@ -219,6 +227,7 @@ def test_the_rule_and_the_notes() -> None:
     # without a daemon context nothing is kept; with one a note is taken exactly once
     carry.note(None, session_id(1), FLASH)
     carry.before(SimpleNamespace(context=None), desired(1))
+    carry.done(SimpleNamespace(context=None), session_id(1))
     assert carry.taken(None, session_id(1)) == (False, None, False)
 
     class Context:
