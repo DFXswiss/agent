@@ -103,7 +103,9 @@ def stored(watch: Watch) -> list[tuple[Any, ...]]:
         fields = opened(epoch, int(seq), sealed)
         for value in (fields["repo"], fields["head_sha"]):
             assert value is None or str(value) not in text  # never in the clear
-        found.append((delivery_id, event, action, fields["repo"], fields["head_sha"], fields["number"], fields["state"]))
+        found.append(
+            (delivery_id, event, action, fields["repo"], fields["head_sha"], fields["number"], fields["state"])
+        )
     return found
 
 
@@ -288,9 +290,7 @@ def test_the_seal_job_seals_what_was_stored_in_the_clear(
     monkeypatch.setattr(store, "SEAL_BATCH", 2)
     assert webhook_jobs.seal(SimpleNamespace(pool=watch.hub.pool)) == 3
     assert watch.desk.rows(f"SELECT seq FROM hub.github_delivery WHERE {store.CLEAR}") == []
-    assert [row[1:] for row in stored(watch)] == [
-        ("check_suite", "completed", "dfx-org/agent", SHA, 12, "success")
-    ] * 3
+    assert [row[1:] for row in stored(watch)] == [("check_suite", "completed", "dfx-org/agent", SHA, 12, "success")] * 3
     assert webhook_jobs.seal(SimpleNamespace(pool=watch.hub.pool)) == 0
     assert [job.name for job in webhook_jobs.JOBS] == ["webhooks.seal"]
 

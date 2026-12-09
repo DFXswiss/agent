@@ -100,9 +100,12 @@ def test_the_routed_fields_of_a_github_delivery_sealed_for_the_platform_key() ->
     assert crypto.open_github_delivery(key, epoch=2, seq=9, sealed=sealed) == fields
     # nothing named is null; the label binds the epoch and the place in the feed
     empty: dict[str, object] = {"head_sha": None, "number": None, "repo": None, "state": None}
-    assert crypto.open_github_delivery(
-        key, epoch=2, seq=1, sealed=crypto.seal_github_delivery(public, epoch=2, seq=1, fields=empty)
-    ) == empty
+    assert (
+        crypto.open_github_delivery(
+            key, epoch=2, seq=1, sealed=crypto.seal_github_delivery(public, epoch=2, seq=1, fields=empty)
+        )
+        == empty
+    )
     for epoch, seq in ((2, 10), (3, 9)):
         with pytest.raises(CryptoError):
             crypto.open_github_delivery(key, epoch=epoch, seq=seq, sealed=sealed)
