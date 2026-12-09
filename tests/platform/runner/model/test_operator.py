@@ -1,6 +1,7 @@
 """U-RUN-model: the operator's pool of subscription token files (KOR-23, ADR-052; 05-runner.md sections 1.3, 10.1,
-10.2): rights, owner, symbolic links and format of the directory and the files, the cache over the file identity,
-the choice, blocking and deferring, the summary of the metrics and `doctor`.
+10.2): rights, owner, symbolic links and format of the directory and the files, the cache over the file identity
+and the summary of the metrics and `doctor`. The pool chooses, blocks and defers nothing (ADR-818 section 10): an entry
+is `usable` or `ignored`.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import pytest
 
 from agent_runner.login import setup_token
 from agent_runner.model import operator
-from agent_runner.model.operator import BLOCKED, DEFERRED, EXHAUSTED, IGNORED, USABLE, Pool
+from agent_runner.model.operator import IGNORED, USABLE, Pool
 
 ORG = "0b9c6a52-4a35-4c1e-9d8e-8f3a0e8d5b11"
 MARKER = "OPERATORMARKER"
@@ -186,7 +187,7 @@ def test_an_unusable_directory_makes_the_whole_pool_unusable(tmp_path: Path, pre
     finally:
         if directory.is_dir() and not directory.is_symlink():
             directory.chmod(0o700)
-    assert (pool.problem, pool.files, pool.choose()) == (reason, {}, None)
+    assert (pool.problem, pool.files) == (reason, {})
     assert lines == [f"runner.model operator_dir_unusable reason={reason}"]
     assert pool.summary().problem == reason
 
@@ -231,93 +232,6 @@ def test_a_file_is_read_again_only_when_it_was_replaced(tmp_path: Path, monkeypa
     assert found[1] != first[1]
 
 
-def test_the_choice_spreads_sessions_and_prefers_the_file_unused_longest(tmp_path: Path) -> None:
-    directory = pool_dir(tmp_path)
-    for name in ("a", "b", "c"):
-        put(directory, name, token())
-    clock = Clock()
-    pool = make(directory, clock=clock)
-    pool.scan()
-    assert pool.choose() == "a"  # nothing used yet: by name
-    pool.bindings = {"s1": "a", "s2": "b"}
-    assert pool.choose() == "c"  # fewest sessions
-    pool.bindings["s3"] = "c"
-    pool.last_used = {"a": 10.0, "b": 5.0, "c": 20.0}
-    assert pool.choose() == "b"  # all equal: unused the longest
-    assert pool.choose(exclude=("b",)) == "a"
-    assert pool.choose(exclude=("a", "b", "c")) is None
-
-
-def test_401_and_403_block_the_provisioned_content_until_the_file_changes(tmp_path: Path) -> None:
-    directory = pool_dir(tmp_path)
-    put(directory, "a", token(1))
-    put(directory, "b", token(2))
-    lines: list[str] = []
-    clock = Clock()
-    pool = make(directory, lines, clock)
-    pool.scan()
-    held = pool.current("a")
-    assert held is not None
-    clock.now = 1001.0
-    pool.observe("a", 401, held[1], "s1")
-    assert pool.state("a") == BLOCKED
-    assert pool.current("a") is None
-    assert pool.choose() == "b"
-    assert pool.last_used["a"] == 1001.0
-    assert lines[-1] == "runner.model operator_file_blocked file=a status=401 session_id=s1"
-    pool.scan()
-    assert pool.state("a") == BLOCKED  # still the same content
-    put(directory, "a", token(3))
-    pool.scan()
-    assert pool.state("a") == USABLE  # renewed: the block is gone
-    assert pool.blocked == {}
-    renewed = pool.current("a")
-    assert renewed is not None
-    pool.observe("a", 403, held[1], "s2")  # a refusal of the content before the renewal
-    assert pool.state("a") == USABLE
-    pool.observe("a", 403, renewed[1], "s3")
-    assert pool.state("a") == BLOCKED
-    pool.observe("gone", 401, renewed[1], "s4")
-    assert "gone" not in pool.blocked
-    assert all(MARKER not in line for line in lines)
-
-
-def test_429_defers_a_file_for_new_choices_but_keeps_its_sessions(tmp_path: Path) -> None:
-    directory = pool_dir(tmp_path)
-    put(directory, "a", token(1))
-    put(directory, "b", token(2))
-    lines: list[str] = []
-    clock = Clock()
-    pool = make(directory, lines, clock)
-    pool.scan()
-    pool.observe("a", 429, None, "s1")
-    assert pool.state("a") == DEFERRED
-    assert pool.current("a") is not None  # a running session stays
-    assert pool.choose() == "b"
-    assert lines[-1] == f"runner.model operator_file_deferred file=a seconds={int(operator.DEFER_S)} session_id=s1"
-    clock.now += operator.DEFER_S - 1
-    pool.scan()
-    assert pool.state("a") == DEFERRED
-    clock.now += 2
-    pool.scan()
-    assert (pool.state("a"), pool.deferred) == (USABLE, {})
-    pool.observe("gone", 429, None, "s2")
-    assert "gone" not in pool.deferred
-
-
-@pytest.mark.parametrize("status", [200, 400, 500, 503, True, "401", None, {"x": 1}, [401]])
-def test_other_statuses_only_mark_the_file_used(tmp_path: Path, status: object) -> None:
-    directory = pool_dir(tmp_path)
-    put(directory, "a", token())
-    pool = make(directory)
-    pool.scan()
-    held = pool.current("a")
-    assert held is not None
-    pool.observe("a", status, held[1], "s1")
-    assert pool.state("a") == USABLE
-    assert "a" in pool.last_used
-
-
 def test_the_summary_counts_states_and_sessions_and_the_newest_change(tmp_path: Path) -> None:
     directory = pool_dir(tmp_path)
     empty = make(directory)
@@ -334,13 +248,11 @@ def test_the_summary_counts_states_and_sessions_and_the_newest_change(tmp_path: 
     os.utime(directory / "bad.token", ns=(4_950_000_000_000, 4_950_000_000_000))
     pool = make(directory)
     pool.scan()
-    held = pool.current("a")
-    assert held is not None
-    pool.observe("a", 401, held[1], "s1")
-    pool.observe("b", 429, None, "s2")
     pool.bindings = {"s1": "b", "s2": "b"}
     summary = pool.summary()
-    assert summary.states == {USABLE: 1, BLOCKED: 1, EXHAUSTED: 0, DEFERRED: 1, IGNORED: 1}
+    # what this device knows of a file: it reads a token from it, or not (the hub keeps every limit)
+    assert operator.STATES == (USABLE, IGNORED)
+    assert summary.states == {USABLE: 3, IGNORED: 1}
     assert summary.sessions == {"a": 0, "b": 2, "c": 0}
     assert summary.newest_age_s == pytest.approx(50.0)  # wall 5000 - newest change 4950
     pool.wall = lambda: 1.0
@@ -405,41 +317,3 @@ def test_no_representation_shows_a_token(tmp_path: Path) -> None:
     shown = repr(pool) + repr(pool.files) + repr(pool.summary())
     assert MARKER not in shown
     assert "<redacted>" in repr(pool.files["a"])
-
-
-def test_refusals_right_after_a_delivery_and_repeated_ones_of_one_session_are_not_held_against_the_pool(
-    tmp_path: Path,
-) -> None:
-    directory = pool_dir(tmp_path)
-    put(directory, "a", token(1))
-    put(directory, "b", token(2))
-    lines: list[str] = []
-    clock = Clock()
-    pool = make(directory, lines, clock)
-    pool.scan()
-    held_a, held_b = pool.current("a"), pool.current("b")
-    assert held_a is not None
-    assert held_b is not None
-    pool.delivered_at["s1"] = clock.now
-    clock.now += operator.GRACE_S - 1
-    pool.observe("a", 401, held_a[1], "s1")  # may be the record of a request sent with the token before
-    assert pool.state("a") == USABLE
-    clock.now += 1
-    pool.observe("a", 401, held_a[1], "s1")
-    assert pool.state("a") == BLOCKED
-    # the same session refused again on its next file: an untrusted guest cannot take the pool file by file
-    clock.now += operator.GRACE_S
-    pool.observe("b", 401, held_b[1], "s1")
-    pool.observe("b", 429, None, "s1")
-    assert pool.state("b") == USABLE
-    ignored = "runner.model operator_refusal_ignored session_id=s1 file=b"
-    assert lines.count(ignored) == 1
-    pool.observe("b", 401, held_b[1], "s2")  # another session's refusal counts
-    assert pool.state("b") == BLOCKED
-    clock.now += operator.LIMIT_S
-    put(directory, "b", token(3))
-    pool.scan()
-    renewed = pool.current("b")
-    assert renewed is not None
-    pool.observe("b", 401, renewed[1], "s1")
-    assert pool.state("b") == BLOCKED

@@ -29,7 +29,7 @@ from agent_runner.vm import records as vm_records
 from ..credentials.continued import continued_audits, continued_request, set_turn
 from ..credentials.kit import BOB
 from ..sessions.kit import ORG, desired, session_id, wire
-from .fallback_kit import AT, HOUR, FKit, entry, fallback_kit, state
+from .fallback_kit import AT, HOUR, FKit, fallback_kit, listed, on_file, order, state
 from .kit import ALICE, API_KEY, FLASH, OPUS, TOKEN, api_key_body, model_env, store_record
 from .test_operator import pool_dir, put, token
 
@@ -37,25 +37,15 @@ RECORD = "01930060-0000-7000-8000-000000000060"
 SHARED = orders.SHARED_PREFIX + RECORD
 SHARED_TOKEN = token(7)
 Body = Callable[[FKit], Awaitable[None]]
-
-
-def order(seq: int = 1, kind: str | None = "subscription", source: str | None = "own", **more: Any) -> dict[str, Any]:
-    """An access order as the hub sends it; `former`: what the session ran on before it (`cause.former`)."""
-    reason, former = more.pop("reason", None), more.pop("former", None)
-    cause = {"trigger": "start", "reason": reason} | ({} if former is None else {"former": former})
-    found = {"seq": seq, "kind": kind, "wait": None, "cause": cause, **more}
-    if source is not None:
-        found["source"] = source
-    return found
+OLD_HUB = {"api": 5, "shared": [], "duplicates": []}
+"""`subscriptions` of a hub that sends no access orders (ADR-818 section 7)."""
+obeying = state
+"""The device state of a hub that decides the model access (the kit's default)."""
 
 
 def ran_on(label: str, why: str, until: float | None = None) -> dict[str, Any]:
     """`cause.former` of an order."""
     return {"access": label, "why": why, "until": None if until is None else time_text(until)}
-
-
-def on_file(name: str, seq: int = 1, **more: Any) -> dict[str, Any]:
-    return order(seq, "subscription", "file", file=name, **more)
 
 
 def on_record(seq: int = 1, **more: Any) -> dict[str, Any]:
@@ -64,17 +54,6 @@ def on_record(seq: int = 1, **more: Any) -> dict[str, Any]:
 
 def waiting(until: float, choice: bool = False) -> dict[str, Any]:
     return {"until": time_text(until), "dfx_choice": choice}
-
-
-def listed(n: int, given: dict[str, Any] | None, **over: Any) -> dict[str, Any]:
-    """The session's entry of the device state with its order."""
-    return {**entry(n, **over), "access": given}
-
-
-def obeying(*entries: Any, **extra: Any) -> dict[str, Any]:
-    """The device state of a hub that decides the model access."""
-    extra.setdefault("subscriptions", {"api": 6, "shared": [], "duplicates": []})
-    return state(*entries, **extra)
 
 
 def give(found: FKit, n: int, given: dict[str, Any] | None, **over: Any) -> Any:
@@ -169,8 +148,14 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
 
 
 def test_the_session_entry_carries_the_order_and_a_malformed_one_fails_the_list() -> None:
-    plain = wire(desired(1))
+    plain = wire(desired(1, access=None))
+    assert "access" not in plain
     assert desired_module.parse(plain).access is None
+    # the kit's own session carries an order for DFX access, as the hub would send it
+    assert desired_module.parse(wire(desired(1))).access == Order(1, "platform")
+    assert desired_module.parse(wire(desired(1, access=Order(2, "subscription", "shared", RECORD)))).access == Order(
+        2, "subscription", "shared", RECORD
+    )
     assert desired_module.parse({**plain, "access": on_file("a", 3)}).access == Order(
         3, "subscription", "file", None, "a"
     )
@@ -259,9 +244,7 @@ def test_refusals_and_observations_go_only_to_a_hub_that_decides() -> None:
 
 def test_the_runner_provisions_the_ordered_file_while_a_freer_one_is_listed(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
-        # the runner's own estimate would take the owner's subscription, and of the files the emptier `b`
-        found.pool.measure("a", 90.0)
-        found.pool.measure("b", 5.0)
+        # the owner has an own subscription and the pool a second file `b`: this device takes neither in its place
         report = await found.start(1, **vars(give(found, 1, on_file("a"))))
         assert report.started
         sid = session_id()
@@ -295,10 +278,10 @@ def test_every_kind_of_order_is_provisioned_as_ordered(store_dsn: str, tmp_path:
         assert asked.choice.model_id == FLASH
         assert orders.memory(found.context).held == {session_id(): 4}
         assert found.pool.bindings == {}
-        # the order decides, whatever this device would have walked: `access.resolve` and `access.decide` answer it
-        again = await access.resolve(env, give(found, 1, on_file("b", 5)))
+        # what a start would get now by its order: the label and the key only, nothing is opened
+        again = await ordered.resolve(env, give(found, 1, on_file("b", 5)))
         assert (again.label, again.key) == ("operator", limits.operator_key("b"))
-        probe = await access.decide(env, give(found, 1, on_file("b", 5)))
+        probe = ordered.outcome(env, give(found, 1, on_file("b", 5)))
         assert isinstance(probe, access.Resolved)
         assert (probe.label, probe.key, probe.credential) == ("operator", limits.operator_key("b"), {})
         assert ordered.key_of(env, desired(1), orders.parse(order())) == limits.own_key(ALICE)
@@ -363,10 +346,53 @@ def test_without_an_order_a_session_gets_no_access(store_dsn: str, tmp_path: Pat
             with pytest.raises(access.AccessRefused) as refused:
                 await ordered.resolve(env, give(found, 2, order(1, None, None, reason=reason)))
             assert refused.value.reason == expected
-        # towards a hub that does not decide the former resolution stays (ADR-818 section 14, step 5)
-        found.set_desired(state(entry(3)))
-        assert (await found.start(3)).started
-        assert secret(found.credentials()[0][1]) == TOKEN
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_towards_a_hub_without_orders_no_session_starts_and_a_running_one_keeps_what_it_holds(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """ADR-818 section 7, new runner and old hub (`subscriptions.api` below 6, or none): this device has no choice
+    logic any more, so it starts and resumes no session on a model access - loudly, with `access_order_missing` -
+    whatever an entry carries; a session that already runs keeps what its gateway holds and is renewed from the same
+    file only. Nothing is reported that such a hub does not take."""
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, on_file("a"))
+        olds = (state(listed(1, on_file("b", 2)), subscriptions=OLD_HUB), {"sessions": [listed(1, order(2))]})
+        for n, old in enumerate(olds, 2):
+            found.set_desired(old)
+            assert orders.obeys(old) is False
+            # no order counts, also one the entry carries: neither for a start ...
+            wanted = desired(n, access=orders.parse(order()))
+            assert ordered.current(env, wanted) is None
+            assert ordered.outcome(env, wanted) is None
+            report = await found.start(n, access=orders.parse(order()))
+            assert (report.started, report.reason) == (False, orders.MISSING)
+            assert ("failed", orders.MISSING) in await found.kit.transitions(session_id(n))
+            # ... nor for the running session: it is neither moved to `b` nor paused nor withdrawn
+            await renew(found, sid)
+            await fallback.run_once(found.deliverer)
+            assert found.pool.bindings == {sid: "a"}
+            assert (await found.stored(sid)).state == "working"
+            assert await found.pause_row(sid) is None
+        assert len(found.credentials()) == 1
+        # the operator replaced the token of its file: the running session gets it, from the same file
+        directory = found.pool.directory
+        assert directory is not None
+        put(directory, "a", token(8))
+        await renew(found, sid)
+        assert secret(found.credentials()[-1][1]) == token(8)
+        assert found.pool.bindings == {sid: "a"}
+        # what its gateway observes is no item such a hub knows, and no mark here either
+        found.emit(429)
+        found.emit(401)
+        await found.consume()
+        assert await found.kit.of_kind("access_observation") == []
+        assert await found.kit.of_kind("access_refused") == []
+        assert await found.limits() == 0
 
     case(store_dsn, tmp_path, body)
 
@@ -414,7 +440,7 @@ def test_a_failed_check_provisions_nothing_and_reports_the_refusal(
         env.platform_key = lambda _org=None: None
         assert await refusal(order(1, "platform", None)) == orders.ABSENT
         env.platform_key = key
-        spent = {"platform_budget": [{"org_id": ORG, "usd_per_day": 1.0, "spent_usd": 2.0}]}
+        spent: dict[str, Any] = {"platform_budget": [{"org_id": ORG, "usd_per_day": 1.0, "spent_usd": 2.0}]}
         found.set_desired(obeying(listed(1, order(1, "platform", None)), **spent))
         with pytest.raises(access.AccessRefused, match=access.BUDGET):
             await ordered.provide(env, desired(1), Order(1, "platform"))
@@ -487,11 +513,12 @@ def test_the_checks_of_an_ordered_record(store_dsn: str, tmp_path: Path, monkeyp
         resolved = await ordered.resolve(env, ordered_state(*rows))
         assert (resolved.label, secret(resolved.credential)) == ("operator", SHARED_TOKEN)
         assert pool.bindings == {session_id(): SHARED}
-        # towards a hub that does not decide every listed record is opened, as before
+        # a hub that sends no orders names no record to open: none is, and the pool holds no shared entry
         opened.clear()
-        found.set_desired(state(entry(1), subscriptions={"api": 5, "shared": rows}))
+        found.set_desired(state(listed(1, given), subscriptions={"api": 5, "shared": rows}))
         await operator.refresh_shared(found.context, pool)
-        assert set(opened) == {RECORD, other}
+        assert (opened, pool.shared, pool.uses) == ([], {}, {})
+        assert pool.released == {SHARED: frozenset({ORG}), orders.SHARED_PREFIX + other: frozenset({ORG})}
 
         # no pool on this device
         async def none(_context: Any) -> None:
@@ -508,6 +535,8 @@ def test_the_checks_of_an_ordered_record(store_dsn: str, tmp_path: Path, monkeyp
 def test_a_refused_start_takes_the_hubs_next_order(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(ordered, "NEXT_S", 30.0)  # the wait of the runner; the suites run without it (conftest)
+
     async def body(found: FKit) -> None:
         env = found.kit.session_env
         waits: list[float] = []
@@ -605,15 +634,21 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
 def test_this_device_moves_no_session_by_itself(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         sid = await started(found, 1, on_file("a"))
-        # the hub sent no newer order and the file is gone: the former renewal would take `b`; this device waits
+        # the hub sent no newer order and the file is gone: this device takes no other file (`b` is there) and waits
         found.set_desired(obeying(listed(1, None)))
         directory = found.pool.directory
         assert directory is not None
         (directory / "a.token").unlink()
         await renew(found, sid)
+        await renew(found, sid)
         assert found.pool.bindings == {sid: "a"}
         assert len(found.credentials()) == 1
-        assert f"operator_pool_exhausted session_id={sid} file=a" in found.log()
+        assert found.log().count(f"operator_entry_kept session_id={sid} file=a") == 1  # told once, not per renewal
+        # the file is back with a new token: the same entry is provisioned again
+        put(directory, "a", token(5))
+        await renew(found, sid)
+        assert [secret(body) for _sid, body in found.credentials()] == [token(1), token(5)]
+        assert f"kept:{sid}" not in found.pool.reported
 
     case(store_dsn, tmp_path, body, own=False)
 
@@ -634,7 +669,7 @@ def test_a_refused_or_withdrawn_order_takes_the_token_away_at_once(
         assert await found.kit.of_kind("access_refused") == [{"session_id": sid, "seq": 2, "reason": "missing"}]
         assert secret(found.credentials()[-1][1]) == "withdrawn"
         assert (
-            f"access_withdrawn session_id={sid} access=subscription cause={gateways.REFUSED} moved=true" in found.log()
+            f"access_withdrawn session_id={sid} access=subscription cause={gateways.REFUSED} paused=true" in found.log()
         )
         pause = await found.pause_row(sid)
         assert pause is not None
@@ -714,13 +749,14 @@ def test_another_kind_suspends_and_resumes_the_session_on_the_ordered_access(sto
 
 def test_the_sentences_of_a_pause() -> None:
     names = fallback.NAMES
-    assert fallback.sentence("operator", "operator", None, ordered=True) == fallback.AVAILABLE
-    moved = fallback.sentence("subscription", "platform", None, ordered=True)
+    assert fallback.sentence("operator", "operator", None) == fallback.AVAILABLE
+    moved = fallback.sentence("subscription", "platform", None)
     assert moved == fallback.ORDERED.format(source=names["subscription"], target=names["platform"])
-    removed = fallback.sentence("subscription", "platform", None)
+    removed = fallback.sentence("subscription", "platform", None, removed=True)
     assert removed == fallback.REMOVED.format(source=names["subscription"], target=names["platform"])
-    assert fallback.sentence("subscription", "platform", None, ordered=True, removed=True) == removed
-    assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT), ordered=True)
+    assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT))
+    # a release time the order names wins over the reason: the sentence says until when
+    assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT), removed=True)
 
 
 def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_the_hub(
@@ -788,7 +824,7 @@ def test_a_refused_access_follows_the_order_of_the_hub(store_dsn: str, tmp_path:
         store_record(found.env, "anthropic_api_key", api_key_body())
         sid = await started(found, 1, order())
         await found.state(sid, "idle")
-        refused = revocation.Seen(401, access.provisions(context).stamps[sid], "subscription", "own:" + ALICE)
+        refused = revocation.Seen(401, access.provisions(context).stamps[sid], "subscription")
         revocation.observe(env, await found.stored(sid), refused)
         assert pauses.held(context, sid)
         # the order still names the own subscription: the renewal in place waits for a valid record, as before
@@ -804,7 +840,7 @@ def test_a_refused_access_follows_the_order_of_the_hub(store_dsn: str, tmp_path:
         assert [row for row in await found.env.audits() if row["action"] == "session.model_switched"] == []
         # refused again, and this time the hub orders the API key: no renewal in place, the order is carried out
         await found.state(sid, "idle")
-        refused = revocation.Seen(401, access.provisions(context).stamps[sid], "subscription", "own:" + ALICE)
+        refused = revocation.Seen(401, access.provisions(context).stamps[sid], "subscription")
         revocation.observe(env, await found.stored(sid), refused)
         found.set_desired(obeying(listed(1, order(2, "api_key", former=ran_on("subscription", "unusable")))))
         await fallback.run_once(found.deliverer)
@@ -823,7 +859,7 @@ def test_a_refused_access_follows_the_order_of_the_hub(store_dsn: str, tmp_path:
             assert fallback._ordered_first(env, await found.stored(session)) is False
         # and so is every session towards a hub that sends no orders
         await found.state(sid, "idle")
-        found.set_desired(state(entry(1)))
+        found.set_desired(state(listed(1, order(3, "platform", None)), subscriptions=OLD_HUB))
         assert fallback._ordered_first(env, await found.stored(sid)) is False
 
     case(store_dsn, tmp_path, body)
@@ -843,9 +879,8 @@ def test_the_runner_reports_what_the_gateway_observed_and_marks_nothing(store_ds
         sent = await found.kit.of_kind("access_observation")
         assert [(item["seq"], item["status"]) for item in sent] == [(1, "429")] * 4 + [(1, "401")]
         assert all(item["session_id"] == sid for item in sent)
-        # no mark on this device: the file is neither deferred nor blocked nor used up, and no check was started
-        assert (found.pool.deferred, found.pool.blocked) == ({}, {})
-        assert await found.limit(limits.operator_key("a")) is None
+        # no mark on this device: the file stays what it is, and `runner.access_limit` gets no row
+        assert await found.limits() == 0
         assert found.pool.state("a") == operator.USABLE
         # the owner's own subscription, and a model the access does not cover
         own = await started(found, 2, order())
@@ -870,7 +905,7 @@ def test_the_runner_reports_what_the_gateway_observed_and_marks_nothing(store_ds
         await found.consume()
         last = (await found.kit.of_kind("access_observation"))[-1]
         assert (last["session_id"], last["status"], last["model"]) == (own, "model_not_in_plan", OPUS)
-        assert await found.limit(limits.own_key(ALICE)) is None
+        assert await found.limits() == 0
 
     case(store_dsn, tmp_path, body)
 
@@ -886,14 +921,24 @@ def test_a_child_starts_on_the_order_its_registration_answer_named(store_dsn: st
         child = session_id(2)
         # the hub does not list the child yet: its order came with the registration answer
         orders.remember(found.context, child, orders.parse(on_file("b")))
-        wanted = controller.child_desired(env.desired, parent, child, None, orders.remembered(found.context, child))
+        wanted = controller.child_desired(parent, child, None, orders.remembered(found.context, child))
         assert wanted.access == orders.parse(on_file("b"))
-        resolved = await access.resolve(env, wanted)
+        # no entry of the parent stands in for a decision: the parent's recorded access and model only fill the entry
+        assert (wanted.model_access_pref, wanted.model_id_pref, wanted.model_required) == (
+            "subscription",
+            parent.model_id,
+            False,
+        )
+        resolved = await ordered.resolve(env, wanted)
         assert (resolved.label, resolved.key) == ("operator", limits.operator_key("b"))
         assert found.pool.bindings == {child: "b"}
         # a resume of the child before the device state lists it takes the same order
         report = await found.start(2, **vars(wanted))
         assert report.reason == "known" or report.started
-        assert controller.child_desired(env.desired, parent, child).access is None
+        # a model the request asked for is required; a child without an order has none and gets no access
+        asked = controller.child_desired(parent, session_id(3), FLASH)
+        assert (asked.access, asked.model_id_pref, asked.model_required) == (None, FLASH, True)
+        with pytest.raises(access.AccessRefused, match=orders.MISSING):
+            await ordered.resolve(env, asked)
 
     case(store_dsn, tmp_path, body)

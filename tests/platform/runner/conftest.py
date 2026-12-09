@@ -28,6 +28,7 @@ from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cl
 from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
 from agent_runner.host import Account, Host
+from agent_runner.model import ordered
 from agent_runner.sync import outbox as runner_outbox
 from agent_runner.terminal import attached
 from agent_runner.vm import capacity as vm_capacity
@@ -44,6 +45,14 @@ def _host_memory_unmeasured(monkeypatch: pytest.MonkeyPatch) -> None:
     capacity counts the promise, so every test sees the same host; a test that measures passes its own reading."""
     monkeypatch.setattr(vm_capacity, "VM_STAT", "/nonexistent/vm_stat")
     monkeypatch.setattr(vm_capacity, "HELD", vm_capacity.HeldReading())
+
+
+@pytest.fixture(autouse=True)
+def _no_wait_for_the_next_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A start whose ordered access the runner's own check refused waits `ordered.NEXT_S` for the hub's next order
+    (ADR-818 section 5). No hub answers in a test, so the wait is nothing but lost time - and with a clock that only
+    moves when the code sleeps it would never end. A test of that wait sets the time itself."""
+    monkeypatch.setattr(ordered, "NEXT_S", 0.0)
 
 
 @pytest.fixture(autouse=True)
