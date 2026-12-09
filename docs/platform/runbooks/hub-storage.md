@@ -100,7 +100,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 - Alert `agent-hub-data-volume-critical` (critical, 5 min): above 90 % used. PostgreSQL stops at 100 %. Free space now:
   docker build caches of the host, or grow the volume. Deleted rows are reused by the tables, the
   files do not shrink: `storage-reclaim --plain` (section 4) needs no extra room; `VACUUM FULL` needs room for the copy.
-- The checkpoint tables are vacuumed early (migration `0102_context_chunk_autovacuum`). Whether autovacuum keeps up:
+- The checkpoint tables are vacuumed early (migration `0103_context_chunk_autovacuum`). Whether autovacuum keeps up:
   `SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_all_tables WHERE relid IN ('hub.context_chunk'::regclass,
   (SELECT reltoastrelid FROM pg_class WHERE oid = 'hub.context_chunk'::regclass));`
 - `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) bounds one checkpoint. A runner that was refused once keeps that limit
