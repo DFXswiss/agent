@@ -1,6 +1,6 @@
 # Calm pages: the routes still to convert and their work packages
 
-Rule [E-69](KONZEPT.md#e-69), [ADR-796](adr/796-calm-pages.md), criteria C1–C14 in
+Rule [E-70](KONZEPT.md#e-70), [ADR-796](adr/796-calm-pages.md), criteria C1–C14 in
 [spec/06-web.md §12.3c](spec/06-web.md#123c-calm-pages). ADR-796 converts four pages (`/subscriptions`,
 `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`, with their sub-pages). This document lists every
 other route of the web client: what is wrong with it today, what it should look like, and the work package that
@@ -617,5 +617,5 @@ packages change one file:
 | converted in #796 | `/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet` and their sub-pages | – | – |
 
 Every route of `web/src/ui/screens/*/routes.tsx` is in exactly one row. When the last entry leaves
-`web/e2e/volume/calm-allow.ts`, the open deviation of [E-69](KONZEPT.md#e-69) in
+`web/e2e/volume/calm-allow.ts`, the open deviation of [E-70](KONZEPT.md#e-70) in
 [KONZEPT part D](KONZEPT.md#d-offen) is removed and the rule is set to "gebaut".

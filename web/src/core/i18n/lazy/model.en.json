@@ -94,7 +94,7 @@
   "task.change": "Change",
   "task.save": "Save",
   "task.cancel": "Cancel",
-  "task.next-turn": "A change applies from the agent's next turn; a turn that is running ends on its model. An orchestrator, or an agent with an open terminal window, gets it when it next starts or resumes.",
+  "task.next-turn": "A change applies to the task's next session; a session keeps the model it was started on until it ends.",
   "task.failed": "The model could not be changed: {reason}",
   "task.loading": "Loading the models…",
   "task.load-failed": "The models could not be loaded: {reason}",

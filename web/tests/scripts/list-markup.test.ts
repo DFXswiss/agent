@@ -123,6 +123,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
   },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/settings/sections/telegram/TelegramView.tsx': {
+    count: 1,
+    reason: 'Telegram accounts linked to the bot of one user (at most 10, MAX_ACCOUNTS of the telegram_bot record)',
+  },
   'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
     count: 1,
     reason: 'workgroups of one release (at most 50, ADR-099 section 3)',

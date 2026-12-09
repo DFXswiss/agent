@@ -5,6 +5,7 @@
 // warning); the list shows open, used, revoked and expired invitations, open ones can be revoked. The rows are a
 // `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered) over the hub's list read page by page ("Load more");
 // a capped answer of an old hub says so.
+import '../../../core/i18n/lazy/platform-invites';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';

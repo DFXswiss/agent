@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-08)
 
-- [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69)
+- [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
 - Summary: A page of the web client opens with a compact overview that answers its main question: at most six figures, then lists of at most ten items, within one and a half screens on a desktop and three on a phone. A full list exists only on request, on a sub-page with its own address, search, sort and discreet filters. Nothing is removed: details, IDs and commands move behind a disclosure, a sub-page or a copy control. Fourteen measurable criteria (C1–C14) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route, with an allow-list that only shrinks. Four pages are converted here, every other route is planned in eight work packages.
 
-The owner, 2026-12-08 (quoted in [E-69](../KONZEPT.md#e-69)): "Jede Seite soll grundsätzlich, wenn man sie aufruft, nur
+The owner, 2026-12-08 (quoted in [E-70](../KONZEPT.md#e-70)): "Jede Seite soll grundsätzlich, wenn man sie aufruft, nur
 Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz
 entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als Bug zu bewerten. […] Alle
 Informationen sollen enthalten bleiben. […] Nicht die Funktion ändern, nicht den Inhalt ändern, aber die Art, wie es
@@ -176,8 +176,10 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
 - **C14 – The summary first.** A landing page opens with its summary: at most six figures that answer the page's main
   question, then the overview list. Every summary figure follows rule E-58 in exactly this way: it is a value the hub
   delivers, or the plain number of rows the hub delivered, or the number of those rows that carry one exact value of
-  a field of the hub (a status, a category, a flag) – never a threshold, a level or a sum the client makes up; sorting
-  by a value of the hub is presentation. *Reason:* that 21 of 61 subscriptions were full could only be found by
+  a field of the hub (a status, a category, a flag) or one of the values an existing shared predicate of the client
+  names (the figure of `/subscriptions` that counts the subscriptions asking their owner to act counts the statuses
+  `login_needed` and `check_needed` of `asksOwner`, the sealed status only the browser reads) – never a threshold, a
+  level or a sum the client makes up; sorting by a value of the hub is presentation. *Reason:* that 21 of 61 subscriptions were full could only be found by
   counting; the figure a person came for belongs at the top.
 
 **Note on the search text (C4, C5).** Names and titles are sealed content the hub never sees (06-web.md, status
@@ -259,14 +261,15 @@ work package:
 |---|---|
 | WP-1 | the task pages `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg`, on top of the task dashboard in the "DFX Work" design (pull request #704) |
 | WP-2 | a task with all its tabs `/o/:org/t/:task`, a session `/o/:org/s/:session`, the start tree of the sessions `/o/:org/starts` (ADR-715, which came with `develop` after the review) |
-| WP-3 | the organization: members, workgroups, devices, GitHub accounts, credit and usage, workgroup settings |
+| WP-3 | the organization: members, workgroups, devices, GitHub accounts, credit and usage, workgroup settings, skills `/o/:org/skills` |
 | WP-4 | monitoring, its entries without a device, audit |
 | WP-5 | account, preferences, connections, model access, platform invitations |
 | WP-6 | notifications, orchestrator, community, pull requests, whiteboards, support |
 | WP-7 | the public pages `/`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/security`, not found |
 | WP-8 | the language pass over all catalogs (C10 everywhere) |
 
-The packages share no file and can run in parallel once this change is merged. Until a package is merged its routes
+The packages share no file except the four append-or-remove files of section 10 of the work-package document, and
+they can run in parallel once this change is merged. Until a package is merged its routes
 are an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen), and those of them that do not pass the guard yet
 are on the allow-list. A route that already passes the guard is not on it (section 4: listing a passing route fails
 the run); eleven routes pass today (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`,
@@ -317,7 +320,7 @@ The time formats of the protocols (header times with milliseconds, `agent-reques
 - The guard needs the large data set and both sizes for every route, so the volume suite grows by one pass per route
   and size.
 - Until WP-1 … WP-8 are merged the allow-list names the routes that still break the rule; the rule is "partly built"
-  ([E-69](../KONZEPT.md#e-69)).
+  ([E-70](../KONZEPT.md#e-70)).
 - Times lose precision on the surface. Where the order within a second matters (chat, operations), the order of the
   rows carries it, and the opened technical detail still shows milliseconds.
 - The pull request #704 (merged on 2026-12-08) rebuilt the task dashboard in the "DFX Work" design; this change leaves

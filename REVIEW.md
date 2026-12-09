@@ -52,9 +52,9 @@ shows at most a link to that place, such as "Go to your AI subscriptions". Each 
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
-## Calm pages (E-69)
+## Calm pages (E-70)
 
-This is a rule of the owner ([KONZEPT E-69](docs/platform/KONZEPT.md#e-69)), in the owner's words: „Jede Seite soll
+This is a rule of the owner ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70)), in the owner's words: „Jede Seite soll
 grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt
 sind. Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als
 Bug zu bewerten.“ A page of the web client opens with a compact overview; the full list is shown only on request, on a

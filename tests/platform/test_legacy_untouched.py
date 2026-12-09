@@ -15,7 +15,7 @@ of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the leg
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
 ADR-657), and the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
 (`ORDERED_IMPORT_FILES`), and the review rules, which name what counts as a defect under the owner's rule on calm pages
-of 8 December (`ORDERED_RULE_FILES`, E-69, ADR-796).
+of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796).
 """
 
 from __future__ import annotations
@@ -53,7 +53,8 @@ PLATFORM_PREFIXES = (
     "e2e/platform/",
     ".github/workflows/platform-",
 )
-PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
+# `.agent/ci.json`: the checks the platform CI runs for this repository (ADR-817); it runs scripts/agent_ci_check.py
+PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"})
 # The CI installation of the legacy side that the owner ordered changed on 4 December. When GitHub refused the guard's
 # pull_request_target trigger on this public repository, the guard took pull request events from a permissionless
 # signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them, and
@@ -126,7 +127,7 @@ ORDERED_IMPORT_FILES = frozenset(
         "src/agent_cli/private_file.py",
     }
 )
-# The review rules. The owner's rule on calm pages of 8 December (KONZEPT E-69, ADR-796) is binding for every change of
+# The review rules. The owner's rule on calm pages of 8 December (KONZEPT E-70, ADR-796) is binding for every change of
 # the web client: `CONTRIBUTING.md` states it (`ORDERED_CI_FILES` lets that file change) and `REVIEW.md` names what
 # counts as a defect under it, so the review can enforce the criteria no test measures. A pull request does not review
 # itself with its own text: both files are read at the base revision. `REVIEW.md` may change as well.

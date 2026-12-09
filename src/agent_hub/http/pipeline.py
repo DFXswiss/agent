@@ -5,7 +5,8 @@ For an HTTP request it
 1. finds the route and its declaration (`agent_hub.http.routing`); a request without a route is handled like an
    anonymous route (`404 not_found` from the router),
 2. parses the signature headers (`auth/gate.py`) and applies, on API paths, the anonymous rate limit to unsigned and
-   enrolment requests and the failed-signature limit of the source to signed ones, before the body is read (the
+   enrolment requests (the class the route declares, `RouteSpec.anon_limit`: `webhook` for GitHub's deliveries) and
+   the failed-signature limit of the source to signed ones, before the body is read (the
    source is the peer address, or the client a trusted reverse proxy names: `agent_hub.http.forwarded`),
 3. reads the body within the route's limit (1 MiB, 4 MiB for event batches; `413 size_exceeded`) and refuses a
    `Content-Encoding` (`400 request_invalid`: the body hash covers the bytes as sent),
@@ -270,7 +271,7 @@ class HubPipeline:
         if scope["path"].startswith(API_PREFIX):
             source = limit_source(scope)
             if signed is None or spec.auth == "device_enroll":
-                self._limit(context, "anonymous", source)
+                self._limit(context, spec.anon_limit, source)
             else:
                 retry_after = context.limiter.blocked("failed", source)
                 if retry_after is not None:

@@ -23,6 +23,8 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   'personal-rules': (page) => page.getByTestId('rules.section'),
   'org-skills': (page) => page.getByTestId('skills.org-source'),
   push: (page) => page.locator('[data-testid="push.section"]:not(:has([data-testid="push.devices.loading"]))'),
+  // a member without a bot: the section read the record and offers the notice before the token form (ADR-706)
+  telegram: (page) => page.getByTestId('telegram.notice.confirm'),
 };
 
 /** The pages: their route, their address, the control that shows each loaded, and their sections. */
@@ -50,7 +52,7 @@ const PAGES: readonly {
     route: '/settings/connections',
     path: () => '/settings/connections',
     primary: (page) => page.getByTestId('github.state'),
-    sections: ['github', 'mailboxes'],
+    sections: ['github', 'mailboxes', 'telegram'],
   },
   {
     route: '/subscriptions/manage',
@@ -103,6 +105,7 @@ export const COVERS = [
   'settings:personal-rules',
   'settings:push',
   'settings:subscription-logins',
+  'settings:telegram',
   'list:settings.agents.activity',
 ];
 

@@ -136,8 +136,13 @@ function conversation(t: TaskWorld): EventEntry[] {
   ];
 }
 
-/** The task page on the tab "Claude Code" with the reference conversation; `undelivered` marks the queued prompt. */
-async function lookPage(state: 'idle' | 'working' = 'idle', undelivered: string | null = null) {
+/** The task page on the tab "Claude Code" with the reference conversation; `undelivered` marks the queued prompt,
+ * `fields` change the main session's row. */
+async function lookPage(
+  state: 'idle' | 'working' = 'idle',
+  undelivered: string | null = null,
+  fields: Record<string, unknown> = {},
+) {
   const t = await taskWorld();
   const main = sessionRow(t, {
     state,
@@ -145,6 +150,7 @@ async function lookPage(state: 'idle' | 'working' = 'idle', undelivered: string 
     model_access: 'subscription',
     agent_version: '2.1.330',
     first_working_at: at('12:00:00'),
+    ...fields,
   });
   const child = sessionRow(t, { session_id: CHILD, parent_session_id: MAIN, depth: 1, state: 'stopped' });
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({
@@ -241,6 +247,19 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     // a reader has no input; the line below the conversation keeps the way to the detailed transcript
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(shown(screen.getByTestId('claude.status'), events)).toBe(expected('status reader'));
+  });
+
+  it.each([
+    [{ family: 'claude', model_id: 'claude-opus-5-5' }, 'Opus 5.5 (Claude subscriptions and API keys)'],
+    [{ family: 'claude', model_id: null }, 'default model (Claude subscriptions and API keys)'],
+    [{ family: 'openrouter', model_id: 'vendor/model-1' }, 'vendor/model-1 (DFX access over OpenRouter)'],
+  ])('names the model a session is bound to with its provider family (ADR-791)', async (binding, model) => {
+    const { events } = await lookPage('idle', null, { binding });
+    fireEvent.keyDown(window, { key: 'o', ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId('task.terminal')).toHaveAttribute('data-detailed', 'true'));
+    expect(shown(items('session.output')[0]!, events)).toBe(
+      expected('detailed answer').replace('{time} Opus 5.5', `{time} ${model}`),
+    );
   });
 
   it('switches to the detailed transcript with Ctrl+O: times, authors and models, every call and hook', async () => {

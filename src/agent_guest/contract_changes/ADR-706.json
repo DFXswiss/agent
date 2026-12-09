@@ -1,0 +1,8 @@
+{
+  "summary": "The guest takes a Telegram text of the user's linked account for its claimed hosted orchestrator with the event ID of its prompt (POST /v1/sessions/{id}/orchestrator/telegram, ADR-706).",
+  "parts": [
+    "contracts/guest/INDEX.json",
+    "contracts/guest/orchestrator-telegram.request.json",
+    "contracts/guest/orchestrator-telegram.response.json"
+  ]
+}

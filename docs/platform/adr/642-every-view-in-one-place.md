@@ -95,6 +95,10 @@ Amended by [ADR-796](796-calm-pages.md), 2026-12-08: a full list is a sub-page o
 shows for the subscriptions; "Devices and VMs" has `/platform/fleet/all` (every device) and
 `/platform/fleet/:device` (one device with its VMs).)
 
+(Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md): "Connections" `/settings/connections` also
+holds the section "Telegram", the one place of the user's Telegram bot of the hosted orchestrator: GitHub, mailboxes,
+Telegram.)
+
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 
@@ -201,7 +205,10 @@ also opens that page of the chosen one.
   §2): the form is the action at the place of need – where the automatic login of the Claude subscription
   (`LoginFlow`) is set up, which reads that record – like "Connect GitHub" above; "Mailboxes" is the place of every
   mailbox of the account, with the login's mailbox marked. Removing either would take the register or that step of
-  the login's setup away.
+  the login's setup away. (Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md): the sections
+  where a record is used include "Telegram" on "Connections"; the register's row of the kind `telegram_bot` names the
+  record with a link to its one place, the section "Telegram", instead of "delete", as that section connects,
+  links and disconnects the bot.)
 - The Claude subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
   (`SessionServed`) and in the session's row on the tab "Consumption": the session page is the detail of one session
   (its chat, its work VM, what served it); the tab is the task's account of all its sessions. The same facts at
