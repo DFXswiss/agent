@@ -27,7 +27,7 @@ SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
-    "kind", "level", "account", "resource", "type", "endpoint", "outcome",
+    "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -188,6 +188,7 @@ SPEC_RULES = {
     "agent-runner-loop-stalls": "5m",  # 2026-12-04: 329 stalls within 25 minutes
     "agent-runner-github-quota-low": "0m",  # HOT-52
     "agent-runner-task-wipe-failed": "0m",  # ADR-776: the runner retries at least hourly; the window is two hours
+    "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
 }
 
 
@@ -376,15 +377,22 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert selfcheck.RESTART_MEMORY_BYTES == 2 * 2 * 1024**3  # the restart comes at twice the alert's threshold
     assert expr("agent-runner-loop-stalls") == ("sum by (server) (increase(agent_runner_device_loop_stalls_total[5m]))")
     assert evaluator("agent-runner-loop-stalls") == {"type": "gt", "params": [25]}
-    assert expr("agent-runner-task-wipe-failed") == (
-        "sum by (server) (increase(agent_runner_device_task_wipe_failures_total[2h]))"
-    )
-    assert evaluator("agent-runner-task-wipe-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-github-quota-low") == (
         "min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
         " and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))"
     )
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
+    assert expr("agent-runner-hub-unreachable") == "max by (server, lane) (agent_runner_hub_unreachable_seconds)"
+    assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
+
+
+def test_the_task_wipe_rule_fires_on_a_failed_wipe_of_the_last_two_hours() -> None:
+    """ADR-776: the rule `agent-runner-task-wipe-failed` and its threshold."""
+    found = rules(alert_doc())["agent-runner-task-wipe-failed"]["data"]
+    assert " ".join(found[0]["model"]["expr"].split()) == (
+        "sum by (server) (increase(agent_runner_device_task_wipe_failures_total[2h]))"
+    )
+    assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
 
 
 def test_absence_rule_has_its_own_zero_fallback_per_device() -> None:

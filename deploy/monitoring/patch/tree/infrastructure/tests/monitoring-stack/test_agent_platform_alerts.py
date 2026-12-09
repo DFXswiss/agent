@@ -52,6 +52,7 @@ UIDS = [
     "agent-runner-loop-stalls",
     "agent-runner-github-quota-low",
     "agent-runner-task-wipe-failed",
+    "agent-runner-hub-unreachable",
 ]
 
 
