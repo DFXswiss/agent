@@ -1,0 +1,31 @@
+# Runner logic inventory: additions for device code develop changed up to 20cb08e
+
+Every hunk of the diff ceded4c..20cb08e of the device packages (`src/agent_runner`, `src/agent_guest`; `src/agent_cli` is unchanged) was read: 30 files, one of them a migration of the runner's store. Three pull requests touch them. #675 (ADR-631 step 4) lets the hub place the child of a `subagent.request` on another device with room: the hub decides the placement (`child_elsewhere`) and lists the child and its instructions, and both devices carry that out (the new modules `subagents/remote.py`, `subagents/consumers.py` and `subagents/texts.py`); the child's device still fails a child by time limits of its own when the parent's request does not arrive (DX-01), and a child placed for a parent on another device takes the binding the hub lists for it (DV-05). #857 lets a checkpoint leave out the git bundles of `github.bundle` (CT-08). #561 changes only the mechanics of the guest's sandbox probe and its hooks. Line numbers refer to 20cb08e.
+
+## Modules
+
+`src/agent_runner/subagents/remote.py` | DX-01, DV-05
+`src/agent_runner/subagents/consumers.py` | none - registers the inbox consumer of the subagent area
+`src/agent_runner/subagents/texts.py` | none - message texts shared by the subagent modules
+
+## Items
+
+### DX-01  The device of a child placed for a parent on another device fails the child by its own time limits when the request does not arrive
+- where: `src/agent_runner/subagents/remote.py` `PARAMS_WAIT_S` (154), `PARAMS_CEILING_S` (161), `MISSING_CODE` (150), `Remote._late` (999), `Remote._deliver` (1027-1039)
+- names: `agent_runner.subagents.remote:PARAMS_WAIT_S`, `agent_runner.subagents.remote:PARAMS_CEILING_S`, `agent_runner.subagents.remote:MISSING_CODE`, `agent_runner.subagents.remote:Remote._late`
+- kind: threshold, admit, local-state
+- decides: that a child the hub placed on this device is failed `agent_start_failed` (which releases the hub's booking and fails the parent's `subagent.request`) when the parent's sealed request has not arrived 600 s after a pull drained the workgroup's scope, or 3600 s after the device first saw the child; and that a further instruction whose params did not arrive within the same bounds is refused with `timeout`.
+- inputs: the hub's listing of the child and its instructions, the inbox's pull progress, the daemon's clock and memory.
+- hub knows today: the placement, the child's failure and the refusal; its own watchdog bound for a session that does not move (`agent_hub.failover.watchdog`, 600 s), not the device's clocks.
+- two devices differ: the clocks live in one daemon's memory and start at its first sight, so after a restart the wait begins again; a device whose inbox drains late fails the same child later than another.
+- verdict: moves
+- why: the hub placed the child and holds the booking; it knows when it listed the request and decides when a placement failed, as its watchdog does for a session that does not move; the device reports that the params are missing and fails the child when the hub orders it.
+- adr538: P7 (the sealed request)
+- risk: low
+
+## Existing items the range extends
+
+- MI-19 (stays): `agent_runner.subagents.remote:KEEP_PARAMS` (137) keeps the `operation.params` events of other devices for the window of the received prompt events (`prompts.retention.RETAIN_S`), never one the hub still lists; the device's own store pruning.
+- DV-05 (moves, WP-07): a child placed here for a parent on another device starts bound to the binding the hub lists for it (`Remote.place`, `prompts.resume`), not to a local row of its parent.
+- CT-08 (moves, WP-11): a checkpoint leaves out the git bundles of `github.bundle` under `bundles/` (`gitpart.bundle_dir`, `BUNDLE_FILE`), and the restore names them to fetch again (`restore`).
+- MQ-37 (moves, WP-22): when `model.retry` gives up a turn of a child, it ends the turn first (`instructions.turn_ended`).

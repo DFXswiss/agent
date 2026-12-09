@@ -200,6 +200,9 @@
     "agent_runner.subagents.controller": {
       "TICK_S": "SE-55"
     },
+    "agent_runner.subagents.remote": {
+      "KEEP_PARAMS": "MI-19"
+    },
     "agent_runner.subagents.turns": {
       "WAIT_S": "SE-57"
     },
