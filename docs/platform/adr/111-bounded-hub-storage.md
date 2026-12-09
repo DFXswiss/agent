@@ -188,9 +188,12 @@ stops the hub from storing what it does not need. Two changes:
   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB before), the value the production hub runs with. A
   larger checkpoint is refused as before (`413 quota_exceeded`, scope `object`) and stays on its runner device: the
   runner keeps its local copy and reports it (ADR-072 §6). Refusing to store is no deletion; the refusal writes the
-  audit row `session.context_refused` as before and removes nothing. The limit bounds checkpoints only: a log
-  (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit `AGENT_HUB_LOG_MAX_OBJECT_BYTES`
-  (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the limit that applied.
+  audit row `session.context_refused` as before and removes nothing. A later checkpoint of the same session above that
+  limit is not sent again: the runner keeps it local the same way (`upload_skipped`, ADR-072 §6), so each such session
+  is audited at its first refusal and does not send 30 MiB every 10 minutes for nothing. The limit bounds checkpoints
+  only: a log (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit
+  `AGENT_HUB_LOG_MAX_OBJECT_BYTES` (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the
+  limit that applied.
 
 No migration and no change of the hub API or the contracts; the guest and the runner leave the file history out
 (ADR-072 addendum 2026-12-08). Nothing is deleted: the checkpoints already stored stay under the rules of section 1,
@@ -232,9 +235,10 @@ hub refuses an object declared above its limit at the first chunk sent, before a
 The hub tells a runner that it takes `size` with the device state section `contexts` (`api` and the two object limits,
 `agent_hub.contexts.device_state`); the runner sends `size` only to such a hub
 (`agent_runner.contexts.checkpoint.declares_size`), so a hub and a runner of different releases keep the behaviour of
-the older one. In this change the hub decides alone: the runner sends what it has and holds no limit. A limit a runner
-remembers from a refusal (proposed beside this change) stays compatible with it: such a runner learns the limit from
-the same refusal, which now stores nothing. Nothing is
+the older one. The hub decides whether an object is stored. Since 2026-12-09 the runner also remembers the limit a
+refusal of scope `object` named for its session and does not send a later checkpoint of that session above it
+(`ContextEnv.object_limits`, log line `upload_skipped`); that first refusal now stores nothing either, so the two
+together keep every refused checkpoint out of `hub.context_chunk`. Nothing is
 deleted that is not deleted today; what a refusal of an older runner stored stays until `contexts.expire`, as before.
 
 **Expected.** Refused checkpoints write nothing into `hub.context_chunk`: 0 instead of 15 chunks per refusal, and the

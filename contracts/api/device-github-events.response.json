@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-events.response.json",
+  "title": "GET /v1/device/github-events response",
+  "description": "GitHub's webhook deliveries after `after` (event, action, times and the routed fields sealed for the platform key), oldest first, at most 500 (more: ask again after next), and the GitHub owners whose hooks are active with their last delivery (`delivered_at`; a runner of before the sealing reads `last_delivery_at` and so never counts an owner live against a sealing hub) (03-api.md section 6.1, ADR-798 addendum 1). Platform devices only.",
+  "type": "object",
+  "properties": {
+    "events": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "event": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "action": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "epoch": {
+            "description": "The epoch of the platform key `sealed` is sealed for.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "sealed": {
+            "description": "The routed fields {head_sha, number, repo, state} sealed for the platform key (04-crypto.md section 4.15); the hub keeps none of them in the clear.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "received_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "seq",
+          "event",
+          "received_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "next": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "more": {
+      "type": "boolean"
+    },
+    "epoch": {
+      "description": "The epoch of the platform key new deliveries are sealed for; absent while none is certified. A device counts the hooks as live only while it holds this epoch's key.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "hooks": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "delivered_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "events",
+    "next",
+    "more",
+    "hooks"
+  ],
+  "additionalProperties": false
+}

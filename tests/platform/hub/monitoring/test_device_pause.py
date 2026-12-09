@@ -248,19 +248,31 @@ def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_waits(watch: Watch
         f"/v1/tasks/{task}/placement", json={"device_id": other, "vm_id": None}, extensions={"contract": False}
     )
     assert (again.status_code, again.json()["detail"]["pointers"]) == (409, ["/device_id"])
-    # a new task that names the closed device itself
-    fresh = new_id()
-    explicit = writer.post(
-        "/v1/tasks",
-        json={
-            "task_id": fresh,
-            "wg_id": desk.wg,
-            "events": desk.task_events(desk.scene.writer, fresh),
-            "placement": {"device_id": other},
-        },
-        extensions={"contract": False},
-    )
+
+    def named(device_id: str, **options: Any) -> Any:  # a new task that names a device as its `placement`
+        fresh = new_id()
+        return writer.post(
+            "/v1/tasks",
+            json={
+                "task_id": fresh,
+                "wg_id": desk.wg,
+                "events": desk.task_events(desk.scene.writer, fresh),
+                "placement": {"device_id": device_id},
+            },
+            **options,
+        )
+
+    # the stored default sent again as the new task's `placement` (picked again in the composer, or another client
+    # such as the agent tool) is no new choice: it waits
+    sent = named(other)
+    assert sent.status_code in (200, 201), sent.text
+    assert sent.json()["task"]["placement"] == {"device_id": other, "vm_id": None}
+    assert (sent.json()["task"]["state"], sent.json()["task"]["state_reason"]) == ("scheduling", "placement_offline")
+    # another closed device named by a new task is a new choice
+    close(operator, device)
+    explicit = named(device, extensions={"contract": False})
     assert (explicit.status_code, explicit.json()["detail"]["pointers"]) == (409, ["/placement/device_id"])
+    open_again(operator, device)
     # "Automatic" releases the waiting task
     released = writer.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert released.json()["task"]["state"] == "starting"

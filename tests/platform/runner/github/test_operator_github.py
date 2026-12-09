@@ -480,7 +480,7 @@ def test_connect_then_read_and_write_a_pull_request_with_the_operators_token(
         with pytest.raises(CheckFailed) as hidden:
             await PRECHECKS["github.comment"](precheck_request(env, "github.comment", {"repo": "octo-org/second"}))
         assert hidden.value.code == "repo_not_accessible"
-        pull = await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": REPO, "number": 1}))
+        pull = await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": REPO, "number": 1, "brief": False}))
         assert SCHEMAS.errors("ops/github.get_pull_request.result.json", pull) == []
         assert (pull["number"], pull["title"], pull["head"]["ref"]) == (1, "Feature", "feature")
         assert [(c["author"], c["body"]) for c in pull["comments"]] == [("other-user", "Looks good.")]

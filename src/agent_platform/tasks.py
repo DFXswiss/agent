@@ -42,7 +42,9 @@ main session's row reports one - `interrupted_since` while the session's device 
 null once the session ended; contracts/changes/TASK-SESSION-FACTS.md; the task waits `scheduling/device_failed` and
 continues there or on another device by itself), `continued_from` when the session continues a session lost to a
 device failure (from the last synchronised checkpoint), and `text` saying both. Older hubs send neither field,
-and a malformed value counts as missing.
+and a malformed value counts as missing. When the row's `cut` is true (ADR-631 section 6 step 4) `continued_from` is a
+session whose turn was cut on a device short of room, and `text` names that move instead of a device failure; the
+web's twin follows with ADR-631's step 6.
 
 The queue (ADR-083 section 3; twin of `web/src/core/chat/queue.ts`): `task queue` lists the task's prompts not yet
 delivered to a live main session in event order (`GET /v1/tasks/{task}/queue`) - position, prompt event, author,
@@ -262,8 +264,8 @@ def task_create(
     if modes:
         chosen["modes"] = mode_names(modes)
     model = model_choice(model_id)
+    task = uuid7() if task is None else _id(task)  # checked like every argument before anything is written
     assigned = ensure_device(account, org, wg) if device is None else None
-    task = uuid7() if task is None else _id(task)
     events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
     if prompt is not None:
         events.append(_seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}))
@@ -281,7 +283,11 @@ def task_create(
     except PlatformError as error:
         if error.fields.get("hub_error") == "no_device":
             raise PlatformError("no_device") from None
-        raise model_refusal(refusal(error)) from None
+        failed = model_refusal(refusal(error))
+        # the ID the send used: when its answer was lost the task may exist, and `task create --id` with it never
+        # creates a second one (`existing_task`)
+        failed.fields.setdefault("task_id", task)
+        raise failed from None
     session = answer.get("session")
     return {
         "org_id": org,
@@ -293,6 +299,23 @@ def task_create(
         "model_id": model,
         **chosen,
         "assigned_device": assigned,
+    }
+
+
+def existing_task(account: Account, wg: str, task: str) -> dict[str, Any]:
+    """`task create --id` / `task capture --id` whose new sealing the hub refused with `id_conflict` (an earlier attempt
+    created the task, its answer was lost): the task when it is in `wg` (`existing` true, nothing was sent again), else
+    the refusal."""
+    row = _task_row(account, task)
+    if row["wg_id"] != wg:
+        raise PlatformError("hub_refused", hub_error="id_conflict", status=409, task_id=task)
+    return {
+        "org_id": find_org(account, wg),
+        "wg_id": wg,
+        "task_id": task,
+        "state": row.get("state"),
+        "session_id": row.get("main_session_id"),
+        "existing": True,
     }
 
 
@@ -354,7 +377,10 @@ def device_failure(session: dict[str, Any] | None) -> dict[str, Any] | None:
             f"interrupted since {since}: the device failed; the task continues on another device as soon as one is"
             " free, or there once the device is back"
         )
-    if origin is not None:
+    if origin is not None and session.get("cut") is True:
+        # ADR-631 section 6 step 4: a move, not a device failure - the cut turn is repeated on a device with room
+        notes.append(f"moved to a device with room; its cut turn continues there (from session {origin})")
+    elif origin is not None:
         notes.append(f"continued after a device failure (from session {origin})")
     return {"interrupted_since": since, "continued_from": origin, "text": "; ".join(notes)}
 
