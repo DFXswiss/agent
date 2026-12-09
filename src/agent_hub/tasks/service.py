@@ -47,9 +47,11 @@ With `running_only` (ADR-706: the agent tool sends it with every prompt whose se
 the user sent over Telegram) the prompt never starts a main session and never reopens the task: when the task has no
 main session, its main session is `stopping`, `stopped` or `failed`, or the task is closed, nothing is stored and the
 answer is `409 orchestrator_unavailable` with reason `not_running`, decided under the same locks as the start. The hub
-cannot read the sealed body; the flag only narrows what the sender's own write may do, so it needs no right. A prompt
-with `running_only` to a main session released for a move is held like any other: the move continues the running task,
-so it starts no session of its own.
+cannot read the sealed body; the flag only narrows what the sender's own write may do, so it needs no right. This holds
+also for a main session that is `stopping` for a move (`device_short`): the prompt is refused and not held, so the end
+of that session starts no main session for it. A prompt with `running_only` to a main session that still waits
+(`idle`, `suspended`) while its mark is open and the gate is on is held like any other: the move continues the running
+task, so it starts no session of its own.
 
 **`close_task`** (`POST /v1/tasks/{task}/close`, `task:write`): the task becomes `closed` (audit `task.close`), every
 live session `stopping` (the device gets `session.control {action:"stop"}`), a session that never got a device
@@ -660,6 +662,8 @@ def add_prompt(
         held = (
             main is not None
             and task.state != "closed"
+            # ADR-706: a `running_only` prompt to an ending main session is refused below, also while a move ends it
+            and not (running_only and main.state in ENDING)
             and rebalance.on_prompt(
                 connection, early, task, main, gate=context.config.capacity_move, effects=outcome.effects
             )

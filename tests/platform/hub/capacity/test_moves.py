@@ -1044,6 +1044,58 @@ def test_a_follow_up_between_releasing_and_stopped_yields_exactly_one_next_sessi
     assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
 
 
+def _running_only(moves: Moves, task: str) -> tuple[Any, str]:
+    """A prompt with `running_only` (ADR-706, a Telegram text) and its event ID."""
+    event = moves.desk.prompt_event(moves.desk.scene.writer, task)
+    body = {"event": event, "running_only": True}
+    response = moves.desk.scene.writer.browser.post(f"/v1/tasks/{task}/prompts", json=body)
+    return response, str(event["header"]["id"])
+
+
+def test_a_running_only_prompt_to_a_waiting_released_session_is_held(moves: Moves) -> None:
+    """Review 1 of 1120a1f6: the mark is open and the gate on while the main session is `idle`, so a `running_only`
+    prompt is held like any other (200, no prompt to the device, no session now); the end of the move creates the next
+    session, which takes it."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    response, follow = _running_only(moves, task)
+    assert response.status_code == 200, response.text
+    assert response.json()["session_id"] == session
+    assert follow not in moves.pending(moves.short)
+    assert [row[1] for row in moves.mains(task)] == ["idle"]
+    moves.answer(session, "releasing")
+    moves.end(session)
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+
+
+def test_a_running_only_prompt_to_a_session_stopping_for_the_move_is_refused(moves: Moves) -> None:
+    """Review 1 of 1120a1f6: a `running_only` prompt never starts a main session (ADR-706). While the main session is
+    `stopping` with `device_short` it is refused (`409 orchestrator_unavailable`, `not_running`) and not held, nothing
+    is stored, and the end of the move, which has no other prompt to carry, creates no next main session."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "releasing")
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON))
+    response, follow = _running_only(moves, task)
+    assert (response.status_code, response.json()) == (
+        409,
+        {"error": "orchestrator_unavailable", "detail": {"reason": "not_running"}},
+    )
+    assert moves.desk.rows("SELECT count(*) FROM hub.event WHERE id = %s", follow) == [(0,)]
+    assert [row[1] for row in moves.mains(task)] == ["stopping"]
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopped", marks.REASON))
+    assert [(row[0], row[1]) for row in moves.mains(task)] == [(session, "stopped")]
+
+
 def test_a_task_closed_during_a_release_creates_no_next_session(moves: Moves) -> None:
     task, session = moves.task()
     moves.make_short()
