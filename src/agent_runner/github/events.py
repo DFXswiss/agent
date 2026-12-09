@@ -18,14 +18,15 @@ it stops asking for `REFUSED_S` and keeps polling as before. A hub that cannot b
 goes on from the same `after`.
 
 **Liveness**: each answer names the GitHub owners whose hooks are active; those whose hook GitHub delivered to at least
-once (`last_delivery_at`: a hook not yet set up at GitHub, or with a wrong secret, never is) count as live until
+once (`delivered_at`: a hook not yet set up at GitHub, or with a wrong secret, never is) count as live until
 `LIVE_S` after the answer (`quota.ResponseCache.set_live`) - but only while this device can route what comes (`opens`):
 the answer names the epoch the hub seals for (none while no epoch is certified, and a hub of before names none), the
 device holds its key, and every event of the answer opened. Otherwise deliveries arrive that route nothing, and the
-fallback stays ADR-798's minute. While live, the fresh windows of the repository and of the
-checks of a commit are `quota.FRESH_LIVE_S` (10 minutes, the slow fallback); once the feed stops answering they fall
-back to ADR-798's windows within `LIVE_S`. A pull request gets no fresh window (its `mergeable_state` changes with every
-check of its head, and no event names the pull request reliably).
+fallback stays ADR-798's minute. (The hub, updated first, names the last delivery `delivered_at`; a runner of before
+reads `last_delivery_at` and so is never live against a sealing hub.) While live, the fresh windows of the repository
+and of the checks of a commit are `quota.FRESH_LIVE_S` (10 minutes, the slow fallback); once the feed stops answering
+they fall back to ADR-798's windows within `LIVE_S`. A pull request gets no fresh window (its `mergeable_state`
+changes with every check of its head, and no event names the pull request reliably).
 
 **Routing an event** (`apply`): it ends exactly the kept answers it can change (`quota.ResponseCache.touch`) and wakes
 the waits for the checks of its commit (`Waiters`):
@@ -238,7 +239,7 @@ async def route(
         owners = [
             str(item["owner"])
             for item in hooks
-            if isinstance(item, dict) and isinstance(item.get("owner"), str) and item.get("last_delivery_at")
+            if isinstance(item, dict) and isinstance(item.get("owner"), str) and item.get("delivered_at")
         ]
         settings.cache.set_live(owners, settings.wall() + LIVE_S)
     return applied

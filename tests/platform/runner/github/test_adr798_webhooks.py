@@ -240,7 +240,7 @@ DELIVERED = "2026-12-08T15:00:00.000Z"
 def feed_answer(
     items: list[dict[str, Any]], following: int, *, more: bool = False, delivered: bool = True, epoch: int | None = 1
 ) -> dict[str, Any]:
-    hook: dict[str, Any] = {"owner": "octo-org", **({"last_delivery_at": DELIVERED} if delivered else {})}
+    hook: dict[str, Any] = {"owner": "octo-org", **({"delivered_at": DELIVERED} if delivered else {})}
     named = {} if epoch is None else {"epoch": epoch}
     return {"events": items, "next": following, "more": more, **named, "hooks": [hook]}
 
@@ -256,6 +256,15 @@ def test_a_hook_github_never_delivered_to_makes_nobody_live(harness: Harness, gi
             assert await events.pull(env.context) == 0
             assert not settings.cache.is_live(PATH, settings.wall())
             assert events.fallback_s(env.context, REPO) == quota.FRESH_CHECKS_S
+            # Review 1: the hook form of a hub before the sealing (`last_delivery_at`) makes nobody live either
+            await hold_platform_key(env)
+            before = {
+                **feed_answer([], 0, delivered=False),
+                "hooks": [{"owner": "octo-org", "last_delivery_at": DELIVERED}],
+            }
+            env.hub.scripted += [(200, before, {})]
+            assert await events.pull(env.context) == 0
+            assert not settings.cache.is_live(PATH, settings.wall())
 
     asyncio.run(body())
 

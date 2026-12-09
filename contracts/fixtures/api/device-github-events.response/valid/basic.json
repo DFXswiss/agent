@@ -20,7 +20,7 @@
   "hooks": [
     {
       "owner": "example-org",
-      "last_delivery_at": "2026-12-08T15:00:01.000Z"
+      "delivered_at": "2026-12-08T15:00:01.000Z"
     }
   ]
 }

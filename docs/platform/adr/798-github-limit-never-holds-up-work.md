@@ -328,12 +328,14 @@ database or a copy of it. The deliveries `0100_github_webhooks` stored in the cl
 `0101_github_delivery_sealed`, which drops the columns and rewrites the table, so its files keep no dropped value; the
 write-ahead log and the physical backups of before age out on their own. Removing those received values is a one-time
 data change of a migration against E-66 (the hub does not delete): the owner decided it on 2026-12-09 with option A
-("the hub stores no repository, SHA, number or state in plaintext"), and KONZEPT's list of such changes names it.
+("the hub stores no repository, SHA, number or state in plaintext"), and
+[KONZEPT's list of such changes](../KONZEPT.md#d-offen) names it.
 
 The executor (`agent_runner.github.events`) reads the feed on every hint and at least every minute (a hint may be lost:
 the hub never queues one). Its first read starts at the current end: what happened before is in no kept answer of the
 new daemon. Each answer marks the webhooks live for three minutes of the named owners whose hook GitHub delivered to
-at least once (a hook not yet set up at GitHub, or set up with a wrong secret, never makes its owner live) - but only
+at least once (`delivered_at`; a hook not yet set up at GitHub, or set up with a wrong secret, never makes its owner
+live) - but only
 while the device can route what comes: the answer names the epoch the hub seals for (`epoch`, absent while none is
 certified), the device holds that epoch's key, and every event of the answer opened. Otherwise deliveries arrive that
 route nothing here, and the fresh windows stay ADR-798's (60 s for the checks of a commit), not the slow fallback.
@@ -444,8 +446,9 @@ runs (the test asserts at most 60 and at least four times fewer than polling).
 - Waiting for CI costs no request while nothing changes. A missed or late delivery leaves a session at most 10 minutes
   behind; a feed that stops answering ends the long windows within three minutes, and so does a feed whose deliveries
   a device cannot open (no certified epoch, an epoch it does not hold yet): the windows are then ADR-798's.
-- Rollout: runners before the hub. A runner of before reads the hub's sealed deliveries as events that name nothing
-  but still counts the hooks live; a new runner reads a hub of before (plaintext events, no `epoch`) as not live.
+- Rollout: the hub first, as always (ADR-758 section 6). A runner of before reads the sealed deliveries as events that
+  name nothing; the feed names a hook's last delivery `delivered_at`, not the `last_delivery_at` such a runner goes
+  live on, so it keeps ADR-798's windows until it is updated instead of waiting on events it cannot route.
 - The hub keeps one more append-only table, about one row per CI job; its size shows in `agent_hub_table_bytes`.
 - Follow-ups: measure fallback reads and delivery lag per hour after the release and shorten `FRESH_LIVE_S` if
   deliveries prove late; wake the conflict watch (ADR-608) per pull request from `pull_request` events instead of its

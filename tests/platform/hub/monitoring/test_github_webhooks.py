@@ -334,7 +334,10 @@ def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
         "state": "success",
     }
     assert answer["hooks"][0]["owner"] == "dfx-org"
-    assert "last_delivery_at" in answer["hooks"][0]
+    assert "delivered_at" in answer["hooks"][0]
+    # Review 1: a runner of before the sealing goes live on `last_delivery_at`; the hub, updated first, never names it,
+    # so such a runner keeps ADR-798's windows instead of waiting on events it cannot route
+    assert "last_delivery_at" not in answer["hooks"][0]
     assert reader.get("/v1/device/github-events", params={"after": "3"}).json()["events"] == []
     with watch.hub.pool.connection() as connection:
         page = store.feed(connection, 0, watch.now(), limit=2)
