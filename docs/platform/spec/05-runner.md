@@ -3397,9 +3397,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its
   `operation.params` are not on that device within the bounds of a missing request above (`timeout`) - it answers once
   with step `refused` and that code (the first answer counts) and goes on with the next one; a retryable failure is
-  tried again at the next reconcile. A kept `operation.params` event is dropped a day after it arrived, never while the
-  hub lists its instruction; the parent's device drops the kept events of a remote child a day after the child ended and
-  keeps its row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
+  tried again at the next reconcile. A kept `operation.params` event is dropped a day after it arrived (the window of a
+  received prompt event, §2.3), never while the hub lists its instruction; the parent's device drops the kept events of
+  a remote child an hour after the child ended (the window of a local child's final text, §2.3) and keeps its row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
   start on it is a child like any other there. It ends with its parent: the hub lists it `stopping` when the parent
   ends. All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),

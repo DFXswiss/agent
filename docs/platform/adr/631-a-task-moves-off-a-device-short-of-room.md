@@ -670,7 +670,8 @@ open, it is recorded here; the sections above stay as accepted.
      continues after a retryable model error stays the instruction's turn.
    - A child whose instruction cannot be handed over answers `refused` with a code, which fails the parent's
      `subagent.instruct`. A placed child whose request does not arrive fails after 600 s from a drained inbox pull, at
-     most 3600 s from first sight.
+     most 3600 s from first sight. A refused instruction, or one whose operation is no longer `accepted` or
+     `executing`, keeps no task (section 2) and is not listed in `child_prompts`.
    - The child's device reports with the child's state whether a job runs in one of its work VMs (`jobs`); this is
      implemented with the subagents (step 4), not with the runner's release (step 2) as Implementation 2 says.
    - Children of a task with a dedicated Mac also stay on the parent's device, as those of a dedicated VM.

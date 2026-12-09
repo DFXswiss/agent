@@ -20,10 +20,12 @@ parent's and the child's device locally before:
   the child's device accepted (`accepted`) or refused (`refused`, with the code) whose operation the parent's device
   has not completed yet, at most `LIST_MAX` each (`INSTRUCT`: never the request or a stop).
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
-  is not `idle`, `suspended` or ended, an instruction routed to one that its device has neither accepted nor refused,
-  or a job running in one of its work VMs, which its device reports with `jobs` of the child's `session_transition`
-  (`jobs`, `hub.child_jobs`: one row per run, kept with its `ended_at` after the run ended, E-66; section 5: such a
-  job runs on after the child's turn and a move would end it). Nothing calls it in this branch yet: it answers the
+  is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
+  neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
+  operation ended, keeps nothing) or with a job running in one of its work VMs, which its device reports with `jobs`
+  of the child's `session_transition` (`jobs`, `hub.child_jobs`: one row per run, kept with its `ended_at` after the
+  run ended, E-66; section 5: such a job runs on after the child's turn and a move would end it). Nothing calls it in
+  this branch yet: it answers the
   hook `remote_child_reported_busy` of `agent_hub.capacity.marks` (ADR-631 step 3, #672) once both are in one branch -
   that hook returns `remote.busy(connection, task_id) is not None` and is tested through `marks.busy` and
   `marks.cut_prompt`, which the release decision and the cut pre-filter use. Until then the switch
@@ -93,8 +95,9 @@ def record_start(connection: Connection, child_id: UUID, operation_id: UUID, now
 
 
 def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
-    """For each of `session_ids` whose parent runs on another device: its instructions not answered yet, oldest first
-    (`child_prompts`, module docstring)."""
+    """For each of `session_ids` whose parent runs on another device: its instructions but stops that its device has
+    neither accepted nor refused (`OPEN_SQL`) while their operation is `accepted` or `executing` (`LIVE_SQL`), at most
+    `LIST_MAX`, oldest first (`child_prompts`, module docstring)."""
     found: dict[str, list[dict[str, Any]]] = {
         str(row[0]): []
         for row in connection.execute(

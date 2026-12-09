@@ -24,7 +24,7 @@ never stop, suspend, read or report it.
   the last message of its last turn, and the parent gets its `subagent.finished` ping then, once, with the stable ping
   ID of its newest instruction (`tick`). A daemon that starts takes up the end pings of the children that ended within
   `store.RECENT_S` and pings again the turns of live children that ended within it (`_restore`), as a local child that
-  ended before a restart is pinged again with the same ID. A day
+  ended before a restart is pinged again with the same ID. An hour
   after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like
   `runner.session`), so `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
   `session.output` events and its marks (`session.status`, `MARK`) reach this device through the inbox (`keep`, the
@@ -43,11 +43,12 @@ never stop, suspend, read or report it.
   `instructions.result_message`), so a turn a person typed into the child's pane, during the turn or afterwards, is
   not the instruction's result (KONZEPT E-56).
 
-**On the child's device** the hub lists the child with `parent_elsewhere` and its instructions not answered yet
-(`child_prompts`). Their text is the parent's sealed `operation.params` event, which the inbox keeps
-(`keep`, `runner.child_params`); an instruction is taken only when the hub lists it for that child, the event names the
-child's parent as its session and the operation as its `ref`, and its type is `subagent.request` (only as the first,
-starting the child) or `subagent.instruct` for exactly that child.
+**On the child's device** the hub lists the child with `parent_elsewhere` and its instructions this device has neither
+accepted nor refused yet while their operation is `accepted` or `executing` (`child_prompts`). Their text is the
+parent's sealed `operation.params` event, which the inbox keeps (`keep`, `runner.child_params`); an instruction is
+taken only when the hub lists it for that child, the event names the child's parent as its session and the operation
+as its `ref`, and its type is `subagent.request` (only as the first, starting the child) or `subagent.instruct` for
+exactly that child.
 
 - `place` starts a listed child that is still `requested` with its request, as `start_child` does for a local child
   (`controller.Subagents.specs`, so its amender takes it, kept until its agent started: `forget_started`), and answers
@@ -92,6 +93,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import load_scope_key
+from agent_runner.prompts import retention as prompt_retention
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.events import session_event
@@ -100,6 +102,7 @@ from agent_runner.store.pool import reader
 from agent_runner.subagents import instructions, results, store
 from agent_runner.subagents.extensions import FinishedPing
 from agent_runner.subagents.texts import ENDED, NOT_CHILD, REFUSED
+from agent_runner.sync import outbox
 from agent_runner.sync.outbox import order_lock
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -126,15 +129,18 @@ MARK_REASONS = frozenset({MARK_REASON, END_REASON})
 EVENT_KINDS = frozenset({"session.output", MARK})
 ENDING = FINAL | {"stopping"}
 SUSPENDED = frozenset({"suspended", "resuming"})
-KEEP_PARAMS = timedelta(days=1)
+KEEP_PARAMS = timedelta(seconds=prompt_retention.RETAIN_S)
 """Kept `operation.params` events of other devices are dropped after this time - never one the hub still lists in the
-`child_prompts` of a child placed here (`reconcile`): an instruction may wait longer than this for its turn."""
-MAX_ENDED_AGE = timedelta(days=1)
+`child_prompts` of a child placed here (`reconcile`): an instruction may wait longer than this for its turn. The
+window of the received sealed prompt events (`prompts.retention.RETAIN_S`, a day), which keeps them as long once they
+are no longer needed: an instruction is a prompt routed to a child."""
+MAX_ENDED_AGE = timedelta(seconds=outbox.RETAIN_S)
 """On the parent's device the kept events (`runner.remote_child_event`) of a remote child that ended longer ago than
 this are dropped (`reconcile`); its `runner.remote_child` row stays, one small row per child like `runner.session`, so
-`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. The hub lists an ended
-child for an hour (`agent_hub.operations.remote.RECENT`); its final text stays readable here for a day after its end,
-then it is empty."""
+`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. The window in which the
+final text of a local child is read from the outbox's event items (`sync.outbox.RETAIN_S`, an hour, ADR-038), as long
+as the hub lists an ended child (`agent_hub.operations.remote.RECENT`): its final text stays readable here for an hour
+after its end, then it is empty, as a local child's."""
 MISSING_CODE = "timeout"
 """The code of step `refused` for a listed instruction whose `operation.params` this device does not hold within the
 bounds of a missing request (`PARAMS_WAIT_S` after a drained pull, `PARAMS_CEILING_S`): it never arrived, or it was

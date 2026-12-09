@@ -22,8 +22,8 @@ GRANT SELECT, INSERT, UPDATE ON hub.child_prompt TO {writer};
 -- The jobs of a child on another device whose device reports a job running in one of its work VMs (`jobs` of its
 -- `session_transition`, ADR-631 section 5): one row per run, from the first report that a job runs (`reported_at`,
 -- kept) to the report that none runs any more (`ended_at`). The hub deletes no row (E-66): an ended run stays stored,
--- and a new running report after an end opens a new row. A child with an open row (`ended_at IS NULL`, at most one)
--- keeps its task on its device even while it is idle (`agent_hub.operations.remote.busy`).
+-- and a new running report after an end opens a new row. A child that has not ended with an open row (`ended_at IS
+-- NULL`, at most one) keeps its task on its device even while it is idle (`agent_hub.operations.remote.busy`).
 CREATE TABLE hub.child_jobs (
   id uuid PRIMARY KEY,
   session_id uuid NOT NULL REFERENCES hub.session (id) ON DELETE CASCADE,

@@ -4770,7 +4770,7 @@
     },
     "child_prompt": {
       "type": "object",
-      "description": "an instruction of a child whose parent runs on another device, listed to the child's device until it answers its acceptance (ADR-631 section 7): operation_id - the parent's subagent.request (the first instruction, handed over with the start) or subagent.instruct; params_event_id - its operation.params event, sealed by the parent's device, which the child's device reads from its inbox; triggered_by - the acting user of the operation, whom the child's sender line names (null: the task owner). The hub lists it only after it checked that the parent's current device wrote it and that the session is the writer's child",
+      "description": "an instruction of a child whose parent runs on another device, listed to the child's device while that device has neither accepted nor refused it (the first answer of step accepted or refused ends it) and its operation is accepted or executing (ADR-631 section 7): operation_id - the parent's subagent.request (the first instruction, handed over with the start) or subagent.instruct; params_event_id - its operation.params event, sealed by the parent's device, which the child's device reads from its inbox; triggered_by - the acting user of the operation, whom the child's sender line names (null: the task owner). The hub lists it only after it checked that the parent's current device wrote it and that the session is the writer's child",
       "properties": {
         "operation_id": {
           "$ref": "#/$defs/uuid"
