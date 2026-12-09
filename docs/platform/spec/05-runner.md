@@ -2107,20 +2107,22 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   on this device; wg level: of the wg; task level: of the task). Content-free: kind, level, IDs only.
 - Guest stores the ping (`ping` table). Delivery: on the next response to `PreToolUse`, `PostToolUse` or
   `UserPromptSubmit` of that session, the api adds the `additionalContext` notice of `03-api.md` §8.2 (once per
-  pending batch) and on `get_notifications` returns the list and marks delivered. The TUI is never typed into
-  and the session is never interrupted; an idle session sees the notice with its next prompt.
-- Wake (`pings/wake.py`): a `subagent.finished` or `operation.finished` ping of a main session (depth 0) also stores a
-  prompt of the platform (`runner.platform_prompt`, cause `wait`, runner migration `0079_wait_wake`; stable ID per
-  ping). It is handed over while the ping is undelivered, the session is `idle` or `suspended` (resumed for it), no
-  instruction of a person waits for it and no credit or model pause holds it: the session gets "A turn of your
-  subagent {id} ended. Read its answer with get_subagent_result and continue." or "Operation {id} finished. Read its
-  result with get_operation and continue.", with the sender line `speaker.PLATFORM_WAIT` and the acting user of its
-  last turn. The notifier hands it over at once only to an `idle` session; a `suspended` one is resumed by the next
-  reconcile run (step `pings`, 30 s), so the subagent controller and the operation pipeline never wait for a resume. A
-  wake not handed over is tried again by each reconcile run while its ping is younger than an hour; then the ping
-  stays the fallback. No wake for a subagent session (it waits with
-  `wait_seconds`), an operation of the class `ask` (the person's answer is a prompt), an operation a working mode's
-  driver wakes for itself, or the end of a child whose VM moved. A session so waits for a subagent or a pending
+  pending batch) and on `get_notifications` returns the list and marks delivered. The ping itself is never typed
+  into the TUI and a working session is never interrupted; an idle main session is woken (Wake, below), any other
+  idle session sees the notice with its next prompt.
+- Wake (`pings/wake.py`): an undelivered `subagent.finished` or `operation.finished` ping of a main session (depth 0)
+  that is `idle` or `suspended` wakes it while the ping is younger than an hour, no instruction of a person waits for
+  the session and no credit or model pause holds it: the session gets "A turn of your subagent {id} ended. Read its
+  answer with get_subagent_result and continue." or "Operation {id} finished. Read its result with get_operation and
+  continue.", with the sender line `speaker.PLATFORM_WAIT` and the acting user of its last turn. The candidates are
+  the `runner.ping` rows themselves; the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause
+  `wait`, runner migration `0079_wait_wake`, stable ID per ping) only right before it is handed to the guest, so a row
+  exists only for an attempted wake. The notifier hands it over at once only to an `idle` session; a `suspended` one
+  is resumed by the next reconcile run (step `pings`, 30 s), so the subagent controller and the operation pipeline
+  never wait for a resume. A wake not handed over is tried again by each reconcile run while its ping is young; then
+  the ping stays the fallback. No wake for a subagent session (it waits with `wait_seconds`), an operation of the class
+  `ask` (the person's answer is a prompt), an operation a working mode's driver wakes for itself, or the end of a
+  child whose VM moved (stored with `runner.ping.wake` false). A session so waits for a subagent or a pending
   operation by ending its turn instead of asking again; `get_operation` and `get_subagent_result` wait 30 s when the
   call gives no `wait_seconds`.
 - Delivery journaled (`ping.delivered`) and audited (`ping.delivered`) for every ping; for a hub ping the audit also

@@ -4,23 +4,25 @@ A ping reaches a session only with the answer of its next hook (`agent_guest.pin
 so a session that waits for a subagent's turn or a pending operation had to keep asking. Instead a main session
 (depth 0) with nothing else to do ends its turn, and the platform hands it a prompt when the thing it waits for is done:
 
-1. **Expect** (`expect`, called by the notifiers `subagent_finished.notify` and `op_finished.notify` after their ping
-   was stored): for a main session that has not ended, the wake is stored as a prompt of the platform
-   (`runner.platform_prompt`, cause `wait`, runner migration `0079_wait_wake`) with a stable ID per ping (`wake_id`).
-   Never for a subagent session (it keeps waiting with `wait_seconds`), an operation of the class `ask` (`ASK`: the
-   person's answer comes as a prompt anyway), an operation a working mode's driver requested and wakes for itself
-   (`modes.drivers.wake`, `_driven`), or the end of a child whose VM moved (`FinishedPing.wake` false: the ping of its
-   last turn told the parent of that turn already).
-2. **Hand over** (`hand_over`: at once to an `idle` session, else - and again - at each reconcile run, `run_once`; a
-   `suspended` session is resumed only there, so the notifiers' loops - the subagent controller's tick, the operation
-   pipeline - never wait for a resume): under the session's lock, while
-   the ping is not delivered (a session that was working when it came sees it with its next tool call and needs no
-   wake), the wake was not accepted, the session is `idle` or `suspended`, no instruction of a person waits for it
-   (`prompts.wake.instruction_waits`: that instruction's turn shows the ping) and no credit or model pause holds it
-   (`billing.pause.deferred`), the wake is stored with the person of the session's last turn while that person still
-   writes in its workgroup (`acting.turn_actor`, `acting.still_acting`), a suspended session is resumed for it
-   (`prompts.wake.wake_vm`) and the guest gets `TEXTS[kind]` with the sender line `speaker.PLATFORM_WAIT`. Its turn is
-   reported as the platform's, as for every prompt of the platform. One reconcile run wakes a session once.
+1. **Candidates** (`_CANDIDATES`): the stored `subagent.finished` and `operation.finished` pings themselves
+   (`runner.ping`) that are not delivered (a session that was working when one came sees it with its next tool call
+   and needs no wake), younger than `WINDOW_S`, of a main session (depth 0; a subagent keeps waiting with
+   `wait_seconds`) that is `idle` or `suspended`. Never a ping stored with `wake` false (`runner.ping.wake`, runner
+   migration `0079_wait_wake`: the end of a child whose VM moved, `FinishedPing.wake` - the ping of its last turn told
+   the parent of that turn already), one of an operation of the class `ask` (`ASK`: the person's answer comes as a
+   prompt anyway), one whose wake the guest accepted, or one of an operation a working mode's driver requested and
+   wakes for itself (`modes.drivers.wake`, `_driven`).
+2. **Hand over** (`hand_over`): at once by the notifiers (`expect`, after `subagent_finished.notify` and
+   `op_finished.notify` stored the ping) only to an `idle` session; else - and again - by each reconcile run
+   (`run_once`), so a `suspended` session is resumed only there and the notifiers' loops (the subagent controller's
+   tick, the operation pipeline) never wait for a resume. Under the session's lock, while the ping is a candidate, no
+   instruction of a person waits for the session (`prompts.wake.instruction_waits`: that instruction's turn shows the
+   ping) and no credit or model pause holds it (`billing.pause.deferred`), a suspended session is resumed
+   (`prompts.wake.wake_vm`); right before the guest gets `TEXTS[kind]` with the sender line `speaker.PLATFORM_WAIT`,
+   the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause `wait`, a stable ID per ping,
+   `wake_id`) with the person of the session's last turn while that person still writes in its workgroup
+   (`acting.turn_actor`, `acting.still_acting`). So a row exists only for a wake whose hand-over was attempted, and its
+   turn is reported as the platform's. A repeated attempt is the same prompt. One reconcile run wakes a session once.
 3. **Bounds**: a wake that cannot be handed over now is tried again by the reconcile runs only while its ping is younger
    than `WINDOW_S`; after that the ping stays the fallback (the session sees it with its next prompt). An accepted wake
    is never handed over again (the guest also refuses an accepted prompt ID, `state_conflict`).
@@ -80,45 +82,70 @@ async def _driven(conn: AsyncConnection[Any], operation_id: str) -> bool:
     return bool(found and found[0])
 
 
+_CANDIDATES = (
+    "SELECT g.id::text, g.session_id::text, g.kind, g.ref::text FROM runner.ping g"
+    " JOIN runner.session s ON s.id = g.session_id WHERE g.kind = ANY(%(kinds)s) AND g.wake AND g.delivered_at IS NULL"
+    " AND s.depth = 0 AND s.state = ANY(%(free)s) AND g.created_at > now() - make_interval(secs => %(window)s)"
+    " AND NOT EXISTS (SELECT 1 FROM runner.operation o WHERE g.kind = %(operation)s AND o.id = g.ref"
+    " AND o.type = ANY(%(ask)s))"
+)
+"""The pings that may wake their session (module docstring, step 1): a ping of a wanted kind that may wake, not
+delivered, younger than `WINDOW_S`, of an idle or suspended main session, and not of an operation of the class `ask`."""
+
+
+def _params(**extra: object) -> dict[str, object]:
+    return {
+        "kinds": sorted(TEXTS),
+        "free": sorted(FREE),
+        "window": WINDOW_S,
+        "operation": OPERATION,
+        "ask": sorted(ASK),
+        **extra,
+    }
+
+
+async def _held(conn: AsyncConnection[Any], ping_id: str, kind: str, ref: str) -> bool:
+    """The guest accepted the wake already, or a working mode's driver wakes the session for the operation itself."""
+    cursor = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND accepted_at IS NOT NULL)",
+        (wake_id(ping_id),),
+    )
+    found = await cursor.fetchone()
+    return bool(found and found[0]) or (kind == OPERATION and await _driven(conn, ref))
+
+
 async def _store(context: Any, conn: AsyncConnection[Any], session_id: str, ping_id: str, person: str | None) -> None:
     """The wake of the ping as a prompt of the platform, with `person` while that person still writes in the session's
-    workgroup (None: nobody yet - the hand-over stores the person of the last turn)."""
+    workgroup (module docstring, step 2)."""
     actor = await acting.still_acting(context, conn, session_id, person)
     await acting.continuation(conn, session_id=session_id, prompt_id=wake_id(ping_id), actor_id=actor, cause=CAUSE)
 
 
 async def expect(context: Any, session_id: str, ping_id: str, kind: str, ref: str) -> bool:
-    """Store the wake for the ping and hand it over at once to an `idle` session (module docstring, steps 1 and 2);
-    True when it was handed over. A `suspended` session is left to the reconcile run (`run_once`)."""
+    """Hand the wake of the ping over at once to an `idle` session (module docstring, step 2); True when it was handed
+    over. Any other session is left to the reconcile run (`run_once`): a resume never runs in the notifier's loop."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False
     async with deliverer.env.transaction() as conn:
         session = await records.get(conn, session_id)
-        if session is None or session.depth != 0 or session.state in records.FINAL:
-            return False
-        if kind == OPERATION and await _driven(conn, ref):
-            return False
-        await _store(context, conn, session_id, ping_id, None)
-    if session.state != "idle":
+    if session is None or session.state != "idle":
         return False
     return await hand_over(deliverer, session_id, ping_id, kind, ref)
 
 
-async def _due(deliverer: Any, session_id: str, ping_id: str) -> bool:
-    """Whether the wake of the ping may be handed over now (module docstring, step 2)."""
+async def _due(deliverer: Any, session_id: str, ping_id: str, kind: str, ref: str) -> bool:
+    """Whether the wake of the ping may be handed over now (module docstring, steps 1 and 2)."""
     env = deliverer.env
     async with env.transaction() as conn:
-        session = await records.get(conn, session_id)
         cursor = await conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM runner.ping WHERE id = %s AND session_id = %s AND delivered_at IS NULL)"
-            " AND EXISTS (SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
-            " AND cause = %s AND accepted_at IS NULL)",
-            (ping_id, session_id, wake_id(ping_id), session_id, CAUSE),
+            _CANDIDATES + " AND g.id = %(ping)s AND g.session_id = %(session)s",
+            _params(ping=ping_id, session=session_id),
         )
-        found = await cursor.fetchone()
-    if session is None or session.depth != 0 or session.state not in FREE or not (found and found[0]):
-        return False
+        if await cursor.fetchone() is None or await _held(conn, ping_id, kind, ref):
+            return False
+        session = await records.get(conn, session_id)
+    assert session is not None  # joined by the candidates in the same transaction
     if credit.deferred(env, session):
         return False
     if await instruction_waits(deliverer, session_id):
@@ -128,11 +155,12 @@ async def _due(deliverer: Any, session_id: str, ping_id: str) -> bool:
 
 
 async def hand_over(deliverer: Any, session_id: str, ping_id: str, kind: str, ref: str) -> bool:
-    """Hand the stored wake of the ping to the session (module docstring, step 2); True when the guest registered it."""
+    """Store the wake of the ping and hand it to the session (module docstring, step 2); True when the guest registered
+    it."""
     env = deliverer.env
     prompt_id = wake_id(ping_id)
     async with deliverer.lock(session_id):
-        if not await _due(deliverer, session_id, ping_id):
+        if not await _due(deliverer, session_id, ping_id, kind, ref):
             return False
         row = await wake_vm(deliverer, session_id)
         if row is None:
@@ -158,18 +186,13 @@ async def hand_over(deliverer: Any, session_id: str, ping_id: str, kind: str, re
 
 
 async def run_once(context: Any) -> int:
-    """Hand over the wakes an earlier attempt could not (module docstring, steps 2 and 3); the number handed over."""
+    """Hand over the wakes of the pings that may still wake their session (module docstring, steps 2 and 3); the
+    number of sessions woken."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return 0
     async with deliverer.env.transaction() as conn:
-        cursor = await conn.execute(
-            "SELECT g.id::text, g.session_id::text, g.kind, g.ref::text FROM runner.ping g"
-            " JOIN runner.session s ON s.id = g.session_id WHERE g.kind = ANY(%s) AND g.delivered_at IS NULL"
-            " AND s.depth = 0 AND s.state = ANY(%s) AND g.created_at > now() - make_interval(secs => %s)"
-            " ORDER BY g.created_at, g.id",
-            (sorted(TEXTS), sorted(FREE), WINDOW_S),
-        )
+        cursor = await conn.execute(_CANDIDATES + " ORDER BY g.created_at, g.id", _params())
         rows = await cursor.fetchall()
     woken: set[str] = set()
     for ping_id, session_id, kind, ref in rows:

@@ -258,6 +258,19 @@ def test_a_conflicting_listed_ping_is_not_counted(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_ping_is_stored_with_whether_it_may_wake_its_session(rig: Rig) -> None:
+    """`runner.ping.wake` (migration `0079_wait_wake`): false only for a ping sent with `wake` false (`wake.py`)."""
+
+    async def body(p: PKit) -> None:
+        sid = await p.session(1)
+        assert await send_ping(sid, "subagent.finished", None, ENTRY, ping_id(1), context=p.env.context)
+        assert await send_ping(sid, "subagent.finished", None, ENTRY, ping_id(2), context=p.env.context, wake=False)
+        rows = await p.env.rows("SELECT id::text, wake FROM runner.ping ORDER BY id")
+        assert rows == [(ping_id(1), True), (ping_id(2), False)]
+
+    run(rig, body)
+
+
 def test_rows_of_long_ended_sessions_are_deleted(rig: Rig) -> None:
     async def body(p: PKit) -> None:
         recent = await p.session(1, state="stopped", ended_ago_s=60)

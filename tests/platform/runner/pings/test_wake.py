@@ -1,7 +1,7 @@
 """The wake of an idle main session for a subagent or an operation it waits for (`pings.wake`, 05-runner.md section
-9): stored with the ping, handed over while the session is idle or suspended and the ping undelivered, never for a
-subagent, an operation of the class `ask` or one a mode's driver wakes for, and tried again by the reconcile runs
-while the ping is young."""
+9): found from the undelivered pings themselves, handed over while the session is idle or suspended, stored as a prompt
+of the platform only when its hand-over is attempted, never for a subagent, a ping that must not wake, an operation of
+the class `ask` or one a mode's driver wakes for, and tried again by the reconcile runs while the ping is young."""
 
 from __future__ import annotations
 
@@ -151,13 +151,20 @@ async def _ping(
     kind: str = wake.SUBAGENT,
     ref: str = CHILD,
     age_s: float = 0,
+    wakes: bool = True,
 ) -> None:
     async with pool.connection() as conn:
         await conn.execute(
-            "INSERT INTO runner.ping (id, session_id, kind, ref, created_at) VALUES (%s, %s, %s, %s,"
-            " now() - make_interval(secs => %s))",
-            (ping_id, sid, kind, ref, age_s),
+            "INSERT INTO runner.ping (id, session_id, kind, ref, created_at, wake) VALUES (%s, %s, %s, %s,"
+            " now() - make_interval(secs => %s), %s)",
+            (ping_id, sid, kind, ref, age_s, wakes),
         )
+
+
+async def _wait_rows(pool: AsyncConnectionPool[Any]) -> int:
+    """The stored wakes: only those whose hand-over was attempted."""
+    [(count,)] = await _rows(pool, "SELECT count(*) FROM runner.platform_prompt WHERE cause = %s", wake.CAUSE)
+    return int(count)
 
 
 def test_the_texts_the_line_and_the_ask_class() -> None:
@@ -202,12 +209,12 @@ def test_a_suspended_session_is_resumed_for_its_wake(
     async def body(pool: AsyncConnectionPool[Any], env: Env, deliverer: Deliverer) -> None:
         await _main(pool, "suspended", actor=None)
         await _ping(pool, kind=wake.OPERATION, ref=REF)
-        # the notifier's loop never waits for a resume: the wake is stored and left to the reconcile run
+        # the notifier's loop never waits for a resume: the wake is left to the reconcile run, nothing is stored
         assert not await wake.expect(None, MAIN, PING, wake.OPERATION, REF)
-        assert (deliverer.resumed, env.prompts) == ([], [])
+        assert (deliverer.resumed, env.prompts, await _wait_rows(pool)) == ([], [], 0)
         deliverer.outcome = "retry"  # the resume must be tried again: the wake waits for the next run
         assert await wake.run_once(None) == 0
-        assert deliverer.resumed == [MAIN]
+        assert (deliverer.resumed, await _wait_rows(pool)) == ([MAIN], 0)
         deliverer.outcome = RESUMED
         assert await wake.run_once(None) == 1
         assert deliverer.resumed == [MAIN, MAIN]
@@ -222,29 +229,38 @@ def test_a_suspended_session_is_resumed_for_its_wake(
 def test_no_wake_is_stored_where_none_is_wanted(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
 ) -> None:
-    async def body(pool: AsyncConnectionPool[Any], env: Env, _deliverer: Deliverer) -> None:
+    released, asked, driven, stored = (f"0193000c-0000-7000-8000-0000000000b{n}" for n in range(1, 5))
+
+    async def body(pool: AsyncConnectionPool[Any], env: Env, deliverer: Deliverer) -> None:
         assert not await wake.expect(None, MAIN, PING, wake.SUBAGENT, CHILD)  # no such session
         await _main(pool)
         async with pool.connection() as conn:
             await session(conn, CHILD, depth=1)
             await records.update(conn, CHILD, state="idle")
-        await _ping(pool, OTHER_PING, sid=CHILD, kind=wake.OPERATION, ref=REF)
-        assert not await wake.expect(None, CHILD, OTHER_PING, wake.OPERATION, REF)  # a subagent waits by itself
-        # an operation a mode's driver wakes for: its wake still waits, or it was stored
-        async with pool.connection() as conn:
+            main = await records.get(conn, MAIN)
+            assert main is not None
+            question = await drivers.request(conn, main, OWNER, "human.question", {"question": "Which one?"})
             mode = state.TaskMode(TASK, "test", CHOOSER, None)
             await drivers._save(conn, mode, step="woken", counters={}, next_at=None, at=NOW, wake_ref=REF)
-        assert not await wake.expect(None, MAIN, PING, wake.OPERATION, REF)
-        async with pool.connection() as conn:
             await acting.continuation(
                 conn, session_id=MAIN, prompt_id=drivers.wake_id(OTHER_REF), actor_id=CHOOSER, cause=drivers.CAUSE
             )
-        assert not await wake.expect(None, MAIN, PING, wake.OPERATION, OTHER_REF)
+        await _ping(pool, OTHER_PING, sid=CHILD, kind=wake.OPERATION, ref=REF)
+        assert not await wake.expect(None, CHILD, OTHER_PING, wake.OPERATION, REF)  # a subagent waits by itself
+        await _ping(pool, released, wakes=False)  # the end of a child whose VM moved
+        assert not await wake.expect(None, MAIN, released, wake.SUBAGENT, CHILD)
+        await _ping(pool, asked, kind=wake.OPERATION, ref=question)  # the person's answer comes as a prompt
+        assert not await wake.expect(None, MAIN, asked, wake.OPERATION, question)
+        # an operation a mode's driver wakes for: its wake still waits, or it was stored
+        await _ping(pool, driven, kind=wake.OPERATION, ref=REF)
+        assert not await wake.expect(None, MAIN, driven, wake.OPERATION, REF)
+        await _ping(pool, stored, kind=wake.OPERATION, ref=OTHER_REF)
+        assert not await wake.expect(None, MAIN, stored, wake.OPERATION, OTHER_REF)
+        assert await wake.run_once(None) == 0
         async with pool.connection() as conn:
             await records.update(conn, MAIN, state="stopped")
         assert not await wake.expect(None, MAIN, PING, wake.SUBAGENT, CHILD)  # ended
-        assert await _rows(pool, "SELECT count(*) FROM runner.platform_prompt WHERE cause = %s", wake.CAUSE) == [(0,)]
-        assert env.prompts == []
+        assert (await _wait_rows(pool), env.prompts, deliverer.resumed) == (0, [], [])
 
     _run(store_dsn, monkeypatch, body)
 
@@ -282,10 +298,12 @@ def test_a_wake_waits_while_the_session_cannot_take_it(
         deliverer.wanted.clear()
         env.row = None
         assert not await wake.hand_over(deliverer, MAIN, PING, wake.SUBAGENT, CHILD)
+        assert await _wait_rows(pool) == 0  # no attempt yet: nothing stored
         env.row = ROW
         env.failure = RunnerError("guest_unreachable", "x")
         assert not await wake.hand_over(deliverer, MAIN, PING, wake.SUBAGENT, CHILD)
         assert f"runner.pings wake_failed session_id={MAIN} ping_id={PING} code=guest_unreachable" in env.lines
+        assert await _wait_rows(pool) == 1  # attempted: stored, and a repeated attempt is the same prompt
         env.failure = None
         async with pool.connection() as conn:
             await conn.execute("UPDATE runner.ping SET delivered_at = now() WHERE id = %s", (PING,))
@@ -298,9 +316,8 @@ def test_a_wake_waits_while_the_session_cannot_take_it(
 def test_the_reconcile_run_hands_over_what_waited(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
 ) -> None:
-    """Once per session and run, only for young undelivered pings of idle or suspended main sessions with a stored
-    wake."""
-    unstored = "0193000c-0000-7000-8000-0000000000a3"
+    """Once per session and run, only for young undelivered pings of idle or suspended main sessions that may wake."""
+    released = "0193000c-0000-7000-8000-0000000000a3"
     child_ping = "0193000c-0000-7000-8000-0000000000a4"
     later = "0193000c-0000-7000-8000-0000000000a5"
 
@@ -309,14 +326,11 @@ def test_the_reconcile_run_hands_over_what_waited(
         async with pool.connection() as conn:
             await session(conn, CHILD, depth=1)
             await records.update(conn, CHILD, state="idle")
-        await _ping(pool, unstored, kind=wake.OPERATION, ref=REF)  # a ping without a wake (an `ask` operation)
+        await _ping(pool, released, wakes=False)  # never wakes (the end of a child whose VM moved)
         await _ping(pool, PING)
         await _ping(pool, OTHER_PING, ref=CHILD, age_s=wake.WINDOW_S + 60)  # too old: the ping is the fallback
         await _ping(pool, later, kind=wake.OPERATION, ref=OTHER_REF)
-        await _ping(pool, child_ping, sid=CHILD, kind=wake.OPERATION, ref=OTHER_REF)
-        for ping_id, kind, ref in ((PING, wake.SUBAGENT, CHILD), (OTHER_PING, wake.SUBAGENT, CHILD)):
-            assert not await wake.expect(None, MAIN, ping_id, kind, ref)
-        assert not await wake.expect(None, MAIN, later, wake.OPERATION, OTHER_REF)
+        await _ping(pool, child_ping, sid=CHILD, kind=wake.OPERATION, ref=OTHER_REF)  # a subagent waits by itself
         assert await wake.run_once(None) == 0  # still working
         async with pool.connection() as conn:
             await records.update(conn, MAIN, state="idle")
@@ -324,8 +338,12 @@ def test_the_reconcile_run_hands_over_what_waited(
         assert [prompt for _sid, prompt, _text, _line in env.prompts] == [wake.wake_id(PING)]
         async with pool.connection() as conn:
             await acting.prompt_accepted(conn, MAIN, wake.wake_id(PING))
-        assert await wake.run_once(None) == 1  # the next run: the wake still due
+        assert await wake.run_once(None) == 1  # the next run: the next wake
         assert [prompt for _sid, prompt, _text, _line in env.prompts][1:] == [wake.wake_id(later)]
+        async with pool.connection() as conn:
+            await acting.prompt_accepted(conn, MAIN, wake.wake_id(later))
+        assert await wake.run_once(None) == 0
+        assert await _wait_rows(pool) == 2  # rows only for the attempted wakes
 
     _run(store_dsn, monkeypatch, body)
 
@@ -337,8 +355,10 @@ def test_the_reconcile_run_hands_over_what_waited(
 def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     found: list[tuple[str, ...]] = []
 
-    async def send_ping(session_id: str, kind: str, _level: Any, ref: str, ping_id: str, *, context: Any) -> bool:
-        found.append(("ping", session_id, kind, ref, ping_id))
+    async def send_ping(
+        session_id: str, kind: str, _level: Any, ref: str, ping_id: str, *, context: Any, wake: bool = True
+    ) -> bool:
+        found.append(("ping", session_id, kind, ref, ping_id, str(wake)))
         return True
 
     async def expect(_context: Any, session_id: str, ping_id: str, kind: str, ref: str) -> bool:
@@ -351,22 +371,18 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     return found
 
 
-def test_the_subagent_notifier_expects_a_wake_unless_the_ping_must_not_wake(calls: list[tuple[str, ...]]) -> None:
+def test_the_subagent_notifier_stores_whether_its_ping_may_wake(calls: list[tuple[str, ...]]) -> None:
     asyncio.run(subagent_finished.notify(None, FinishedPing(MAIN, CHILD, PING)))
     asyncio.run(subagent_finished.notify(None, FinishedPing(MAIN, CHILD, OTHER_PING, wake=False)))
     assert calls == [
-        ("ping", MAIN, wake.SUBAGENT, CHILD, PING),
+        ("ping", MAIN, wake.SUBAGENT, CHILD, PING, "True"),
         ("wake", MAIN, PING, wake.SUBAGENT, CHILD),
-        ("ping", MAIN, wake.SUBAGENT, CHILD, OTHER_PING),
+        ("ping", MAIN, wake.SUBAGENT, CHILD, OTHER_PING, "False"),  # the wake finds it is no candidate
+        ("wake", MAIN, OTHER_PING, wake.SUBAGENT, CHILD),
     ]
 
 
-def test_the_operation_notifier_expects_a_wake_except_for_the_class_ask(calls: list[tuple[str, ...]]) -> None:
+def test_the_operation_notifier_tries_the_wake(calls: list[tuple[str, ...]]) -> None:
     ping_id = stable_ping_id(wake.OPERATION, REF)
     asyncio.run(op_finished.notify(None, SimpleNamespace(id=REF, session_id=MAIN, type="github.comment")))  # type: ignore[arg-type]
-    asyncio.run(op_finished.notify(None, SimpleNamespace(id=REF, session_id=MAIN, type="human.question")))  # type: ignore[arg-type]
-    assert calls == [
-        ("ping", MAIN, wake.OPERATION, REF, ping_id),
-        ("wake", MAIN, ping_id, wake.OPERATION, REF),
-        ("ping", MAIN, wake.OPERATION, REF, ping_id),
-    ]
+    assert calls == [("ping", MAIN, wake.OPERATION, REF, ping_id, "True"), ("wake", MAIN, ping_id, wake.OPERATION, REF)]

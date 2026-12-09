@@ -267,7 +267,8 @@ TABLES = {
     # 0005 (RUN-15): metric samples waiting for the hub
     "metric_pending": ["id", "taken_at", "samples"],
     # 0008 (RUN-14): content-free session pings handed to guests
-    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at"],
+    # 0079_wait_wake: `wake` false for a ping that never wakes an idle session
+    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake"],
     # 0010 (KOR-08, ADR-047): scope queues of the outbox
     "outbox_held": [
         "id",

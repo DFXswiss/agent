@@ -97,14 +97,17 @@ class Pinger:
     def line(self, text: str) -> None:
         self.env.log(f"runner.pings {text}")
 
-    async def store(self, session_id: str, kind: str, level: str | None, ref: str, ping_id: str) -> StoredPing | None:
-        """Keep the ping (idempotent); None when its ID is taken by another ping."""
+    async def store(
+        self, session_id: str, kind: str, level: str | None, ref: str, ping_id: str, *, wake: bool = True
+    ) -> StoredPing | None:
+        """Keep the ping (idempotent); None when its ID is taken by another ping. `wake` false: the ping never wakes an
+        idle session (`runner.ping.wake`, `wake.py`)."""
         check(session_id, kind, level, ref, ping_id)
         async with self.env.transaction() as conn:
             await conn.execute(
-                "INSERT INTO runner.ping (id, session_id, kind, level, ref) VALUES (%s, %s, %s, %s, %s)"
+                "INSERT INTO runner.ping (id, session_id, kind, level, ref, wake) VALUES (%s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (id) DO NOTHING",
-                (ping_id, session_id, kind, level, ref),
+                (ping_id, session_id, kind, level, ref, wake),
             )
             cursor = await conn.execute(f"SELECT {_COLUMNS} FROM runner.ping p WHERE p.id = %s", (ping_id,))
             row = await cursor.fetchone()
@@ -115,9 +118,11 @@ class Pinger:
             return None
         return ping
 
-    async def send(self, session_id: str, kind: str, level: str | None, ref: str, ping_id: str) -> bool:
+    async def send(
+        self, session_id: str, kind: str, level: str | None, ref: str, ping_id: str, *, wake: bool = True
+    ) -> bool:
         """Store and send one ping; True once the guest kept it."""
-        ping = await self.store(session_id, kind, level, ref, ping_id)
+        ping = await self.store(session_id, kind, level, ref, ping_id, wake=wake)
         return ping is not None and await self.deliver(ping)
 
     async def deliver(self, ping: StoredPing) -> bool:
@@ -190,10 +195,13 @@ def pinger_for(context: Any) -> Pinger | None:
     return install(context, Pinger(service.env))
 
 
-async def send_ping(session_id: str, kind: str, level: str | None, ref: str, ping_id: str, *, context: Any) -> bool:
+async def send_ping(
+    session_id: str, kind: str, level: str | None, ref: str, ping_id: str, *, context: Any, wake: bool = True
+) -> bool:
     """Send one content-free ping to a session of this device (see the module docstring); True once the guest kept
-    it, False when it waits for the next reconcile run (or the device is not enrolled)."""
+    it, False when it waits for the next reconcile run (or the device is not enrolled). `wake` false: the ping never
+    wakes an idle session (`wake.py`)."""
     pinger = pinger_for(context)
     if pinger is None:
         return False
-    return await pinger.send(session_id, kind, level, ref, ping_id)
+    return await pinger.send(session_id, kind, level, ref, ping_id, wake=wake)
