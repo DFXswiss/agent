@@ -78,7 +78,7 @@ The hosted orchestrator's guest transcribes a voice message of a linked Telegram
 `install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. Measured with this step in a
 clean `ubuntu:24.04` on aarch64: the image grows by 492.2 MB - the model 487.6 MB, the engine 2.8 MB, `opus-tools` and
 `libgomp1` with their libraries 1.8 MB -, and no compiler, `make` or `cmake` is left (a purge of only the two named
-packages had left them, 822.1 MB in all).
+packages had left 56 packages of the build, the compiler, `make` and `binutils` among them: 822.1 MB in all).
 
 ## The agent tool of the main orchestrator
 
