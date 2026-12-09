@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -229,7 +230,11 @@ def test_the_event_signal_has_no_permission_and_runs_no_pull_request_code(prefix
     path = f"{prefix}/a38-pr-event.yml"
     workflow = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
     assert workflow["name"] == EVENT_SIGNAL
-    assert _triggers(path) == {"pull_request": {"types": PR_ACTIONS}}
+    triggers = _triggers(path)
+    if prefix == ".github/workflows":
+        # ADR-862: this repository leaves out the bases its pr-guard.json excludes from A38 (the release pull requests)
+        assert triggers["pull_request"].pop("branches-ignore") == _excluded_bases()
+    assert triggers == {"pull_request": {"types": PR_ACTIONS}}
     assert workflow["permissions"] == {}
     [job] = workflow["jobs"].values()
     assert "permissions" not in job
@@ -243,8 +248,30 @@ def test_the_event_signal_has_no_permission_and_runs_no_pull_request_code(prefix
         assert "${{" not in step["run"]
 
 
+def _excluded_bases() -> list[str]:
+    """`a38.exclude` of this repository's .github/pr-guard.json: the target branches the guard does not enforce."""
+    config = json.loads((ROOT / ".github/pr-guard.json").read_text(encoding="utf-8"))
+    return list(config["a38"]["exclude"])
+
+
 def test_the_repository_installs_the_event_signal_like_the_example() -> None:
+    """The same file but for ADR-862's filter of the bases the guard excludes, which the example cannot know."""
+
     def body(path: str) -> dict:
         return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
 
-    assert body(".github/workflows/a38-pr-event.yml") == body("examples/a38-pr-event.yml")
+    installed = body(".github/workflows/a38-pr-event.yml")
+    assert installed[True]["pull_request"].pop("branches-ignore") == _excluded_bases()
+    assert installed == body("examples/a38-pr-event.yml")
+
+
+def test_the_guard_starts_only_on_the_completion_of_workflows_that_decide_readiness() -> None:
+    """ADR-862: besides its event signal, the guard's `workflow_run` names exactly the workflows of the lifecycle's
+    required and conditional workflows in .github/pr-guard.json, so a light check's run starts no guard run."""
+    config = json.loads((ROOT / ".github/pr-guard.json").read_text(encoding="utf-8"))
+    lifecycle = config["lifecycle"]
+    paths = [*lifecycle["required_workflows"], *(item["workflow"] for item in lifecycle["conditional_workflows"])]
+    names = [yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))["name"] for path in paths]
+    guard = _triggers(".github/workflows/a38-guard.yml")
+    assert guard["workflow_run"]["workflows"] == [EVENT_SIGNAL, *names]
+    assert guard["schedule"] == [{"cron": "17,47 * * * *"}]  # the sweep: every 30 minutes, never more often

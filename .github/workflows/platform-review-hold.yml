@@ -4,10 +4,9 @@
 # of exactly that head; otherwise they are skipped. This workflow sets the label `CI` once that Review 1 comment exists
 # and re-runs the held runs of the current head once the trigger is met: on the review comment, when the label `CI` is
 # set or the pull request becomes ready for review, and twice an hour for a trigger whose release was missed.
-# A release pull request (develop -> staging, staging -> main) is released only by the label `CI` (ADR-854; it must be
-# ready to be merged, so ready is no request there). The release automation opens it with the workflow token, which starts no run, so a held suite without any
-# run for its head is started by hand on its head branch (workflow_dispatch, with `actions: write`) while that branch's
-# tip is still the head; the sweep tries such a start again when it failed.
+# A release pull request (develop -> staging, staging -> main) is never released (ADR-862): the held workflows do not
+# start on it, and this workflow sets no label on it, re-runs nothing of it and starts nothing by hand for it, also
+# with the label `CI`; its commits passed their CI in their own pull requests into develop.
 #
 # It runs from the default branch with a token that may re-run workflows and set labels and checks out the default
 # branch only: no pull request code runs here. GitHub restricts pull_request_target on public repositories, so the label
@@ -71,9 +70,7 @@ jobs:
       && (github.event_name != 'status' || (github.event.context == 'agent/ci' && github.event.state == 'success')) }}
     # No concurrency group: a pending run that a newer one replaced would end cancelled, and every run carries the
     # default branch's tip, the head of the release pull request. Two releases of the same head are harmless: the second
-    # finds the run already started again (scripts/review_hold.py `_restarted`). Two releases that both start a release
-    # pull request's suite by hand at the same moment start it twice; the workflow's concurrency group of the branch
-    # then cancels the older run, so one run remains (ADR-854).
+    # finds the run already started again (scripts/review_hold.py `_restarted`).
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

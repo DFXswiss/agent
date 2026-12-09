@@ -4,11 +4,16 @@
 # that its completion starts the guard workflow through workflow_run, where the guard runs from the default branch with
 # its write token and reads every fact from the API. A pull request from a fork waits here for the repository's
 # approval; the guard's schedule and every comment on the pull request reach it in the meantime.
+# This repository's own installation (ADR-862) leaves out the target branches that `a38.exclude` of
+# .github/pr-guard.json excludes (the release pull requests into staging and main): the guard only answers
+# `not_applicable` for them, so their events start neither this run nor a guard run; the guard's schedule still
+# reconciles them. The example (examples/a38-pr-event.yml) has no such filter.
 name: a38 pr event
 
 on:
   pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
+    branches-ignore: [staging, main]
 
 permissions: {}
 

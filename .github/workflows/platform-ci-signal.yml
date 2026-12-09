@@ -5,11 +5,14 @@
 # from the default branch, finds the open pull request of this head through the API and re-runs its held runs. Any
 # other label skips the job, and a skipped run starts no release. A label or a ready event caused by a workflow's
 # GITHUB_TOKEN starts no run here; platform-review-hold re-runs the held runs itself after it set the label.
+# A release pull request (into staging or main, ADR-758) starts no run here (ADR-862): nothing releases it, so its label
+# or ready event would only start a run of platform-review-hold that finds nothing to do.
 name: platform ci signal
 
 on:
   pull_request:
     types: [labeled, ready_for_review]
+    branches-ignore: [staging, main]
 
 permissions: {}
 

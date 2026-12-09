@@ -32,7 +32,13 @@ on:
   workflow_run:
     # The pull request event signal and each CI workflow whose completion can change
     # readiness. Never include this guard workflow itself or the job loops.
-    workflows: ["a38 pr event", "test", "platform-static", "platform-runner", "platform-web"]
+    # ADR-862: only the workflows of lifecycle.required_workflows and conditional_workflows
+    # of .github/pr-guard.json (test, platform-runner). The light checks (platform-static,
+    # platform-web) finish in minutes, long before a heavy suite released after Review 1,
+    # and their push runs on develop named the release pull request (develop is its head),
+    # so each merge started guard runs for it; a light check that finishes last is read by
+    # the next comment, event or the schedule (every 30 minutes).
+    workflows: ["a38 pr event", "test", "platform-runner"]
     types: [completed]
 
 permissions:

@@ -1,5 +1,5 @@
 # Platform static gate of the pull requests to develop, staging and main that touch its paths (below) and of every
-# push to these branches:
+# push to develop:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
 # (scripts/check_migrations.py), `make platform-lint platform-types`
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job
@@ -13,7 +13,9 @@ name: platform-static
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
 # of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
 # develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): their
-# release pull requests and every push to them run the same gate.
+# release pull requests run this lean gate (one job, no database, under ten minutes; ADR-862 keeps it as the only
+# automatic check of a release pull request next to `release source branch`), and a push to them, which is the merge
+# of such a pull request, runs nothing.
 on:
   pull_request:
     branches: [develop, staging, main]
@@ -29,7 +31,7 @@ on:
       - ".agent/migrations.json"
       - ".github/workflows/platform-static.yml"
   push:
-    branches: [develop, staging, main]
+    branches: [develop]
 
 permissions:
   contents: read

@@ -1,5 +1,4 @@
-# Platform web gate of the pull requests to develop, staging and main that touch its paths (below) and of every push
-# to these branches
+# Platform web gate of the pull requests to develop that touch its paths (below) and of every push to develop
 # (docs/platform/spec/07-testing.md section 8; ADR-552): the release checks, lint, types, the Vitest suite with its
 # coverage thresholds and the build on a GitHub-hosted runner; the job took 4 to 6 minutes on GitHub's runners in
 # December 2026, and its limit is 9. It is a light check (ADR-854, like `platform-static`): it runs on every push of a
@@ -11,10 +10,11 @@ name: platform-web
 # A pull request runs it only when it touches what the web client's checks read: the web client, the contracts it
 # builds against, the test vectors and the agent guide its tests load (#621), or this workflow; develop always runs it.
 # staging and main are the branches of the STG and production environments (ADR-758): their release pull requests and
-# every push to them run the same gate.
+# every push to them run nothing here (ADR-862). Their commits passed this gate in their pull requests into develop,
+# and the push to develop runs it on the head of the release pull request develop -> staging as well.
 on:
   pull_request:
-    branches: [develop, staging, main]
+    branches: [develop]
     paths:
       - "web/**"
       - "contracts/**"
@@ -22,7 +22,7 @@ on:
       - "src/agent_platform/guide.md"
       - ".github/workflows/platform-web.yml"
   push:
-    branches: [develop, staging, main]
+    branches: [develop]
 
 permissions:
   contents: read

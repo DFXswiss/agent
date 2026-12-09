@@ -7,18 +7,22 @@
 # the label); otherwise the shards, `timing` and the required job `pytest` are skipped - not started, so never failed or
 # cancelled by the hold - and platform-review-hold re-runs the held run once the trigger is met. A skipped `pytest` is
 # never green (.github/pr-guard.json requires it).
-# ADR-854: this is a heavy suite and runs only on request. A pull request, also a release pull request, starts it with
-# the label `CI` (or ready for review, or its Review 1 comment, which sets the label); a branch starts it by hand
+# ADR-854: this is a heavy suite and runs only on request. A pull request starts it with the label `CI` (or ready for
+# review, or its Review 1 comment, which sets the label); a branch starts it by hand
 # (`gh workflow run test.yml --ref <branch>`, or Actions -> test -> Run workflow). A push to develop, staging or main
 # starts nothing: the suite of a merge ran on its pull request.
-# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head or
-# a release pull request, which run here) is held until that status is `success`, whatever its label; then
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head,
+# which runs here) is held until that status is `success`, whatever its label; then
 # the job `review 1` answers `delegated`, the shards and `timing` are skipped and `pytest` passes without them, since
 # the platform ran the same suite.
 name: test
 
+# Every pull request except one into staging or main (ADR-862): a release pull request of ADR-758 carries only commits
+# whose pull requests into develop passed this suite, so it starts no run; a person who needs the suite on a release
+# branch starts it by hand (workflow_dispatch).
 on:
   pull_request:
+    branches-ignore: [staging, main]
   workflow_dispatch:
 
 # actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull

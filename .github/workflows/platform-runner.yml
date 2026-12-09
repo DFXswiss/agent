@@ -1,4 +1,4 @@
-# Platform test gate of the pull requests to develop, staging and main (docs/platform/spec/07-testing.md
+# Platform test gate of the pull requests to develop (docs/platform/spec/07-testing.md
 # section 8; ADR-552: the tests of this public repository run on GitHub-hosted runners, never in a work VM). The tests
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
@@ -9,10 +9,12 @@
 # `plan`, the shards, the guest tests, `docs` and the required job `combine` are skipped - not started, so never failed
 # or cancelled by the hold - and platform-review-hold re-runs the held run once the trigger is met. A skipped `combine`
 # is never green (.github/pr-guard.json requires it).
-# ADR-854: this is a heavy suite and runs only on request. A pull request, also a release pull request, starts it with
-# the label `CI` (or ready for review, or its Review 1 comment, which sets the label); a branch starts it by hand
+# ADR-854: this is a heavy suite and runs only on request. A pull request into develop starts it with the label `CI`
+# (or ready for review, or its Review 1 comment, which sets the label); a branch starts it by hand
 # (`gh workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow). A push to
-# develop, staging or main starts nothing: the suite of a merge ran on its pull request.
+# develop, staging or main starts nothing: the suite of a merge ran on its pull request. ADR-862: a release pull
+# request (into staging or main) starts no run at all, also with the label `CI`: each of its commits passed this
+# suite in its own pull request into develop.
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel; the
 # docs job needs no binding (no top-level test of tests/platform imports it).
 #
@@ -39,19 +41,20 @@
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
 # review gate.
 #
-# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a release pull
-# request, which runs here) is held until that status is `success`, whatever its label; then the
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it) is held until that
+# status is `success`, whatever its label; then the
 # job `review 1` answers `delegated`, the shards, the guest tests and the docs job are skipped and `combine` passes
 # without them, since the platform ran the same suite. Only a
 # head of this repository's own branches is delegated; a fork's head is tested here, and the platform CI never runs
 # a pull request a person opened (spec 16 D-12).
 name: platform-runner
 
-# staging and main are the branches of the STG and production environments (ADR-758): their release pull requests run
-# the same gate on request, so each environment's branch is tested as develop is.
+# Only pull requests into develop (ADR-862). staging and main are the branches of the STG and production environments
+# (ADR-758): their release pull requests carry only commits whose pull requests into develop passed this suite, so they
+# start no run; a person who needs the suite on a release branch starts it by hand (workflow_dispatch).
 on:
   pull_request:
-    branches: [develop, staging, main]
+    branches: [develop]
   workflow_dispatch:
 
 # actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull

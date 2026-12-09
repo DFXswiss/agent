@@ -3,7 +3,10 @@
 Status: Accepted (2026-12-09); amends [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md),
 [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md),
 [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md),
-[ADR-758](758-three-environments-each-follows-its-branch.md) and [ADR-817](817-ci-never-queues-for-hours.md)
+[ADR-758](758-three-environments-each-follows-its-branch.md) and [ADR-817](817-ci-never-queues-for-hours.md);
+section 3 and the pushes to `staging` and `main` amended by
+[ADR-862](862-release-pull-requests-run-no-heavy-suite-and-start-no-guard-cascade.md): a release pull request runs no
+heavy suite, also not with the label `CI`
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
