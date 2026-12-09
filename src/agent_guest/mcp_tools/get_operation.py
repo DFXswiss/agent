@@ -25,8 +25,7 @@ def get_operation(call: ToolCall) -> Any:
 
 TOOL = Tool(
     name="get_operation",
-    description="Return the state and result of an operation of this task; waits wait_seconds (at most 30, default 30) "
-    "for a final state. Do not ask again in short intervals: a main session with nothing else to do ends its turn and "
-    "is woken when the operation finishes.",
+    description="Return the state and result of an operation of this task; wait_seconds (at most 30, default 30) waits "
+    "for a final state.",
     handler=get_operation,
 )

@@ -28,8 +28,7 @@ def get_subagent_result(call: ToolCall) -> Any:
 TOOL = Tool(
     name="get_subagent_result",
     description="Return the answer of a subagent session started by this session to its newest instruction: working "
-    "while that turn runs, then its final text; waits wait_seconds (at most 30, default 30) for the turn or the "
-    "subagent to end. Do not ask again in short intervals: a main session with nothing else to do ends its turn and is "
-    "woken when the subagent's turn ends.",
+    "while that turn runs, then its final text; wait_seconds (at most 30, default 30) waits for the turn or the "
+    "subagent to end.",
     handler=get_subagent_result,
 )

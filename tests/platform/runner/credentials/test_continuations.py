@@ -32,7 +32,6 @@ def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
         "github/moved_target.py",
         "model/fallback.py",
         "model/retry.py",
-        "pings/wake.py",
     ]
     for name, text in writers.items():
         assert "acting.continuation(" in text, name
@@ -50,7 +49,6 @@ def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup
         "model/fallback.py",
         "model/retry.py",
         "modes/drivers.py",
-        "pings/wake.py",
     ]
     for name, text in callers.items():
         assert text.count("acting.still_acting(") >= text.count("acting.continuation("), name
@@ -69,7 +67,6 @@ def test_every_background_use_of_the_last_turns_person_checks_it() -> None:
         "github/watch.py",
         "model/fallback.py",
         "model/retry.py",
-        "pings/wake.py",
     ]
     for name, text in readers.items():
         assert "acting.still_acting(" in text, name
