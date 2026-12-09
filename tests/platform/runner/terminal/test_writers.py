@@ -74,6 +74,16 @@ def test_a_writer_that_fails_is_counted_out_all_the_same(clock: Clock) -> None:
     assert attached.LEFT == {SESSION: {BOB: 1000.0}}
 
 
+def test_an_ended_session_forgets_the_writers_who_left_it(clock: Clock) -> None:
+    """Review 2 at 7096cef: `writer` alone empties `LEFT`, and an ended session never calls it again."""
+    with attached.writing(SESSION, BOB):
+        pass
+    with attached.writing(OTHER, CAROL):
+        attached.forget([SESSION, OTHER])
+        assert attached.LEFT == {}  # bob left the ended session; carol still writes in the other
+        assert attached.writer(OTHER) == CAROL
+
+
 def test_only_a_connection_paired_with_write_counts_its_person(clock: Clock) -> None:
     with requests._writer(SESSION, "read", BOB):
         assert attached.writer(SESSION) is None

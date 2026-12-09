@@ -123,10 +123,13 @@ def counted() -> frozenset[str]:
 
 def forget(session_ids: Iterable[str]) -> None:
     """These sessions ended: their attach counts go (`prompts.deliver.Deliverer.suspend_idle`, every round), unless a
-    terminal is still attached (its count goes in a later round)."""
+    terminal is still attached (its count goes in a later round), and so do the writers who left them, unless one
+    still writes (`LEFT`, otherwise emptied only by `writer`, which an ended session never calls)."""
     for session_id in session_ids:
         if session_id not in COUNTS:
             ATTACHES.pop(session_id, None)
+        if session_id not in WRITERS:
+            LEFT.pop(session_id, None)
 
 
 def clear() -> None:

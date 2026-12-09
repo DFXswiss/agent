@@ -66,7 +66,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from types import SimpleNamespace
 from typing import Any, cast
 
 from agent_platform import githubapp, identities
@@ -354,6 +355,39 @@ def release_dfx_debug(account: Account, args: Any) -> dict[str, Any]:
 def release_github(account: Account, args: Any) -> dict[str, Any]:
     """`credentials release-github` (`release_record` for the own GitHub connection)."""
     return release_record(account, GITHUB, args)
+
+
+def github_release(account: Account) -> tuple[str | None, list[str]]:
+    """The record ID of the user's primary `github` record and the workgroups it is released to (`use.wgs`); no ID and
+    no release when there is none or it does not open (nothing of it can be read, carried or taken off)."""
+    record = fetch_record(account, GITHUB)
+    if record is None:
+        return None, []
+    try:
+        _version, header, body = opened_body(account, GITHUB, record)
+    except Unverifiable:
+        return None, []
+    try:
+        use = body.get("use")
+        wgs = use.get("wgs") if isinstance(use, dict) else None
+        return str(header.get("id")), [str(wg) for wg in wgs] if isinstance(wgs, list) else []
+    finally:
+        body.clear()
+
+
+def move_github_release(account: Account, identity: str, promote: Callable[[], object]) -> None:
+    """`promote` makes the own record `identity` the primary one, and the release of the own connection follows the
+    mark (KONZEPT E-70 point 1B, ADR-636): it is taken off the record that stops being primary first and given to the
+    new primary record afterwards, so a demoted record never keeps a release it no longer shows - made primary again,
+    it would release every own account once more without a new release. A failure in between leaves less released,
+    never more."""
+    current, wgs = github_release(account)
+    if not wgs or current == identity:
+        promote()
+        return
+    release_record(account, GITHUB, SimpleNamespace(wg=[], none=True))
+    promote()
+    release_record(account, GITHUB, SimpleNamespace(wg=wgs, none=False))
 
 
 CLOUDFLARE_PAGES = "cloudflare_pages"

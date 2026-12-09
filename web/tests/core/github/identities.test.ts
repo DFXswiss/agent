@@ -343,7 +343,8 @@ describe('changes', () => {
     await removeIdentity(t.context, OWN);
     await removeIdentity(t.context, 'gone');
     await expect(removeIdentity(t.context, 'broken')).rejects.toMatchObject({ code: 'unavailable' });
-    expect(t.client.calls.slice(0, 2)).toEqual([
+    // the primary record's release is read first (`moveGithubRelease`); none opens here, so nothing moves
+    expect(t.client.calls.filter((call) => call.method !== 'GET').slice(0, 2)).toEqual([
       { method: 'PUT', target: `/v1/github-identities/${OWN}/primary`, body: {} },
       { method: 'DELETE', target: `/v1/github-identities/${OWN}`, body: undefined },
     ]);

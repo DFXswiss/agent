@@ -207,6 +207,12 @@ def test_a_session_without_a_person_of_its_own_is_told_once(
         env = r.ok.kit.session_env
         person = await watch._actor(env, sid)
         assert person is not None
+        # a typed turn's person is the attached writer, a guess: no notice of the watch names it (ADR-636 point 5)
+        async with env.transaction() as conn:
+            await conn.execute("UPDATE runner.session SET turn_typed = true WHERE id = %s", (sid,))
+        assert await watch._actor(env, sid) is None
+        async with env.transaction() as conn:
+            await conn.execute("UPDATE runner.session SET turn_typed = false WHERE id = %s", (sid,))
         tag = await assign(r, hub, sid, state_name="idle")
         acted: list[str | None] = []
         continuation = acting.continuation

@@ -639,8 +639,13 @@ async def _conflict_row(
 
 async def _actor(env: SessionEnv, session_id: str) -> str | None:
     """The person of the session's last turn while that person still writes in the session's workgroup
-    (`acting.still_acting`), for the attribution of a notice only (step 4, ADR-636); None otherwise."""
+    (`acting.still_acting`), for the attribution of a notice only (step 4, ADR-636); None otherwise, and None for a
+    typed turn (`acting.typed_turn`): its person is the attached writer, a guess, which a notice the watch hands or
+    seals for the hub never names - its turn would not be typed, so the guess would be named as a co-author and passed
+    on (ADR-636 point 5); such a notice is attributed to nobody and acts for the task owner, as the keeper's."""
     async with env.transaction() as conn:
+        if await acting.typed_turn(conn, session_id):
+            return None
         return await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
 
 

@@ -269,6 +269,22 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
 # --- primary, remove ---
 
 
+def _test_the_release_follows_the_primary_mark(tool: Tool, octo: str, work: str) -> None:
+    """KONZEPT E-70 point 1B (Review 2 at 7096cef): the release of the own connection moves with the primary mark, so
+    a demoted record keeps none - made primary again, it does not release every own account once more. `work` is the
+    primary record when it starts and when it ends."""
+    wg = "01930001-0000-7000-8000-0000000000aa"
+    assert tool.run("credentials", "release-github", "--wg", wg)[1]["wgs"] == [wg]
+    for identity, login in ((octo, "octo"), (octo, "octo"), (work, "octo-work")):
+        assert tool.run("github", "primary", "--identity", identity)[1]["ok"]
+        status = tool.run("github", "status")[1]
+        assert (status["login"], status["wgs"]) == (login, [wg])  # the release went with the mark
+    assert tool.run("credentials", "release-github", "--none")[1]["wgs"] == []
+    assert tool.run("github", "primary", "--identity", octo)[1]["ok"]
+    assert tool.run("github", "status")[1]["wgs"] == []  # the record demoted before kept no release
+    assert tool.run("github", "primary", "--identity", work)[1]["ok"]
+
+
 def test_primary_and_remove(tool: Tool, hub: HubFake, account: User) -> None:
     org, _wg, _device = assign_device(tool, hub, account)
     main = primary(hub, account, {**BODY, "token": "ghu_minted"})
@@ -279,6 +295,7 @@ def test_primary_and_remove(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("github", "status")[1]["login"] == "octo-work"
     assert tool.run("github", "primary", "--identity", "x")[1]["error"] == "invalid_argument"
     assert tool.run("github", "primary", "--identity", uuid7())[1]["hub_error"] == "not_found"
+    _test_the_release_follows_the_primary_mark(tool, main, other)
     # an own record: whether the devices revoke the token at GitHub (minted by the platform) or where to revoke it
     removed = tool.run("github", "remove", "--identity", main)[1]
     assert removed == {

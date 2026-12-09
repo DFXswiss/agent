@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { bodyJson, parseJson } from '../../../src/core/encoding/json';
 import { newHeader, openCredential, sealCredential } from '../../../src/core/crypto/credential';
 import type { Sealed } from '../../../src/core/crypto/signed';
-import { MAX_GITHUB_WGS, releaseGithub, releaseOf } from '../../../src/core/github/release';
+import { MAX_GITHUB_WGS, moveGithubRelease, releaseGithub, releaseOf } from '../../../src/core/github/release';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor } from '../log/world';
@@ -132,5 +132,39 @@ describe('releaseGithub', () => {
     t.store.update('me', (me) => ({ ...me, identity: null }));
     await expect(releaseGithub(t.context, [])).rejects.toMatchObject({ code: 'unauthorized' });
     expect(t.client.of('PUT /v1/me/credentials/github')).toHaveLength(0);
+  });
+});
+
+describe('moveGithubRelease', () => {
+  const OTHER = '0190f000-0000-7000-8000-0000000000c2';
+
+  it('takes the release off the record that stops being primary and gives it to the new one', async () => {
+    const { t, hub, device } = await world();
+    await releaseGithub(t.context, [t.wg]);
+    let demoted: Record<string, unknown> | null = null;
+    await moveGithubRelease(t.context, OTHER, async () => {
+      demoted = await opened(t, hub);
+      hub.stored = await seal(t, device, { ...BODY, login: 'octo-two' }, 7); // the hub now names the other record
+    });
+    expect(demoted).toEqual(BODY); // a demoted record keeps no release (Review 2 at 7096cef)
+    expect(await opened(t, hub)).toEqual({ ...BODY, login: 'octo-two', use: { wgs: [t.wg] } });
+  });
+
+  it('only promotes when nothing is released, the record is primary already or none opens', async () => {
+    const { t, hub } = await world();
+    let promoted = 0;
+    const promote = async (): Promise<void> => {
+      promoted += 1;
+    };
+    await moveGithubRelease(t.context, OTHER, promote); // no release
+    await releaseGithub(t.context, [t.wg]);
+    const puts = t.client.of('PUT /v1/me/credentials/github').length;
+    await moveGithubRelease(t.context, ID, promote); // primary already
+    hub.failGet = new HubError('unavailable', 503);
+    await moveGithubRelease(t.context, OTHER, promote); // nothing can be read
+    t.client.on('GET /v1/me/credentials/github', () => null);
+    await moveGithubRelease(t.context, OTHER, promote); // an answer without a record
+    expect(promoted).toBe(4);
+    expect(t.client.of('PUT /v1/me/credentials/github')).toHaveLength(puts);
   });
 });

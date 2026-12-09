@@ -53,7 +53,7 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
    github connect --release-wg` (the card's next step in the agent tool) - is stored released to that workgroup at once
    (`github.connect` `release_wg`, `connect_store._release`), so the held operation goes on without a race against a
    later release. The release lives on the primary record only: a further own record stores none and counts only
-   through it. A reconnect of the same GitHub account keeps the release (`github.connect_store._carry`). A person's own read on their own device
+   through it, and "make primary" moves it to the new primary record (Rollout below). A reconnect of the same GitHub account keeps the release (`github.connect_store._carry`). A person's own read on their own device
    (`github.pull_status`, `own_read`) needs no release: no task acts there. The background reads of a task (branch
    keeper, moved target, pull-request outcomes) act with the task owner's records like its operations
    (`acting.task_owner`); before, they used the person of the last turn and did nothing without one. The hub's H2a
@@ -167,8 +167,9 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
   reads, identities and the signing key follow the task; the person of the turn is kept for the audit only.
 - **ADR-608 section 2**: the conflict watch reads for the task owner while the owner writes in the workgroup
   (`acting.writing_owner`, as the keeper), not for the person of the last turn (`watch._reader` and `actor_gone` are
-  gone); the person of the last turn, or the one sealed into a relayed notice, is a notice's attribution only
-  (`tests/platform/runner/github/test_watch_edges.py`).
+  gone); the person of the last turn, or the one sealed into a relayed notice, is a notice's attribution only, and
+  never the attached writer of a typed turn - a guess the watch's notice, which is no typed turn, would otherwise name
+  as a co-author and pass on (`watch._actor`; `tests/platform/runner/github/test_watch_edges.py`).
 - **ADR-371 section 3**: a continuation keeps the person of the interrupted turn for the audit only; it acts with the
   task's access, also without a person.
 - **ADR-110 section 2**: `credentials release-dfx-debug` and `credentials release-github` are one implementation
@@ -227,8 +228,10 @@ organization, where only the owner's own record may act (ADR-113), every `github
 workgroup. The refusal names the remedy (the web's GitHub settings or `agent-platform credentials release-github`).
 Older readers of a `github` body check a strict key list: an agent tool and a cached web client of before show a
 released record as unverifiable (`params_invalid`) until they are updated, which the same release does. "Make primary"
-on another own account moves the release with the primary role only as far as the owner releases the new primary record;
-the old record's `use` counts for nothing any more.
+on another own account moves the release with the primary role (`creds.move_github_release` in the agent tool,
+`moveGithubRelease` in the web): the release is taken off the record that stops being primary first and given to the
+new primary record afterwards, so a demoted record keeps no `use` that would count again once it is made primary again;
+a failure in between leaves less released, never more.
 
 ## Deviation from DESIGN.md
 None.

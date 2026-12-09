@@ -81,3 +81,33 @@ export async function releaseGithub(context: RequestsContext, wgs: readonly stri
   if (!(await releaseOnce(context, release)) && !(await releaseOnce(context, release))) refuse('version_conflict');
   await loadGithub(context);
 }
+
+/** The record ID of the primary `github` record and its release; none of either when there is none or it does not
+ *  open (nothing of it can be read, carried or taken off). */
+async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; wgs: readonly string[] }> {
+  try {
+    const answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
+    const { header, body } = await openGithubBody(context, isRecord(answer) ? answer.record : null);
+    return { id: header.id, wgs: body.use?.wgs ?? [] };
+  } catch {
+    return { id: null, wgs: [] };
+  }
+}
+
+/**
+ * `promote` makes the own record `id` the primary one, and the release follows the mark (KONZEPT E-70 point 1B, twin
+ * of the agent tool's `creds.move_github_release`): it is taken off the record that stops being primary first and
+ * given to the new primary record afterwards, so a demoted record never keeps a release it no longer shows - made
+ * primary again, it would release every own account once more. A failure in between leaves less released, never more.
+ */
+export async function moveGithubRelease(
+  context: RequestsContext,
+  id: string,
+  promote: () => Promise<void>,
+): Promise<void> {
+  const { id: current, wgs } = await primaryRelease(context);
+  const moves = wgs.length > 0 && current !== id;
+  if (moves) await releaseGithub(context, []);
+  await promote();
+  if (moves) await releaseGithub(context, wgs);
+}
