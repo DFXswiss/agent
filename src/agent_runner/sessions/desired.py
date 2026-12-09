@@ -60,8 +60,9 @@ class Desired:
     """The session's workgroup is a test workgroup (ADR-112): its task runs in a fresh VM of its own."""
     model_required: bool = False
     """`model_id_pref` is a required model: the model chosen for the task (the hub's `model_required`, ADR-641 section
-    2) or the `model_id` of a `subagent.request` (HOT-31). Only an access whose catalog allows that model is taken
-    (`model.access.walk`); the session never runs silently on another model."""
+    2) or the `model_id` of a `subagent.request` (HOT-31). The hub orders only an access whose catalog allows that
+    model, and the runner's check refuses any other (`model.ordered`); the session never runs silently on another
+    model."""
     access: orders.Order | None = None
     """The access order of the session (the hub's `access`, ADR-818 section 5); None when the hub sent none."""
 

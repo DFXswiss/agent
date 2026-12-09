@@ -1,17 +1,16 @@
 """Daemon tasks of the model area.
 
-`model_fallback` (KOR-50, ADR-081 section 4): every `fallback.TICK_S` the run of the reconcile step of the same name
-(`model.fallback.run_once`), so a pause ends within seconds of its release time and a used-up access is acted on
-without waiting for the next desired state; then the due continuations of turns a model rate limit ended
-(`model.retry.run_once`, FIX-02). It does nothing while the device is not enrolled (no deliverer); a failing round of
-either is logged and the loop goes on.
+`model_fallback` (KOR-50, ADR-081 section 4, ADR-818 section 6): every `fallback.TICK_S` the run of the reconcile
+step of the same name (`model.fallback.run_once`), so a pause and a refused access are carried on within seconds;
+then the due continuations of turns a model rate limit ended (`model.retry.run_once`, FIX-02). It does nothing while
+the device is not enrolled (no deliverer); a failing round of either is logged and the loop goes on.
 
 `operator_subscriptions` (KOR-23, ADR-052; 05-runner.md section 10.2): every `TICK_S` the sessions
 bound to a token file of the operator's pool are renewed (`model.gateways.refresh`), so a file replaced from outside
-(a renewed short-lived token) reaches the session's gateway within seconds, and a session whose file was blocked
-moves to another one. A renewal with an unchanged file changes nothing (the stamp compares the file's identity; the
-file is not read again). The task ends at once when the pool is not configured. A failing round is logged and the loop
-goes on.
+(a renewed short-lived token) reaches the session's gateway within seconds. No session is moved to another entry by
+it: that is the hub's order. A renewal with an unchanged file changes nothing (the stamp compares the file's
+identity; the file is not read again). The task ends at once when the pool is not configured. A failing round is
+logged and the loop goes on.
 
 Daemon task `usage_merge` (KOR-35): every second the merged usage items that are due go to the outbox
 (`model.merge.run`).

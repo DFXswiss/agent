@@ -1,20 +1,25 @@
 """The access order carried out: this device provisions exactly what the hub ordered (KONZEPT E-69, ADR-818 sections
 5 to 7; 05-runner.md section 10.1). It checks, and never chooses.
 
-Towards a hub that decides the model access (`orders.obeys`), `model.access.resolve` and `model.access.decide` answer
-from here:
+This is the only way a session of this device gets a model access:
 
+- `current(env, desired)` - the session's order: its entry of the last desired state, else the one its start was
+  given. **A hub that sends no orders** (`orders.obeys`: `subscriptions.api` below 6) has none for any session,
+  whatever an entry carries (ADR-818 section 7): this device has no choice logic of its own, so towards such a hub it
+  starts and resumes no session on a model access - the start fails loudly with `access_order_missing` - and a
+  session that already runs keeps what its gateway holds.
 - `resolve(env, desired)` - a start, a resume or a continuation: the session gets the access its order names
   (`provide`) and nothing else. Without an order it gets none (`access_order_missing`); an order without an access
   ends the start with the hub's reason (`model_access_unavailable`, a child that would have to wait
   `model_quota_exhausted`). An order with a wait starts a main session on the named access and records its pause with
-  the hub's `until` and `dfx_choice` (`model.access.hold`, `model.pauses`).
+  the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
+  back).
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
   * `own`: the owner's record of that kind opens on this device (`access.owner_status`);
   * `shared`: only the ordered record is opened (`operator.refresh_shared`); the row of `subscriptions.shared` names
-    the organization the session is served for, the sealed use of the record allows it, the record verifies and its
-    token is current;
-  * `file`: the organization may use the operator's token files, and the file is the runner's own and readable
+    an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator one of
+    its owner), the sealed use of the record allows that organization, the record verifies and its token is current;
+  * `file`: such an organization may use the operator's token files, and the file is the runner's own and readable
     (the checks of `operator.Pool.scan`);
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the
     start with `budget_exceeded` as before;
@@ -24,7 +29,7 @@ from here:
   at once - and gives up after `TRIES` refused orders or without a new one (`model_access_unavailable`).
 - `outcome(env, desired)` - what a start or resume would get now, without provisioning anything: the access of the
   order, its wait, or nothing. The steps that pause and continue running sessions (`model.fallback`,
-  `model.gateways`) read the hub's decision through it, where they asked the runner's own walk before.
+  `model.gateways`) read the hub's decision through it.
 - `away(env, model_access, desired)` - a running session's order names another access kind than the one it runs
   on, a wait or no access: the session is paused and resumed on what the order names (`model.fallback`). An order
   of the same kind is provisioned in place by the renewal (`model.gateways.target`).
@@ -36,10 +41,11 @@ import asyncio
 from dataclasses import replace
 from typing import Any
 
-from agent_runner.model import access, hosted, limits, operator, orders, provision, selection
+from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, selection
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
 from agent_runner.model.orders import Order
 from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.records import time_text
 
 TRIES = 3
 """Orders of one start or resume the runner's check may refuse before the session fails."""
@@ -114,7 +120,7 @@ async def _platform(env: Any, desired: Desired, choice: selection.Choice, *, sta
         key_digest=access.key_digest(key),
         budget=access.budget_stamp(budget),
     )
-    return Resolved(choice=choice, credential=body, stamp=stamp, label="platform", key=access._dfx_key(env))
+    return Resolved(choice=choice, credential=body, stamp=stamp, label="platform", key=access.dfx_key(env))
 
 
 def _missing(pool: operator.Pool, record: str, name: str) -> str:
@@ -130,25 +136,26 @@ async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, ope
     docstring); `Refused` with the reason when a check fails."""
     name = order.entry
     assert name is not None  # only an order with the source `shared` or `file` is asked
-    org = await hosted.pool_org(env, desired) or desired.org_id
+    orgs = await hosted.of_desired(env, desired)
     pool = await operator.refreshed(env.context)
     if pool is None:
         raise Refused(orders.ABSENT)
     if order.source == orders.FILE:
         found = pool.files.get(name)
-        if not pool.allows(org):
+        if not any(pool.allows(org) for org in orgs):
             raise Refused(orders.NOT_RELEASED)
         if found is None:
             raise Refused(orders.ABSENT)
     else:
         record = str(order.subscription_id)
         found = pool.shared.get(name)
-        if not pool._listed(name, org):
+        released = [org for org in orgs if pool._listed(name, org)]
+        if not released:
             raise Refused(orders.NOT_RELEASED)
         use = pool.uses.get(name)
         if found is None or use is None:
             raise Refused(_missing(pool, record, name))
-        if not pool._sealed(use, org):
+        if not any(pool._sealed(use, org) for org in released):
             raise Refused(orders.SEALED_USE)
     if found.token is None or found.identity is None:
         raise Refused(orders.UNREADABLE)
@@ -166,7 +173,7 @@ async def provide(env: Any, desired: Desired, order: Order, *, start: bool = Tru
     if order.source == orders.OWN:
         return await _own(env, desired, order, choice)
     name, token, identity = await entry(env, desired, order)
-    return await access._operator_resolved(env, desired, _base(env, desired), name, (token, identity), bind=True)
+    return await access.on_entry(env, desired, _base(env, desired), name, (token, identity))
 
 
 async def report(env: Any, session_id: str, order: Order, reason: str) -> None:
@@ -177,7 +184,11 @@ async def report(env: Any, session_id: str, order: Order, reason: str) -> None:
 
 
 def current(env: Any, desired: Desired) -> Order | None:
-    """The newest order of the session: its entry of the last desired state, else the one its start was given."""
+    """The newest order of the session: its entry of the last desired state, else the one its start was given. None
+    towards a hub that sends no orders (`orders.obeys`), whatever an entry carries (module docstring, ADR-818 section
+    7)."""
+    if not orders.obeys(env.desired):
+        return None
     return orders.listed(env.desired).get(desired.session_id) or desired.access
 
 
@@ -215,8 +226,9 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
 
 
 async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -> Resolved:
-    """Keep what was provisioned (as `model.access.resolve` does) and the order it was provisioned under; a main
-    session whose order waits gets its pause (`model.access.hold`)."""
+    """Keep what was provisioned (`access.Provisions`, the label and the access key of the session) and the order it
+    was provisioned under; a main session whose order waits gets its pause (`_waits`). A provisioning is a new one: a
+    withdrawal of the session's former access (`model.gateways`) no longer applies to it."""
     if order.until is not None and desired.depth == 0:
         found = replace(found, wait=Wait(until=order.until, choice=order.choice))
     context = env.context
@@ -230,10 +242,32 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     orders.memory(context).held[desired.session_id] = order.seq
     if found.stamp.operator is None:
         await operator.unbind(context, desired.session_id)
-    await access._remember(env, desired.session_id, found.label, found.key)
+    await access.remember(env, desired.session_id, found.label, found.key)
     if found.wait is not None:
-        await access.hold(env, desired, found)
+        await _waits(env, desired, found, found.wait)
     return found
+
+
+async def _waits(env: Any, desired: Desired, found: Resolved, wait: Wait) -> None:
+    """Record the wait the hub ordered for a main session that starts (or resumes) on its access: paused before its
+    first prompt (`model.pauses`, `model.fallback`). The hub wrote the wait of the session itself with the order."""
+    async with env.transaction() as conn:
+        await pauses.record(
+            conn,
+            desired.session_id,
+            kind=pauses.WAIT,
+            interrupted=False,
+            at=env.wall(),
+            until=wait.until,
+            choice=wait.choice,
+            from_access=found.label,
+            from_model=found.choice.model_id,
+        )
+    pauses.pend(env.context, desired.session_id)
+    _line(
+        env,
+        f"model_wait session_id={desired.session_id} until={time_text(wait.until)} choice={str(wait.choice).lower()}",
+    )
 
 
 def key_of(env: Any, desired: Desired, order: Order) -> str | None:
@@ -242,7 +276,7 @@ def key_of(env: Any, desired: Desired, order: Order) -> str | None:
         return limits.operator_key(order.entry)
     if order.kind == "subscription":
         return limits.own_key(desired.owner_id)
-    return access._dfx_key(env) if order.kind == "platform" else None
+    return access.dfx_key(env) if order.kind == "platform" else None
 
 
 def outcome(env: Any, desired: Desired) -> Resolved | Wait | None:

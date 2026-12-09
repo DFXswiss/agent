@@ -18,12 +18,13 @@
    emergency path; it no longer fails `vm_start_failed`. The session's `vm_id` changes only once the guest accepted that
    `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore sees the move again and restores
    again instead of sending `--resume` to a VM that never had the transcript;
-3. guest health assigned to the workgroup, model access and credential as for a start (the owner's preference from
-   the desired state - for a session not listed yet that of an entry of the same task and owner, HOT-31 -, else the
-   session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; the task's
-   model as a required model when the entry carries one, `model.policy.task_model`, ADR-641 section 2 - so a resume
-   runs a changed task model with `--model`; a child that asked for a model at its start keeps it as a required model,
-   `Desired.model_required`);
+3. guest health assigned to the workgroup, model access and credential as for a start: exactly what the session's
+   access order names (`model.ordered.resolve`, ADR-818 section 5; the order of its entry in the desired state, for a
+   child not listed yet the one its registration answer named) - a session without an order is not resumed on a
+   model access (`access_order_missing`). The model is the entry's (the task's model as a required model when the
+   entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
+   does not list its recorded model; a child that asked for a model at its start keeps it as a required model
+   (`Desired.model_required`);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
@@ -69,7 +70,7 @@ from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
-from agent_runner.model import orders, policy
+from agent_runner.model import orders
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
@@ -116,20 +117,16 @@ def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
 
 
 def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
-    """The session as the start needs it: the hub's entry (owner preferences) when it is listed and well-formed,
-    else the local row with the owner's preference of an entry of the same task and owner (`model.policy.preference`,
-    a subagent the hub does not list yet: its parent's; HOT-31), without one the recorded access as preference. Such a
-    session takes the task's model of that entry as a required model when it carries one (`model.policy.task_model`,
-    ADR-641 section 2), else its recorded model as a preference."""
+    """The session as the start needs it: the hub's entry when it is listed and well-formed, else the local row as
+    it is - its recorded access as the preference and its recorded model, with the order its registration answer
+    named (a subagent the hub does not list yet). No entry of another session stands in for it (ADR-818 section 10):
+    the access of such a session is what its order says, and a session without one gets none."""
     entry = listed(env, session.id)
     if entry is not None:
         with contextlib.suppress(ValueError):
             for found in desired_sessions({"sessions": [entry]}):
                 if (found.task_id, found.org_id, found.wg_id) == (session.task_id, session.org_id, session.wg_id):
                     return found
-    owner = session.owner_id or ""
-    preference = policy.preference(env.desired, task_id=session.task_id, owner_id=owner, parent_id=session.parent_id)
-    task = policy.task_model(env.desired, task_id=session.task_id, owner_id=owner, parent_id=session.parent_id)
     return Desired(
         session_id=session.id,
         task_id=session.task_id,
@@ -138,10 +135,9 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         state=session.state,
         parent_session_id=session.parent_id,
         depth=session.depth,
-        owner_id=owner,
-        model_access_pref=preference or session.model_access or "auto",
-        model_id_pref=task or session.model_id,
-        model_required=task is not None,
+        owner_id=session.owner_id or "",
+        model_access_pref=session.model_access or "auto",
+        model_id_pref=session.model_id,
         # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
         access=orders.remembered(env.context, session.id),
     )

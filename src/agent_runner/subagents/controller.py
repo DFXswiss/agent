@@ -9,14 +9,13 @@
   preference, and it is placed by the rules of a new task (`vm.lifecycle`, ADR-075 addendum 9): a full, unmeasured,
   outdated or older-size parent VM gives it another VM of the workgroup, and a stalled start is set up again on another
   VM (`startguard`, the request is kept until the agent started, `forget_started`; ADR-364 addendum 1). The hub lists
-  the child only later: its model access follows the owner's preference, fallback settings and the task's consent of
-  the parent's entry in the desired state, so it moves to another allowed access exactly as its main session does
-  (`child_desired`, HOT-31; without that entry the parent's recorded access and the defaults). A requested `model_id` is
-  required: the child takes only an access whose catalog serves it (a DeepSeek model: `platform`), and when no allowed
-  access can serve it the operation fails before the start with the reason (`model_refusal`: `model_not_allowed`, or
-  `budget_exceeded`). A child that names no model runs on the task's model as a required model when the parent's entry
-  carries one (`model_required`, ADR-641 section 2; checked by `model_refusal` the same way), else on the parent's
-  model; a child that only waits for a used-up access fails `model_quota_exhausted` at its start. The request amender
+  the child only later, but it decided the child's model access with the registration of the operation and named it
+  in the answer (`child_access`, ADR-818 section 5): the child starts on exactly that access (`child_desired`,
+  `model.ordered`), and this device probes and chooses none - without an order the start fails
+  `access_order_missing`. A requested `model_id` is required: the hub decided the access for it (`child_model` of the
+  registration), and an ordered access whose catalog does not serve it is refused by the runner's own check, never
+  replaced by another model. A child that names no model runs on the model its parent runs on; a child whose order
+  names no access fails with the hub's reason (`model_access_unavailable`, `model_quota_exhausted`). The request amender
   (`amend`, `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID =
   operation ID) with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent
   session, which works on an instruction of the acting user of the `subagent.request`, `operation.actor_id`), the
@@ -90,7 +89,7 @@ from typing import Any
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import access, orders, policy
+from agent_runner.model import orders
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
@@ -198,29 +197,18 @@ def ping_id(child_session_id: str) -> str:
 
 
 def child_desired(
-    state: Mapping[str, Any] | None,
-    parent: LocalSession,
-    child_id: str,
-    model_id: object = None,
-    order: orders.Order | None = None,
+    parent: LocalSession, child_id: str, model_id: object = None, order: orders.Order | None = None
 ) -> Desired:
-    """The child's start as the session start needs it. The hub lists the child only with a later desired state, so
-    the owner's access preference comes from the parent's entry (`model.policy.preference`; without one the parent's
-    recorded access): the child walks the same steps as its main session, and the access resolution takes the owner's
-    fallback settings and the task's consent from that entry as well (HOT-31). The model is the requested one - then
-    required: only an access that serves it is taken (`Desired.model_required`) -, else the task's model as a required
-    model when that entry carries one (`model.policy.task_model`, ADR-641 section 2), else the parent's. `order` is
-    the access order the registration answer named for the child (`child_access`, ADR-818 section 5): towards a hub
-    that decides the model access the child starts on exactly that access, and the preference only fills the entry."""
+    """The child's start as the session start needs it. The hub lists the child only with a later desired state;
+    its model access is the access order the registration answer named for it (`order`: `child_access`, ADR-818
+    section 5) and nothing else - no entry of the parent stands in for a decision (ADR-818 section 10), and a child
+    without an order gets no access (`access_order_missing`). The model is the requested one - then required: the
+    hub decided the access for it (`child_model` of the registration), and the runner's check refuses an ordered
+    access that does not serve it (`Desired.model_required`) -, else the model its parent runs on. The preference only
+    fills the entry: the parent's recorded access."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
-    preference = policy.preference(state, task_id=parent.task_id, owner_id=parent.owner_id, parent_id=parent.id)
     requested = isinstance(model_id, str) and bool(model_id)
-    task = (
-        None
-        if requested
-        else policy.task_model(state, task_id=parent.task_id, owner_id=parent.owner_id, parent_id=parent.id)
-    )
     return Desired(
         session_id=child_id,
         task_id=parent.task_id,
@@ -230,23 +218,11 @@ def child_desired(
         parent_session_id=parent.id,
         depth=parent.depth + 1,
         owner_id=parent.owner_id,
-        model_access_pref=preference or parent.model_access,
-        model_id_pref=model_id if isinstance(model_id, str) and requested else task or parent.model_id,
-        model_required=requested or task is not None,
+        model_access_pref=parent.model_access,
+        model_id_pref=model_id if isinstance(model_id, str) and requested else parent.model_id,
+        model_required=requested,
         access=order,
     )
-
-
-async def model_refusal(env: Any, desired: Desired) -> tuple[str, str] | None:
-    """Why the child cannot get an access for its requested model (`model.access.refusal` of a probe that binds
-    nothing), None when it can or when it did not ask for a model."""
-    if not desired.model_required:
-        return None
-    try:
-        found = await access.walk(env, desired, probe=True)
-    except access.AccessRefused:
-        return "model_not_allowed", f"The owner's model access preference {desired.model_access_pref} is unknown."
-    return access.refusal(env, desired, found)
 
 
 @dataclass(frozen=True)
@@ -333,18 +309,12 @@ class Subagents:
             if known.parent_id == parent.id and known.task_id == parent.task_id:
                 return {"session_id": child}
             raise OperationFailed("upstream_error", message="The hub named another session as the child.")
-        obeying = orders.obeys(self.env.desired)
-        order = orders.remembered(self.env.context, child) if obeying else None
-        desired = child_desired(self.env.desired, parent, child, ctx.params.get("model_id"), order)
+        # the child's order says what it gets (`child_access` of the registration answer): no probe of this device
+        order = orders.remembered(self.env.context, child)
+        desired = child_desired(parent, child, ctx.params.get("model_id"), order)
         if await self._in_task_vm(parent):
             # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
             desired = replace(desired, vm_dedicated=True)
-        # towards a hub that decides the model access the child's order says what it gets: no probe of this device
-        refused = None if obeying else await model_refusal(self.env, desired)
-        if refused is not None:
-            code, message = refused
-            self.line(f"model_refused child_session_id={child} parent_session_id={parent.id} code={code}")
-            raise OperationFailed(code, message=message)
         self.specs[child] = ChildSpec(
             operation_id=op.id,
             parent_id=parent.id,

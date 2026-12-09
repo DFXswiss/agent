@@ -65,7 +65,7 @@ from psycopg_pool import PoolTimeout
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
-from agent_runner.model import access, selection
+from agent_runner.model import access, ordered, selection
 from agent_runner.prompts import speaker
 from agent_runner.sessions import failure, harness, profiles, records
 from agent_runner.sessions.desired import Desired, vm_choice
@@ -439,9 +439,10 @@ class Starter:
             raise StartFailed("guest_unreachable")
 
     async def _model(self, desired: Desired) -> tuple[selection.Choice, dict[str, Any]]:
-        """Access kind, model and credential of the session (`model.access`, RUN-12)."""
+        """Access kind, model and credential of the session: what its access order names (`model.ordered`, ADR-818
+        section 5); without an order the start fails (`access_order_missing`)."""
         try:
-            resolved = await access.resolve(self.env, desired)
+            resolved = await ordered.resolve(self.env, desired)
         except access.AccessRefused as exc:
             raise StartFailed(exc.reason) from None
         return resolved.choice, resolved.credential
