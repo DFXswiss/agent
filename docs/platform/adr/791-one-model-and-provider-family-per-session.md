@@ -37,7 +37,7 @@ every prompt. The chain in the code (develop at 861a62dd):
 2. **The binding.** The first resolution of a session binds it to the family of the access it chose and to the model
    it chose (none: the family's default, Claude Code's own model): `runner.session.bound_family`/`bound_model_id`
    (runner migration `0078_session_model_binding`). The hub binds the session from its first transition that reports a
-   model access (`hub.session.bound_family`/`bound_model_id`, hub migration `0100_session_model_binding`); the trigger
+   model access (`hub.session.bound_family`/`bound_model_id`, hub migration `0101_session_model_binding`); the trigger
    `session_binding_fixed` refuses every change. A subagent is a session of its own with its own binding: one that names
    no model and runs no task's model takes its parent's binding (family and model: the parent's binding on the device,
    else the hub's; `subagents.controller.inherited`), so a task never mixes families without a model someone chose;
@@ -82,12 +82,12 @@ every prompt. The chain in the code (develop at 861a62dd):
    family on the device). A checkpoint of a session from before the binding whose model belongs to the other family
    than the access it reported counts as crossed, on the hub and for a cached checkpoint on the device
    (`contexts.restore._crossed_unbound`); on the hub so does one of a session bound to a model of the other family
-   than its bound family (migration `0100_session_model_binding` bound such live sessions, section 6), however it
+   than its bound family (migration `0101_session_model_binding` bound such live sessions, section 6), however it
    ended.
    The runner checks this before every renewal of a running session and for every `suspended` one
    (`model.gateways.misbound`). The hub gives such a failure no automatic next attempt (`agent_hub.sessions.recovery`):
    a prompt starts the task again in a new session with its own binding.
-6. **Sessions that were mis-bound before.** Migration `0100_session_model_binding` binds every live session to the
+6. **Sessions that were mis-bound before.** Migration `0101_session_model_binding` binds every live session to the
    family of the access it reported and the model it reported. A session that already ran across families (a model of
    DFX access next to the access `subscription`) is so bound to a family that does not serve its model, and the runner
    ends it with `model_not_allowed` at its next renewal or check, also while it is paused: its owner sees a failed
