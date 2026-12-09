@@ -139,7 +139,7 @@ The heartbeat keeps its contract (`common.json#/$defs/capacity`, no schema chang
 `vm_memory_budget_mib` the RAM above the reserve, `vm_memory_used_mib` the memory the host really uses (the promise
 when unmeasured), `vm_slots_total` and `vm_slots_free` how many VMs of the default size the RAM above the reserve holds
 and how many fit into the really free room now - both derived from the bytes, `vm_slots_free` 0 while the CPU is over
-its bound. The hub's warning `capacity_low` (`vm_slots_free < 10 % of vm_slots_total`) therefore says that the host is
+its bound (ended by [ADR-819](819-one-load-score-per-device.md) §8: the free slots follow the RAM only). The hub's warning `capacity_low` (`vm_slots_free < 10 % of vm_slots_total`) therefore says that the host is
 really short. The web shows "X of Y GiB memory in use" in the device list and "Z memory free" on the monitoring page;
 the words "VM-Plätze" and the old warning are gone. (Amended by [ADR-760](760-one-presentation-of-a-device.md),
 2026-12-07: "memory free" is no longer shown; the device's one card on "Devices" carries the memory bar, and the

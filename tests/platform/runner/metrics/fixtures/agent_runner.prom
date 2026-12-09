@@ -34,7 +34,7 @@ agent_runner_device_vm_memory_used_bytes 17179869184
 # HELP agent_runner_device_pool_ready Warm pool VMs ready for assignment.
 # TYPE agent_runner_device_pool_ready gauge
 agent_runner_device_pool_ready 1
-# HELP agent_runner_device_capacity_low 1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it (really free or still to be promised), or CPU over its bound.
+# HELP agent_runner_device_capacity_low 1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it (really free or still to be promised).
 # TYPE agent_runner_device_capacity_low gauge
 agent_runner_device_capacity_low 0
 # HELP agent_runner_device_vms_broken Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).

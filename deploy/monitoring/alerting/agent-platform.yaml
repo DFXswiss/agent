@@ -35,8 +35,8 @@
 # R-7.7, ADR-364): agent_runner_device_capacity_low is 1 while a new VM is
 # short of room: less than 10 % of the RAM above its reserve is free for it -
 # really free (vm_stat, idle work VMs counted as given back) or still to be
-# promised (the bounded promise), whichever is less - or its CPU is over the
-# admission's bound. New work goes to another device or waits. The web's
+# promised (the bounded promise), whichever is less. The CPU is no part of
+# it (ADR-819): the hub places by the device's load score. The web's
 # capacity_low badge is the hub's verdict on the heartbeat's figures: it also
 # counts the VMs waiting in the device's queue (which this metric leaves out)
 # and names what is short (capacity_reasons, CAPACITY-STATE).

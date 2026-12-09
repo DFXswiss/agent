@@ -144,8 +144,8 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
   `slot`, `cpu`, `memory`, `disk` or `turn`, and whether it got its VM). Every start logs the same reason in `runner.workvm start_phases … held_back=`.
 - **A task moves off a device short of room** (ADR-631; only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, off
-  until implementation step 5 of ADR-631 is merged): while a device is over its bound and a work start waits longer
-  than 60 s, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
+  until implementation step 5 of ADR-631 is merged): while a device is short - a work start waits longer than 60 s there
+  (`03-api.md` §4.6.2, the CPU bound of the former order is gone, ADR-819) -, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
   VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents and hands test runs
   and CI checks there. On the short device this shows as sessions ending `stopped` with `device_short` and their work
   VMs deleted with `session_ended`, a waiting request ending `device_short` (log `runner.workvm withdrawn task_id=…

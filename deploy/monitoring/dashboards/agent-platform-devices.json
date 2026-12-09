@@ -179,7 +179,7 @@
     {
       "id": 4,
       "title": "Capacity low",
-      "description": "1 while a new VM is short of room: less than 10 % of the RAM above its reserve free for it (really free or still to be promised), or the CPU over its bound (alert agent-runner-capacity-low, ADR-364).",
+      "description": "1 while a new VM is short of room: less than 10 % of the RAM above its reserve free for it (really free or still to be promised) (alert agent-runner-capacity-low, ADR-364).",
       "type": "stat",
       "gridPos": {
         "h": 4,
