@@ -1,4 +1,4 @@
-"""The access order carried out: this device provisions exactly what the hub ordered (KONZEPT E-69, ADR-818 sections
+"""The access order carried out: this device provisions exactly what the hub ordered (KONZEPT E-70, ADR-818 sections
 5 to 7; 05-runner.md section 10.1). It checks, and never chooses.
 
 This is the only way a session of this device gets a model access:

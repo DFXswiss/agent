@@ -818,7 +818,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `agent-platform subscriptions list`). Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
   Organisation geteiltes Abo nennt den Mitgliedern dieser Organisation seinen Besitzer, nach Organisation gruppiert;
   der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
-  **Geschärft durch [E-69](#e-69)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
+  **Geschärft durch [E-70](#e-70)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 
 <a id="e-31"></a>
@@ -842,7 +842,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
   **Geschärft durch [E-62](#e-62)** (2026-12-03): Anmeldung, Messung und Erneuerung laufen beim zentralen
   Ausführungsdienst der Plattform, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
-  **Geschärft durch [E-69](#e-69)** (2026-12-08): Welches der freigegebenen Abos eine Session nutzt, wählt der Hub,
+  **Geschärft durch [E-70](#e-70)** (2026-12-08): Welches der freigegebenen Abos eine Session nutzt, wählt der Hub,
   nicht das Gerät ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 
 <a id="e-32"></a>
@@ -1297,7 +1297,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nie auf einem Runner-Gerät; „auf jedem Gerät verfügbar“ heisst, dass jede Sitzung auf jedem Gerät nutzen kann, was
   sie braucht, nicht, dass jedes Gerät die Zugangsdaten hält
   ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
-  **Geschärft durch [E-69](#e-69)** (2026-12-08): Zentral liegt auch die Entscheidung, welches Abo und welchen
+  **Geschärft durch [E-70](#e-70)** (2026-12-08): Zentral liegt auch die Entscheidung, welches Abo und welchen
   Modellzugang eine Session nutzt; kein Gerät trifft sie für sich
   ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 
@@ -1892,7 +1892,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   blind ([§5](#k-5)). Ersetzt die Teile älterer Entscheide, die Anmeldung, Erneuerung, Messung und Zugangsdaten auf
   das Gerät legen ([ADR-538](adr/538-a-runner-is-only-hardware.md), Abschnitt „Superseded“).
 - **Umsetzung:** offen – [ADR-538](adr/538-a-runner-is-only-hardware.md); was heute noch widerspricht, steht unter
-  [Offene Abweichungen](#d-offen). **Geschärft durch [E-69](#e-69)** (2026-12-08): Ein Runner-Gerät entscheidet auch
+  [Offene Abweichungen](#d-offen). **Geschärft durch [E-70](#e-70)** (2026-12-08): Ein Runner-Gerät entscheidet auch
   nicht, auf welchem Abo oder Modellzugang eine Session läuft; das entscheidet der Hub
   ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 

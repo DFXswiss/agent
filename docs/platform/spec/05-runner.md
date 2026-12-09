@@ -2121,7 +2121,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 
 ### 10.1 Selection
 
-**The hub decides** (KONZEPT [E-69](../KONZEPT.md#e-69),
+**The hub decides** (KONZEPT [E-70](../KONZEPT.md#e-70),
 [ADR-818](../adr/818-the-hub-chooses-the-subscription-of-a-session.md) §5 to §7, §10). The runner selects nothing:
 it holds no walk over the access kinds, no order between them, no crossing rule, no ranking of subscriptions, no
 estimate, no limit of an access and no fallback (`tests/platform/test_runner_decides_nothing.py` keeps them out of
@@ -2383,7 +2383,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
-**Decided by the hub** (KONZEPT [E-69](../KONZEPT.md#e-69),
+**Decided by the hub** (KONZEPT [E-70](../KONZEPT.md#e-70),
 [ADR-818](../adr/818-the-hub-chooses-the-subscription-of-a-session.md) §2, §3, §6): the cost classes and the
 crossing rules, the required model's access, the exhaustion of an access, the order, the hosted orchestrator's
 organization, the waits and the moves of running sessions. The rules and their values are those of ADR-081 §1 to §5,

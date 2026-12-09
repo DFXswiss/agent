@@ -8,7 +8,7 @@ accordingly; "Sorted by"); amended by ADR-703 (2026-12-03): §1, §3b, §3c and 
 the subscriptions of other owners the user's sessions may use, from the hub's new `shared` of the list, counted by
 the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview"); amended by ADR-754 (2026-12-07):
 §5 - one shared with an organization names its owner to the organization's members; amended by ADR-818
-(2026-12-08, rule E-69): §3b - the hub decides on the figure of this page, no runner limit and no pool choice
+(2026-12-08, rule E-70): §3b - the hub decides on the figure of this page, no runner limit and no pool choice
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -204,7 +204,7 @@ subscriptions of the operator, records measured by the central executor, and end
    access?") comes from the runner's own limit of the task owner's subscription (`model.fallback`, `wait_until`,
    `dfx_choice`), and the pool chooses among its entries – files and shared subscriptions – itself; only the colour
    of the removed counter (red at 0 usable) followed the summary.
-   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 and §6, 2026-12-08, rule E-69:
+   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 and §6, 2026-12-08, rule E-70:
    this no longer holds. The hub decides on the figure of this page - among the organization's subscriptions the one
    with the most "net free" wins (`summary.account_free`) -, keeps the limits itself (`hub.access_limit`) and writes
    the wait and `dfx_choice` of a session with its access order; no runner has a limit of its own, and no pool

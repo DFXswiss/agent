@@ -1,4 +1,4 @@
-"""The access order of a session as the hub sends it (KONZEPT E-69, ADR-818 sections 5 to 7; 03-api.md section 6.1
+"""The access order of a session as the hub sends it (KONZEPT E-70, ADR-818 sections 5 to 7; 03-api.md section 6.1
 `sessions[].access`, `contracts/common.json#/$defs/access_order`).
 
 The hub decides which model access a session runs on; this device carries the order out and chooses nothing

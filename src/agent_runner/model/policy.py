@@ -6,7 +6,7 @@ item `operator_quota`, `wait_until`/`dfx_choice` of `session_transition` and the
 `model_quota_exhausted` (1), the cause `github_quota` of `session_wait` (3, `operations.pipeline`). An older hub has no
 `model_fallback`; the runner then sends none of them (the hub would refuse them).
 
-Nothing else is read here any more (KONZEPT E-69, ADR-818 section 10): the owner's access preference, the fallback
+Nothing else is read here any more (KONZEPT E-70, ADR-818 section 10): the owner's access preference, the fallback
 settings and the task's consent of a session's entry, and the stand-ins for a session the hub does not list yet,
 decided the access on this device. The hub decides it now and sends the result as the session's access order
 (`model.orders`).
