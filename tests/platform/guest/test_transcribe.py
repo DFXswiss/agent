@@ -66,6 +66,7 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         f"--property=TasksMax={transcribe.TASKS_MAX}",
         "--property=LimitFSIZE=33554432",
         "--property=LimitCORE=0",  # no core dump, which would hold the audio
+        "--property=MemorySwapMax=0",  # no swap either: the audio and its WAV never reach a disk that way
         f"--property=CPUQuota={transcribe.CPU_QUOTA}",
         f"--property=MemoryMax={transcribe.MEMORY_MAX}",
         "--property=RuntimeMaxSec=420",
@@ -139,16 +140,19 @@ def _wav(path: Path, seconds: int) -> None:
         found.writeframes(b"\0\0" * 16000 * seconds)
 
 
-def _stubs(tmp_path: Path, seconds: int, *, decoder_fails: bool = False) -> dict[str, str]:
-    """A `opusdec` that writes a WAV of `seconds` (or fails) and an engine that prints its arguments."""
+def _stubs(
+    tmp_path: Path, seconds: int, *, decoder_fails: bool = False, decoder_exit: int = 1, engine_exit: int = 0
+) -> dict[str, str]:
+    """A `opusdec` that writes a WAV of `seconds` (or fails with `decoder_exit`) and an engine that prints its
+    arguments and exits `engine_exit` (whisper-cli 1.9.6 exits 3 itself for a missing model or a failed context)."""
     bin_dir, engine = tmp_path / "bin", tmp_path / "engine"
     bin_dir.mkdir()
     engine.mkdir()
     source = tmp_path / "decoded.wav"
     _wav(source, seconds)
-    decoder = "exit 1" if decoder_fails else f'touch "{tmp_path}/decoded"; cp "{source}" "$5"'
+    decoder = f"exit {decoder_exit}" if decoder_fails else f'touch "{tmp_path}/decoded"; cp "{source}" "$5"'
     (bin_dir / "opusdec").write_text(f'#!/bin/bash\n[ "$1 $2 $3" = "--quiet --rate 16000" ] || exit 9\n{decoder}\n')
-    (engine / "whisper-cli").write_text('#!/bin/bash\necho " spoken words"\necho "args: $*"\n')
+    (engine / "whisper-cli").write_text(f'#!/bin/bash\necho " spoken words"\necho "args: $*"\nexit {engine_exit}\n')
     for path in (bin_dir / "opusdec", engine / "whisper-cli"):
         path.chmod(0o755)
     return {
@@ -221,6 +225,54 @@ def test_the_script_fails_when_the_decoder_refuses_the_audio(tmp_path: Path) -> 
     done = _script(_stubs(tmp_path, 1, decoder_fails=True))
     assert done.returncode not in (0, transcribe.EXIT_TOO_LONG)
     assert done.stdout == b""
+
+
+@pytest.mark.parametrize("code", [1, 3, 9])
+def test_an_engine_that_fails_is_untranscribable_also_with_exit_3(tmp_path: Path, code: int) -> None:
+    """whisper-cli 1.9.6 exits 3 itself for a model it cannot find or a context it cannot set up: the script answers 1
+    for every failure of the engine, so only its own length checks are `VOICE_TOO_LONG` - run end to end through
+    `LinuxTranscriber`, with the unit replaced by the script itself."""
+    env = _stubs(tmp_path, 10, engine_exit=code)
+    done = _script(env)
+    assert (done.returncode, done.stdout.startswith(b" spoken words")) == (1, True)
+
+    def unit(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        assert argv[-1] == transcribe.SCRIPT
+        return subprocess.run(
+            ["bash", str(SCRIPT)], input=kwargs["input"], capture_output=True, check=False, env=env, timeout=30
+        )
+
+    assert failed(LinuxTranscriber(run_command=unit), ogg(10)) == transcribe.UNTRANSCRIBABLE
+
+
+def test_a_decoder_that_exits_3_is_no_length_refusal(tmp_path: Path) -> None:
+    done = _script(_stubs(tmp_path, 1, decoder_fails=True, decoder_exit=3))
+    assert (done.returncode, done.stdout) == (1, b"")
+
+
+@pytest.mark.parametrize(
+    "reader",
+    ["print('ten')", "print('')", "print('-5')", "import sys; sys.exit(3)"],
+    ids=["word", "empty", "sign", "3"],
+)
+def test_a_length_that_is_no_whole_number_is_no_length_refusal(tmp_path: Path, reader: str) -> None:
+    """The Ogg reader's answer is checked to be digits before it is compared: anything else - or the reader's own exit
+    3 - is exit 1, never a failed comparison that reads as "too long"."""
+    env = _stubs(tmp_path, 1)
+    script = tmp_path / "reader.py"
+    script.write_text(reader + "\n")
+    env["OGG_READER"] = str(script)
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (1, b"")
+    assert not (tmp_path / "decoded").exists()
+
+
+def test_a_decoded_length_that_cannot_be_read_is_no_length_refusal(tmp_path: Path) -> None:
+    """A decoder that writes no WAV the script can read: exit 1, the engine never runs."""
+    env = _stubs(tmp_path, 1)
+    (tmp_path / "bin" / "opusdec").write_text('#!/bin/bash\necho "not a wav" > "$5"\n')
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (1, b"")
 
 
 def test_the_script_is_where_the_image_installs_it() -> None:

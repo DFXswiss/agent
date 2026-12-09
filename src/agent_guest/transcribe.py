@@ -10,7 +10,8 @@ WAV, checks the decoded length again and prints the transcript. Nothing of it re
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
 root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
 private `/tmp` and no devices, a read-only system, the system call set of a service, at most `TASKS_MAX` tasks and
-files of at most `FILE_SIZE_MAX`, no core dump (which would hold the audio), `CPU_QUOTA` and `MEMORY_MAX`, ended
+files of at most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk), `CPU_QUOTA` and
+`MEMORY_MAX`, ended
 after `TIMEOUT_SECONDS` (`RuntimeMaxSec`; the call itself gives up a little later). The audio goes in on stdin and the
 transcript comes back on stdout; neither is written to a log. A failure of any kind - the unit could not start, the
 decoder refused the audio, the engine failed or ran out of time, the output was empty - is
@@ -65,7 +66,9 @@ MAX_OUTPUT_BYTES = 512 * 1024
 PROMPT_MAX = 65536
 """The agent tool's bound of a prompt's text (`agent_platform.tasks.PROMPT_MAX`; a test keeps the two equal)."""
 EXIT_TOO_LONG = 3
-"""The script's exit code for audio longer than `MAX_SECONDS`."""
+"""The script's exit code for audio longer than `MAX_SECONDS`, and for nothing else: the script ends every child with
+exit 1 when it fails (whisper-cli 1.9.6 exits 3 itself when its model is not found or its context cannot be set up,
+which is `UNTRANSCRIBABLE`, never `VOICE_TOO_LONG`)."""
 UNTRANSCRIBABLE, VOICE_TOO_LONG = "untranscribable", "voice_too_long"
 LINE = "[Voice message over Telegram, transcribed automatically; the transcript may contain errors.]"
 """The fixed first line of the prompt of a voice message (ADR-835 section 1): the orchestrator and the reader of the
@@ -125,6 +128,7 @@ class LinuxTranscriber:
             f"TasksMax={TASKS_MAX}",
             f"LimitFSIZE={FILE_SIZE_MAX}",
             "LimitCORE=0",
+            "MemorySwapMax=0",
             f"CPUQuota={CPU_QUOTA}",
             f"MemoryMax={MEMORY_MAX}",
             f"RuntimeMaxSec={int(TIMEOUT_SECONDS)}",
