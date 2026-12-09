@@ -125,6 +125,10 @@ STARTING = (
 """Session states of a start in flight (ADR-626): placed on the device, not working yet, so the CPU load the device
 reports does not hold the session yet (`Candidate.starting`; a main session waiting at its terminal is left out,
 `starting`)."""
+WORK = "work"
+"""The VM-QUEUE kind of a work VM start."""
+WORK_KINDS = frozenset({WORK})
+"""The starts that make a device's work starts wait (`work_waits`): work starts only."""
 
 
 def starting(connection: Connection, device_ids: list[str]) -> dict[str, int]:
@@ -240,23 +244,25 @@ def _readable_time(text: object) -> datetime | None:
         return None
 
 
-def waited_long(sampled: datetime, entry: object) -> bool:
-    """Whether one entry of a queue is a work start that had waited longer than `WORK_WAIT_SECONDS` at `sampled`; an
-    entry of another kind, of an unexpected shape or with an unreadable `since` proves no wait. Never raises: also the
-    short device of ADR-631 judges each entry with it (`agent_hub.capacity.room.slow_work`)."""
-    if not isinstance(entry, Mapping) or entry.get("kind") != "work":
+def waited_long(sampled: datetime, entry: object, kinds: frozenset[str] = WORK_KINDS) -> bool:
+    """Whether one entry of a queue is a start of one of `kinds` (default a work start, `WORK_KINDS`) that had waited
+    longer than `WORK_WAIT_SECONDS` at `sampled`; an entry of another kind, of an unexpected shape or with an unreadable
+    `since` proves no wait. Never raises: also the short device of ADR-631 judges each entry with it
+    (`agent_hub.capacity.room.slow_work`)."""
+    if not isinstance(entry, Mapping) or entry.get("kind") not in kinds:
         return False
     since = _readable_time(entry.get("since"))
     return since is not None and (sampled - since).total_seconds() > WORK_WAIT_SECONDS
 
 
-def work_waits(sampled: datetime, entries: object) -> bool:
-    """Whether a fresh VM start queue sampled at `sampled` (`fresh_queues`) holds a work start that had waited longer
-    than `WORK_WAIT_SECONDS` then (module docstring). Never raises for stored entries: an entry list of another type
-    proves no wait, an unreadable entry is passed over and the others are still judged."""
+def work_waits(sampled: datetime, entries: object, *, kinds: frozenset[str] = WORK_KINDS) -> bool:
+    """Whether a fresh VM start queue sampled at `sampled` (`fresh_queues`) holds a start of one of `kinds` (default a
+    work start, `WORK_KINDS`) that had waited longer than `WORK_WAIT_SECONDS` then (module docstring). Never raises for
+    stored entries: an entry list of another type proves no wait, an unreadable entry is passed over and the others are
+    still judged."""
     if not isinstance(entries, list):
         return False
-    return any(waited_long(sampled, entry) for entry in entries)
+    return any(waited_long(sampled, entry, kinds) for entry in entries)
 
 
 def fresh_queues(connection: Connection, device_ids: list[Any], now: datetime) -> dict[Any, tuple[datetime, object]]:

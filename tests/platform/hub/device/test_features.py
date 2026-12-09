@@ -20,11 +20,28 @@ from tests.platform.hub.conftest import HubHarness
         (" log.admit , beta_1,log.admit ", ("beta_1", "log.admit")),
         ("Log.Admit,-x,.y,a b,é", ()),
         ("a" * 32 + "," + "b" * 33, ("a" * 32,)),
-        (",".join(f"f{i:02d}" for i in range(40)), tuple(f"f{i:02d}" for i in range(features.MAX_FEATURES))),
+        (
+            ",".join(f"f{i:02d}" for i in range(features.MAX_FEATURES + 8)),
+            tuple(f"f{i:02d}" for i in range(features.MAX_FEATURES)),
+        ),
     ],
 )
 def test_parse_features(value: str | None, expected: tuple[str, ...]) -> None:
     assert features.parse_features(value) == expected
+
+
+def test_every_token_of_a_fully_configured_runner_fits() -> None:
+    """A runner with every GitHub way and a CI area announces all its tokens; none is cut off by the bound."""
+    announced = (
+        *runner_ws.FEATURES,
+        runner_ws.DEVICE_FLOW,
+        runner_ws.OAUTH_APP,
+        runner_ws.OPERATOR_GITHUB,
+        runner_ws.CI_CHECKS,
+    )
+    assert len(set(announced)) == len(announced) < features.MAX_FEATURES
+    assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
+    assert features.CI_CHECKS in announced
 
 
 def test_the_full_announcement_of_a_runner_is_kept_whole() -> None:

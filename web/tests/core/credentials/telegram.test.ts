@@ -17,6 +17,7 @@ import { setProfile } from '../../../src/core/store/slices/me';
 import { blockOrg, setLog } from '../../../src/core/store/slices/orgs';
 import { botIdOf, isTelegramBotBody, MAX_ACCOUNTS, TOKEN_RE } from '../../../src/core/credentials/telegram-body';
 import {
+  cancelLink,
   codeHash,
   connectTelegram,
   COUNTER_MAX,
@@ -515,6 +516,11 @@ describe('the link of a Telegram account', () => {
     expect(validRequestBody('telegram.link', { code_hash: 'ABCD2345' }, false)).toBe(false);
     expect(validRequestBody('telegram.link', { code_hash: HASH, code: 'ABCD2345' }, false)).toBe(false);
     expect(validRequestBody('telegram.link', {}, false)).toBe(false);
+    // the follow-up `{cancel: true}` (`cancelLink`), valid only as a follow-up
+    expect(validRequestBody('telegram.link', { cancel: true }, true)).toBe(true);
+    expect(validRequestBody('telegram.link', { cancel: true }, false)).toBe(false);
+    for (const other of [{ cancel: false }, { cancel: 'true' }, { cancel: 1 }, {}, { cancel: true, code_hash: HASH }])
+      expect(validRequestBody('telegram.link', other, true), JSON.stringify(other)).toBe(false);
     expect(checkResponseBody('telegram.link', { step: 'done' })).toEqual({ step: 'done' });
     expect(checkResponseBody('telegram.link', { step: 'done', valid: true })).toBeNull();
     expect(checkResponseBody('telegram.link', { step: 'progress', stage: 'verified' })).toBeNull();
@@ -576,6 +582,22 @@ describe('the link of a Telegram account', () => {
     await expect(startLink(t.context, stranger.id, 'ABCD2345')).rejects.toMatchObject({
       code: 'device_not_assigned',
     });
+  });
+
+  it('cancels an open link with the follow-up {cancel: true} to the same device', async () => {
+    const { t } = await telegramWorld();
+    t.client.on('POST /v1/device-requests', (sent) => ({
+      request_id: (sent as { envelope: { header: { id: string } } }).envelope.header.id,
+      state: 'pending',
+    }));
+    const prepared = await startLink(t.context, t.device.id, 'ABCD2345');
+    await cancelLink(t.context, prepared);
+    const posted = t.client.of('POST /v1/device-requests');
+    expect(posted).toHaveLength(2);
+    const envelope = (posted[1]!.body as { envelope: { header: Record<string, unknown> } }).envelope;
+    expect(envelope.header).toMatchObject({ kind: 'telegram.link', device: t.device.id, follows: prepared.id });
+    const plain = await openRequest(t.device.identity.kem, envelope as never, b64uDecode(t.me.identity.public().sig));
+    expect(JSON.parse(fromUtf8(plain))).toEqual({ cancel: true });
   });
 });
 
