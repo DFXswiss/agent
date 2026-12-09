@@ -2415,9 +2415,14 @@ what the runner does: it carries the order out and reports facts.
   or resume the same session concurrently). The occasion to act is the session's access order:
   a new order of the kind the session runs on is provisioned in place by the gateway renewal
   (`model.gateways.ordered_target`: another subscription of the organization, or the owner's record after one; the
-  model stays); an order of another kind pauses the session like a credit pause (`runner.model_pause`, kind
+  model stays, and the session's row then names the access it runs on - `runner.session.model_label` and
+  `model_key`, `gateways.taken` -, so the usage of its requests, the continuation sentence and its next pause never
+  name the former subscription); an order of another kind pauses the session like a credit pause (`runner.model_pause`, kind
   `switch`; interrupt, suspend under the deliverer's lock) and resumes it at once on the ordered access after the
-  runner's check; an order with a wait suspends it with `error_code` `model_quota_exhausted` and the hub's
+  runner's check - also when the catalog of that kind does not serve the session's required model
+  (`ordered.outcome`: `Unserved`, told apart from an order without an access): the session never keeps running on
+  the access the order left, its resume reports `access_refused` (`model_not_served`) and takes the hub's next
+  order; an order with a wait suspends it with `error_code` `model_quota_exhausted` and the hub's
   `wait_until` and `dfx_choice` in its transition (sent only to a hub with `model_fallback.api >= 1`); an order
   without an access, and an ordered access the check refuses (`access_refused`), are withdrawn at once. The pause
   ends when the order names an access without a wait; the runner computes no release time of its own. A session that

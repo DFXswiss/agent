@@ -26,7 +26,11 @@ between the access kinds and looks for no other access. The occasion to act is t
    runner's own check (`model.ordered.attempt`) and, when a turn was interrupted, the session gets the sentence
    below. When that check refuses the order, the resume answers `retry` at once and the pause stays open: **this
    step never waits for the hub's next order** - it runs inside the reconcile engine, where no new device state
-   can arrive meanwhile -, and its next run resumes the session on the order the device state names then;
+   can arrive meanwhile -, and its next run resumes the session on the order the device state names then. An
+   order of another kind whose catalog does not serve the session's required model is such an order
+   (`ordered.outcome`: `Unserved`, never mistaken for an order without an access): the session is paused all the
+   same and never keeps running on the access the order left, and the refusal is reported (`access_refused`,
+   `model_not_served`);
 4. **a wait** - the session is suspended with the reason `model_quota_exhausted` and, towards a hub with
    `model_fallback.api`, the hub's `until` and `dfx_choice` in its transition; prompts that arrive meanwhile stay
    pending (`billing.pause.deferred`);
@@ -242,6 +246,8 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
     outcome = ordered.outcome(env, wanted)
     if outcome is None:
         return False  # an order without an access: the renewal withdraws it (`model.gateways`)
+    # an order whose access does not serve the session's model (`ordered.Unserved`) names an access all the same:
+    # the session leaves the one it runs on like for any other kind, and its resume reports the refusal
     label, _key = await label_of(env, session)
     wait = isinstance(outcome, Wait)
     # until when the access the session ran on is used up, as its order says (`cause.former`)
@@ -368,8 +374,9 @@ async def carry_on(deliverer: Any, session: LocalSession, pause: pauses.Pause) -
                 assert current is not None  # listed by this run; only this device ends it
                 if current.state not in SUSPENDABLE or not await _pause_guest(env, current, pause):
                     return waiting
-    if waiting and not isinstance(outcome, Resolved):
+    if waiting and not isinstance(outcome, (Resolved, ordered.Unserved)):
         return True
+    # the order names an access: the resume provisions it, or - when the runner's check refuses it - reports that
     return await _continue(deliverer, session.id, pause)
 
 

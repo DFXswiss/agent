@@ -30,12 +30,13 @@ from agent_runner.model import (
     session_request,
     tasks,
 )
+from agent_runner.prompts.resume import desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions.records import time_text
 
 from ..sessions.kit import ORG, desired, session_id
-from .fallback_kit import AT, HOUR, FKit, listed, on_file, order, state
-from .kit import ALICE, api_key_body, store_record
+from .fallback_kit import AT, HOUR, FKit, listed, on_file, on_platform, order, state
+from .kit import ALICE, FLASH, api_key_body, store_record
 from .test_operator import pool_dir, put, token
 from .test_orders import NEXT_S, POLL_S, case, obeying, ran_on, secret, started, waiting
 
@@ -335,6 +336,93 @@ def test_the_step_never_waits_for_the_next_order_of_a_refused_resume(
         assert found.guest.texts() == [fallback.sentence("operator", "platform", None)]
         assert orders.memory(context).refusals == {}
         assert not pauses.held(context, sid)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_order_of_another_kind_that_does_not_serve_the_required_model_is_never_ignored(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A running main session with a required model gets an order for another access kind whose catalog does not
+    serve that model. `ordered.outcome` answered None for it, as for an order without an access - which the step
+    leaves to the renewal, and the renewal keeps the gateway of a main session for an order of another kind: the
+    session ran on, on the access the order had left, and nobody was told. Now the order is carried out like any
+    order of another kind: the session is paused, its resume reports the refusal (`access_refused`,
+    `model_not_served`), and the hub's next order continues it."""
+    real_times_and_no_sleep(monkeypatch)
+    required = {"model_id_pref": FLASH, "model_required": True}
+
+    async def body(found: FKit) -> None:
+        env, context = found.kit.session_env, found.context
+        env.clock = lambda: 5000.0
+        sid = await started(found, 1, on_platform(), **required)
+        unserved = order(2, former=ran_on("platform", "unusable"))
+        found.set_desired(obeying(listed(1, unserved, **required)))
+        wanted = desired_of(env, await found.stored(sid))
+        assert ordered.outcome(env, wanted) == ordered.Unserved(orders.MODEL_NOT_SERVED)
+        # the renewal alone keeps the gateway of a main session for an order of another kind ...
+        await gateways.refresh(env, await found.stored(sid))
+        assert (await found.stored(sid)).state == "working"
+        assert await found.kit.of_kind("access_refused") == []
+        # ... so the step carries the order out: paused, and the resume's own check reports the refusal
+        await fallback.run_once(found.deliverer)
+        refused = [{"session_id": sid, "seq": 2, "reason": orders.MODEL_NOT_SERVED}]
+        assert await found.kit.of_kind("access_refused") == refused
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.interrupted, pause.from_access) == (pauses.SWITCH, True, "platform")
+        assert pauses.held(context, sid)
+        assert (await found.stored(sid)).state == "resuming"
+        assert controls(found, sid) == ["interrupt", "suspend"]
+        # the same order at the next run: the pause stays open, the refusal is reported once
+        await fallback.run_once(found.deliverer)
+        assert await found.kit.of_kind("access_refused") == refused
+        assert await found.pause_row(sid) is not None
+        # the hub decides again without the refused access: the session continues on its next order
+        found.set_desired(obeying(listed(1, on_platform(3), **required)))
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(sid) is None
+        assert (await found.stored(sid)).model_access == "platform"
+        assert found.guest.texts() == [fallback.AVAILABLE]
+        assert not pauses.held(context, sid)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_wait_and_a_withdrawal_carry_an_order_the_check_refuses_out_as_well(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other readers of `ordered.outcome`: a session that waits is resumed when its order names an access - also
+    one the runner's check refuses, which the resume then reports instead of the session waiting for good -, and a
+    session whose access was withdrawn is paused for such an order, not failed (`gateways._paused`)."""
+    real_times_and_no_sleep(monkeypatch)
+    required = {"model_id_pref": FLASH, "model_required": True}
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        env.clock = lambda: 5000.0
+        # a session that waits on DFX access
+        sid = await started(found, 1, on_platform(), **required)
+        found.set_desired(obeying(listed(1, {**on_platform(2), "wait": waiting(AT + HOUR)}, **required)))
+        await fallback.run_once(found.deliverer)
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, (await found.stored(sid)).state) == (pauses.WAIT, "suspended")
+        # the order waits no more and names an access that does not serve the model: resumed, refused, reported
+        found.set_desired(obeying(listed(1, order(3), **required)))
+        await fallback.run_once(found.deliverer)
+        assert await found.kit.of_kind("access_refused") == [
+            {"session_id": sid, "seq": 3, "reason": orders.MODEL_NOT_SERVED}
+        ]
+        assert await found.pause_row(sid) is not None
+        # a running session whose access is withdrawn while its order names such an access: a switch pause
+        other = await started(found, 2, on_platform(), **required)
+        found.set_desired(obeying(listed(1, order(3), **required), listed(2, order(2), **required)))
+        await gateways.withdraw(env, await found.stored(other), gateways.ORDERED)
+        paused = await found.pause_row(other)
+        assert paused is not None
+        assert (paused.kind, paused.until) == (pauses.SWITCH, None)
+        assert ("failed", access.UNAVAILABLE) not in await found.kit.transitions(other)
 
     case(store_dsn, tmp_path, body)
 

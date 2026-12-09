@@ -34,8 +34,10 @@ This is the only way a session of this device gets a model access:
   with the order the device state names then (`prompts.resume`), and a pause of `model.fallback` stays open
   meanwhile.
 - `outcome(env, desired)` - what a start or resume would get now, without provisioning anything: the access of the
-  order, its wait, or nothing. The steps that pause and continue running sessions (`model.fallback`,
-  `model.gateways`) read the hub's decision through it.
+  order, its wait, `Unserved` when the catalog of the ordered access does not serve the session's model (the check
+  would refuse it), or nothing. The steps that pause and continue running sessions (`model.fallback`,
+  `model.gateways`) read the hub's decision through it: an order of another kind is never ignored because its
+  access cannot serve the model - the session is paused, and its resume reports the refusal.
 - `away(env, model_access, desired)` - a running session's order names another access kind than the one it runs
   on, a wait or no access: the session is paused and resumed on what the order names (`model.fallback`). An order
   of the same kind is provisioned in place by the renewal (`model.gateways.target`).
@@ -44,7 +46,7 @@ This is the only way a session of this device gets a model access:
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, selection
@@ -327,10 +329,21 @@ def key_of(env: Any, desired: Desired, order: Order) -> str | None:
     return access.dfx_key(env) if order.kind == "platform" else None
 
 
-def outcome(env: Any, desired: Desired) -> Resolved | Wait | None:
+@dataclass(frozen=True)
+class Unserved:
+    """`outcome` of an order that names an access the runner's own check refuses before anything is opened: the
+    catalog of the ordered access does not serve the session's model (`reason`: the reason of `access_refused`). It
+    is no order without an access: the order names one, so the session leaves the access it runs on and its resume
+    reports the refusal and takes the hub's next order (`attempt`)."""
+
+    reason: str
+
+
+def outcome(env: Any, desired: Desired) -> Resolved | Wait | Unserved | None:
     """What a start or resume of the session would get now by its order (module docstring): a wait while the order
-    waits, else its access (the label and the access key only: nothing is opened), None without an order or an
-    access."""
+    waits, else its access (the label and the access key only: nothing is opened) - or `Unserved` when the catalog
+    of that access does not serve the session's model, so the caller can tell an order the check refuses from an
+    order that names nothing -, None without an order or an access."""
     order = current(env, desired)
     if order is None:
         return None
@@ -340,8 +353,8 @@ def outcome(env: Any, desired: Desired) -> Resolved | Wait | None:
         return None
     try:
         choice = _choice(env, desired, order)
-    except Refused:
-        return None
+    except Refused as refused:
+        return Unserved(refused.reason)
     stamp = Stamp(access=order.kind, owner_id=desired.owner_id)
     return Resolved(choice=choice, credential={}, stamp=stamp, label=str(order.label), key=key_of(env, desired, order))
 

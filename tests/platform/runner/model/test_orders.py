@@ -314,8 +314,10 @@ def test_every_kind_of_order_is_provisioned_as_ordered(store_dsn: str, tmp_path:
         assert held == access.Wait(until=AT + HOUR, choice=True)
         assert ordered.outcome(env, give(found, 1, None)) is None
         assert ordered.outcome(env, give(found, 1, order(7, None, None, reason="model_access_unavailable"))) is None
+        # an order whose access does not serve the required model names an access all the same: it is told apart
+        # from an order without one, so no caller takes it for "nothing to do"
         unserved = give(found, 1, order(8), model_id_pref=FLASH, model_required=True)
-        assert ordered.outcome(env, unserved) is None
+        assert ordered.outcome(env, unserved) == ordered.Unserved(orders.MODEL_NOT_SERVED)
 
     case(store_dsn, tmp_path, body)
 
