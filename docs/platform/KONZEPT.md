@@ -2141,7 +2141,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   regulären Heartbeat (alle 15 Sekunden; ein vorgezogener Heartbeat trägt keine Messung) die echte CPU-Auslastung und die RAM-Auslastung des ganzen Geräts
   (`agent_runner/vm/hostload.py`) und meldet beide; der Hub berechnet daraus eine Auslastung je Gerät, den
   grösseren der beiden Werte (`agent_hub.scheduler.core.score`), speichert jede Messung unveränderlich
-  (`hub.device_load`, Migration `0100_device_load`) und gibt eine neue Session dem aufnahmefähigen Gerät mit der
+  (`hub.device_load`, Migration `0101_device_load`) und gibt eine neue Session dem aufnahmefähigen Gerät mit der
   niedrigsten gespeicherten Auslastung, bei Gleichstand dem mit der kleinsten Geräte-ID (`core.choose`). Ein Gerät
   ohne Messung der letzten 30 Sekunden bekommt keine neue Session. Die Reihenfolge von ADR-626 und die eigene
   Ablehnung des Runners nach CPU- und Speichergrenzen sind entfernt. Offen bleibt der zweite Schritt der Umstellung

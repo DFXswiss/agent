@@ -144,7 +144,7 @@ def _row(table: str) -> dict[str, Any]:
             "price_version": 1,
             "quantity": "{}",
         },
-        # the load measurements of the devices (ADR-819 section 3, migration 0100_device_load); `device_id` refers to
+        # the load measurements of the devices (ADR-819 section 3, migration 0101_device_load); `device_id` refers to
         # a device row, which `_insert` creates first
         "device_load": {
             "device_id": new(),
