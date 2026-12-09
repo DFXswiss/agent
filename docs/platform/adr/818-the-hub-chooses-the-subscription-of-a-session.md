@@ -182,7 +182,9 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   the child's access for - the request's, else the task's, both required, else the owner's default - and the runner
   starts the child on it.
 - **The runner checks, and never chooses** (ADR-090 §3). For an order of `source` `shared` it opens **only the ordered
-  record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter - and checks that
+  record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the
+  ordered records it opens only those its live sessions are bound to, to check their sealed use while a gateway
+  holds their token (a session without an order, a child whose order waits without an access) - and checks that
   the row of `subscriptions.shared` names the session's organization, that the sealed use allows it, that the record
   verifies and that its token is current. For `own` it checks that the record opens on this device, for `file` that
   the file is its own and readable. If a check fails, it provisions nothing for that order and reports

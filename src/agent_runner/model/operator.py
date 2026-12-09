@@ -33,8 +33,10 @@ runner log and the metrics.
   that served it, `model.served`); nothing is decided with it.
 - **Shared subscriptions** (KOR-69, ADR-090 section 3): further Claude subscriptions of users that the desired state
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`) - **only the
-  records an access order of this device names** (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5):
-  a listed record nobody is ordered onto is never opened. The record is fetched and verified like every record of its
+  records an access order of this device names** (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5)
+  **and the records its live sessions are bound to** (the gateway of such a session holds the record's token, so
+  its sealed use is checked for as long as it does - also without an order): a listed record nobody is ordered onto
+  and no session runs on is never opened. The record is fetched and verified like every record of its
   owner (`credentials.subscriptions`) and used only for a session of an organization that both the hub releases it
   for - `orgs` of its row, the one rule of the hub's list and of the placement (ADR-788; a row without valid `orgs`
   releases nothing for a new session, `Pool.former`) - and its **sealed** `use` allows - `orgs` names it, or `pool`
@@ -645,9 +647,14 @@ def _expired(pool: Pool, name: str) -> bool:
 
 async def refresh_shared(context: Any, pool: Pool) -> None:
     """The shared subscriptions of the desired state as entries of the pool, with the organizations the hub releases
-    each for (`Pool.released`; module docstring). Only the records an access order of this device names are opened
-    (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5): a listed record nobody is ordered onto is
-    no entry and its record is never opened - so towards a hub that sends no orders (`orders.obeys`) none is."""
+    each for (`Pool.released`; module docstring). Only the records an access order of this device names
+    (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5) and the records its live sessions are
+    bound to (`Pool.bindings`) are opened: a listed record nobody is ordered onto and no session runs on is no entry
+    and its record is never opened. A bound record is opened without an order - a hub that sends none
+    (`orders.obeys`), a session whose entry carries none, a subagent whose order waits without an access -, because
+    the session's gateway holds its token: only the opened record says whether its sealed use still allows the
+    session's organization (`Pool.ended`, ADR-788 section 4). Opening it offers it to nobody: this device chooses
+    no entry."""
     desired = _desired(context)
     found = listed_shared(desired)
     listed = found or []
@@ -659,10 +666,11 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     # running on it keeps the former rules (`former`) and has no known end (`ended`)
     pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)
     ordered = orders.records(context, desired) if orders.obeys(desired) else frozenset()
+    held = {name[len(SHARED_PREFIX) :] for name in pool.bindings.values() if name.startswith(SHARED_PREFIX)}
     kept = {
         SHARED_PREFIX + record_id
         for record_id, owner, _orgs in listed
-        if record_id in ordered and await _shared_entry(context, pool, record_id, owner)
+        if record_id in ordered | held and await _shared_entry(context, pool, record_id, owner)
     }
     for name in [name for name in pool.shared if name not in kept]:
         del pool.shared[name]

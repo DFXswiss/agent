@@ -65,17 +65,21 @@ A session's gateway holds the credential it was provisioned with at the start (`
   this is `ordered_target`; `bound_target` is what is left for a bound session **without an order** - a hub that
   sends none (`subscriptions.api` below 6, ADR-818 section 7: sessions that already run keep what they hold) or a
   session the device state does not list: the same entry again when this device still reads a token from it, else
-  the gateway keeps what it holds - also a further subscription whose record this device no longer opens because no
-  order names it (`operator.refresh_shared`), while the hub's list still names it for the session. The owner's
-  record does not matter for a bound session (a purge of it does not withdraw it).
+  the gateway keeps what it holds - also a further subscription whose record this device cannot open right now,
+  while the hub's list still names it for the session. The record of a further subscription a live session is bound
+  to is opened and verified whether an order names it or not (`operator.refresh_shared`): the session runs on its
+  token, and only the opened record says whether its sealed use still allows the session's organization. The
+  owner's record does not matter for a bound session (a purge of it does not withdraw it).
 - **Ended release** (ADR-788 section 4): the gateway never keeps the token of a subscription the hub's list no longer
-  shows for the session's organization. For a session with an order the runner's own check of the ordered entry
-  finds it (`ordered.entry`: `not_released`, `sealed_use`) and the access is withdrawn as above. For a bound session
-  without an order `bound_target` applies the same test (`operator.Pool.ended`: the hub's list - the one rule of the
-  page "Subscriptions" and of the placement - no longer names the organization for this device, also when the device
-  lost the owner's key eligibility, or the sealed use no longer allows it): `ENDED`, not `KEEP` - the access is
-  withdrawn at once, every further request is refused, and the session fails (it has no order that says what comes
-  next). A pool that has read no list yet, an entry that is still released but cannot be opened right now and an
+  shows for the session's organization. For a session whose order names an access the runner's own check of the
+  ordered entry finds it (`ordered.entry`: `not_released`, `sealed_use`) and the access is withdrawn as above. For a
+  bound session without an order `bound_target` applies the same test (`operator.Pool.ended`: the hub's list - the
+  one rule of the page "Subscriptions" and of the placement - no longer names the organization for this device, also
+  when the device lost the owner's key eligibility, or the sealed use of the opened record no longer allows it):
+  `ENDED`, not `KEEP` - the access is withdrawn at once, every further request is refused, and the session fails (it
+  has no order that says what comes next). A subagent whose order waits without an access gets that test as well,
+  before its gateway keeps what it holds (`_without_access`): its order names no entry a check could refuse. A pool
+  that has read no list yet, an entry that is still released but cannot be opened right now and an
   entry listed without `orgs` (a hub before ADR-788) keep what they hold; an entry a list with an unreadable row does
   not name (`Pool.unsettled`) is neither ended nor revoked. When the organization may no longer use the operator's
   subscriptions at all, the access is withdrawn.
@@ -190,7 +194,9 @@ async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, or
       waits** (no access, with the hub's `until`: every access it may use is used up, ADR-081 section 4): `KEEP` -
       a subagent is never paused, its turn ends on the provider's refusal and its continuation is aligned with that
       `until` (`model.fallback.check`, `retry.align`; 05-runner.md section 10.7), so the access it runs on is the one
-      it continues on. Only an order without an access **and without a wait** takes a subagent's access away;
+      it continues on. Only an order without an access **and without a wait** takes a subagent's access away - and
+      an ended release of the shared subscription its gateway is bound to (`ENDED`, `_without_access`): a wait never
+      keeps the token of a subscription that is no longer released for the session's organization;
     - an order of another kind than the session runs on: `KEEP` for a main session - the step `model_fallback`
       suspends it and its resume provisions the order (`model.ordered.away`). A **subagent** is never suspended by
       that step. A kind of the upstream its gateway reaches (`IN_PLACE`: the own subscription, the own API key, a
@@ -207,7 +213,7 @@ async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, or
       is refused as above."""
     child = session.depth > 0
     if order.kind is None:
-        return _without_access(env, session, order)
+        return await _without_access(env, session, order)
     same = order.kind == session.model_access
     if not same and not child:
         return KEEP
@@ -222,13 +228,29 @@ async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, or
         return REFUSED
 
 
-def _without_access(env: SessionEnv, session: LocalSession, order: orders.Order) -> str:
+async def _without_access(env: SessionEnv, session: LocalSession, order: orders.Order) -> str:
     """`ordered_target` of an order without an access: `KEEP` for a subagent whose order waits - it waits on the
-    access it runs on, and its continuation is aligned with the order's `until` -, else `ORDERED`."""
+    access it runs on, and its continuation is aligned with the order's `until` -, else `ORDERED`. The waiting
+    subagent keeps no token of an ended release either (ADR-788 section 4): its order names no entry the runner's
+    check of an order could refuse, so the entry its gateway is bound to gets the test of a session without an order
+    (`_release_ended`) first - `ENDED` takes the access away at once."""
     if session.depth > 0 and order.until is not None:
+        name = await operator.bound(env.context, session.id) if session.model_access == "subscription" else None
+        if name is not None and await _release_ended(env, session, name):
+            _line(env, f"shared_release_ended session_id={session.id} file={name} seq={order.seq}")
+            return ENDED
         return KEEP
     _line(env, f"order_without_access session_id={session.id} seq={order.seq}")
     return ORDERED
+
+
+async def _release_ended(env: SessionEnv, session: LocalSession, name: str) -> bool:
+    """The entry `name` a session is bound to is a shared subscription that is no longer released for any
+    organization the session may be served for, by the pool read again now (`operator.refreshed`, which opens the
+    records live sessions are bound to; `_ended`)."""
+    pool = await operator.refreshed(env.context)
+    assert pool is not None  # `operator.bound` found a binding
+    return _ended(pool, name, await hosted.of_session(env.context, session))
 
 
 async def _other_kind(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target:
@@ -350,7 +372,7 @@ async def bound_target(
         if _ended(pool, name, orgs):
             _line(env, f"shared_release_ended session_id={session.id} file={name}")
             return ENDED
-        # gone, unreadable or not opened (no order names it): the gateway keeps what it holds until the next order
+        # gone, unreadable or not opened right now: the gateway keeps what it holds until the next order
         pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
         return KEEP
     pool.reported.pop(f"kept:{session.id}", None)
@@ -374,8 +396,9 @@ def _not_served(
 ) -> str | None:
     """`target` of a bound session none of whose organizations the pool serves any more: `ENDED` for an ended release,
     `KEEP` while a list with an unreadable row leaves it unknown (ADR-788 section 4) and for a further subscription
-    the list still names for the session whose record was not opened for want of an order (ADR-818 section 7: a
-    session that already runs keeps what it holds), else None (no longer approved)."""
+    the list still names for the session whose record could not be opened now - a failed fetch, an expired token, a
+    record that does not verify right now (ADR-818 section 7: a session that already runs keeps what it holds) -,
+    else None (no longer approved)."""
     if _ended(pool, name, orgs):
         _line(env, f"shared_release_ended session_id={session.id} file={name}")
         return ENDED
@@ -383,9 +406,9 @@ def _not_served(
         pool.note(f"kept:{session.id}", name, f"shared_list_unreadable session_id={session.id} file={name}")
         return KEEP
     if name not in pool.shared and (name in pool.unknown or any(pool.lists(name, org) for org in orgs)):
-        # the hub's list still names the further subscription for the session, and this device did not open its
-        # record only because no order names it (`operator.refresh_shared`: a hub that sends no orders, or an entry
-        # without one). Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
+        # the hub's list still names the further subscription for the session, and this device could not open its
+        # record now (`operator.refresh_shared` opens the record a live session is bound to, with or without an
+        # order). Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
         pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
         return KEEP
     _line(env, f"operator_access_revoked session_id={session.id}")

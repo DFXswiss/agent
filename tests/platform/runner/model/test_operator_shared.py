@@ -317,7 +317,7 @@ def test_a_binding_to_a_shared_subscription_is_seen_after_a_restart(
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
         record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
-        sid = "01930005-0000-7000-8000-000000000001"
+        sid = SID
         async with env.pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s)", (sid, "sub-" + record)
@@ -371,38 +371,68 @@ def test_a_listed_record_that_cannot_serve_is_no_entry(store_dsn: str, monkeypat
     run(store_dsn, body)
 
 
+SID = "01930005-0000-7000-8000-000000000001"
+
+
 def test_a_bound_session_whose_use_no_longer_allows_its_organization_is_never_moved_by_this_device(
-    monkeypatch: pytest.MonkeyPatch,
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-788 section 4 and ADR-818 section 1: the sealed use of the entry a session without an order is bound to no
-    longer allows its organization. The gateway never keeps that token (`ENDED`) - and this device takes no other
-    entry in its place, though `sub-b` would serve the organization: what the session runs on next is the hub's
-    order."""
-    pool = shared_pool()
-    add_shared(pool, "sub-a", orgs=(OTHER,))
-    add_shared(pool, "sub-b", orgs=(ORG,))
-    bound: list[tuple[str, str]] = []
+    """ADR-788 section 4 and ADR-818 section 1, through the real `refresh_shared`: the sealed use of the record a
+    session without an order is bound to no longer allows its organization, while the hub's list still names the
+    organization. No order names the record - the hub sends none, or none for this session -, so it is opened for
+    the binding: only the opened record shows the sealed use. The gateway never keeps that token (`ENDED`) - and this
+    device takes no other entry in its place, though another listed subscription would serve the organization: that
+    one is not even opened, and what the session runs on next is the hub's order. Red before: without an order no
+    record was opened, the pool knew no sealed use, and the session kept the token (`KEEP`)."""
 
-    async def refreshed(_context: Any) -> Pool:
-        return pool
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        other = hub.add(subscription_body(token=token(8), use={"pool": False, "orgs": [ORG]}), owner=BOB)
+        name = "sub-" + record
+        rows = [
+            {"subscription_id": listed, "owner_id": owner, "orgs": [ORG]}
+            for listed, owner in ((record, ALICE), (other, BOB))
+        ]
+        senv = SimpleNamespace(
+            context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n")
+        )
+        session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
 
-    async def bind(_context: Any, _pool: Pool, session_id: str, name: str) -> None:
-        bound.append((session_id, name))
+        async def target(api: int, *sessions: Any) -> Any:
+            desired = {"subscriptions": {"api": api, "shared": rows}, "sessions": list(sessions)}
+            service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+            monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+            return await gateways.bound_target(cast(Any, senv), cast(Any, session), name)
 
-    monkeypatch.setattr(operator, "refreshed", refreshed)
-    monkeypatch.setattr(operator, "bind", bind)
-    monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
-    monkeypatch.setattr(provision, "owner_credential", lambda **_kw: {"auth_value": "x"})
-    context = SimpleNamespace(log=io.StringIO())
-    env = SimpleNamespace(context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n"))
-    session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
-    target = asyncio.run(gateways.bound_target(cast(Any, env), cast(Any, session), "sub-a"))
-    assert (target, bound) == (gateways.ENDED, [])
-    assert "shared_release_ended session_id=s1 file=sub-a" in context.log.getvalue()
-    # on the entry that serves its organization it stays: the same entry, provisioned from its current token
-    stays = asyncio.run(gateways.bound_target(cast(Any, env), cast(Any, session), "sub-b"))
-    assert stays == (access.Stamp("subscription", ALICE, operator=("sub-b", (0, 0, 1, 0))), {"auth_value": "x"})
-    assert bound == []
+        monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
+        monkeypatch.setattr(provision, "owner_credential", lambda **_kw: {"auth_value": "x"})
+        monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=senv))
+        senv.desired = {"subscriptions": {"api": 5, "shared": rows}, "sessions": []}
+        pool = operator.ensure(context)
+        assert pool is not None
+        await operator.bind(context, pool, SID, name)
+        # the sealed use allows the organization: the session stays on the entry, provisioned from its current token
+        stamp = access.Stamp("subscription", ALICE, operator=(name, (0, 0, 1, 0)))
+        assert await target(5) == (stamp, {"auth_value": "x"})
+        assert (sorted(pool.shared), pool.uses[name].orgs) == ([name], frozenset({ORG}))
+        # the owner seals another use: the new version of the record no longer allows the session's organization
+        hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [OTHER]}), owner=ALICE, version=2,
+                record_id=record)  # fmt: skip
+        await subscriptions.sync_owner(context, ALICE)
+        for api, sessions in ((5, ()), (6, ()), (6, ({"session_id": SID},))):
+            assert await target(api, *sessions) == gateways.ENDED
+        assert pool.uses[name].orgs == frozenset({OTHER})
+        assert context.log.getvalue().count(f"shared_release_ended session_id={SID} file={name}") == 3
+        # ... also while the pool still serves the organization otherwise (the operator's token files): the ended
+        # entry is taken away all the same, and no file is taken in its place
+        pool.orgs = frozenset({ORG})
+        assert (pool.serves(ORG), await target(5)) == (True, gateways.ENDED)
+        # no other entry was taken in its place: the session is bound as it was, and the listed subscription that
+        # would serve its organization was never fetched or opened
+        assert (pool.bindings, sorted(pool.shared), hub.asked.count(other)) == ({SID: name}, [name], 0)
+
+    run(store_dsn, body)
 
 
 def test_a_bound_session_whose_organization_no_entry_serves_any_more(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -448,21 +478,22 @@ def test_a_session_bound_to_a_further_subscription_keeps_what_it_holds_without_a
 ) -> None:
     """ADR-818 section 7: towards a hub that sends no orders (`subscriptions.api` below 6) and for a session whose
     entry carries none, a session that already runs keeps what its gateway holds. A session bound to a further
-    subscription is the hard case: without an order `refresh_shared` - the real one here - opens no record, so the
-    entry leaves the pool, and when nothing else of the pool serves the organization the access looked revoked. It is
-    not: the hub's list still names the subscription for the session, and this device knows nothing against it. The
-    release that really ended still takes the token away (ADR-788 section 4)."""
+    subscription is the hard case: no order names its record. `refresh_shared` - the real one here - opens the
+    record for the binding, so the session is renewed from the same entry; and while the record cannot be opened
+    right now the entry leaves the pool, nothing else of the pool serves the organization, and the access looked
+    revoked. It is not: the hub's list still names the subscription for the session, and this device knows nothing
+    against it. The release that really ended still takes the token away (ADR-788 section 4)."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
         record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
         name = "sub-" + record
         row = {"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]}
-        entry = {"session_id": "s1", "access": on_record(record)}
+        entry = {"session_id": SID, "access": on_record(record)}
         senv = SimpleNamespace(
             context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n")
         )
-        session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
+        session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
 
         async def target(desired: dict[str, Any]) -> Any:
             service = SimpleNamespace(env=SimpleNamespace(desired=desired))
@@ -480,21 +511,37 @@ def test_a_session_bound_to_a_further_subscription_keeps_what_it_holds_without_a
         pool = operator.pool_for(context)
         assert pool is not None
         assert sorted(pool.shared) == [name]
-        # a hub that sends no orders - whatever the entry carries - and a hub that sent none for this session: no
-        # record is opened any more, nothing of the pool serves the organization, and the gateway keeps what it holds
-        for desired in (state(5, entry), state(5), state(6), state(6, {"session_id": "s1"})):
+        await operator.bind(context, pool, SID, name)
+        # a hub that sends no orders - whatever the entry carries - and a hub that sent none for this session: the
+        # record the session is bound to is opened all the same, and the session stays on the same entry
+        unordered = (state(5, entry), state(5), state(6), state(6, {"session_id": SID}))
+        for desired in unordered:
+            assert await target(desired) == (stamp, {"auth_value": "x"})
+            assert (sorted(pool.shared), sorted(pool.uses), pool.serves(ORG)) == ([name], [name], True)
+        # the record cannot be opened right now (its author does not verify): the entry leaves the pool, nothing of
+        # the pool serves the organization - and the gateway keeps what it holds, because the list still names it
+        verify = subscriptions.verify
+
+        async def refused(*_args: object) -> Any:
+            raise RecordRefused("author_not_writer")
+
+        monkeypatch.setattr(subscriptions, "verify", refused)
+        for desired in unordered:
             assert await target(desired) == gateways.KEEP
             assert (pool.shared, pool.uses, pool.serves(ORG)) == ({}, {}, False)
         log = context.log.getvalue()
-        assert log.count(f"operator_entry_kept session_id=s1 file={name}") == 1  # told once, not per renewal
+        assert log.count(f"operator_entry_kept session_id={SID} file={name}") == 1  # told once, not per renewal
         assert "operator_access_revoked" not in log
-        # a row of a hub before ADR-788 (no `orgs`) releases nothing for a new session and has no known end
-        assert await target(state(5, shared=({"subscription_id": record, "owner_id": ALICE},))) == gateways.KEEP
+        monkeypatch.setattr(subscriptions, "verify", verify)
+        # a row of a hub before ADR-788 (no `orgs`) releases nothing for a new session and has no known end: the
+        # session already running on it stays by its sealed use
+        former = state(5, shared=({"subscription_id": record, "owner_id": ALICE},))
+        assert await target(former) == (stamp, {"auth_value": "x"})
         assert pool.unknown == frozenset({name})
         # the list no longer releases it for the session's organization, or no longer names it: the release ended
         assert await target(state(5, shared=({**row, "orgs": [OTHER]},))) == gateways.ENDED
         assert await target(state(5, shared=())) == gateways.ENDED
-        assert f"shared_release_ended session_id=s1 file={name}" in context.log.getvalue()
+        assert f"shared_release_ended session_id={SID} file={name}" in context.log.getvalue()
 
     run(store_dsn, body)
 

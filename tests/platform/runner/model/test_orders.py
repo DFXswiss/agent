@@ -537,11 +537,14 @@ def test_the_checks_of_an_ordered_record(store_dsn: str, tmp_path: Path, monkeyp
         resolved = await ordered.resolve(env, ordered_state(*rows))
         assert (resolved.label, secret(resolved.credential)) == ("operator", SHARED_TOKEN)
         assert pool.bindings == {session_id(): SHARED}
-        # a hub that sends no orders names no record to open: none is, and the pool holds no shared entry
+        # a hub that sends no orders names no record to open. The record the live session is bound to is opened all
+        # the same - its gateway holds that token, and only the opened record says whether its sealed use still
+        # allows the organization -, the listed one nobody runs on is not (nor is any once no session is bound:
+        # `test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions`)
         opened.clear()
         found.set_desired(state(listed(1, given), subscriptions={"api": 5, "shared": rows}))
         await operator.refresh_shared(found.context, pool)
-        assert (opened, pool.shared, pool.uses) == ([], {}, {})
+        assert (opened, sorted(pool.shared), sorted(pool.uses)) == ([RECORD], [SHARED], [SHARED])
         assert pool.released == {SHARED: frozenset({ORG}), orders.SHARED_PREFIX + other: frozenset({ORG})}
 
         # no pool on this device
@@ -928,6 +931,84 @@ def test_the_gateway_of_a_subagent_follows_its_order_without_a_pause(store_dsn: 
         assert f"{cause} paused=true" not in found.log()
         assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(moved)
         assert await found.pause_row(moved) is None
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_waiting_subagent_keeps_no_token_of_an_ended_release(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-788 section 4 for a subagent whose order waits without an access: its gateway keeps what it holds - but
+    never the token of a further subscription that is no longer released for its organization. The order names no
+    entry the runner's check could refuse, so the entry the gateway is bound to gets the test of a session without
+    an order, on the record opened for the binding. Red before: `KEEP` was answered before any check."""
+
+    async def body(found: FKit) -> None:
+        pool = found.pool
+        opened: list[str] = []
+
+        async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:
+            opened.append(record)
+            return record == RECORD
+
+        monkeypatch.setattr(operator, "_shared_entry", read)
+        other = "01930061-0000-7000-8000-000000000061"
+        row = {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        parent = await started(found, 1, on_file("a"))
+        until = AT + HOUR
+
+        def allowed_for(org: str) -> None:
+            pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+            pool.uses[SHARED] = Use(ALICE, False, frozenset({org}), 1)
+
+        def ordered_now(n: int, given: dict[str, Any], *shared: Any) -> Any:
+            entry = listed(n, given, depth=1, parent_session_id=parent)
+            found.set_desired(obeying(entry, subscriptions={"api": 6, "shared": list(shared)}))
+            return desired(n, access=orders.parse(given), depth=1, parent_session_id=parent)
+
+        async def child(n: int, given: dict[str, Any]) -> str:
+            report = await found.start(n, **vars(ordered_now(n, given, row)))
+            assert report.started
+            await found.state(session_id(n), "working")
+            return session_id(n)
+
+        def holds(sid: str) -> list[str]:
+            return [secret(credential) for session, credential in found.credentials() if session == sid]
+
+        def waits(seq: int = 2) -> dict[str, Any]:
+            return {**order(seq, None, None, reason="model_quota_exhausted"), "wait": waiting(until)}
+
+        # the order waits and the release stands: the gateway keeps the token - and the record it is bound to is
+        # still opened, though no order names it any more, so its sealed use is checked
+        allowed_for(ORG)
+        first = await child(2, on_record())
+        ordered_now(2, waits(), row)
+        opened.clear()
+        await renew(found, first)
+        assert (holds(first), opened) == ([SHARED_TOKEN], [RECORD])
+        assert first not in access.provisions(found.context).withdrawn
+        # the sealed use of the record no longer allows the organization: the token leaves the gateway at once
+        allowed_for(other)
+        await renew(found, first)
+        assert holds(first) == [SHARED_TOKEN, "withdrawn"]
+        assert f"shared_release_ended session_id={first} file={SHARED} seq=2" in found.log()
+        assert f"access_withdrawn session_id={first} access=subscription cause={gateways.ENDED}" in found.log()
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(first)
+        # the hub's list no longer releases it for the organization: the same, also after a restarted guest process
+        allowed_for(ORG)
+        second = await child(3, on_record())
+        ordered_now(3, waits(), {**row, "orgs": [other]})
+        await gateways.reprovision(found.kit.session_env, second)
+        assert holds(second) == [SHARED_TOKEN, "withdrawn"]
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(second)
+        # a waiting subagent on the owner's own subscription or API key is bound to no entry: it keeps what it holds
+        for n, given, held in ((4, order(), TOKEN), (5, order(1, "api_key"), API_KEY)):
+            own = await child(n, given)
+            ordered_now(n, waits(), row)
+            await renew(found, own)
+            assert holds(own) == [held]
+            assert own not in access.provisions(found.context).withdrawn
 
     case(store_dsn, tmp_path, body)
 

@@ -16,9 +16,11 @@ This is the only way a session of this device gets a model access:
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
   * `own`: the owner's record of that kind opens on this device (`access.owner_status`);
-  * `shared`: only the ordered record is opened (`operator.refresh_shared`); the row of `subscriptions.shared` names
-    an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator one of
-    its owner), the sealed use of the record allows that organization, the record verifies and its token is current;
+  * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
+    those a live session is bound to, whose sealed use is checked while it runs); the row of `subscriptions.shared`
+    names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
+    one of its owner), the sealed use of the record allows that organization, the record verifies and its token is
+    current;
   * `file`: such an organization may use the operator's token files, and the file is the runner's own and readable
     (the checks of `operator.Pool.scan`);
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the

@@ -30,8 +30,8 @@ The hub decides which model access a session runs on; this device carries the or
 - `Memory.refusals`: the orders of a start or resume the runner's own check refused (`Refusal`: the refused `seq`,
   how many so far, when), so the next try takes the hub's next order without anything waiting for it
   (`model.ordered.attempt`).
-- `records(context, desired)`: the further subscriptions the orders name - the only shared records the pool opens
-  (`model.operator.refresh_shared`, ADR-090 section 3 as amended).
+- `records(context, desired)`: the further subscriptions the orders name - with the records live sessions are bound
+  to the only shared records the pool opens (`model.operator.refresh_shared`, ADR-090 section 3 as amended).
 - `refused(env, conn, ...)` and `observed(env, conn, ...)`: the outbox items `access_refused` (once per order of a
   session) and `access_observation`, only towards a hub that decides.
 """
