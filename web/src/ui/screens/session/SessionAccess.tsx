@@ -7,8 +7,10 @@
 // behind the chosen one - then the line says that instead of "the most". A session that keeps its subscription, one
 // on its owner's own access or on DFX access, one that waits on a subscription it cannot use now and one without any
 // access say so with the hub's reason - for a session without an access with the text of the error catalog for that
-// reason, not a second wording. The other subscriptions are only counted: their list is the page "My
-// subscriptions", which the line links to (E-61: no second view). A subscription is named as the reader may read
+// reason, not a second wording. A session that waits never says that it runs on the access it waits on: also not
+// on its owner's own subscription or on DFX access. The other subscriptions are only counted: their list is the page
+// "My subscriptions", which the line links to with the link the home screen and the settings already have
+// (`shell.link.subscriptions`; E-61: no second view). A subscription is named as the reader may read
 // it: a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name by none.
 // Nothing is shown for a session the hub never decided for (an older hub).
 import { Link } from 'react-router-dom';
@@ -50,6 +52,10 @@ function accessText(
     const key = found.inFlight ? 'flight' : found.mostFree ? 'most' : 'kept';
     return t(`consumption.decision.chosen.${key}`, { name: name(chosen), free: freeText(chosen.freePercent) });
   }
+  // the hub orders a wait only on a used-up access - the owner's own subscription or DFX access; an API key is never
+  // used up -, and the session does not run on it
+  if (found.wait !== null && (kind === 'subscription' || kind === 'platform'))
+    return t(`consumption.decision.waits.${kind}`);
   if (kind === 'platform') return t('consumption.decision.platform');
   if (kind === 'subscription' || kind === 'api_key') return t(`consumption.decision.own.${kind}`);
   const reason = found.reason === null ? null : error(found.reason);
@@ -90,7 +96,7 @@ export function SessionAccess({ session }: { readonly session: string }) {
     >
       {lines.join(' ')}{' '}
       <Link className="text-blue-800 underline" to="/subscriptions" data-testid="session.access.link">
-        {t('consumption.decision.link')}
+        {t('shell.link.subscriptions')}
       </Link>
     </p>
   );

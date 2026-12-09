@@ -152,6 +152,26 @@
       "wait": null
     },
     {
+      "name": "a wait on the owner's own subscription",
+      "chosen": null,
+      "more": { "source": "own", "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": true } },
+      "key": "decision.waits.subscription",
+      "text": "The owner's own subscription, which it waits on, is used up.",
+      "wait": "decision.wait.dfx"
+    },
+    {
+      "name": "a wait on DFX access",
+      "chosen": null,
+      "more": {
+        "kind": "platform",
+        "source": null,
+        "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": false }
+      },
+      "key": "decision.waits.platform",
+      "text": "DFX platform access, which it waits on, is used up.",
+      "wait": "decision.wait"
+    },
+    {
       "name": "no access",
       "chosen": null,
       "more": { "kind": null, "source": null, "reason": "model_access_unavailable" },

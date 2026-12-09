@@ -1229,6 +1229,8 @@ DECISION_TEXTS = {
     "decision.own.subscription": "Runs on the owner's own subscription.",
     "decision.own.api_key": "Runs on the owner's own API key.",
     "decision.platform": "Runs on DFX platform access.",
+    "decision.waits.subscription": "The owner's own subscription, which it waits on, is used up.",
+    "decision.waits.platform": "DFX platform access, which it waits on, is used up.",
     "decision.none": "No model access: no subscription was eligible.",
     "decision.wait": "Waits for model quota until {at}.",
     "decision.wait.dfx": "Waits for model quota until {at}; DFX access could serve it with your consent.",
@@ -1240,8 +1242,8 @@ the web client's catalog (`web/src/core/i18n/lazy/consumption.en.json`, `consump
 the en dash, named `EN DASH` here). The tool cannot read that catalog where it runs: the installed package ships no
 file of `web/` (`pyproject.toml`, `tool.setuptools.package-data`). So the texts are kept here, and
 `tests/platform/tool/test_session_decision_text.py` fails when one differs from the catalog. The page's further
-sentences (`decision.others`, `decision.decided`, `decision.link`) are not said here: the tool shows the candidates
-and `decided_at` themselves."""
+sentences (`decision.others`, `decision.decided`) are not said here: the tool shows the candidates and `decided_at`
+themselves; and it has no link (the page's is `shell.link.subscriptions`, the link the home screen has)."""
 FREE_TEXT = "{p} free"
 """A share left as text, as the page writes it (`freeText`: `subscriptions.free` of `subscriptions.en.json`)."""
 NO_ACCESS_TEXTS = {
@@ -1258,6 +1260,9 @@ the hub's reason of an excluded candidate; `WAITS_ON` of `SessionAccess.tsx`); a
 `decision.chosen.waits.other`."""
 OWN_KINDS = ("subscription", "api_key")
 """The access kinds of the owner's own access with a sentence (`decision.own.<kind>`)."""
+WAITED_KINDS = ("subscription", "platform")
+"""The access kinds without a chosen subscription a session can wait on (`decision.waits.<kind>`): the hub orders a
+wait only on a used-up access - the owner's own subscription or DFX access; an API key is never used up."""
 
 
 def _number(value: object) -> bool:
@@ -1320,19 +1325,29 @@ def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     why it waits on it (`WAITS_ON`). One without a reading says that its quota has not been read yet. When the
     starts in flight decided (`in_flight`, the hub's statement), the sentence says that another subscription had more
     free quota and why the chosen one ranked before it; else "the most" when the hub says so (`most_free`), else
-    that the session keeps its subscription. A session without an access says the error catalog's text for the hub's
-    reason (`NO_ACCESS_TEXTS`), else `decision.none`. The chosen subscription is named as `list` names it
-    (`_candidate`), one without a name as the page names it (`decision.unnamed`)."""
-    if chosen is not None:
-        name = chosen["name"] or chosen["label"] or _said("unnamed")
-        if found["wait"] is not None:
-            why = chosen["reason"] if chosen["reason"] in WAITS_ON else "other"
-            return _said(f"chosen.waits.{why}", name=name)
-        if chosen["net_free"] is None:
-            return _said("chosen.unread", name=name)
-        key = "flight" if found["in_flight"] else "most" if found["most_free"] else "kept"
-        return _said(f"chosen.{key}", name=name, free=FREE_TEXT.format(p=chosen["net_free"]))
+    that the session keeps its subscription. Without a chosen subscription the sentence is the one of the access
+    kind (`_kind_text`). The chosen subscription is named as `list` names it (`_candidate`), one without a name as
+    the page names it (`decision.unnamed`)."""
+    if chosen is None:
+        return _kind_text(found)
+    name = chosen["name"] or chosen["label"] or _said("unnamed")
+    if found["wait"] is not None:
+        why = chosen["reason"] if chosen["reason"] in WAITS_ON else "other"
+        return _said(f"chosen.waits.{why}", name=name)
+    if chosen["net_free"] is None:
+        return _said("chosen.unread", name=name)
+    key = "flight" if found["in_flight"] else "most" if found["most_free"] else "kept"
+    return _said(f"chosen.{key}", name=name, free=FREE_TEXT.format(p=chosen["net_free"]))
+
+
+def _kind_text(found: dict[str, Any]) -> str:
+    """`access_text` of an order that names no subscription of the organization: a session that waits on its
+    owner's own subscription or on DFX access says that this access is used up, never that it runs on it
+    (`WAITED_KINDS`); else the sentence of DFX access or of the owner's own access; and a session without an access
+    says the error catalog's text for the hub's reason (`NO_ACCESS_TEXTS`), else `decision.none`."""
     kind = found["kind"]
+    if found["wait"] is not None and kind in WAITED_KINDS:
+        return _said(f"waits.{kind}")
     if kind == "platform":
         return _said("platform")
     if kind in OWN_KINDS:

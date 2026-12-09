@@ -6,7 +6,9 @@
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { accessDecision, sessionSubscriptions } from '../../src/core/consumption/consumption';
+import shell from '../../src/core/i18n/catalog/shell.en.json';
 import errors from '../../src/core/i18n/errors.en.json';
+import german from '../../src/core/i18n/lazy/consumption.de.json';
 import consumption from '../../src/core/i18n/lazy/consumption.en.json';
 import { setPhase } from '../../src/core/store/slices/session';
 import { loadSession } from '../../src/core/store/slices/sessions';
@@ -97,7 +99,10 @@ describe('why a session runs on its subscription', () => {
     expect(found).not.toHaveTextContent(SUB);
     const link = screen.getByTestId('session.access.link');
     expect(link).toHaveAttribute('href', '/subscriptions');
-    expect(link).toHaveTextContent('Go to My subscriptions');
+    // the link the home screen and the settings have, not a second wording
+    expect(shell['link.subscriptions']).toBe('Go to your AI subscriptions');
+    expect(link).toHaveTextContent(shell['link.subscriptions']);
+    expect(Object.keys(consumption)).not.toContain('decision.link');
   });
 
   it('says that a session keeps its subscription when the hub does not call it the freest', async () => {
@@ -228,8 +233,21 @@ describe('the line of every branch, as the tool says it too', () => {
     // the whole line in its order: the access, the wait, the device that does not carry it out, when it was chosen
     const wait = item.wait === null ? '' : ` ${escaped(texts[item.wait]!).replace('\\{at\\}', '.+')}`;
     const unapplied = raw.applied === false ? ` ${escaped(texts['decision.unapplied']!)}` : '';
-    const whole = new RegExp(`^${escaped(item.text)}${wait}${unapplied} Chosen .+\\. Go to My subscriptions$`);
+    const whole = new RegExp(`^${escaped(item.text)}${wait}${unapplied} Chosen .+\\. Go to your AI subscriptions$`);
     expect(found).toHaveTextContent(whole);
+    // a session that waits never says that it runs on the access it waits on
+    if (item.wait !== null) expect(found).not.toHaveTextContent('Runs on');
+  });
+
+  it('names a subscription without a name in the case each German sentence asks for', () => {
+    const texts = german as Record<string, string>;
+    const unnamed = texts['decision.unnamed']!;
+    // "auf" and "von" both take the dative the name is written in
+    expect(unnamed).toBe('einem Abo der Organisation');
+    for (const key of ['most', 'kept', 'flight', 'unread'])
+      expect(texts[`decision.chosen.${key}`]).toMatch(/^Läuft auf \{name\} – /);
+    for (const key of ['used_up', 'refuses_model', 'other'])
+      expect(texts[`decision.chosen.waits.${key}`]).toMatch(/^Wartet auf Kontingent von \{name\}; das Abo /);
   });
 });
 

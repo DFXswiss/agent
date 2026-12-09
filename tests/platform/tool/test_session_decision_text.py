@@ -29,9 +29,9 @@ from .seeding import default_wg, new_task
 WEB = Path(__file__).resolve().parents[3] / "web"
 I18N = WEB / "src" / "core" / "i18n"
 SERVED: dict[str, Any] = {"access": "subscription", "current": None, "served": [], "unattributed_tokens": 0}
-NOT_SAID = {"decision.others", "decision.decided", "decision.link"}
-"""The sentences of the page's line the tool does not say: it shows the candidates and `decided_at` themselves, and
-has no link."""
+NOT_SAID = {"decision.others", "decision.decided"}
+"""The sentences of the page's line the tool does not say: it shows the candidates and `decided_at` themselves. The
+page's link is no sentence of this line: it is the link the home screen has (`shell.link.subscriptions`)."""
 
 
 def _read(path: Path) -> Any:
