@@ -3164,7 +3164,9 @@ keeper's and the conflict watch's rounds read their pull requests and the tips o
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
 GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) addendum 1, `github.events`, platform devices only): the
-daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute; each event ends
+daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute, opens each
+event's routed fields with the platform key of its `epoch` it holds (`04-crypto.md` §4.15; an event that does not open
+here changes nothing and is logged `open_failed`, the slow fallback covers it); each event ends
 exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
 waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
 (three minutes after its last answer) the repository and the checks of a commit are answered from the kept answer for

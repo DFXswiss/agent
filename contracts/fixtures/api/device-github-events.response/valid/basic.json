@@ -4,10 +4,8 @@
       "seq": 42,
       "event": "check_suite",
       "action": "completed",
-      "repo": "example-org/example-repo",
-      "head_sha": "0123456789abcdef0123456789abcdef01234567",
-      "number": 7,
-      "state": "success",
+      "epoch": 1,
+      "sealed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v",
       "received_at": "2026-12-08T15:00:00.000Z"
     },
     {

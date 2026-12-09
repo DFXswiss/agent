@@ -1,8 +1,14 @@
 """GitHub's webhooks on the central executor (ADR-798 A1.3 and A1.4; hub side `agent_hub.webhooks`).
 
-GitHub tells the hub when something changes; the hub keeps each delivery's routed fields and sends the platform devices
-the content-free hint `github_events`. This module reads them and routes them to whoever waits, so nothing polls
-GitHub while it waits.
+GitHub tells the hub when something changes; the hub keeps each delivery's routed fields sealed for the platform key
+and sends the platform devices the content-free hint `github_events`. This module reads them and routes them to whoever
+waits, so nothing polls GitHub while it waits.
+
+**Sealed fields** (`opened`): an event's repository, head commit, pull request number and state come sealed for the
+platform key of its `epoch` (`platformkey.open_github_delivery`, 04-crypto.md section 4.15); the device opens them with
+the key it holds (`platform_key`, from `platformkey.sync`). An event that names nothing sealed is routed as it is; one
+whose fields do not open here (no key of that epoch, a refused ciphertext) is logged (`open_failed`) and changes
+nothing - the slow fallback poll covers it, as for a delivery that never came.
 
 **The feed** (`pull`): `GET /v1/device/github-events?after=<seq>` page by page until `more` is false, on every hint and
 at least every `PULL_S` (`run`, a daemon task; a hint may be lost, the hub never queues one). The first read of a daemon
@@ -48,8 +54,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.crypto import platformkey
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import client as github_client
 from agent_runner.github import quota
+from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.platformkey.sync import SCOPE as PLATFORM_SCOPE
+from agent_runner.platformkey.sync import SCOPE_ID as PLATFORM_SCOPE_ID
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -108,6 +120,8 @@ class Feed:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     """Set by the hint: the daemon task pulls at once."""
+    keys: dict[int, bytes] = field(default_factory=dict)
+    """The opened platform keys by epoch this daemon has used for the sealed fields (`platform_key`)."""
 
 
 def feed_for(context: Any) -> Feed:
@@ -151,6 +165,43 @@ def apply(cache: quota.ResponseCache, waiters: Waiters, item: Mapping[str, Any])
     return waiters.wake((path, sha)) > 0, False
 
 
+async def platform_key(context: Any, storage_key: bytes, feed: Feed, epoch: int) -> bytes | None:
+    """The opened platform key of `epoch` this device holds (`platformkey.sync`), kept in `Feed.keys` once found;
+    None when the device holds none (yet) or its row does not open."""
+    found = feed.keys.get(epoch)
+    if found is not None:
+        return found
+    pool = getattr(context, "pool", None)
+    if pool is None:
+        return None
+    try:
+        async with session(pool) as conn:
+            found = await load_scope_key(conn, storage_key, PLATFORM_SCOPE, PLATFORM_SCOPE_ID, epoch)
+    except CryptoError:
+        found = None
+    if found is not None:
+        feed.keys[epoch] = found
+    return found
+
+
+async def opened(context: Any, storage_key: bytes, feed: Feed, item: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The event with its routed fields opened (module docstring, "Sealed fields"); the event as it is when it names
+    nothing sealed; None when its sealed fields do not open here."""
+    sealed, epoch, seq = item.get("sealed"), item.get("epoch"), item.get("seq")
+    if sealed is None and epoch is None:
+        return item
+    if not isinstance(sealed, str) or not isinstance(epoch, int) or not isinstance(seq, int):
+        return None
+    key = await platform_key(context, storage_key, feed, epoch)
+    if key is None:
+        return None
+    try:
+        fields = platformkey.open_github_delivery(key, epoch=epoch, seq=seq, sealed=sealed)
+    except CryptoError:
+        return None
+    return {**item, **{name: value for name, value in fields.items() if value is not None}}
+
+
 async def pull(context: Any) -> int:
     """Read the feed to its end and route every event (module docstring); the number of events applied."""
     feed = feed_for(context)
@@ -186,11 +237,14 @@ async def pull(context: Any) -> int:
             ]
             settings.cache.set_live(owners, settings.wall() + LIVE_S)
             for item in events:
-                if isinstance(item, dict):
-                    _, keeper = apply(settings.cache, feed.waiters, item)
-                    if keeper:
-                        feed.keeper.set()
-                    applied += 1
+                found = await opened(context, sync.storage_key, feed, item) if isinstance(item, dict) else None
+                if found is None:
+                    _line(context, f"open_failed seq={item.get('seq') if isinstance(item, dict) else None}")
+                    continue
+                _, keeper = apply(settings.cache, feed.waiters, found)
+                if keeper:
+                    feed.keeper.set()
+                applied += 1
             feed.after = following
             if answer.get("more") is not True:
                 break
