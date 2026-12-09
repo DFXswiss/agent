@@ -196,12 +196,25 @@ async def count(conn: AsyncConnection[Any], owner: str, *, refused: int = 0, blo
 
 
 async def confirm(conn: AsyncConnection[Any], owner: str, offset: int) -> None:
-    """The next `getUpdates` starts at `offset` (Telegram forgets every update below it); never moves back."""
+    """The next `getUpdates` starts at `offset` (Telegram forgets every update below it); never moves back (only a
+    renumbering of Telegram's update IDs restarts it, `renumbered`)."""
     await conn.execute(
         "UPDATE runner.telegram_poll SET update_offset = GREATEST(update_offset, %s), updated_at = now()"
         " WHERE owner_id = %s",
         (offset, owner),
     )
+
+
+async def renumbered(conn: AsyncConnection[Any], owner: str, lowest: int) -> None:
+    """Telegram numbered the bot's updates afresh (after a week without an update the next ID is chosen at random, also
+    below the stored offset): the offset starts again at the lowest ID it returned, and the rows of the former numbering
+    are dropped, as for another bot (`set_record`) - an update of the new numbering with a former ID is never taken for
+    the former one. Its prompt's event ID differs from the former one's all the same (the message date is its time,
+    `inbound.prompt_id`)."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET update_offset = %s, updated_at = now() WHERE owner_id = %s", (lowest, owner)
+    )
+    await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))
 
 
 async def forget_confirmed(conn: AsyncConnection[Any], owner: str, offset: int) -> None:

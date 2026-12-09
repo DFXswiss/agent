@@ -99,6 +99,11 @@ class FakeBot:
     """Per method, answers in order instead of the normal one; `"unreachable"` breaks the connection, `"timeout"` lets
     the request time out, `NORMAL` is the normal answer."""
     me_id: int | None = None
+    renumbered: bool = False
+    """Telegram numbered the pending updates afresh (no update for a week: the next ID is chosen at random, also below
+    the IDs before): an offset beyond the new numbering (above every pending update and the one after the highest)
+    confirms none of them, and they are returned all the same, until a request's offset falls within the new
+    numbering."""
 
 
 @dataclass
@@ -135,6 +140,9 @@ class Telegram:
         if method == "getUpdates":
             offset = params.get("offset")
             found.offsets.append(offset)
+            if found.renumbered and offset is not None and all(u["update_id"] + 1 < offset for u in found.updates):
+                return ok(list(found.updates))  # an offset of the former numbering confirms nothing
+            found.renumbered = False
             if offset is not None:
                 found.updates = [u for u in found.updates if u["update_id"] >= offset]
             return ok(list(found.updates))

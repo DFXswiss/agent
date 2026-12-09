@@ -746,6 +746,34 @@ def test_a_device_whose_session_moved_takes_no_update(store_dsn: str, monkeypatc
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_renumbering_of_the_update_ids_restarts_the_offset(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a week without an update Telegram chooses the next update ID at random, also below the stored offset, and
+    returns those updates for the former offset: the offset starts again at the lowest ID returned, the rows of the
+    former numbering are dropped, and the updates are handled - never dropped for good, and no pass runs at once again
+    for an answer it settled nothing of."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(500, "first")]
+        assert await poll(rig) == 0.0
+        assert (await row(rig)).update_offset == 501
+        rig.bot.updates = [message(7, "after a week"), message(8, "and more")]
+        rig.bot.renumbered = True
+        assert await poll(rig) == 0.0
+        assert [text for _session, text in delivery.env.handed] == ["first", "after a week", "and more"]
+        assert (await row(rig)).update_offset == 9
+        assert sorted(int(r[0]) for r in await rig.rows("SELECT update_id FROM runner.telegram_update")) == [7, 8]
+        assert "updates_renumbered owner=" in rig.env.log()
+        assert rig.bot.offsets[-1] == 9  # the new offset confirmed at Telegram (`_acknowledge`)
+        assert await poll(rig) == 0.0  # nothing new: no update handed twice
+        assert len(delivery.env.handed) == 3
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_without_the_hubs_word_nothing_is_polled(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Nobody serves (`404`: no open hosted orchestrator, or its newest session has no device yet) or the hub cannot be
     reached: the poll is skipped (the wait, or the backoff), nothing is retired, and the next pass asks again."""

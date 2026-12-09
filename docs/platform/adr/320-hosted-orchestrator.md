@@ -288,7 +288,8 @@ stays suspended until its next prompt (`agent_runner.model.fallback`), and the p
 
 Decision:
 - The orchestrator's task stays in the private organization (its chat and its reads stay sealed for the user alone,
-  ADR-082 §9.6, §4 above). Its **model access** is re-scoped: a main session whose effective profile is the built-in
+  ADR-082 §9.6, §4 above; since ADR-706 the same conversation also reaches the Telegram chats the user linked to their
+  own bot, a second channel of that chat, "Telegram" above). Its **model access** is re-scoped: a main session whose effective profile is the built-in
   `orchestrator` (no operation type) in the private organization of its owner in the verified log (private, the owner
   its only active user member: `orgs.book.private_refusal`, the test of the main orchestrator's keys) takes the pool
   (token files and shared subscriptions, `model.operator`) **of the first organization (by ID) of the owner that the

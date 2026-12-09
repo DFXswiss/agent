@@ -966,6 +966,66 @@ def test_a_request_taken_during_the_check_is_answered_by_its_link(
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize("lost", ["answers", "cancelled"])
+def test_a_link_write_the_device_did_not_learn_of_is_caught_up_by_the_status(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    """The hub stored the link's write, but the device never learned it: every answer lost (`linking._send` gives up),
+    or a cancellation after the hub stored it - no `store.linked`, no re-read, and the hub sends the writing device no
+    change notice. The next status names the former version and is refused (`409 version_conflict`,
+    `record_outdated`); the bridge then fetches the record, and the pass after it checks and reports the hub's version
+    and serves again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        assert await poll(rig) == 0.0
+        assert (await row(rig)).served
+        if lost == "answers":
+            # the first write stored and its answer lost, every one sent again lost on the way (also a client's resend
+            # on a reused connection): the device gives up without learning that the hub stored the first one
+            rig.hub.put_lost = ["after"] + ["before"] * 8
+            outcome, answers, log = await attempt(rig)
+            assert (outcome, answers) == (linking.FAILED, FAILED)
+            assert "code=hub_unreachable" in log
+            rig.hub.put_lost = []
+        else:
+            original = linking._send
+
+            async def stored_then_cancelled(*args: Any, **kwargs: Any) -> dict[str, Any]:
+                await original(*args, **kwargs)
+                raise asyncio.CancelledError
+
+            monkeypatch.setattr(linking, "_send", stored_then_cancelled)
+            request_id = await open_link(rig)
+            with pytest.raises(asyncio.CancelledError):
+                await linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER)
+            assert rig.hub.bodies(request_id) == FAILED
+        assert rig.hub.records[(ALICE, bot.KIND)]["header"]["version"] == 2
+        assert NEW_USER in [a["user_id"] for a in accounts(rig)]
+        cached = await bot.cached(rig.context, ALICE)
+        assert cached is not None
+        assert cached[0] == 1  # the device still holds the former version
+        if lost == "cancelled":  # a fetch that fails is logged, and the next refused status fetches again
+            rig.hub.get_refusals.append((503, {"error": "unavailable"}))
+            assert await poll(rig) == bridge.IDLE_S
+            assert "record_fetch_failed owner=" in rig.env.log()
+            cached = await bot.cached(rig.context, ALICE)
+            assert cached is not None
+            assert cached[0] == 1
+        assert await poll(rig) == bridge.IDLE_S  # the status of version 1 is refused: the record is fetched
+        assert "code=version_conflict" in rig.env.log()
+        cached = await bot.cached(rig.context, ALICE)
+        assert cached is not None
+        assert cached[0] == 2
+        assert not (await row(rig)).served
+        assert await poll(rig) == 0.0  # checked with `getMe`, reported with version 2, served again
+        found = await row(rig)
+        assert (found.record_version, found.served, found.state) == (2, True, "ok")
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_cancelled_write_gives_the_request_back(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-706 section 3: a cancellation while the record is written answers the request `failed` (`upstream_error`)
     and is raised again; the request is never left taken without an answer."""

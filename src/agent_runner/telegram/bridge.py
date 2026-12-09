@@ -58,7 +58,8 @@ fixed "not running" text (ADR-706 section 10).
 **Status** (ADR-706 section 6, 05-runner.md section 17.8 item 6, `report`): `{session_id, state, refused, blocked,
 record_id, record_version}` - with every state the record the state belongs to, and with `ok` also the `bot_id` that
 `getMe` confirmed, on which the hub claims the bot (the hub refuses a status of another record or another version
-than its own with `409 version_conflict`, and the row stops being `served` until the hub takes a status again) - goes
+than its own with `409 version_conflict`, and the row stops being `served` until the hub takes a status again; the
+device then fetches the record, `_fetch_newer`, which catches up a link write it never learned of) - goes
 to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the last report, once after every start of the
 daemon and before every poll (`serving`) - never while `unchecked`, the hub's own state until a device reports and
 again after a new record version of the same bot written by the owner or a link (a `CK` rotation keeps the hub's state;
@@ -299,17 +300,37 @@ async def _pass(
     backoff.reset()
     async with session(context.pool) as conn:
         await store.set_state(conn, owner, "ok")
-        await store.forget_confirmed(conn, owner, poll.update_offset)
         current = await store.poll(conn, owner)
-    assert current is not None
+        assert current is not None
+        if _renumbered(answer, current.update_offset):
+            lowest = min(int(item["update_id"]) for item in answer)
+            await store.renumbered(conn, owner, lowest)
+            inbound.log_line(context, f"updates_renumbered owner={owner}")
+            current = await store.poll(conn, owner)
+            assert current is not None
+        else:
+            await store.forget_confirmed(conn, owner, poll.update_offset)
+    # a non-empty answer always has updates due (one of only former IDs is a renumbering, handled above), so an answer
+    # with updates never ends a pass that settled none without a wait (the next long poll would return them at once)
     updates = _updates(answer, current.update_offset)
     if updates:
         # the long poll took up to `POLL_TIMEOUT_S`: asked again before anything is handled or confirmed, so updates
         # that reached a device which no longer serves the owner stay at Telegram for the device that does
-        wait = await serving(context, owner, backoff)
+        sent: list[store.Poll] = []
+        wait = await serving(context, owner, backoff, sent=sent)
         if wait is not None:
             return wait
+        # handled with the row the hub just took the status of (its session: `store.serve` may have put a newer one
+        # into the row since it was read above), never with the one read before it
+        current = sent[0]
     return await _settle_updates(context, owner, current, found, client, updates=updates)
+
+
+def _renumbered(answer: list[dict[str, Any]], offset: int) -> bool:
+    """Telegram numbered the bot's updates afresh (after a week without an update the next ID is chosen at random): a
+    non-empty answer of only IDs below the stored offset - `getUpdates(offset)` returns no other update of the current
+    numbering (`store.renumbered`)."""
+    return bool(answer) and all(int(item["update_id"]) < offset for item in answer)
 
 
 def _behind(record: Mapping[str, Any] | None, poll: store.Poll) -> bool:
@@ -408,7 +429,9 @@ def outgoing(context: Any, poll: store.Poll) -> tuple[str, int, int]:
     return (state, reported_refused, reported_blocked) if held else poll.status
 
 
-async def _send_status(context: Any, owner: str, *, retired: bool, force: bool = True) -> str | None:
+async def _send_status(
+    context: Any, owner: str, *, retired: bool, force: bool = True, sent: list[store.Poll] | None = None
+) -> str | None:
     """`PUT /v1/device/telegram/{owner}` with the status of the owner's row and its session, with every state the
     record it belongs to (`record_id`, `record_version`: the hub refuses a status of another record or another version
     than its own, `409 version_conflict`, so a late state of a former token never replaces the `unchecked` of a newer
@@ -428,7 +451,7 @@ async def _send_status(context: Any, owner: str, *, retired: bool, force: bool =
     the next status is read. An answer is stored only on the row it was sent for: when another path moved the row on
     while the status was out (`store.serve` took a newer session, `set_record` another record; neither takes this
     lock), an accept (`store.reported`) or a `403` (`store.retire`) changes nothing, is `REFUSED` here and keeps no
-    counter time."""
+    counter time. `sent` (when given) receives the row the status was sent for (`_pass` handles the updates with it)."""
     async with _sending(context, owner):
         found = await _reportable(context, owner, retired=retired)
         if found is None:
@@ -436,6 +459,8 @@ async def _send_status(context: Any, owner: str, *, retired: bool, force: bool =
         sync, poll = found
         if not force and poll.reported == outgoing(context, poll):
             return None
+        if sent is not None:
+            sent.append(poll)
         return await _send_locked(context, sync, poll)
 
 
@@ -470,9 +495,13 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
         async with session(context.pool) as conn:
             if refusal.status not in RETIRING:  # the hub did not take it: the mirror stops until it takes one again
                 await store.unserve(conn, owner)
-                return REFUSED
-            found = await candidates(context, conn, owner)
-            retired = await store.retire(conn, poll, following(found, poll.session_id))
+            else:
+                found = await candidates(context, conn, owner)
+                retired = await store.retire(conn, poll, following(found, poll.session_id))
+        if refusal.status not in RETIRING:
+            if refusal.code == "version_conflict":
+                await _fetch_newer(context, owner)
+            return REFUSED
         if not retired:  # the row moved on meanwhile: the `403` was for a session or record it no longer names
             inbound.log_line(context, f"status_stale owner={owner}")
         return REFUSED
@@ -487,6 +516,18 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     if (refused, blocked) != poll.reported[1:]:
         _counted(context)[owner] = context.host.clock()
     return SENT
+
+
+async def _fetch_newer(context: Any, owner: str) -> None:
+    """The hub holds another version of the record than the row's (`409 version_conflict`, `record_outdated`): fetch
+    it, so the next pass works with the hub's version (`_with_record` checks it with `getMe`, and its status names it).
+    The hub sends the writing device no change notice of its own write, so a link write whose answer was lost (every
+    attempt of `linking._send` unanswered, a cancellation or a crash after the hub stored it) would otherwise leave the
+    device one version behind for good. A failed fetch is logged; the next refused status fetches again."""
+    try:
+        await cache.fetch(context, owner, bot.KIND)
+    except (HubRefusal, HubTransportError, RecordRefused, CredentialUnavailable) as error:
+        inbound.log_line(context, f"record_fetch_failed owner={owner} error={type(error).__name__}")
 
 
 async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, store.Poll] | None:
@@ -515,16 +556,17 @@ async def report(context: Any, owner: str, *, force: bool = False) -> bool:
     return await _send_status(context, owner, retired=False, force=force) != UNREACHABLE
 
 
-async def serving(context: Any, owner: str, backoff: Backoff) -> float | None:
+async def serving(context: Any, owner: str, backoff: Backoff, *, sent: list[store.Poll] | None = None) -> float | None:
     """Whether this device serves the owner with the row's session, asked of the hub right before a poll and every
     `IDLE_S` for a retired owner (module docstring): None when the hub took the status, so this device runs the newest
     main session of the user's hosted orchestrator; else the wait - `IDLE_S` when the hub means another session or
     none (`403`, retired here with the next candidate), the hub has no record (`404`) or refuses the status, or no
-    status can be sent, the backoff when the hub could not be reached."""
-    sent = await _send_status(context, owner, retired=True)
-    if sent == SENT:
+    status can be sent, the backoff when the hub could not be reached. `sent` (when given) receives the row the status
+    was sent for (`_send_status`)."""
+    outcome = await _send_status(context, owner, retired=True, sent=sent)
+    if outcome == SENT:
         return None
-    return backoff.next() if sent == UNREACHABLE else IDLE_S
+    return backoff.next() if outcome == UNREACHABLE else IDLE_S
 
 
 class Bridge:

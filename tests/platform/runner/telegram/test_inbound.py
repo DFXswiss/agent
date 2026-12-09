@@ -27,6 +27,7 @@ from .support import (
     CHAT,
     EVENT,
     MAIN,
+    NEWER,
     TOKEN,
     USER,
     Rig,
@@ -518,6 +519,33 @@ def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
         assert delivery.env.handed == []
         assert delivery.resumed == []
         assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_updates_go_to_the_session_the_second_status_was_sent_for(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub is asked again after the long poll; the updates are handled with the row that status was sent for, not
+    the one read before it: a newer main session of the orchestrator `store.serve` put into the row in between gets
+    the text."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "hello")]
+        original = bridge.serving
+
+        async def serving(context: Any, owner: str, wait: Backoff, *, sent: list[store.Poll] | None = None) -> Any:
+            if sent is not None:  # the status after the long poll: a newer session enters the row just before it
+                await rig.session(NEWER, created=datetime(2026, 11, 26, tzinfo=UTC))
+                await bridge.targets(rig.context)
+            return await original(context, owner, wait, sent=sent)
+
+        monkeypatch.setattr(bridge, "serving", serving)
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(NEWER, "hello")]
+        assert rig.hub.sessions[-1] == NEWER
 
     run(store_dsn, monkeypatch, body)
 

@@ -88,6 +88,10 @@ Public                                  /, /login, /recover, /invite, /connect, 
 with the pages "Devices and VMs" `/platform/fleet` and "Invitations" `/platform/invites`, shown to the platform roles
 only; the category "Account" is reached from one account entry of the header on every width, no longer from "More".)
 
+(Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md): "Connections" `/settings/connections` also
+holds the section "Telegram", the one place of the user's Telegram bot of the hosted orchestrator: GitHub, mailboxes,
+Telegram.)
+
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 

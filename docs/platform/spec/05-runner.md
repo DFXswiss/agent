@@ -319,9 +319,9 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh` and,
    when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
-8. Catch-up (§2.5).
-9. Telegram (ADR-706, §17.8): on the device of the newest main session of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
+8. Telegram (ADR-706, §17.8; order 75): on the device of the newest main session of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
    bridge of its owner's `telegram_bot` record; the polling itself runs outside the reconcile run.
+9. Catch-up (§2.5; order 80).
 
 ### 2.3 Outbox, pull, WebSocket
 
@@ -3653,7 +3653,7 @@ with every answer form.
 
 **Bridge** (`agent_runner.telegram`, runner migration `0077_telegram`, tables `runner.telegram_poll`,
 `runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, 02-data-model.md §4), aligned by the
-reconcile step 9 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
+reconcile step 8 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
 
 1. Which owners: an owner is served on the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (a
@@ -3686,7 +3686,11 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    next `getUpdates` confirms it at Telegram) only after it is settled (`accepted`, `uncertain`, `refused` or
    `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s (after the bot's
    pause when that is longer), and a pause of
-   the bot (item 5) ends the batch before its next update. A link (below)
+   the bot (item 5) ends the batch before its next update. After a week without an update Telegram chooses the next
+   update ID at random, also below the stored offset, and returns those updates for the former offset: a non-empty
+   answer of only IDs below `update_offset` is such a renumbering, so the offset starts again at the lowest ID returned
+   and the `telegram_update` rows of the former numbering are dropped (`store.renumbered`) - the updates are handled,
+   never dropped for good, and a pass never ends at once on an answer it settled nothing of. A link (below)
    ends the batch as well: the rest is judged at the next pass with the record that names the new account. The
    version and ID of the record the link wrote are kept (`telegram_poll.linked_version`, `linked_record`); while the
    cached record is that record at an older version (its re-read after the write failed, and the hub sends the writing
@@ -3841,8 +3845,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    `token_revoked` and `mismatch` release the claim (ADR-706 §2); a `409 id_conflict` (`bot_in_use`: another user's
    claim holds the bot) or a `400` (the hub's stored `bot_id` is not the confirmed bot) skips the poll like a `404`; a
    `409 version_conflict` (`record_outdated`: the hub holds a newer version or another record than the one `getMe`
-   checked) ends `served` without retiring the owner, and the next pass checks the newer version the credential
-   refresh brings with `getMe` before it reports `ok` again. When the bridge stops serving an owner (`Bridge.stop`) it
+   checked) ends `served` without retiring the owner and fetches the record at once (`cache.fetch`, a failure logged):
+   the hub sends the writing device no change notice of its own write, so a link write the device never learned of
+   (every answer lost, a cancellation or a crash after the hub stored it) is caught up this way; the next pass checks
+   the newer version with `getMe` before it reports `ok` again. When the bridge stops serving an owner (`Bridge.stop`) it
    forgets the version `getMe` confirmed in memory, the mark of the report after a start and the time the hub last took
    higher counters (`_counted`), so a later start checks the token with `getMe` again, reports once at its first pass
    and holds no higher counters for a window of the former service. A mirror pass that runs through resets the

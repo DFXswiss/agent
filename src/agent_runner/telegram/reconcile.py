@@ -1,4 +1,4 @@
-"""Reconcile step `telegram` (05-runner.md section 2.2 step 9, section 17.8): after the sessions and the credentials of
+"""Reconcile step `telegram` (05-runner.md section 2.2 step 8, section 17.8): after the sessions and the credentials of
 a run (orders 50 and 70), start, keep or stop the bridge of every owner whose hosted orchestrator's newest main session
 runs on this device (`telegram.bridge.Bridge.align`). The step only starts and stops the owners' asyncio tasks; the
 polling, the hand-over and the mirror run in those tasks, outside the reconcile run."""

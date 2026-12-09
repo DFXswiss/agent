@@ -75,7 +75,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   each row has its own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot
   (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
   row keeps the state it had; a new version with the same bot sets the row's state `unchecked` again (a new token
-  or a link: the device checks it once more; the claim stays; a `CK` rotation keeps the token and the state). The
+  or a link: the device checks it once more; the claim stays; a `CK` rotation keeps the token and the state). A `CK`
+  rotation in the browser drops, as for every record, a version a device wrote (the link) whose device was removed
+  (`web/src/core/credentials/rotation.ts`, the existing rule): the bot is then gone, and the user connects it and links
+  the accounts again. The
   state and counters of the row not removed follow each report of the serving device
   (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change of the state,
   the claim, the reporting device or the counters audited as `telegram.status`: every report that replaces the
@@ -99,8 +102,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 - The person's authorization is the explicit link of one numeric Telegram account. In the web the user asks for a link
   code (or the user's own agent, `agent-platform telegram link`); the browser - or the agent tool - draws a code of 8
   Crockford base-32 characters (the helpers of the agent pairing) and sends the
-  device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes - not the 15 minutes of every other
-  device request (`TTL`, `device_request_seconds`), which is how long a device may take to answer: this request's
+  device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes - not the 15 minutes of `TTL`
+  (`device_request_seconds`), which every kind without an entry of its own in `TTL_BY_KIND` uses and which is how long
+  a device may take to answer: this request's
   lifetime is also the validity of a bearer code that travels in clear in a deep link and through Telegram, so it is
   kept as short as a person needs to open the link (`TTL_BY_KIND`, the runner's `EXPIRY_BY_KIND`) -, one open request per user; the
   hosted orchestrator's agent never reaches the route (§7): `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
@@ -176,7 +180,11 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   and is refused.
 - Telegram numbers updates per bot: a record with another bot starts the offset at 0 and drops the update rows of the
   former bot (with their stored event IDs: the second case above); the device's counters `refused` and `blocked`
-  start at 0 as well, as the hub's row of that bot does.
+  start at 0 as well, as the hub's row of that bot does. After a week without an update Telegram chooses the next
+  update ID at random, also below the offset the device stored, and returns those updates for the former offset: an
+  answer of only such IDs starts the offset again at the lowest one and drops the update rows of the former numbering,
+  so no update is dropped for good (a new update with a former ID still gets another event ID: the message date is its
+  time part).
 - For such a text the runner resumes a paused orchestrator session (by the existing resume path, under the delivery's
   lock with the session read again there, so a session a delivery or a wake resumed meanwhile is not resumed twice;
   the update waits meanwhile) and then hands the text to the guest. A resume that answers `retry` (the guest not
@@ -287,7 +295,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   one is `409 version_conflict` with reason `record_outdated` and writes nothing, so a device that checked an older
   token never claims the bot for a newer record and a stale `token_revoked` never overwrites the `unchecked` of a new
   token - a device learns versions only from the hub, so a higher one is a former record whose ID was written again;
-  with `ok` also the `bot_id` its `getMe` confirmed; the device sends higher counters alone at most once per
+  on that refusal the device fetches the record, so a link write it never learned of - every answer lost, a
+  cancellation or a crash after the hub stored it; the hub sends the writing device no change notice - is caught up
+  and checked with `getMe` at the next pass; with `ok` also the `bot_id` its `getMe` confirmed; the device sends higher counters alone at most once per
   `COUNTER_WINDOW_S` and holds them in between - every status, also the one before each poll, carries the counters last
   reported, and a new state, lower counters, a row not served and the first report after a start send them at once) –
   only for the newest main session of the
@@ -399,7 +409,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   `unchecked`). The `prompt` body is a closed object in the contracts, but readers judge it differently: an older web
   client checks no prompt body against its schema (`core/store/reader.ts`: "the body schema is the kind's business")
   and shows such a prompt as an ordinary prompt with its text, only without the mark "via Telegram"; an older runner
-  would not deliver it. The prompt
+  delivers it as an ordinary prompt of the user's agent (sender line `VIA_AGENT`, without the Telegram wording). The
+  prompt
   is written only by the bridge on a current device for a session on that same device, so the readers that matter are
   current; web clients take the new build at the next load.
 - Rollback: the migration is additive; an older hub refuses the `bot_id` field and the new routes, the table and the
