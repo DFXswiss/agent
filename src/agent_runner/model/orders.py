@@ -16,11 +16,17 @@ The hub decides which model access a session runs on; this device carries the or
   answer is retried). Fields the runner does not use are read past: a later hub may add some.
 - `obeys(desired)`: the hub decides the model access (`subscriptions.api >= 6`). Towards such a hub the runner starts,
   resumes and renews a session only on what its order names, and a session without an order gets no access
-  (`MISSING`). Towards an older hub the former resolution of `model.access` stays until it is removed (ADR-818 section
-  14, step 5).
+  (`MISSING`). Towards an older hub, and for a session whose entry carries no order, it starts and resumes no session
+  on a model access at all - it has no resolution of its own any more (ADR-818 section 7; section 14, step 5) - and
+  a session that already runs keeps what its gateway holds.
 - `remember` / `remembered`: the order of a child session from the registration answer of its `subagent.request`
-  (`child_access`): the child starts before the next device state lists it. Kept in memory per daemon; once the device
-  state lists the child, its entry there counts.
+  (`child_access`): the child starts before the next device state lists it. Kept in memory per daemon, and only as
+  long as it is the child's order: once the device state lists the child, its entry there counts and the remembered
+  one is dropped (`forget`), and so is the one of a child whose operation ended without a live session (`drop`).
+  Neither is left behind to be opened: `records` names the record of every remembered order.
+- `Memory.refusals`: the orders of a start or resume the runner's own check refused (`Refusal`: the refused `seq`,
+  how many so far, when), so the next try takes the hub's next order without anything waiting for it
+  (`model.ordered.attempt`).
 - `records(context, desired)`: the further subscriptions the orders name - the only shared records the pool opens
   (`model.operator.refresh_shared`, ADR-090 section 3 as amended).
 - `refused(env, conn, ...)` and `observed(env, conn, ...)`: the outbox items `access_refused` (once per order of a
@@ -165,14 +171,26 @@ def obeys(desired: Mapping[str, Any] | None) -> bool:
     return isinstance(version, int) and not isinstance(version, bool) and version >= API
 
 
+@dataclass(frozen=True)
+class Refusal:
+    """The last order of a start or resume the runner's own check refused: its `seq`, the refused orders of that
+    start or resume so far (`tries`) and the time of the refusal (the daemon's clock)."""
+
+    seq: int
+    tries: int
+    at: float
+
+
 @dataclass
 class Memory:
     """Per daemon: the orders of child sessions from their registration answers, the refusals already reported
-    (session ID -> `seq`) and the `seq` of the order each session's gateway was last provisioned under."""
+    (session ID -> `seq`), the `seq` of the order each session's gateway was last provisioned under and the refused
+    orders of the starts and resumes that take the hub's next one (`Refusal`)."""
 
     children: dict[str, Order | None] = field(default_factory=dict)
     reported: dict[str, int] = field(default_factory=dict)
     held: dict[str, int] = field(default_factory=dict)
+    refusals: dict[str, Refusal] = field(default_factory=dict)
 
 
 def memory(context: Any) -> Memory:
@@ -200,15 +218,34 @@ def remembered(context: Any, session_id: str) -> Order | None:
     return None if context is None else memory(context).children.get(session_id)
 
 
-def forget(context: Any, keep: set[str]) -> None:
-    """Drop what is kept for sessions that are no longer live. The order of a child is kept until its gateway was
-    provisioned under an order (`held`) and the child ended: between its registration answer and its start no
-    session row exists yet, so "not live" does not mean "ended" there (`MAX_CHILDREN` bounds what a start that never
-    comes leaves behind)."""
+def drop(context: Any, session_id: str) -> None:
+    """Drop the order a registration answer named for a child: its operation ended and no session of it lives
+    (`operations.pipeline`), so no start will take it."""
+    if context is not None:
+        memory(context).children.pop(session_id, None)
+
+
+def _entries(desired: Mapping[str, Any] | None) -> set[str]:
+    """The sessions the device state lists, with an order or without one."""
+    entries = None if desired is None else desired.get("sessions")
+    found = entries if isinstance(entries, list) else []
+    named = [item.get("session_id") for item in found if isinstance(item, Mapping)]
+    return {session for session in named if isinstance(session, str)}
+
+
+def forget(context: Any, keep: set[str], desired: Mapping[str, Any] | None = None) -> None:
+    """Drop what is kept for sessions that are no longer live, and the order of a child that is no longer the
+    child's order: the one of a child the device state `desired` lists - its entry there counts from then on -, and
+    the one of a child whose gateway was provisioned under an order (`held`) and that ended. Between its registration
+    answer and its start no session row exists yet, so "not live" alone does not mean "ended" there: the order of a
+    child whose operation ended without a session is dropped by the operation (`drop`), and `MAX_CHILDREN` bounds
+    whatever else a start that never comes leaves behind."""
     found = memory(context)
-    for stale in [session for session in found.children if session in found.held and session not in keep]:
+    listed_now = _entries(desired)
+    ended = {session for session in found.children if session in found.held and session not in keep}
+    for stale in [session for session in found.children if session in listed_now or session in ended]:
         del found.children[stale]
-    for kept in (found.reported, found.held):
+    for kept in (found.reported, found.held, found.refusals):
         for stale in [session for session in kept if session not in keep]:
             del kept[stale]
 

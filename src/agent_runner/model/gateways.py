@@ -25,13 +25,14 @@ A session's gateway holds the credential it was provisioned with at the start (`
   running main session (`working`, `idle`) is paused instead of failed when its access order says what comes next
   (`_paused`, `ordered.outcome`): an order that names an access gives a `switch` pause (`model.pauses`), its prompts
   are held, and the reconcile step `model_fallback` suspends it and resumes it on the ordered access after the
-  runner's own check - while the order still names the removed record that check refuses it (`access_refused`) and
-  the resume waits for the hub's next order (`model.ordered.resolve`); an order that waits gives a `wait` pause with
+  runner's own check - while the order still names the removed record that check refuses it (`access_refused`), the
+  pause stays open and a later run resumes the session on the hub's next order (`model.ordered.attempt`: never
+  waited for inside the step); an order that waits gives a `wait` pause with
   the hub's `until`. Without an order, with an order without an access, for a subagent and for a session that is
   still starting it fails.
 - Renewal and withdrawal of one session run under one lock (`Provisions.lock`) and a withdrawn session is never
   renewed again, so a renewal that decrypted the old record before the purge cannot put it back afterwards (until a
-  resume provisioned its order anew, `model.ordered.resolve`).
+  resume provisioned its order anew, `model.ordered.attempt`).
 - **Lost credential** (`credential_missing`, AUD-01 A-04): the gateway's credential lives in the memory of the guest's
   API process, so a restart of `agent-guest-api` loses it and the gateway answers `503` with the journal record
   `guest.error credential_missing`. The journal handler (`sessions/journal.py`) calls `credential_missing`: the
@@ -46,6 +47,10 @@ A session's gateway holds the credential it was provisioned with at the start (`
   without an access, and an ordered access the runner's own check refuses (reported as `access_refused`), are
   withdrawn at once - the gateway never keeps the token of a subscription the order no longer names - and the session
   is paused (a `switch` pause, or a `wait` pause with the hub's `until`) or, when its order names nothing, fails.
+  A **subagent** is never paused or suspended for its access (`model.fallback`): one whose order waits without an
+  access keeps its gateway - its continuation is aligned with the hub's `until` -, and one whose order names another
+  kind loses its access at once and ends, because nothing would resume it on the ordered kind and its gateway must
+  not keep the former token.
   **This device moves no session to another entry by itself**: it knows no other entry to take.
 - **Bound entry** (`bound_target`; `model.operator`, KOR-23, ADR-052): a session bound to a token file of the
   operator's subscriptions is renewed from that file, not from an owner record: its stamp carries the file's name and
@@ -54,8 +59,9 @@ A session's gateway holds the credential it was provisioned with at the start (`
   this is `ordered_target`; `bound_target` is what is left for a bound session **without an order** - a hub that
   sends none (`subscriptions.api` below 6, ADR-818 section 7: sessions that already run keep what they hold) or a
   session the device state does not list: the same entry again when this device still reads a token from it, else
-  the gateway keeps what it holds. The owner's record does not matter for a bound session (a purge of it does not
-  withdraw it).
+  the gateway keeps what it holds - also a further subscription whose record this device no longer opens because no
+  order names it (`operator.refresh_shared`), while the hub's list still names it for the session. The owner's
+  record does not matter for a bound session (a purge of it does not withdraw it).
 - **Ended release** (ADR-788 section 4): the gateway never keeps the token of a subscription the hub's list no longer
   shows for the session's organization. For a session with an order the runner's own check of the ordered entry
   finds it (`ordered.entry`: `not_released`, `sealed_use`) and the access is withdrawn as above. For a bound session
@@ -117,7 +123,10 @@ ORDERED = "order_withdrawn"
 """`target` of a session whose access order names no access (ADR-818 section 6); also the cause of its withdrawal."""
 REFUSED = "order_refused"
 """`target` of a session whose ordered access the runner's own check refused; also the cause of its withdrawal."""
-WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED})
+MOVED = "order_other_kind"
+"""`target` of a subagent whose access order names another access kind than it runs on: nothing suspends and resumes
+a subagent, so its gateway would keep the former token; also the cause of its withdrawal."""
+WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED})
 """The targets that take the access away at once without a deleted record."""
 ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
 
@@ -163,9 +172,16 @@ async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, or
     access is renewed by the rules of its kind (the owner's own record: only a new version is opened; DFX access: the
     key and the budget):
 
-    - an order without an access: `ORDERED` - the access is withdrawn at once;
-    - an order of another kind than the session runs on: `KEEP` - the step `model_fallback` suspends the session and
-      its resume provisions the order (`model.ordered.away`);
+    - an order without an access: `ORDERED` - the access is withdrawn at once. Not for a **subagent whose order
+      waits** (no access, with the hub's `until`: every access it may use is used up, ADR-081 section 4): `KEEP` -
+      a subagent is never paused, its turn ends on the provider's refusal and its continuation is aligned with that
+      `until` (`model.fallback.check`, `retry.align`; 05-runner.md section 10.7), so the access it runs on is the one
+      it continues on. Only an order without an access **and without a wait** takes a subagent's access away;
+    - an order of another kind than the session runs on: `KEEP` for a main session - the step `model_fallback`
+      suspends it and its resume provisions the order (`model.ordered.away`). A **subagent** is never suspended by
+      that step, so nothing would ever take the token of the former access out of its gateway: `MOVED` - the access
+      is withdrawn at once (the gateway never keeps the token of an access the order no longer names) and the
+      subagent ends, as with any withdrawn access; its parent learns it and may ask again;
     - a subscription of the organization: the ordered entry after the runner's own check (`ordered.entry`), in place -
       the session is bound to it and its token provisioned when the gateway holds another one. A failed check is
       reported (`access_refused`) and answers `REFUSED`: the gateway never keeps the token of a subscription the
@@ -173,11 +189,17 @@ async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, or
     - the owner's own record after a subscription of the organization: the record is opened as a start opens it
       (`ordered.provide`), the binding to the pool ends and the record is provisioned; a record that does not open
       is refused as above."""
+    child = session.depth > 0
     if order.kind is None:
+        if child and order.until is not None:
+            return KEEP  # it waits on the access it runs on: its continuation is aligned with the order's `until`
         _line(env, f"order_without_access session_id={session.id} seq={order.seq}")
         return ORDERED
     if order.kind != session.model_access:
-        return KEEP
+        if not child:
+            return KEEP
+        _line(env, f"order_of_another_kind session_id={session.id} seq={order.seq} kind={order.kind}")
+        return MOVED
     try:
         return await _ordered_entry(env, session, wanted, order)
     except ordered.Refused as refused:
@@ -280,13 +302,20 @@ def _not_served(
     env: SessionEnv, session: LocalSession, pool: operator.Pool, name: str, orgs: frozenset[str]
 ) -> str | None:
     """`target` of a bound session none of whose organizations the pool serves any more: `ENDED` for an ended release,
-    `KEEP` while a list with an unreadable row leaves it unknown (ADR-788 section 4), else None (no longer
-    approved)."""
+    `KEEP` while a list with an unreadable row leaves it unknown (ADR-788 section 4) and for a further subscription
+    the list still names for the session whose record was not opened for want of an order (ADR-818 section 7: a
+    session that already runs keeps what it holds), else None (no longer approved)."""
     if _ended(pool, name, orgs):
         _line(env, f"shared_release_ended session_id={session.id} file={name}")
         return ENDED
     if pool.unsettled(name):
         pool.note(f"kept:{session.id}", name, f"shared_list_unreadable session_id={session.id} file={name}")
+        return KEEP
+    if name not in pool.shared and (name in pool.unknown or any(pool.lists(name, org) for org in orgs)):
+        # the hub's list still names the further subscription for the session, and this device did not open its
+        # record only because no order names it (`operator.refresh_shared`: a hub that sends no orders, or an entry
+        # without one). Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
+        pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
         return KEEP
     _line(env, f"operator_access_revoked session_id={session.id}")
     return None
@@ -426,7 +455,7 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     for stale in [sid for sid in found.locks if sid not in keep and not found.locks[sid].locked()]:
         del found.locks[stale]
     found.withdrawn &= keep
-    orders.forget(env.context, keep)
+    orders.forget(env.context, keep, env.desired)
     await operator.prune(env.context, keep)
     for session in live:
         try:

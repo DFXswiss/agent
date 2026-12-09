@@ -42,7 +42,9 @@ OLD_HUB = {"api": 5, "shared": [], "duplicates": []}
 obeying = state
 """The device state of a hub that decides the model access (the kit's default)."""
 NEXT_S = ordered.NEXT_S
-"""The wait of the runner for the hub's next order, read before the suites switch it off (conftest)."""
+"""The time the runner takes the hub's next order for, read before the suites switch it off (conftest)."""
+POLL_S = ordered.POLL_S
+"""The pause of a start between two tries, read before the suites switch it off (conftest)."""
 HUB_REVIEW_S = 60.0
 """The period of the hub's job `models.access_review` (`agent_hub.models.occasions.REVIEW_SECONDS`)."""
 
@@ -82,6 +84,7 @@ def secret(body: Any) -> str:
 def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     """A refused start does not wait for the hub's next order."""
     monkeypatch.setattr(ordered, "NEXT_S", 0.0)
+    monkeypatch.setattr(ordered, "POLL_S", 0.0)
 
 
 # --- the order as the hub sends it ---
@@ -189,6 +192,21 @@ def test_the_session_entry_carries_the_order_and_a_malformed_one_fails_the_list(
     assert (set(found.children), found.held, found.reported) == ({"child", "other"}, {"child": 2}, {"child": 1})
     orders.forget(context, set())
     assert (set(found.children), found.held, found.reported) == ({"other"}, {}, {})
+    # once the device state lists a child, its entry there is its order: the remembered one is dropped, so its
+    # record is not opened for it any longer - whatever else the state holds
+    orders.remember(context, "listed", orders.parse(on_record(3)))
+    orders.remember(context, "starting", orders.parse(on_record(3)))
+    assert orders.records(context, None) == frozenset({RECORD})
+    for unlisting in (None, {}, {"sessions": "none"}, {"sessions": ["no entry", {"session_id": 5}, {}]}):
+        orders.forget(context, {"listed", "starting"}, unlisting)
+        assert set(found.children) == {"other", "listed", "starting"}
+    orders.forget(context, {"listed", "starting"}, {"sessions": [{"session_id": "listed"}]})
+    assert set(found.children) == {"other", "starting"}
+    # and the one of a child whose operation ended without a session is dropped with the operation
+    orders.drop(context, "starting")
+    orders.drop(context, "never remembered")
+    orders.drop(None, "starting")
+    assert (set(found.children), orders.records(context, None)) == ({"other"}, frozenset())
     # what a start that never comes leaves behind is bounded: the oldest goes first
     for n in range(orders.MAX_CHILDREN):
         orders.remember(context, f"child-{n}", None)
@@ -539,13 +557,18 @@ def test_the_checks_of_an_ordered_record(store_dsn: str, tmp_path: Path, monkeyp
 def test_a_refused_start_takes_the_hubs_next_order(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the wait of the runner; the suites run without it (conftest). It outlasts the period of the hub's job, which
-    # makes the decision again when the one at once failed
+    # the time the runner takes the hub's next order for, and the pause between two tries of a start; the suites
+    # run without both (conftest). The time outlasts the period of the hub's job, which makes the decision again
+    # when the one at once failed
     assert NEXT_S == 90.0 > HUB_REVIEW_S
     monkeypatch.setattr(ordered, "NEXT_S", NEXT_S)
+    monkeypatch.setattr(ordered, "POLL_S", POLL_S)
 
     async def body(found: FKit) -> None:
         env = found.kit.session_env
+        now = [1000.0]
+        env.clock = lambda: now[0]
+        kept = orders.memory(found.context).refusals
         waits: list[float] = []
 
         async def decided(seconds: float) -> None:
@@ -555,28 +578,91 @@ def test_a_refused_start_takes_the_hubs_next_order(
 
         monkeypatch.setattr(ordered, "sleep", decided)
         resolved = await ordered.resolve(env, give(found, 1, on_file("gone")))
-        assert (resolved.label, resolved.key, waits) == ("operator", limits.operator_key("a"), [ordered.POLL_S])
+        assert (resolved.label, resolved.key, waits) == ("operator", limits.operator_key("a"), [POLL_S])
         assert await found.kit.of_kind("access_refused") == [
             {"session_id": session_id(), "seq": 1, "reason": "missing"}
         ]
+        assert kept == {}  # provisioned: nothing of the refused order is left
 
-        # the hub keeps ordering what this device cannot provision: the start gives up after `TRIES` orders
+        # the hub keeps ordering what this device cannot provision: the start gives up after `TRIES` orders - and
+        # does not wait for a further one after the last of them
+        waits.clear()
+
         async def again(_seconds: float) -> None:
             waits.append(0.0)
-            found.set_desired(obeying(listed(2, on_file("gone", len(waits)))))
+            found.set_desired(obeying(listed(2, on_file("gone", len(waits) + 1))))
 
         monkeypatch.setattr(ordered, "sleep", again)
         with pytest.raises(access.AccessRefused, match=access.UNAVAILABLE):
             await ordered.resolve(env, give(found, 2, on_file("gone")))
         assert len(await found.kit.of_kind("access_refused")) == 1 + ordered.TRIES
-        # no new order within the time: the start gives up
-        monkeypatch.setattr(ordered, "NEXT_S", 0.0)
+        assert (len(waits), kept) == (ordered.TRIES - 1, {})
+
+        # no new order: the start gives up once the time has passed, not before
+        async def passes(_seconds: float) -> None:
+            waits.append(30.0)
+            now[0] += 30.0
+
+        waits.clear()
+        monkeypatch.setattr(ordered, "sleep", passes)
         with pytest.raises(access.AccessRefused, match=access.UNAVAILABLE):
             await ordered.resolve(env, give(found, 3, on_file("gone")))
-        # nothing is kept without a daemon context
-        bare = SimpleNamespace(context=None, log=found.lines.append)
-        kept = await ordered._resolved(bare, desired(1), Order(1, "subscription", "own"), resolved)
-        assert kept is resolved
+        assert (sum(waits), kept) == (NEXT_S, {})
+        assert len(await found.kit.of_kind("access_refused")) == 2 + ordered.TRIES  # reported once, not per try
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_one_try_for_the_ordered_access_never_waits(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ordered.attempt` runs inside reconcile steps (a resume), where no new device state can arrive: with the real
+    times it answers at once, whatever the order - the refusal is reported and remembered, and the next try takes the
+    hub's next order."""
+    monkeypatch.setattr(ordered, "NEXT_S", NEXT_S)
+    monkeypatch.setattr(ordered, "POLL_S", POLL_S)
+
+    async def never(_seconds: float) -> None:
+        raise AssertionError("one try waited for the hub's next order")
+
+    monkeypatch.setattr(ordered, "sleep", never)
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        env.clock = lambda: 1000.0
+        kept = orders.memory(found.context).refusals
+        sid = session_id()
+        # also the next try, while the order is still the refused one
+        for _try in range(2):
+            with pytest.raises(ordered.Pending):
+                await ordered.attempt(env, give(found, 1, on_file("gone")))
+        assert kept == {sid: orders.Refusal(1, 1, 1000.0)}
+        assert await found.kit.of_kind("access_refused") == [{"session_id": sid, "seq": 1, "reason": "missing"}]
+        # the hub's next order is refused as well: the second of this start, still tried again
+        with pytest.raises(ordered.Pending):
+            await ordered.attempt(env, give(found, 1, on_file("gone", 2)))
+        assert kept == {sid: orders.Refusal(2, 2, 1000.0)}
+        # the one after it is provisioned: nothing of the refused orders is left
+        resolved = await ordered.attempt(env, give(found, 1, on_file("a", 3)))
+        assert (resolved.label, kept) == ("operator", {})
+        # a session that ended meanwhile leaves nothing behind
+        with pytest.raises(ordered.Pending):
+            await ordered.attempt(env, give(found, 2, on_file("gone")))
+        orders.forget(found.context, set())
+        assert kept == {}
+        # without a daemon context nothing can be remembered: a refused order ends the try at once
+        bare = SimpleNamespace(
+            context=None,
+            log=found.lines.append,
+            desired=obeying(listed(5, on_file("gone"))),
+            transaction=env.transaction,
+            clock=env.clock,
+        )
+        with pytest.raises(access.AccessRefused, match=access.UNAVAILABLE):
+            await ordered.attempt(bare, desired(5, access=orders.parse(on_file("gone"))))
+        # and nothing is kept of a provisioning
+        same = await ordered._resolved(bare, desired(1), Order(1, "subscription", "own"), resolved)
+        assert same is resolved
 
     case(store_dsn, tmp_path, body)
 
@@ -706,6 +792,66 @@ def test_a_refused_or_withdrawn_order_takes_the_token_away_at_once(
         found.set_desired(obeying(listed(4, on_file("gone", 2), depth=1, parent_session_id=sid)))
         await renew(found, child)
         assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(child)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_gateway_of_a_subagent_follows_its_order_without_a_pause(store_dsn: str, tmp_path: Path) -> None:
+    """Nothing pauses, suspends or resumes a subagent for its access (`model.fallback`). So its gateway keeps the
+    access while its order waits without one - its continuation is aligned with the hub's `until` and runs on that
+    access -, and loses it at once when the order names no access and no wait, or another kind: no resume would
+    ever provision that kind, and the gateway never keeps the token of an access the order no longer names."""
+
+    async def body(found: FKit) -> None:
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        parent = await started(found, 1, on_file("a"))
+        until = AT + HOUR
+
+        def holds(sid: str) -> list[str]:
+            """What was put into the gateway of the session, in order."""
+            return [secret(credential) for session, credential in found.credentials() if session == sid]
+
+        async def child(n: int) -> str:
+            return await started(found, n, on_file("b"), depth=1, parent_session_id=parent)
+
+        def ordered_now(n: int, given: dict[str, Any]) -> None:
+            found.set_desired(obeying(listed(n, given, depth=1, parent_session_id=parent)))
+
+        # every access it may use is used up: the hub orders no access with a wait (ADR-081 section 4)
+        waits = await child(2)
+        ordered_now(2, {**order(2, None, None, reason="model_quota_exhausted"), "wait": waiting(until)})
+        await renew(found, waits)
+        await gateways.reprovision(found.kit.session_env, waits)
+        assert holds(waits) == [token(2)]  # the gateway keeps the token it holds
+        assert waits not in access.provisions(found.context).withdrawn
+        assert (await found.stored(waits)).state == "working"
+        assert f"order_without_access session_id={waits}" not in found.log()
+        # the step aligns its continuation with that wait, and pauses nothing
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(waits) is None
+        assert (await found.stored(waits)).state == "working"
+        # the order waits no more and names no access: now it is taken away, and the subagent ends
+        ordered_now(2, order(3, None, None, reason="model_access_unavailable"))
+        await renew(found, waits)
+        assert holds(waits) == [token(2), "withdrawn"]
+        assert f"order_without_access session_id={waits} seq=3" in found.log()
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(waits)
+        # an order of another kind: a main session keeps its gateway until the step has suspended it ...
+        found.set_desired(obeying(listed(1, order(2, "api_key"))))
+        await renew(found, parent)
+        assert holds(parent) == [token(1)]
+        assert parent not in access.provisions(found.context).withdrawn
+        # ... a subagent is never suspended, so the token of the former access leaves its gateway at once
+        moved = await child(3)
+        ordered_now(3, order(2, "api_key"))
+        await renew(found, moved)
+        assert holds(moved) == [token(2), "withdrawn"]
+        assert f"order_of_another_kind session_id={moved} seq=2 kind=api_key" in found.log()
+        cause = f"access_withdrawn session_id={moved} access=subscription cause={gateways.MOVED}"
+        assert cause in found.log()
+        assert f"{cause} paused=true" not in found.log()
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(moved)
+        assert await found.pause_row(moved) is None
 
     case(store_dsn, tmp_path, body)
 

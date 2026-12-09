@@ -260,13 +260,29 @@ def test_resume_failure_reasons(rig: Rig) -> None:
         assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "agent_start_failed"
         assert any("resume_error" in line for line in pk.lines)
 
-    async def no_key(env: Any) -> None:
+    for case in (body, protocol, wrong_answer, capacity, other_vm, unreachable_vm, unexpected):
+        run(rig, case)
+
+
+def test_a_resume_whose_order_is_refused_answers_retry_and_never_waits(rig: Rig) -> None:
+    """ADR-818 section 5: the runner's own check refuses the ordered access (this device has no key of DFX access).
+    The hub's next order comes with a device state, and a resume runs inside reconcile steps - so it never waits: it
+    answers `retry` before anything went to the guest, which is no attempt, and the next resume takes the order the
+    device state names then or, when none came in time, fails the session with the reason people see."""
+
+    async def body(env: Any) -> None:
         pk = await setup(env, key=None)
         sid = await pk.add_session(state="suspended")
-        assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "model_access_unavailable"
+        resumer = Resumer(pk.kit.session_env)
+        assert await resumer.resume(await pk.session(sid)) == "retry"
+        assert any(f"resume_deferred session_id={sid} reason=order_pending" in line for line in pk.lines)
+        assert (sid in resumer.unsent, resumer.attempts) == (True, {})
+        assert (await pk.session(sid)).state == "resuming"
+        assert "create_session" not in [name for name, _value in pk.guest.calls]
+        # no next order came in time (the suites run with no time for it): the next resume fails the session
+        assert await resumer.resume(await pk.session(sid)) == "model_access_unavailable"
 
-    for case in (body, protocol, wrong_answer, capacity, other_vm, unreachable_vm, unexpected, no_key):
-        run(rig, case)
+    run(rig, body)
 
 
 def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:

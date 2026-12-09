@@ -18,7 +18,18 @@ from typing import Any
 import pytest
 
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import access, fallback, gateways, ordered, pauses, reconcile, retry, session_request, tasks
+from agent_runner.model import (
+    access,
+    fallback,
+    gateways,
+    ordered,
+    orders,
+    pauses,
+    reconcile,
+    retry,
+    session_request,
+    tasks,
+)
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions.records import time_text
 
@@ -26,7 +37,7 @@ from ..sessions.kit import ORG, desired, session_id
 from .fallback_kit import AT, HOUR, FKit, listed, on_file, order, state
 from .kit import ALICE, api_key_body, store_record
 from .test_operator import pool_dir, put, token
-from .test_orders import case, obeying, ran_on, secret, started, waiting
+from .test_orders import NEXT_S, POLL_S, case, obeying, ran_on, secret, started, waiting
 
 VM = "vm-00000001"
 EXHAUSTED = {"billing": {"api": 1, "active": True, "orgs": {ORG: {"exhausted": True}}}}
@@ -244,15 +255,113 @@ def test_a_continuation_waits_for_its_vm_its_guest_and_its_resume(
         assert found.guest.texts()[-1] == fallback.sentence("operator", "api_key", pauses.stamp(until))
         assert secret(found.credentials()[-1][1]) != token(2)
         # ... and one whose resume fails ends the pause without a sentence: the ordered record is gone, the runner's
-        # check refuses the order, and no other access is taken
+        # check refuses the order, and no other access is taken. The first run keeps the pause open for the hub's
+        # next order; none comes in time (the suites run with no time for it), and the next run fails the session
         third = await started(found, 3, on_file("a"))
         found.set_desired(obeying(listed(3, on_file("gone", 2))))
         await gateways.refresh(found.kit.session_env, await found.stored(third))
         told = len(found.guest.texts())
         await fallback.run_once(found.deliverer)
+        assert await found.pause_row(third) is not None
+        assert ("failed", access.UNAVAILABLE) not in await found.kit.transitions(third)
+        await fallback.run_once(found.deliverer)
         assert await found.pause_row(third) is None
         assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(third)
         assert len(found.guest.texts()) == told
+
+    case(store_dsn, tmp_path, body)
+
+
+def real_times_and_no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The times of `ordered` as the daemon runs with them - the suites switch them off (conftest) -, and a sleep
+    that fails the test: nothing inside the step may wait for the hub's next order."""
+    assert NEXT_S == 90.0
+    monkeypatch.setattr(ordered, "NEXT_S", NEXT_S)
+    monkeypatch.setattr(ordered, "POLL_S", POLL_S)
+
+    async def never(_seconds: float) -> None:
+        raise AssertionError("the step model_fallback waited for the hub's next order")
+
+    monkeypatch.setattr(ordered, "sleep", never)
+
+
+def test_the_step_never_waits_for_the_next_order_of_a_refused_resume(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A session is moved to another access kind, and the runner's own check refuses the ordered access at the
+    resume. The hub's next order can only arrive with a new device state, which the reconcile engine takes after
+    this step - so the step must come back at once: with the real time of `ordered` (90 s) it neither sleeps nor
+    lets the clock pass, keeps the pause open, and its next run resumes the session on the order the device state
+    names then. Without a new order the session fails once that time has passed."""
+    real_times_and_no_sleep(monkeypatch)
+
+    async def body(found: FKit) -> None:
+        env, context = found.kit.session_env, found.context
+        now = [5000.0]
+        asked: list[float] = []
+
+        def clock() -> float:
+            asked.append(now[0])
+            return now[0]
+
+        env.clock = clock
+        sid = await started(found, 1, on_file("a"))
+        # the hub orders the owner's own API key; the owner has no such record on this device
+        found.set_desired(obeying(listed(1, order(2, "api_key", former=ran_on("operator", "unusable")))))
+        await fallback.run_once(found.deliverer)
+        refused = [{"session_id": sid, "seq": 2, "reason": "missing"}]
+        assert await found.kit.of_kind("access_refused") == refused
+        assert f"resume_deferred session_id={sid} reason=order_pending" in found.log()
+        # the pause stays open, the session holds its prompts and waits in `resuming`; nothing went to the guest
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.interrupted) == (pauses.SWITCH, True)
+        assert pauses.held(context, sid)
+        assert (await found.stored(sid)).state == "resuming"
+        assert found.guest.names().count("create_session") == 1  # the start's
+        assert sid in found.deliverer.resumer.unsent
+        assert orders.memory(context).refusals == {sid: orders.Refusal(2, 1, now[0])}
+        assert set(asked) == {now[0]}  # no time passed inside the step
+        # the same order at the next run: still pending, reported once
+        now[0] += 5.0
+        await fallback.run_once(found.deliverer)
+        assert await found.kit.of_kind("access_refused") == refused
+        assert await found.pause_row(sid) is not None
+        # the next device state brings the hub's next order: the run resumes the session on it and continues it
+        found.set_desired(obeying(listed(1, order(3, "platform", None, former=ran_on("operator", "unusable")))))
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(sid) is None
+        assert (await found.stored(sid)).model_access == "platform"
+        assert found.guest.texts() == [fallback.sentence("operator", "platform", None)]
+        assert orders.memory(context).refusals == {}
+        assert not pauses.held(context, sid)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_refused_resume_without_a_next_order_fails_when_its_time_has_passed(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's next order never comes: the pause stays open, run after run and without a wait inside any of them,
+    while the time `ordered.NEXT_S` runs, and the session fails with the reason people see once it has passed."""
+    real_times_and_no_sleep(monkeypatch)
+
+    async def body(found: FKit) -> None:
+        now = [5000.0]
+        found.kit.session_env.clock = lambda: now[0]
+        sid = await started(found, 1, on_file("b"))
+        found.set_desired(obeying(listed(1, order(2, "api_key"))))
+        await fallback.run_once(found.deliverer)
+        now[0] += NEXT_S - 1.0
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(sid) is not None
+        assert ("failed", access.UNAVAILABLE) not in await found.kit.transitions(sid)
+        now[0] += 1.0
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(sid) is None
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+        assert orders.memory(found.context).refusals == {}
+        assert len(await found.kit.of_kind("access_refused")) == 1
 
     case(store_dsn, tmp_path, body)
 

@@ -1010,7 +1010,22 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={state} error_code={error_code}")
+        await self._child_order_settled(op)
         return await self._reload(op.id)
+
+    async def _child_order_settled(self, op: Operation) -> None:
+        """The operation that asked for a child session ended (ADR-818 section 5): the order its registration answer
+        named for the child (`model.orders.remember`) is dropped unless a session of the child lives - then its start
+        took the order, and it is dropped once the device state lists the child or the child ended
+        (`model.orders.forget`). So an operation that ended without a session leaves no order behind whose record this
+        device would keep opening (`model.orders.records`, `model.operator.refresh_shared`)."""
+        child = op.child_session_id
+        if child is None:
+            return
+        async with store_session(self.env.db) as conn:
+            known = await session_records.get(conn, child)
+        if known is None or known.state in session_records.FINAL:
+            orders.drop(self.env.context, child)
 
     def _local_error(self, op: Operation) -> dict[str, Any] | None:
         if op.local_error is not None:
@@ -1248,6 +1263,7 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={fields['state']} error_code={fields.get('error_code')}")
+        await self._child_order_settled(op)
         return await self._reload(op.id)
 
     # -- duplicates ----------------------------------------------------------------------------------------------

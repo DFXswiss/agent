@@ -54,8 +54,8 @@ fails there is logged and leaves the stored fact. What decides again then:
 - after an observation that made a limit, and after a refusal: the periodic job, within its period of 60 s
   (`occasions.review`, `limits.undecided`: every live session whose order names an access with a limit that holds
   and is not older than the order - also a session on an own subscription, an own API key or DFX access, for which
-  no other occasion would decide), with the trigger `timer`. A start that refused its order waits longer than that
-  period for the next one (`agent_runner.model.ordered.NEXT_S`);
+  no other occasion would decide), with the trigger `timer`. A start or resume whose order the runner refused takes
+  the next one for longer than that period (`agent_runner.model.ordered.NEXT_S`);
 - after a reading, which makes no limit: the periodic job for the sessions on a subscription of the organization
   (it looks at them in every pass) and for every session when its wait ends; a session that runs on its owner's
   own subscription is decided again with the limit its next refused requests make. The next reading of the access

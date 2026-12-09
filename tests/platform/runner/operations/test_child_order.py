@@ -11,6 +11,7 @@ import pytest
 
 from agent_runner.model import orders
 from agent_runner.operations import register
+from agent_runner.sessions import records as session_records
 from agent_runner.subagents import controller
 
 from ..reconcile.rig import Env, Rig
@@ -27,6 +28,13 @@ ORDER = {
     "wait": None,
     "cause": {"trigger": "child", "reason": None},
 }
+RECORD = "01930060-0000-7000-8000-000000000060"
+RECORD_ORDER = {
+    **{name: value for name, value in ORDER.items() if name != "file"},
+    "source": "shared",
+    "subscription_id": RECORD,
+}
+"""An order for a further subscription: the child's remembered order names its record."""
 DECIDES = {"subscriptions": {"api": 6, "shared": [], "duplicates": []}}
 
 
@@ -50,10 +58,18 @@ def test_the_decision_with_the_order_of_the_child() -> None:
 
 def test_the_registration_names_the_model_and_keeps_the_order(rig: Rig) -> None:
     async def body(env: Env) -> None:
-        kit_ = await setup(env, executors={"subagent.request": ok, "task.set_title": ok})
+        took: list[Any] = []
+        held: dict[str, Any] = {}
+
+        async def start(_ctx: Any) -> dict[str, Any]:
+            # the child's start reads its order while the operation runs (`subagents.controller.start_child`)
+            took.append(orders.remembered(held["context"], CHILD))
+            return {}
+
+        kit_ = await setup(env, executors={"subagent.request": start, "task.set_title": ok})
         sid = await kit_.session()
         session_env = kit_.pipeline.env
-        context = session_env.context
+        context = held["context"] = session_env.context
 
         async def request(params: dict[str, Any], decision: dict[str, Any], op_type: str = "subagent.request") -> Any:
             kit_.hub.decisions.append(decision)
@@ -73,11 +89,32 @@ def test_the_registration_names_the_model_and_keeps_the_order(rig: Rig) -> None:
             {**SUBAGENT, "prompt": "a", "model_id": "claude-opus-5-5"}, {**accepted, "child_access": ORDER}
         )
         assert sent["child_model"] == "claude-opus-5-5"
-        assert orders.remembered(context, CHILD) == orders.parse(ORDER)
+        assert took.pop() == orders.parse(ORDER)
+        # the operation ended without a session of the child: its order is not left behind
+        assert orders.remembered(context, CHILD) is None
         # a request without a model names none; an answer without a decision keeps that
         sent = await request({**SUBAGENT, "prompt": "b"}, {**accepted, "child_access": None})
         assert "child_model" not in sent
+        assert took.pop() is None
         assert orders.remembered(context, CHILD) is None
+        # the order names a further subscription, whose record this device opens for it (`orders.records`). The
+        # child's session lives when its operation ends: the order stays the child's until the device state lists it
+        await kit_.session(42)
+        shared = orders.parse(RECORD_ORDER)
+        await request({**SUBAGENT, "prompt": "c"}, {**accepted, "child_access": RECORD_ORDER})
+        assert (took.pop(), orders.remembered(context, CHILD)) == (shared, shared)
+        orders.forget(context, {sid, CHILD}, {"sessions": [{"session_id": sid}]})
+        assert orders.records(context, None) == frozenset({RECORD})
+        orders.forget(context, {sid, CHILD}, {"sessions": [{"session_id": CHILD, "access": RECORD_ORDER}]})
+        # the listed entry names the record from now on
+        assert (orders.remembered(context, CHILD), orders.records(context, None)) == (None, frozenset())
+        # the child's start failed: its session ended, and with the operation its order is gone - no record is
+        # opened for an order no start will take
+        async with env.pool.connection() as conn:
+            await session_records.update(conn, CHILD, state="failed")
+        await request({**SUBAGENT, "prompt": "d"}, {**accepted, "child_access": RECORD_ORDER})
+        assert took.pop() == shared
+        assert (orders.remembered(context, CHILD), orders.records(context, None)) == (None, frozenset())
         # any other operation names none either
         sent = await request({"title": "Fix"}, {"state": "accepted"}, "task.set_title")
         assert "child_model" not in sent

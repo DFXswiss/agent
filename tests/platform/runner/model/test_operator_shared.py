@@ -443,6 +443,62 @@ def test_a_bound_session_whose_organization_no_entry_serves_any_more(monkeypatch
     assert "operator_access_revoked session_id=s1" in context.log.getvalue()
 
 
+def test_a_session_bound_to_a_further_subscription_keeps_what_it_holds_without_an_order(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-818 section 7: towards a hub that sends no orders (`subscriptions.api` below 6) and for a session whose
+    entry carries none, a session that already runs keeps what its gateway holds. A session bound to a further
+    subscription is the hard case: without an order `refresh_shared` - the real one here - opens no record, so the
+    entry leaves the pool, and when nothing else of the pool serves the organization the access looked revoked. It is
+    not: the hub's list still names the subscription for the session, and this device knows nothing against it. The
+    release that really ended still takes the token away (ADR-788 section 4)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        name = "sub-" + record
+        row = {"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]}
+        entry = {"session_id": "s1", "access": on_record(record)}
+        senv = SimpleNamespace(
+            context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n")
+        )
+        session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
+
+        async def target(desired: dict[str, Any]) -> Any:
+            service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+            monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+            return await gateways.bound_target(cast(Any, senv), cast(Any, session), name)
+
+        def state(api: int, *sessions: Any, shared: tuple[Any, ...] = (row,)) -> dict[str, Any]:
+            return {"subscriptions": {"api": api, "shared": list(shared)}, "sessions": list(sessions)}
+
+        monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
+        monkeypatch.setattr(provision, "owner_credential", lambda **_kw: {"auth_value": "x"})
+        # ordered onto it: the record is opened, and the session is provisioned from it
+        stamp = access.Stamp("subscription", ALICE, operator=(name, (0, 0, 1, 0)))
+        assert await target(state(6, entry)) == (stamp, {"auth_value": "x"})
+        pool = operator.pool_for(context)
+        assert pool is not None
+        assert sorted(pool.shared) == [name]
+        # a hub that sends no orders - whatever the entry carries - and a hub that sent none for this session: no
+        # record is opened any more, nothing of the pool serves the organization, and the gateway keeps what it holds
+        for desired in (state(5, entry), state(5), state(6), state(6, {"session_id": "s1"})):
+            assert await target(desired) == gateways.KEEP
+            assert (pool.shared, pool.uses, pool.serves(ORG)) == ({}, {}, False)
+        log = context.log.getvalue()
+        assert log.count(f"operator_entry_kept session_id=s1 file={name}") == 1  # told once, not per renewal
+        assert "operator_access_revoked" not in log
+        # a row of a hub before ADR-788 (no `orgs`) releases nothing for a new session and has no known end
+        assert await target(state(5, shared=({"subscription_id": record, "owner_id": ALICE},))) == gateways.KEEP
+        assert pool.unknown == frozenset({name})
+        # the list no longer releases it for the session's organization, or no longer names it: the release ended
+        assert await target(state(5, shared=({**row, "orgs": [OTHER]},))) == gateways.ENDED
+        assert await target(state(5, shared=())) == gateways.ENDED
+        assert f"shared_release_ended session_id=s1 file={name}" in context.log.getvalue()
+
+    run(store_dsn, body)
+
+
 def test_the_end_of_a_token_is_read_from_the_record_or_not_known() -> None:
     assert operator._expiry("2026-12-01T00:00:00.000Z") == 1796083200.0
     # a record without the field, or with a text that is no time: the end is not known, the entry is used as it is

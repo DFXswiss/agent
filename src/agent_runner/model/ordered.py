@@ -8,12 +8,12 @@ This is the only way a session of this device gets a model access:
   whatever an entry carries (ADR-818 section 7): this device has no choice logic of its own, so towards such a hub it
   starts and resumes no session on a model access - the start fails loudly with `access_order_missing` - and a
   session that already runs keeps what its gateway holds.
-- `resolve(env, desired)` - a start, a resume or a continuation: the session gets the access its order names
+- `attempt(env, desired)` - a start, a resume or a continuation: the session gets the access its order names
   (`provide`) and nothing else. Without an order it gets none (`access_order_missing`); an order without an access
   ends the start with the hub's reason (`model_access_unavailable`, a child that would have to wait
   `model_quota_exhausted`). An order with a wait starts a main session on the named access and records its pause with
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
-  back).
+  back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
   * `own`: the owner's record of that kind opens on this device (`access.owner_status`);
   * `shared`: only the ordered record is opened (`operator.refresh_shared`); the row of `subscriptions.shared` names
@@ -25,10 +25,14 @@ This is the only way a session of this device gets a model access:
     start with `budget_exceeded` as before;
   * and the catalog of the ordered access serves the session's model (a required model is never replaced).
   A failed check raises `Refused`: nothing is provisioned, the refusal is reported once (`access_refused`) and no
-  other access is taken in its place. The start then waits `NEXT_S` for the hub's next order - the hub decides again
-  at once, and when that decision fails, with its periodic job within 60 s (`agent_hub.models.occasions.review`),
-  which is why the wait is longer than that period - and gives up after `TRIES` refused orders or without a new one
-  (`model_access_unavailable`).
+  other access is taken in its place. The session then takes the hub's next order, for up to `NEXT_S` - the hub
+  decides again at once, and when that decision fails, with its periodic job within 60 s
+  (`agent_hub.models.occasions.review`), which is why the time is longer than that period - and gets no access after
+  `TRIES` refused orders, the last of which is not waited on, or without a new one (`model_access_unavailable`).
+  **Where that time passes:** never inside the reconcile engine. `attempt` answers `Pending` at once; a start waits
+  in the session's own task (`resolve`), a resume answers `retry` and is tried again by the next run of its caller
+  with the order the device state names then (`prompts.resume`), and a pause of `model.fallback` stays open
+  meanwhile.
 - `outcome(env, desired)` - what a start or resume would get now, without provisioning anything: the access of the
   order, its wait, or nothing. The steps that pause and continue running sessions (`model.fallback`,
   `model.gateways`) read the hub's decision through it.
@@ -52,12 +56,12 @@ from agent_runner.sessions.records import time_text
 TRIES = 3
 """Orders of one start or resume the runner's check may refuse before the session fails."""
 NEXT_S = 90.0
-"""How long a start waits for the hub's next order after it refused one: longer than the 60 s in which the hub's
-periodic job decides again when the decision at once failed (module docstring). The order comes at once as a rule,
-so the whole time passes only when the hub made none."""
+"""How long a session whose order the runner's check refused takes the hub's next order: longer than the 60 s in
+which the hub's periodic job decides again when the decision at once failed (module docstring). The order comes at
+once as a rule, so the whole time passes only when the hub made none."""
 POLL_S = 0.2
 sleep = asyncio.sleep
-"""The pause between two looks for the next order (a name of its own: tests replace it, never the loop's)."""
+"""The pause of a start between two tries (`resolve`; a name of its own: tests replace it, never the loop's)."""
 REASONS = frozenset({access.UNAVAILABLE, access.QUOTA})
 """The session failure reasons an order without an access may name."""
 
@@ -195,37 +199,68 @@ def current(env: Any, desired: Desired) -> Order | None:
     return orders.listed(env.desired).get(desired.session_id) or desired.access
 
 
-async def _next(env: Any, desired: Desired, after: int) -> Order | None:
-    """The hub's next order of the session (a `seq` above `after`), None when none came within `NEXT_S`."""
-    deadline = env.clock() + NEXT_S
-    while True:
-        found = current(env, desired)
-        if found is not None and found.seq > after:
-            return found
-        if env.clock() >= deadline:
-            return None
-        await sleep(POLL_S)
+class Pending(Exception):
+    """The runner's check refused the session's order and the hub's next one has not come yet: nothing was
+    provisioned, and the caller tries again later (`attempt`)."""
+
+
+def _refusals(env: Any) -> dict[str, orders.Refusal]:
+    """The refused orders of the starts and resumes of this daemon (`orders.Memory.refusals`); without a daemon
+    context nothing is remembered."""
+    return {} if env.context is None else orders.memory(env.context).refusals
+
+
+async def attempt(env: Any, desired: Desired) -> Resolved:
+    """One try to give a start or resume the access its order names (module docstring). **It never waits**: it runs
+    inside reconcile steps as well (a resume of the step `model_fallback`, a start set up again by the start guard),
+    and no new device state - the only thing that brings the hub's next order - can arrive while a step of the
+    engine waits. So a refused order is reported, remembered (`orders.Memory.refusals`: the refused `seq`, the refused
+    orders so far and the time) and answered with `Pending`; the caller tries again - a start in its own task
+    (`resolve`), a resume with its next run (`prompts.resume`: `retry`) -, and that try takes the hub's newer order.
+    While the order is still the refused one it is `Pending` again until `NEXT_S` passed since the refusal.
+    `AccessRefused` with the session failure reason when the session gets no access: without an order, with an order
+    without an access, after `TRIES` refused orders - at once, the last refusal is not waited on - and without a new
+    order within `NEXT_S`."""
+    sid = desired.session_id
+    order = current(env, desired)
+    if order is None:
+        raise AccessRefused(orders.MISSING)
+    if order.kind is None:
+        raise AccessRefused(order.reason if order.reason in REASONS else access.UNAVAILABLE)
+    kept = _refusals(env)
+    waited = kept.get(sid)
+    if waited is not None and order.seq <= waited.seq:
+        # the refused order still: the hub's next one has not come
+        if env.clock() - waited.at < NEXT_S:
+            raise Pending
+        del kept[sid]
+        raise AccessRefused(access.UNAVAILABLE)
+    try:
+        found = await provide(env, desired, order)
+    except Refused as refused:
+        await report(env, sid, order, refused.reason)
+        tries = 1 if waited is None else waited.tries + 1
+        if env.context is None or tries >= TRIES:
+            # the last try, or nothing can be remembered: no next order is waited for
+            kept.pop(sid, None)
+            raise AccessRefused(access.UNAVAILABLE) from None
+        kept[sid] = orders.Refusal(order.seq, tries, env.clock())
+        raise Pending from None
+    kept.pop(sid, None)
+    return await _resolved(env, desired, order, found)
 
 
 async def resolve(env: Any, desired: Desired) -> Resolved:
-    """The model access of a start or resume by the session's order (module docstring); `AccessRefused` with the
-    session failure reason when it gets none."""
-    order = current(env, desired)
-    for _try in range(TRIES):
-        if order is None:
-            raise AccessRefused(orders.MISSING)
-        if order.kind is None:
-            raise AccessRefused(order.reason if order.reason in REASONS else access.UNAVAILABLE)
+    """The model access of a start by the session's order (module docstring): `attempt`, tried again every `POLL_S`
+    while the hub's next order is awaited. Only for a caller that may wait - a start runs in the session's own task
+    (`sessions.service.SessionService.schedule_start`), outside the reconcile engine and its locks; a caller inside
+    a reconcile step calls `attempt` and comes back with its next run. `AccessRefused` with the session failure
+    reason when the session gets no access."""
+    while True:
         try:
-            found = await provide(env, desired, order)
-        except Refused as refused:
-            await report(env, desired.session_id, order, refused.reason)
-            order = await _next(env, desired, order.seq)
-            if order is None:
-                break
-            continue
-        return await _resolved(env, desired, order, found)
-    raise AccessRefused(access.UNAVAILABLE)
+            return await attempt(env, desired)
+        except Pending:
+            await sleep(POLL_S)
 
 
 async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -> Resolved:

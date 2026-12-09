@@ -19,9 +19,13 @@
    `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore sees the move again and restores
    again instead of sending `--resume` to a VM that never had the transcript;
 3. guest health assigned to the workgroup, model access and credential as for a start: exactly what the session's
-   access order names (`model.ordered.resolve`, ADR-818 section 5; the order of its entry in the desired state, for a
+   access order names (`model.ordered.attempt`, ADR-818 section 5; the order of its entry in the desired state, for a
    child not listed yet the one its registration answer named) - a session without an order is not resumed on a
-   model access (`access_order_missing`). The model is the entry's (the task's model as a required model when the
+   model access (`access_order_missing`). An order the runner's own check refused is reported, and the resume
+   answers `retry` (`resume_deferred ... reason=order_pending`, not counted as an attempt) before anything went to
+   the guest: it never waits for the hub's next order - a resume runs inside reconcile steps, and only the next
+   device state brings that order -, the next resume takes it, and `model.ordered` fails the session when none
+   came in time. The model is the entry's (the task's model as a required model when the
    entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
    does not list its recorded model; a child that asked for a model at its start keeps it as a required model
    (`Desired.model_required`);
@@ -77,7 +81,7 @@ from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import Starter, StartFailed
+from agent_runner.sessions.start import OrderPending, Starter, StartFailed
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -269,14 +273,8 @@ class Resumer:
             if isinstance(placed, Exception):
                 raise placed
             await self._resume(session, desired, placed, amend, made)
-        except StartFailed as exc:
-            attempts = self.attempts.get(sid, 0) + 1
-            self.attempts[sid] = attempts
-            if exc.reason == "guest_unreachable" and attempts < MAX_ATTEMPTS:
-                env.line(f"resume_retry session_id={sid} attempt={attempts}")
-                return RETRY
-            self.attempts.pop(sid, None)
-            return await self._fail(sid, exc.reason, exc.details)
+        except (StartFailed, OrderPending) as exc:
+            return await self._not_resumed(sid, exc)
         except PoolTimeout:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
@@ -285,6 +283,25 @@ class Resumer:
         self.attempts.pop(sid, None)
         env.line(f"resumed session_id={sid}")
         return RESUMED
+
+    async def _not_resumed(self, sid: str, exc: StartFailed | OrderPending) -> str:
+        """The outcome of a resume whose steps 3-4 ended early. `OrderPending`: the runner's check refused the
+        session's order and the hub's next one is not here yet - nothing went to the guest, and the resume answers
+        `retry`. It is never waited for here - a resume runs inside reconcile steps, and only the next device state
+        brings the order - and it is not counted as an attempt: `model.ordered` bounds it (`NEXT_S`, `TRIES`). A
+        failed step: `retry` for a guest that cannot be reached, `MAX_ATTEMPTS` times, else the session fails with
+        the step's reason."""
+        env = self.env
+        if isinstance(exc, OrderPending):
+            env.line(f"resume_deferred session_id={sid} reason=order_pending")
+            return RETRY
+        attempts = self.attempts.get(sid, 0) + 1
+        self.attempts[sid] = attempts
+        if exc.reason == "guest_unreachable" and attempts < MAX_ATTEMPTS:
+            env.line(f"resume_retry session_id={sid} attempt={attempts}")
+            return RETRY
+        self.attempts.pop(sid, None)
+        return await self._fail(sid, exc.reason, exc.details)
 
     async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
         """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room."""
@@ -318,7 +335,8 @@ class Resumer:
             raise StartFailed("guest_unreachable") from None
         async with guest:
             await self.starter._check_guest(guest, desired)
-            choice, credential = await self.starter._model(desired)
+            # never waiting for an order: a resume runs inside reconcile steps (`model.fallback`, `billing`)
+            choice, credential = await self.starter._model(desired, wait=False)
             request: dict[str, Any] = {
                 "session_id": session.id,
                 "task_id": session.task_id,

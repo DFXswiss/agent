@@ -2137,10 +2137,13 @@ the feature `model.access_order`.
 - **A hub that sends no orders** (`subscriptions.api` below 6, or an entry without `access`; ADR-818 §7): the runner
   starts, resumes and continues no session on a model access - the session fails with the visible reason
   `access_order_missing` - and a session that already runs keeps what its gateway holds (a bound token file is
-  renewed from the same file while the runner reads a token from it, `model.gateways.bound_target`). There is no
-  silent fallback to a resolution of its own.
+  renewed from the same file while the runner reads a token from it, `model.gateways.bound_target`; a session bound
+  to a further subscription keeps the token its gateway holds while the hub's list still names that subscription
+  for it - the runner opens no record without an order, so it neither renews nor withdraws it - and loses it when
+  the list no longer releases it for the session's organization, ADR-788 §4). There is no silent fallback to a
+  resolution of its own.
 
-- **Start, resume, continuation** (`ordered.resolve`): exactly the ordered access is provisioned - the owner's own
+- **Start, resume, continuation** (`ordered.attempt`; `ordered.resolve` for a start): exactly the ordered access is provisioned - the owner's own
   record of the kind, the further subscription `subscription_id`, the token file `file` of this device, or DFX
   access - after the runner's own check: an own record opens on this device; for a further subscription only the
   ordered record is opened (`operator.refresh_shared` opens no other listed record), its row of
@@ -2148,16 +2151,22 @@ the feature `model.access_order`.
   verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
   operator's files; the catalog of the access serves the session's model. A failed check provisions nothing, is
   reported once as the outbox item `access_refused {session_id, seq, reason}`, and no other access is taken in its
-  place: the start waits up to 90 s for the hub's next order (the hub decides again at once, and with its job
-  `models.access_review` within 60 s when that decision failed), at most three orders,
-  then fails with `model_access_unavailable`. A session without an order starts on no model access and fails with
+  place: the session takes the hub's next order for up to 90 s (the hub decides again at once, and with its job
+  `models.access_review` within 60 s when that decision failed), at most three orders - the third refusal is not
+  waited on -, then fails with `model_access_unavailable`. **That time never passes inside the reconcile engine**,
+  where no new device state - the only thing that brings the next order - can arrive: one try answers at once
+  (`ordered.attempt`, `Pending`); a start tries again in the session's own task (`ordered.resolve`, every 0.2 s), and
+  a resume - which the steps `model_fallback` and `billing` run - answers `retry` before anything went to the guest
+  (`resume_deferred ... reason=order_pending`), keeps an open pause open and is tried again by the next run with
+  the order the device state names then. A session without an order starts on no model access and fails with
   `access_order_missing`; an order without an access fails it with the hub's reason. An order with a wait starts a
   main session on the named access and records its pause with the hub's `until` and `dfx_choice` (§10.7).
 - **Running sessions** (`model.gateways.ordered_target`, `model.fallback`): a new order of the same kind is
   provisioned in place (the model stays); another kind interrupts, suspends and resumes the session on the ordered
   access; an order without an access, and an ordered access the check refuses, are withdrawn at once - the gateway
-  never keeps the token of a subscription the order no longer names. The runner moves no session to another entry
-  by itself.
+  never keeps the token of a subscription the order no longer names. A subagent is never suspended for its access
+  (§10.7): its gateway keeps the access while its order waits without one, and loses it at once when the order
+  names another kind. The runner moves no session to another entry by itself.
 - **Observations** (`model.orders.observed`): what the gateway observed of a request (`401`, `403`, `429`, `402`, a
   model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
   runner marks nothing (no block, no deferral, no streak).
@@ -2413,7 +2422,11 @@ what the runner does: it carries the order out and reports facts.
   to <to>. Continue the interrupted work." for any other cause, or "The model quota is available again. Continue the
   interrupted work." when it continues on the access it ran on. A
   subagent session is never paused: an order of the same kind is provisioned in place, and without one its turn ends
-  on the provider's refusal and is continued once its order waits no more (model rate limit, below). A session
+  on the provider's refusal and is continued once its order waits no more (model rate limit, below). While its order
+  waits - no access, with the hub's `until` - its gateway keeps the access it runs on, because that is what the
+  continuation runs on; an order without an access and without a wait, and an order of another kind (nothing
+  suspends and resumes a subagent, and its gateway must not keep the former token), take its access away at once
+  and end it with `model_access_unavailable` (`model.gateways.ordered_target`). A session
   without an order - a hub that sends none, or a session the device state does not list - is left as it is. A credit
   pause comes first. The audit `session.model_switched` and the notification `model.switched` of the task's owner are
   written by the hub with its order (`agent_hub.models.moves`); the runner writes neither.
