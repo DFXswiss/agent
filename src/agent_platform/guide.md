@@ -1212,7 +1212,9 @@ orchestrator's conversation then also runs there: its text answers are mirrored 
 such a chat becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end
 encrypted: what is written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user
 this and pass `--confirm-notice` only after they agreed. The bot's token (from @BotFather) goes on stdin, never on the
-command line, and the tool never prints it; a bot serves one account only (`bot_in_use`). A new token of the same
+command line, and the tool never prints it. Never ask your user for the token in the chat and never take one written
+there: your user enters it in the web (settings, "Telegram") or runs the command in their own terminal, which reads it
+without echo (`read -rs TOKEN`, as below). A bot serves one account only (`bot_in_use`). A new token of the same
 bot (after `token_revoked`) keeps the linked accounts; another bot starts without them. Linking an account needs the
 hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code and the link to the bot; the
 Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
@@ -1227,6 +1229,7 @@ Your own commands for it:
 
 ```sh
 agent-platform telegram status
+read -rs TOKEN   # in your user's own terminal: the token is typed there without echo, never in the chat
 printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
 agent-platform telegram link [--request <request_id>] [--wait 60]
 agent-platform telegram unlink <telegram_user_id>
