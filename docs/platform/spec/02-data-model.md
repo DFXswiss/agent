@@ -357,7 +357,7 @@ wipe never changes the identity (legacy rule).
 | `vm` | `id` PK (`vm-<8 hex>`), `lima_name` UNIQUE, `golden_version`, `wg_id` NULL, `org_id` NULL, `state`, `control_token_hash`, `cpus`, `memory_mib`, `created_at`, `assigned_at`, `last_session_at` | several live VMs per workgroup and device (ADR-075 §4; the former partial UNIQUE index on `wg_id` is dropped by runner migration 0018); a VM belongs to one workgroup for its life |
 | `session` | `id` PK, `task_id`, `org_id`, `wg_id`, `vm_id`, `parent_id`, `depth`, `uid` int, `state`, `claude_session_id`, `model_access`, `model_id`, `credential_owner`, `created_at`, `ready_at`, `ended_at`, `last_prompt_at` | |
 | `prompt_delivery` | `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at` | `withdrawn`: final, never handed to a guest (ADR-083 §3) |
-| `operation` | `id` PK, `session_id`, `task_id`, `wg_id`, `type`, `state`, `params` jsonb (plaintext, local only), `result` jsonb (only the reference keys of its type, `operations.records.REFERENCES`), `result_ct`/`answer_ct` bytea (the whole result and answer sealed with the task's key, migration `0079_sealed_results`, ADR-776 §2a), `error_code`, `dedupe_tag`, `attempt`, `created_at`, `updated_at` | |
+| `operation` | `id` PK, `session_id`, `task_id`, `wg_id`, `type`, `state`, `params` jsonb (plaintext, local only), `result` jsonb (only the reference keys of its type, `operations.records.REFERENCES`), `result_ct`/`answer_ct` bytea (the whole result and answer sealed with the task's key, migration `0081_sealed_results`, ADR-776 §2a), `error_code`, `dedupe_tag`, `attempt`, `created_at`, `updated_at` | |
 | `guest_cursor` | `vm_id` PK, `journal_seq` | |
 | `credential_cache` | (`owner_id`,`kind`) PK, `version`, `record` jsonb (encrypted record as stored at the hub) | decrypted only in memory; for `github` the owner's primary record. Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_origin`, `operator_github_user`, `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`, `orchestrator_state`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor. The rows below describe the state built today |
 | `subscription_cache` (KOR-69, runner migration 0032) | Claude subscription records by ID (encrypted as at the hub, with owner, primary mark and version) | the further subscriptions this device logs in, measures and re-seals (ADR-090) |
@@ -418,13 +418,13 @@ reason (the ID of its last assistant message), whether that check is final, the 
 named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
 whether a second check confirmed it (`confirmed`); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
-the build artefacts the remembered tree tracks; ADR-776 (migration `0077_task_wipe`): `task_wipe` – one row per task
+the build artefacts the remembered tree tracks; ADR-776 (migration `0079_task_wipe`): `task_wipe` – one row per task
 the desired state named closed whose traces the device has not wiped yet (`task_id` PK, `closed_at`, `state`
 `waiting`/`failed`, `reason` a closed code, `attempts`, `next_at`, `learned` `closed`/`gone`), deleted in the transaction that deletes every row
 of the schema owned by the task's IDs (`05-runner.md` §6.8), `github_archive_use` (`name` of a kept GitHub archive,
 `task_id`, PK both) and `context_blob_use` (`sha` of a blob of the encrypted blob store, `task_id`, PK both) – the tasks
 that used each archive and blob; the wipe of a task removes those no other task used and deletes the task's rows;
-ADR-776 (migration `0078_read_refetch`): `read_refetch` –
+ADR-776 (migration `0080_read_refetch`): `read_refetch` –
 one row per workgroup scope a wiped task had kept read or profile events in (`scope_id`, `task_tag` = SHA-256 of a
 fixed prefix and the task ID, never the ID, PK both; `from_seq`, `upto_seq`; `title_seq`, `agent_name_seq` the scope
 positions of the task's kept `task.meta` and `task.agent_name`, NULL none kept, 0 kept without a position): a later

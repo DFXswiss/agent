@@ -28,7 +28,7 @@ Status: Accepted (2026-12-07)
 
 - The desired state names a task closed with `task_closed: true` on its sessions (the flag of ADR-080 §5). The
   reconcile step `task_wipe` (order 90, after every step that ends sessions, VMs and operations;
-  `taskwipe/reconcile.py`) records it in `runner.task_wipe` (store migration `0077_task_wipe`) and drops the record
+  `taskwipe/reconcile.py`) records it in `runner.task_wipe` (store migration `0079_task_wipe`) and drops the record
   when the desired state lists the task open again (reopened).
 - The desired state lists only sessions that have not ended, in workgroups the device serves. So the device also asks
   the hub itself (`Wiper.sweep`, `taskwipe.hubstate`): at most every 10 minutes, for up to 20 tasks it still holds
@@ -79,7 +79,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    and `<home>/contexts/` (the checkpoint cache `<object>`) whose name holds one of the IDs, counted before and checked
    gone after; never through a symbolic link. Then the repository caches only this task used: each kept GitHub
    archive (`<home>/github-archives/<name>.tar`) and each blob of the encrypted blob store (`<contexts>/blobs`) that
-   `runner.github_archive_use` or `runner.context_blob_use` (migration `0077_task_wipe`) names for this task and for
+   `runner.github_archive_use` or `runner.context_blob_use` (migration `0079_task_wipe`) names for this task and for
    no other task of the device. `github.archives.plain` records the task before it takes an archive (a wipe that
    removes it meanwhile leaves the hard link in the operation's scratch); a checkpoint records every blob of its bases
    before its reduction. The blobs go under the store's exclusive lock, taken before the usage is read: a checkpoint
@@ -101,7 +101,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    name of `get_context`; a title or agent name only while the device keeps no such event of the task since,
    `sessions.profiles.kept`, so a newer one - also a reset to the automatic name - never brings back an older one).
    So before they go, each
-   workgroup scope they lay in is marked (`runner.read_refetch`, migration `0078_read_refetch`): the scope, a SHA-256
+   workgroup scope they lay in is marked (`runner.read_refetch`, migration `0080_read_refetch`): the scope, a SHA-256
    of a fixed prefix and the task ID (never the ID) and the range of scope sequence numbers up to the scope's inbox
    cursor. A read of a marked task asks the hub for that range again (`queries.refetch`: the existing `GET
    /v1/device/pull` with a cursor and the read's `kinds`, which the hub never records as a drain), keeps only the
@@ -125,7 +125,7 @@ the mails of a `mail.find`, a test run's output - never reaches the store (crypt
 - Each task gets its own key on the first seal: 32 random bytes in `<home>/keys/tasks/<task>.key` (mode 0600, outside
   the store, so no row, WAL record or clone of the store holds it; `agent_runner.taskkeys`).
 - `runner.operation` keeps the whole result and the whole answer to the session only as `result_ct` / `answer_ct`
-  (store migration `0079_sealed_results`): AES-256-GCM under the task's key with the row named in the AAD
+  (store migration `0081_sealed_results`): AES-256-GCM under the task's key with the row named in the AAD
   (`crypto.storage` purpose `task`, context `operation:<id>:<column>`). The plain column `result` keeps only the
   reference keys other rows are found by (`operations.records.REFERENCES`: pull request numbers, commit SHAs, branch
   and repository names, run IDs, the A38 check's `{run, head}`; `{}` for every other type), `answer` only
@@ -186,7 +186,7 @@ no key opens it.
 - The 32 bytes of a destroyed task key on a copy-on-write file system (APFS): the overwrite may go to new blocks, so
   the old bytes can remain in the disk's free space until reused - random bytes, not the results. The disk's own
   encryption (FileVault) covers them.
-- Rows written before store migration `0079_sealed_results`: a result written in plaintext before the update stays
+- Rows written before store migration `0081_sealed_results`: a result written in plaintext before the update stays
   plaintext until its task's wipe, and then a dead row version like any other.
 - The daemon log: IDs and codes, never content (its own rotation bounds it).
 - Nothing in the guests: a session a guest still holds keeps the wipe open (§2) until it is purged or its VM deleted.
