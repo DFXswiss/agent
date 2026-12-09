@@ -41,6 +41,10 @@ OLD_HUB = {"api": 5, "shared": [], "duplicates": []}
 """`subscriptions` of a hub that sends no access orders (ADR-818 section 7)."""
 obeying = state
 """The device state of a hub that decides the model access (the kit's default)."""
+NEXT_S = ordered.NEXT_S
+"""The wait of the runner for the hub's next order, read before the suites switch it off (conftest)."""
+HUB_REVIEW_S = 60.0
+"""The period of the hub's job `models.access_review` (`agent_hub.models.occasions.REVIEW_SECONDS`)."""
 
 
 def ran_on(label: str, why: str, until: float | None = None) -> dict[str, Any]:
@@ -535,7 +539,10 @@ def test_the_checks_of_an_ordered_record(store_dsn: str, tmp_path: Path, monkeyp
 def test_a_refused_start_takes_the_hubs_next_order(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(ordered, "NEXT_S", 30.0)  # the wait of the runner; the suites run without it (conftest)
+    # the wait of the runner; the suites run without it (conftest). It outlasts the period of the hub's job, which
+    # makes the decision again when the one at once failed
+    assert NEXT_S == 90.0 > HUB_REVIEW_S
+    monkeypatch.setattr(ordered, "NEXT_S", NEXT_S)
 
     async def body(found: FKit) -> None:
         env = found.kit.session_env

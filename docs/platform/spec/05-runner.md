@@ -2148,7 +2148,8 @@ the feature `model.access_order`.
   verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
   operator's files; the catalog of the access serves the session's model. A failed check provisions nothing, is
   reported once as the outbox item `access_refused {session_id, seq, reason}`, and no other access is taken in its
-  place: the start waits up to 30 s for the hub's next order (the hub decides again at once), at most three orders,
+  place: the start waits up to 90 s for the hub's next order (the hub decides again at once, and with its job
+  `models.access_review` within 60 s when that decision failed), at most three orders,
   then fails with `model_access_unavailable`. A session without an order starts on no model access and fails with
   `access_order_missing`; an order without an access fails it with the hub's reason. An order with a wait starts a
   main session on the named access and records its pause with the hub's `until` and `dfx_choice` (§10.7).

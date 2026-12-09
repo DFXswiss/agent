@@ -26,7 +26,9 @@ This is the only way a session of this device gets a model access:
   * and the catalog of the ordered access serves the session's model (a required model is never replaced).
   A failed check raises `Refused`: nothing is provisioned, the refusal is reported once (`access_refused`) and no
   other access is taken in its place. The start then waits `NEXT_S` for the hub's next order - the hub decides again
-  at once - and gives up after `TRIES` refused orders or without a new one (`model_access_unavailable`).
+  at once, and when that decision fails, with its periodic job within 60 s (`agent_hub.models.occasions.review`),
+  which is why the wait is longer than that period - and gives up after `TRIES` refused orders or without a new one
+  (`model_access_unavailable`).
 - `outcome(env, desired)` - what a start or resume would get now, without provisioning anything: the access of the
   order, its wait, or nothing. The steps that pause and continue running sessions (`model.fallback`,
   `model.gateways`) read the hub's decision through it.
@@ -49,8 +51,10 @@ from agent_runner.sessions.records import time_text
 
 TRIES = 3
 """Orders of one start or resume the runner's check may refuse before the session fails."""
-NEXT_S = 30.0
-"""How long a start waits for the hub's next order after it refused one."""
+NEXT_S = 90.0
+"""How long a start waits for the hub's next order after it refused one: longer than the 60 s in which the hub's
+periodic job decides again when the decision at once failed (module docstring). The order comes at once as a rule,
+so the whole time passes only when the hub made none."""
 POLL_S = 0.2
 sleep = asyncio.sleep
 """The pause between two looks for the next order (a name of its own: tests replace it, never the loop's)."""
