@@ -13,8 +13,9 @@ reviewed with the unification; they may change but not disappear. The CI files t
 `.github/pr-guard.json`, `.github/a38.json`, the coverage floor of `CONTRIBUTING.md` and the guard groups the docstring
 of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the legacy files the owner ordered changed
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
-ADR-657), and the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
-(`ORDERED_IMPORT_FILES`).
+ADR-657), the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
+(`ORDERED_IMPORT_FILES`), and `REVIEW.md`, where the owner's general rules become review defects (`ORDERED_RULE_FILES`,
+for example E-62, E-66 and E-69).
 """
 
 from __future__ import annotations
@@ -186,6 +187,9 @@ GUARDED_WORKFLOWS = {
 }
 ORDERED_RELEASE_WORKFLOWS = frozenset({RELEASE_PR_WORKFLOW})
 ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
+# The review rules of the repository: every general rule of the owner that makes its break a review defect is written
+# there (KONZEPT E-62, E-66, E-69: "`CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund").
+ORDERED_RULE_FILES = frozenset({"REVIEW.md"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -400,7 +404,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
         if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
-            ORDERED_IMPORT_FILES
+            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:
@@ -519,6 +523,7 @@ def test_allowed_changes(repo: Path) -> None:
         (repo / "src" / package / "__init__.py").write_text("")
     (repo / "web").mkdir()
     (repo / "web" / "a.ts").write_text("")
+    (repo / "REVIEW.md").write_text("# Review\n")
     (repo / "Makefile").write_text("x:\n")
     run(repo, "add", "Makefile")
     run(repo, "commit", "-q", "-m", "Add.")
