@@ -152,7 +152,9 @@ def _session(writer: psycopg.Connection[Any], state_: str, access: str | None, m
     return found
 
 
-def test_0097_binds_the_live_sessions_to_what_they_reported(hub_db: HubDatabase, tmp_path: Path) -> None:
+def test_0099_session_model_binding_binds_the_live_sessions_to_what_they_reported(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
     """A live session is bound to its access's family and its model - a session served across families before
     (a model of DFX access next to the access `subscription`) is bound so that the runner ends it; an ended session
     and one that reported no access keep no binding; a malformed model binds the family only."""
