@@ -13,7 +13,8 @@ the requesting session has the mode `coordinator` on (`modes.state.active`) - th
 4. otherwise `rights_denied` with `REFUSED`, naming the newest of them: registered `rejected`, never executed.
 
 Without the mode nothing is read. A GitHub error while reading fails the check (`upstream_error` and the refusals of
-`reach`), and so does a hub that does not answer (`results.task_pulls` with `strict`, `HUB_FAILED`); neither refuses
+`reach`), and so does a hub that does not answer (`results.task_pulls` with `strict`: `upstream_error` with the
+sentence of `device_api.HUB_UNAVAILABLE`); neither refuses
 the request as a replacement, and neither lets it through as the task's first pull request.
 """
 
@@ -37,7 +38,6 @@ REFUSED = (
     " updated, never replaced: push to its branch and resolve a conflict there (github.merge_base, or github.rebase for"
     " your own fork branch). A person may switch the mode off for a new pull request."
 )
-HUB_FAILED = "The platform could not be asked for the pull requests of this task; try again later."
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
@@ -79,8 +79,8 @@ async def _numbers(request: PrecheckRequest, repo: str, *, hub: bool) -> list[in
             hub=hub,
             strict=True,
         )
-    except ReadRefused:
-        raise CheckFailed("upstream_error", message=HUB_FAILED) from None
+    except ReadRefused as refused:  # `device_api.HUB_UNAVAILABLE` with its sentence
+        raise CheckFailed("upstream_error", message=refused.message) from None
     return sorted((number for name, number in found if name == repo), reverse=True)
 
 

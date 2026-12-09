@@ -161,7 +161,7 @@ def test_a_hub_that_does_not_answer_fails_the_check(store_dsn: str, rig: Any) ->
     rig["hub"] = device_api.HUB_UNAVAILABLE
     with pytest.raises(CheckFailed) as failed:
         _check(store_dsn, pull())
-    assert (failed.value.code, failed.value.message) == ("upstream_error", replacement.HUB_FAILED)
+    assert (failed.value.code, failed.value.message) == ("upstream_error", device_api.HUB_UNAVAILABLE.message)
 
 
 def test_the_same_open_head_and_base_go_through(store_dsn: str, rig: Any) -> None:
