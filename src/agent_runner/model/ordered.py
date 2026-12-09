@@ -149,13 +149,12 @@ async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, ope
     else:
         record = str(order.subscription_id)
         found = pool.shared.get(name)
-        released = [org for org in orgs if pool._listed(name, org)]
+        released = [org for org in orgs if pool.lists(name, org)]
         if not released:
             raise Refused(orders.NOT_RELEASED)
-        use = pool.uses.get(name)
-        if found is None or use is None:
+        if found is None or name not in pool.uses:
             raise Refused(_missing(pool, record, name))
-        if not any(pool._sealed(use, org) for org in released):
+        if not any(pool.seals(name, org) for org in released):
             raise Refused(orders.SEALED_USE)
     if found.token is None or found.identity is None:
         raise Refused(orders.UNREADABLE)

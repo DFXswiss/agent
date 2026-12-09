@@ -8,6 +8,7 @@ consent and model, a credential record that changed, a release that changed, and
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
@@ -15,6 +16,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs.runner import Job
 from agent_hub.models import access, jobs, limits, moves, occasions
@@ -641,3 +643,98 @@ def test_the_periodic_job_decides_when_a_release_time_has_passed(
     [job] = [job for job in jobs.JOBS if job.name == "models.access_review"]
     assert isinstance(job, Job)
     assert (job.interval_seconds, job.run) == (60.0, occasions.review)
+
+
+def test_the_review_looks_without_a_lock_and_decides_only_what_changes(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """REVIEW.md "Blocking work in the wrong place": the pass that runs every minute over every session on a
+    subscription of the organization takes no global lock for a session whose order stays."""
+    writer, hub = keys.bill.scene.writer.id, keys.hub
+    _settings(keys, "subscription")
+    first = _further(keys, keys.bill.scene.reader.id, 20)
+    second = _further(keys, keys.bill.scene.reader.id, 30)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    decided: list[list[str]] = []
+    decide_again = access.decide_again
+
+    def counting(connection: Any, sessions: Any, *args: Any, **options: Any) -> Any:
+        decided.append([str(item) for item in sessions])
+        return decide_again(connection, sessions, *args, **options)
+
+    monkeypatch.setattr(access, "decide_again", counting)
+    # while another transaction holds the lock of the audit chain, the lock of the placements and the task row, the
+    # pass still looks at the session - and, its order staying, asks for none of them
+    with hub.pool.connection() as other, other.transaction():
+        for lock in (AUDIT_LOCK, access.ACCESS_LOCK):
+            other.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (lock,))
+        other.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (_task_of(keys, session),))
+        looked: list[int] = []
+        pass_ = threading.Thread(target=lambda: looked.append(occasions.review(hub)), daemon=True)
+        pass_.start()
+        pass_.join(timeout=30)
+        assert not pass_.is_alive(), "the review waits for a lock although no order changes"
+    assert (looked, decided) == ([1], [])
+    assert _current(keys, session)[0] == 1
+    with hub.pool.connection() as connection, connection.transaction():
+        assert not access.changes(connection, session, _now(keys))
+        assert not access.changes(connection, new_id(), _now(keys))  # no such session
+    # the order would change: only now the pass decides, under the locks, and the session is moved
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
+    with hub.pool.connection() as connection, connection.transaction():
+        assert access.changes(connection, session, _now(keys))
+        assert _current(keys, session)[0] == 1  # a look records nothing
+    assert occasions.review(hub) == 1
+    assert decided == [[session]]
+    assert _current(keys, session)[:4] == (2, "subscription", SHARED, second)
+    assert writer != keys.bill.scene.reader.id
+    # before the configuration is bound a look answers nothing
+    settings.unbind()
+    with hub.pool.connection() as connection, connection.transaction():
+        assert not access.changes(connection, session, _now(keys))
+
+
+def test_the_platform_log_is_verified_once_per_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    verifications: list[bytes] = []
+    platform_state = access.platform_state
+
+    def counting(connection: Any, root_key: bytes) -> Any:
+        verifications.append(root_key)
+        return platform_state(connection, root_key)
+
+    monkeypatch.setattr(access, "platform_state", counting)
+    root_key = keys.hub.config.platform_root_key
+    verified = access.platform_once(root_key)
+    session = _session(keys, keys.issuer_ready(), model_id=OPUS)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert verified(connection) == verified(connection) == platform_state(connection, root_key)
+        assert verifications == [root_key]
+        # the facts of a session on a platform device take the state of the pass; without one they verify themselves
+        found = access.facts_of(connection, session, _now(keys), root_key, verified)
+        assert found is not None
+        assert found.platform_device
+        assert found.platform == verified(connection)
+        assert verifications == [root_key]
+        again = access.facts_of(connection, session, _now(keys), root_key)
+        assert again is not None
+        assert again.platform == found.platform
+        assert verifications == [root_key, root_key]
+
+
+def test_the_model_a_session_runs_on_a_subscription_is_judged_once(keys: Keys) -> None:
+    """The owner's own subscription and the organization's ask the same model (`Reader.model`): a model the
+    subscription catalog does not allow is not what the session runs there - it runs the subscription's default -, so
+    a refusal of that model does not hold the session off its own subscription."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    _settings(keys, "subscription", DEEPSEEK)  # preferred, not required, and no model of a subscription
+    session = _session(keys, model_id=OPUS)
+    later = _now(keys) + timedelta(hours=6)
+    _mark(keys, OWN(writer), "refused_model", session, model=DEEPSEEK, until=later)
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", "own")
+    # the model the session does run there: refused, so the session waits for the refusal to pass
+    _settings(keys, "subscription", FABLE)
+    _mark(keys, OWN(writer), "refused_model", session, model=FABLE, until=later)
+    _again(keys, session, access.OBSERVATION)
+    assert _current(keys, session)[4] == {"until": format_time(later), "dfx_choice": False}

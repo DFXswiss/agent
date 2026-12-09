@@ -23,8 +23,11 @@ after the lock of the audit chain):
 - `review(context)` - the periodic job `models.access_review` (`agent_hub.models.jobs`): release times pass without
   any event, so every `REVIEW_SECONDS` the hub decides again for the sessions whose wait has ended, and for the live
   sessions on a subscription of the organization: a release also ends by a membership, by the platform log or by a
-  device's key eligibility, which no single write announces. Each session has its own short transaction (a decision
-  holds the lock of the audit chain), and a session that fails is logged and does not stop the others.
+  device's key eligibility, which no single write announces. Most of these sessions keep their order, so the pass
+  first looks at each without any lock (`access.changes`: no task row, no lock of the audit chain, no
+  `ACCESS_LOCK`) and decides again - under the locks, in a short transaction of its own - only for a session whose
+  order would change; the platform log is verified once per pass (`access.platform_once`). A session that fails is
+  logged and does not stop the others.
 
 Each binds the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the platform root key and
 the model catalog), so an occasion decides in a hub process that placed no session yet. Every function decides
@@ -213,6 +216,7 @@ def credential_stored(
 def review(context: Any) -> int:
     """One pass of the periodic job (module docstring); the sessions looked at."""
     bound.bind(context.config)
+    verified = access.platform_once(context.config.platform_root_key)
     with context.pool.connection() as connection:
         with connection.transaction():
             due = _sessions(connection, _DUE, context.clock())
@@ -220,8 +224,18 @@ def review(context: Any) -> int:
             effects, notices = Effects(), list[Notification]()
             try:
                 with connection.transaction():
+                    # a look without locks first: a session whose order stays holds up no placement
+                    if not access.changes(connection, session, context.clock(), verified):
+                        continue
+                with connection.transaction():
                     access.decide_again(
-                        connection, [session], context.clock(), trigger=access.TIMER, effects=effects, notices=notices
+                        connection,
+                        [session],
+                        context.clock(),
+                        trigger=access.TIMER,
+                        effects=effects,
+                        notices=notices,
+                        verified=verified,
                     )
             except Exception as error:
                 LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)

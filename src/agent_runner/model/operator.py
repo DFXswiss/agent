@@ -216,7 +216,7 @@ class Pool:
         use = self.uses.get(name)
         if use is None:
             return name in self.files and self.allows(org_id)
-        return self._listed(name, org_id) and self._sealed(use, org_id)
+        return self.lists(name, org_id) and self._sealed(use, org_id)
 
     def former(self, name: str, org_id: str | None) -> bool:
         """A session of `org_id` already running on `name` may stay on it by the former rules: the list names it in a
@@ -225,9 +225,14 @@ class Pool:
         use = self.uses.get(name)
         return name in self.unknown and use is not None and self._sealed(use, org_id)
 
-    def _listed(self, name: str, org_id: str | None) -> bool:
+    def lists(self, name: str, org_id: str | None) -> bool:
         """The hub's list releases the shared entry for the organization (ADR-788)."""
         return self.released is not None and org_id in self.released.get(name, frozenset())
+
+    def seals(self, name: str, org_id: str | None) -> bool:
+        """The sealed use of the shared entry allows the organization (`_sealed`); never an entry without a use."""
+        use = self.uses.get(name)
+        return use is not None and self._sealed(use, org_id)
 
     def _sealed(self, use: Use, org_id: str | None) -> bool:
         """The sealed use allows the organization (ADR-090 section 3); never a session without one (`allows`)."""
@@ -235,7 +240,7 @@ class Pool:
             return True
         state = self.platform()
         # the sealed use's pool by the rule of the token files (`allows`); which organizations the pool may serve at
-        # all is the hub's: its row names only organizations the platform log grants (`_listed`, ADR-788 section 2 c)
+        # all is the hub's: its row names only organizations the platform log grants (`lists`, ADR-788 section 2 c)
         return use.pool and state is not None and state.has_role(use.owner, OPERATOR_ROLE) and self.allows(org_id)
 
     def ended(self, name: str, org_id: str | None) -> bool:
@@ -246,7 +251,7 @@ class Pool:
         and a pool that has read no list yet are never ended: their sessions keep the existing rules."""
         if not name.startswith(SHARED_PREFIX) or self.released is None or name in self.unknown or self.unsettled(name):
             return False
-        if not self._listed(name, org_id):
+        if not self.lists(name, org_id):
             return True
         use = self.uses.get(name)
         return use is not None and not self._sealed(use, org_id)

@@ -398,7 +398,10 @@ Each is applied in its simplest reading until the owner decides otherwise.
    subscription that write is also the change of its release, because the use is sealed in the record -, and the
    job `models.access_review` every 60 s for the sessions whose wait has ended and for the live sessions on a
    subscription of the organization (a release also ends by a membership, the platform log or a device's key
-   eligibility, which no single write announces). A decision made again locks the task rows first, in one order.
+   eligibility, which no single write announces). The job first looks at each session without any lock
+   (`access.changes`) and decides under the locks only for a session whose order would change, with the platform
+   log verified once per pass - most sessions keep their order, and a pass must not hold up the placements. A
+   decision made again locks the task rows first, in one order.
    With a new order for a runner that obeys the hub writes (`agent_hub.models.moves`) the wait of a main session
    in `hub.session.wait_until`, `dfx_choice` and `wait_at` (set at the placement as well, cleared by the next
    order without a wait; a decision made again sends the `session` frame and derives the task), the audit
