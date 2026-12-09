@@ -653,6 +653,7 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
     _org, _wg, device = assign_device(tool, hub, account)
     assert connect(tool, "--confirm-notice")[0] == 0
     hosted(hub, account, device)
+    fake.state(hub).reports[account.id] = {"state": "ok", "state_at": LINKED_AT, "refused": 0, "blocked": 0}
     code, started = tool.run("telegram", "link")
     assert code == 0, started
     found = started["code"]
@@ -679,6 +680,27 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
         "state": "linked",
     }
     no_token_anywhere(hub, started)
+
+
+def test_link_gives_the_deep_link_only_while_the_bot_is_ok(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-706 sections 3 and 7: the username is never checked against `getMe`, so the deep link waits for the state
+    `ok`; in every other state the answer has `link` null and keeps the line to send."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hosted(hub, account, device)
+    for state in forms.STATES:
+        fake.state(hub).reports[account.id] = {"state": state, "state_at": LINKED_AT, "refused": 0, "blocked": 0}
+        code, started = tool.run("telegram", "link")
+        assert code == 0, (state, started)
+        assert started["send"] == f"/start {started['code']}", state
+        expected = f"https://t.me/my_orchestrator_bot?start={started['code']}" if state == "ok" else None
+        assert started["link"] == expected, state
+    # a refused read of the state sends no request: no code is lost on its way
+    fake.state(hub).raw[account.id] = {"other": True}
+    pending = dict(relay_of(hub).requests)
+    code, refused = tool.run("telegram", "link")
+    assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "response_invalid")
+    assert relay_of(hub).requests.keys() == pending.keys()
 
 
 def test_link_runs_inside_the_upkeep_of_a_writing_command(

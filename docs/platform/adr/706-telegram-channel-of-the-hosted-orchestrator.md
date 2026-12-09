@@ -118,7 +118,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself goes to no server of the platform: the
   browser shows it with the deep link; the agent tool gives it only in its answer, named in `secret_fields` (`code`,
   `send`, `link`, the guide's "Secrets and codes") and never on stderr, for the user, who sends it to the bot from the
-  Telegram account to link.
+  Telegram account to link. Both give the deep link only while the state of §6 is `ok` (§7); in every other state the
+  agent tool answers `link` null and only the line `send` (`/start <code>`).
 - The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
   runner compares the hash of the received code with `code_hash` in constant time; on a match it writes the record's
   next version with the account (`user_id`, `chat_id`, `linked_at`) added and answers the request. It writes that

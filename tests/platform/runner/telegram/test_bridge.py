@@ -392,6 +392,14 @@ def test_a_passing_refusal_of_the_hub_keeps_the_row_served(store_dsn: str, monke
         assert await poll(rig, wait=wait) == 9.0
         assert (await row(rig)).served
         assert bridge._hub_waits(rig.context) == {}  # taken once
+        # a `Retry-After` a `report` stored counts only with its rest: dropped once it passed, shortened before
+        for passed, expected in ((10, 1.0), (5, 4.0)):
+            rig.hub.scripted = [(429, {"error": "rate_limited"}, {"retry-after": "9"})]
+            assert not await bridge.report(rig.context, ALICE, force=True)
+            rig.env.clock.now += passed
+            rig.hub.status_refusals = [(503, {"error": "unavailable"})]
+            assert await poll(rig, wait=backoff()) == expected, passed
+            assert bridge._hub_waits(rig.context) == {}
         rig.hub.status_refusals = [(400, {"error": "request_invalid"})]
         assert await poll(rig, wait=wait) == bridge.IDLE_S
         assert not (await row(rig)).served

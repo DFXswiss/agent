@@ -26,8 +26,10 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   with a device (`GET /v1/me/orchestrator`; otherwise `no_device` with reason `no_orchestrator`); draws the
   8-character Crockford-32 code (40 random bits), sends the device request `telegram.link {code_hash}` with `code_hash =
   b64u(SHA-256("telegram-link\\0" || code))` to that device (`devicereq.submit`: sealed to the device's keys from the
-  verified logs) and answers the code, the deep link `https://t.me/<username>?start=<code>` (null without a username:
-  send `/start <code>` to the bot) and the request's expiry; the code, the line to send and the deep link are named in
+  verified logs) and answers the code, the line `/start <code>` to send to the bot, the deep link
+  `https://t.me/<username>?start=<code>` - only while the hub's state of the bot (`hub_state`, read before the request
+  is sent) is `ok`; null without a username or in every other state - and the request's expiry; the code, the line to
+  send and the deep link are named in
   `secret_fields` and never written to stderr. It answers at once: a wait before the answer would hold back the code
   the user must send, so `--wait` without `--request` is `invalid_argument` (`wait_needs_request`).
   `--request ID [--wait N]` follows a link request: `state`
@@ -343,10 +345,14 @@ def link(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     keys = devicereq.device_keys(account, device)
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
+    # read before the request is sent, so a refused read never loses a code already on its way: a deep link only to a
+    # bot the device reported `ok`; another state (not yet checked, revoked, a conflict) leads to a bot that may never
+    # answer, so the user gets only the line to send
+    serving = hub_state(account)
     code = new_link_code()
     prepared = devicereq.submit(account, (device, keys), LINK_KIND, {"code_hash": code_hash(code)})
     expires = devicereq.read(account, prepared)["expires_at"]
-    shown_link = deep_link(body["bot_username"], code)
+    shown_link = deep_link(body["bot_username"], code) if serving is not None and serving["state"] == "ok" else None
     # the code is a bearer secret: only in the answer, under `secret_fields`, never on stderr
     return {
         **followed(account, prepared, 0),

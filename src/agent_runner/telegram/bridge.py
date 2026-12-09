@@ -136,8 +136,8 @@ TRANSIENT = frozenset({429})
 """Refusals of a status the hub answers for a passing reason (with every `5xx`): the poller waits its backoff, as for an
 unreachable hub, and the row stays `served` (`_send_locked`); a `429` waits at least its `Retry-After`."""
 HUB_WAITS = "telegram_hub_waits"
-"""The attribute of the daemon's context that holds, per owner, the `Retry-After` of the hub's last passing refusal
-(`_hub_waits`)."""
+"""The attribute of the daemon's context that holds, per owner, the end of the `Retry-After` of the hub's last passing
+refusal (`_hub_waits`)."""
 
 
 async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession) -> bool:
@@ -584,7 +584,7 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
             # a passing refusal (a server error, a rate limit) says nothing about who serves the owner: waited out with
             # the backoff like an unreachable hub, and the row stays `served`; a `Retry-After` is the least wait
             if refusal.retry_after is not None:
-                _hub_waits(context)[owner] = float(refusal.retry_after)
+                _hub_waits(context)[owner] = context.host.clock() + float(refusal.retry_after)
             return UNREACHABLE
         async with session(context.pool) as conn:
             if refusal.status not in RETIRING:  # the hub did not take it: the mirror stops until it takes one again
@@ -734,13 +734,16 @@ async def serving(context: Any, owner: str, backoff: Backoff, *, sent: list[stor
         return None
     if outcome != UNREACHABLE:
         return IDLE_S
-    # a hub that asked for a wait (`Retry-After` of a `429`) is not asked again before it ran out
-    return max(backoff.next(), _hub_waits(context).pop(owner, 0.0))
+    # a hub that asked for a wait (`Retry-After` of a `429`) is not asked again before it ran out; a wait stored by an
+    # earlier `report` that already ran out is dropped, only its rest counts
+    until = _hub_waits(context).pop(owner, None)
+    rest = 0.0 if until is None else max(0.0, until - context.host.clock())
+    return max(backoff.next(), rest)
 
 
 def _hub_waits(context: Any) -> dict[str, float]:
-    """Per owner the `Retry-After` of the hub's last passing refusal of a status (`HUB_WAITS`), in this daemon's
-    memory; `serving` takes it once."""
+    """Per owner the end of the `Retry-After` of the hub's last passing refusal of a status (`HUB_WAITS`), on the
+    host's monotonic clock in this daemon's memory; `serving` takes it once, with only the rest that has not passed."""
     found = getattr(context, HUB_WAITS, None)
     if not isinstance(found, dict):
         found = {}

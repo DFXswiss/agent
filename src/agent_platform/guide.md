@@ -1241,7 +1241,8 @@ and the tool never prints it. Never ask your user for the token in the chat and 
 user enters it in the web (settings, "Telegram") or runs the command in their own terminal, which reads it without
 echo (`read -rs TOKEN`, as below). A bot serves one account only (`bot_in_use`). A new token of the same
 bot (after `token_revoked`) keeps the linked accounts; another bot starts without them. Linking an account needs the
-hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code and the link to the bot; the
+hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code, the line `/start <code>`
+(`send`) and, only while `telegram status` shows the state `ok`, the link to the bot (`link`, otherwise null); the
 Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
 60` tells whether it was linked (`linked`, `waiting`, `expired`); a Telegram account that sent five wrong codes is
 barred from that request, which stays open for the others. A Telegram text reaches the
