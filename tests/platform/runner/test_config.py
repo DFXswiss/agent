@@ -94,7 +94,7 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 68
+    assert len(NAMES) == len(set(NAMES)) == 69
     assert {"DFX_KEY_MAX_KEYS", "DFX_KEY_MAX_USD_PER_DAY"} <= set(NAMES)  # the issuer's own bounds (ADR-081 section 7)
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)
@@ -547,6 +547,31 @@ def test_login_automation(kind: str | None, value: str, expected: bool, base: di
 def test_login_automation_invalid(value: str, base: dict[str, str]) -> None:
     base["AGENT_RUNNER_LOGIN_AUTOMATION"] = value
     refused(base, "LOGIN_AUTOMATION")
+
+
+@pytest.mark.parametrize(
+    ("kind", "value", "expected"),
+    [
+        (None, "", False),
+        ("platform", "", False),
+        ("platform", "off", False),
+        ("platform", "on", True),
+        (None, "on", True),
+    ],
+)
+def test_approval_gate(kind: str | None, value: str, expected: bool, base: dict[str, str]) -> None:
+    """ADR-871: the gate runs only where the operator switched it on, never by default."""
+    if value:
+        base["AGENT_RUNNER_APPROVAL_GATE"] = value
+    found = load(base, device_kind=kind)
+    assert found.approval_gate is expected
+    assert (environment(found).get("AGENT_RUNNER_APPROVAL_GATE") == "on") is expected
+
+
+@pytest.mark.parametrize(("kind", "value"), [("platform", "yes"), ("platform", "1"), ("org", "on")])
+def test_approval_gate_invalid(kind: str, value: str, base: dict[str, str]) -> None:
+    base["AGENT_RUNNER_APPROVAL_GATE"] = value
+    refused(base, "APPROVAL_GATE", device_kind=kind)
 
 
 @pytest.mark.parametrize(

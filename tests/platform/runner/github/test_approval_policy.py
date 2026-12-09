@@ -1,16 +1,20 @@
 """ADR-871 section 3: the approval policy as code - the shipped file, every form error failing closed, a repository's
-override, the release rule and the feature switch per environment (ADR-758)."""
+override that may only narrow, the release rule (a listed head only from the repository itself) and the feature switch
+per environment (ADR-758)."""
 
 from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_runner.github import approval_policy as policy
+
+DELETE = object()
 
 
 def shipped() -> dict[str, Any]:
@@ -27,17 +31,21 @@ def test_the_shipped_policy_is_on_in_dev_only_and_serves_dfx() -> None:
     assert found.serves("dfxswiss/APP")
     assert not found.serves("someone/agent")
     rule = found.rule
-    assert rule.head_allowed("develop", "feature-x")
-    assert not rule.head_allowed("develop", "staging")  # a base branch never flows back
-    assert rule.head_allowed("staging", "develop")
-    assert not rule.head_allowed("staging", "feature-x")
-    assert rule.head_allowed("main", "staging")
-    assert not rule.head_allowed("main", "develop")
-    assert not rule.head_allowed("other", "develop")
-    assert rule.base("main") is not None
-    assert rule.base("main").merge == "human"  # type: ignore[union-attr]
-    assert rule.base("develop").reviews == "a38"  # type: ignore[union-attr]
-    assert rule.release_held_runs
+    assert rule.head_allowed("develop", "feature-x", same_repo=False)  # a fork's feature branch into develop
+    assert not rule.head_allowed("develop", "staging", same_repo=True)  # a base branch never flows back
+    assert rule.head_allowed("staging", "develop", same_repo=True)
+    assert not rule.head_allowed("staging", "develop", same_repo=False)  # a fork's branch named develop
+    assert not rule.head_allowed("staging", "feature-x", same_repo=True)
+    assert rule.head_allowed("main", "staging", same_repo=True)
+    assert not rule.head_allowed("main", "develop", same_repo=True)
+    assert not rule.head_allowed("other", "develop", same_repo=True)
+    main, develop = rule.base("main"), rule.base("develop")
+    assert main is not None
+    assert main.merge == "human"
+    assert develop is not None
+    assert develop.reviews == "a38"
+    assert rule.checks_for("staging") == ("A38 / report (staging)",)
+    assert rule.release_held_runs is False  # off until the guards stop approving (ADR-871 section 8)
     assert rule.never_release == frozenset()
     assert (rule.waiver_prefix, rule.waiver_accounts) == ("ohne review 2:", frozenset())
 
@@ -66,9 +74,6 @@ def change(path: list[Any], value: Any) -> dict[str, Any]:
     return data
 
 
-DELETE = object()
-
-
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
@@ -76,11 +81,13 @@ DELETE = object()
         (["extra"], 1, "unknown keys"),
         (["check_name"], DELETE, "misses keys"),
         (["check_name"], "bad\nname", "check_name"),
+        (["check_name"], "gate ({base})", "check_name"),
         (["environments", "dev"], "yes", "environments.dev"),
         (["environments", "qa"], True, "unknown keys"),
         (["repositories"], "DFXswiss/*", "repositories"),
         (["repositories"], ["DFXswiss/*", "DFXswiss/*"], "twice"),
         (["repositories"], ["not a repo"], "out of form"),
+        (["required_checks"], ["bad\ncheck"], "out of form"),
         (["bases"], {}, "non-empty"),
         (["bases"], {"bad branch": {"heads": "feature", "reviews": "a38", "merge": "agent"}}, "no branch name"),
         (["bases", "develop", "heads"], [], "bases.develop.heads"),
@@ -108,22 +115,38 @@ def test_the_policy_must_be_an_object() -> None:
         policy.parse([])
 
 
-def test_an_override_replaces_whole_keys_and_keeps_the_rest() -> None:
-    central = policy.load().rule
-    assert policy.override(central, {"schema": policy.SCHEMA}) == central
+CENTRAL = replace(
+    policy.load().rule,
+    release_held_runs=True,
+    never_release=frozenset({".github/workflows/test.yml"}),
+    waiver_accounts=frozenset({42, 43}),
+)
+
+
+def test_an_override_narrows_and_keeps_the_rest() -> None:
+    assert policy.override(CENTRAL, {"schema": policy.SCHEMA}) == CENTRAL
     narrowed = policy.override(
-        central,
+        CENTRAL,
         {
             "schema": policy.SCHEMA,
-            "bases": {"develop": {"heads": ["feature-a"], "reviews": "none", "merge": "agent"}},
-            "release_held_runs": {"enabled": False, "never": [".github/workflows/test.yml"]},
+            "bases": {
+                "develop": {"heads": ["feature-a"], "reviews": "a38", "merge": "human"},
+                "staging": {"heads": ["develop"], "reviews": "a38", "merge": "agent"},
+            },
+            "required_checks": ["A38 / report ({base})", "build"],
+            "release_held_runs": {
+                "enabled": False,
+                "never": [".github/workflows/test.yml", ".github/workflows/e2e.yml"],
+            },
             "review2_waiver": {"prefix": "Ohne Review 2:", "accounts": [42]},
         },
     )
-    assert set(narrowed.bases) == {"develop"}
-    assert narrowed.head_allowed("develop", "feature-a")
-    assert not narrowed.head_allowed("develop", "feature-b")
-    assert (narrowed.release_held_runs, narrowed.never_release) == (False, frozenset({".github/workflows/test.yml"}))
+    assert set(narrowed.bases) == {"develop", "staging"}
+    assert narrowed.head_allowed("develop", "feature-a", same_repo=True)
+    assert not narrowed.head_allowed("develop", "feature-b", same_repo=True)
+    assert narrowed.checks_for("develop") == ("A38 / report (develop)", "build")
+    assert narrowed.release_held_runs is False
+    assert narrowed.never_release == frozenset({".github/workflows/test.yml", ".github/workflows/e2e.yml"})
     assert (narrowed.waiver_prefix, narrowed.waiver_accounts) == ("ohne review 2:", frozenset({42}))
 
 
@@ -132,13 +155,29 @@ def test_an_override_replaces_whole_keys_and_keeps_the_rest() -> None:
     [
         ({}, "misses keys: schema"),
         ({"schema": "approval-policy/v0"}, "override schema"),
-        ({"schema": policy.SCHEMA, "environments": {}}, "unknown keys"),
-        ({"schema": policy.SCHEMA, "bases": []}, "non-empty"),
+        ({"environments": {}}, "unknown keys"),
+        ({"bases": []}, "non-empty"),
+        ({"bases": {"hotfix": {"heads": "feature", "reviews": "a38", "merge": "agent"}}}, "adds the base hotfix"),
+        ({"bases": {"staging": {"heads": "feature", "reviews": "none", "merge": "agent"}}}, "widens the heads"),
+        ({"bases": {"staging": {"heads": ["develop", "x"], "reviews": "none", "merge": "agent"}}}, "widens the heads"),
+        ({"bases": {"develop": {"heads": "feature", "reviews": "none", "merge": "agent"}}}, "drops the reviews"),
+        ({"bases": {"main": {"heads": ["staging"], "reviews": "none", "merge": "agent"}}}, "gives the merge"),
+        ({"required_checks": []}, "drops a required check"),
+        ({"release_held_runs": {"enabled": True, "never": []}}, "widens the release"),
+        ({"review2_waiver": {"prefix": "skip:", "accounts": []}}, "widens the Review 2 waiver"),
+        ({"review2_waiver": {"prefix": "ohne review 2:", "accounts": [44]}}, "widens the Review 2 waiver"),
     ],
 )
-def test_an_override_out_of_form_fails_closed(data: dict[str, Any], message: str) -> None:
+def test_an_override_out_of_form_or_wider_fails_closed(data: dict[str, Any], message: str) -> None:
+    body = data if "schema" in data or not data else {"schema": policy.SCHEMA, **data}
     with pytest.raises(policy.PolicyInvalid, match=message):
-        policy.override(policy.load().rule, data)
+        policy.override(CENTRAL, body)
+
+
+def test_an_override_never_switches_on_a_release_the_center_keeps_off() -> None:
+    off = replace(CENTRAL, release_held_runs=False, never_release=frozenset())
+    with pytest.raises(policy.PolicyInvalid, match="widens the release"):
+        policy.override(off, {"schema": policy.SCHEMA, "release_held_runs": {"enabled": True, "never": []}})
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,8 @@
 """ADR-871: agent.dfx.swiss as the only approval authority - the gate's verdict on the facts of a pull request, the
-check run it publishes on the head, the release of held runs, the repository's override, the identity (only an
-organization's GitHub App) and the daemon task behind the feature switch. GitHub is a recorded fake client
-(`FakeClient`): every answer form the gate reads is simulated, every request it sends is asserted."""
+check run it publishes on the head and its withdrawal, the release of held runs, the repository's override, the
+identity (only an organization's GitHub App, read from the real store), where it runs and the daemon task behind the
+feature switch. GitHub is a recorded fake client (`FakeClient`): every answer form the gate reads is simulated, every
+request it sends is asserted."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_cli import a38_guard, a38_review, pr_guard_config, readme_only
 from agent_cli.a38_errors import GuardError
@@ -23,13 +25,16 @@ from agent_runner.credentials import identities
 from agent_runner.github import app, approval_gate, approval_policy, events, ops
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
-from agent_runner.orgs import db
+
+from ..credentials.kit import kit_env, pid
 
 REPO = "DFXswiss/app"
 HEAD = "a" * 40
 OTHER = "b" * 40
 POLICY = approval_policy.load()
-RULE = POLICY.rule
+RULE = replace(POLICY.rule, release_held_runs=True)
+"""The shipped rule with the release of held runs switched on, as after ADR-871 section 8 step 5."""
+A38 = "A38 / report (develop)"
 
 
 class Answer:
@@ -66,8 +71,7 @@ class FakeClient:
 
     async def items(self, path: str, *, key: str | None = None, max_pages: int = 100) -> list[Any]:
         self.calls.append(("ITEMS", path, key))
-        found = self._found(("ITEMS", path))
-        return list(found or [])
+        return list(self._found(("ITEMS", path)) or [])
 
     async def graphql_read(self, query: str, variables: Any) -> Any:
         self.calls.append(("GRAPHQL", query, variables))
@@ -75,27 +79,48 @@ class FakeClient:
             raise self.graphql
         return self.graphql
 
+    def posted(self) -> list[Any]:
+        return [body for method, _path, body in self.calls if method == "POST"]
 
-def pull(*, state: str = "open", draft: bool = False, mergeable: Any = True, base: str = "develop") -> dict[str, Any]:
+
+def pull(
+    *, state: str = "open", draft: bool = False, mergeable: Any = True, base: str = "develop", fork: bool = False
+) -> dict[str, Any]:
+    head_repo = {"full_name": "someone/app" if fork else REPO}
     return {
         "state": state,
         "merged": False,
         "draft": draft,
         "mergeable": mergeable,
-        "head": {"sha": HEAD, "ref": "feature-x"},
-        "base": {"ref": base},
-    }
-
-
-def checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]] | None = None) -> dict[tuple[str, str], Any]:
-    return {
-        ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/check-runs"): runs,
-        ("GET", f"/repos/{REPO}/commits/{HEAD}/status"): {"sha": HEAD, "statuses": statuses or []},
+        "head": {"sha": HEAD, "ref": "feature-x", "repo": head_repo},
+        "base": {"ref": base, "repo": {"full_name": REPO}},
     }
 
 
 def run(name: str, conclusion: str | None = "success", status: str = "completed") -> dict[str, Any]:
     return {"name": name, "status": status, "conclusion": conclusion}
+
+
+def routes_of(
+    data: dict[str, Any],
+    runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]] | None = None,
+    *,
+    rules: list[Any] | None = None,
+    sharing: list[Any] | None = None,
+) -> dict[tuple[str, str], Any]:
+    base = data["base"]["ref"]
+    return {
+        ("GET", f"/repos/{REPO}/pulls/5"): data,
+        ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/check-runs"): runs,
+        ("GET", f"/repos/{REPO}/commits/{HEAD}/status"): {"sha": HEAD, "statuses": statuses or []},
+        ("ITEMS", f"/repos/{REPO}/rules/branches/{base}"): rules or [],
+        ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/pulls"): sharing or [listed(5)],
+    }
+
+
+def listed(number: Any, state: str = "open", head: str = HEAD) -> dict[str, Any]:
+    return {"number": number, "state": state, "head": {"sha": head}}
 
 
 def facts(**changes: Any) -> approval_gate.Facts:
@@ -127,12 +152,19 @@ def test_every_condition_met_approves_and_releases() -> None:
     [
         ({"open": False}, approval_gate.CLOSED),
         ({"draft": True}, approval_gate.DRAFT),
+        ({"shared": True}, approval_gate.SHARED),
         ({"base_ref": "release"}, "the base release is no base of the approval policy"),
         ({"base_ref": "main", "head_ref": "develop"}, "the release rule does not allow develop -> main"),
+        (
+            {"base_ref": "staging", "head_ref": "develop", "same_repo": False},
+            "the release rule does not allow develop from a fork -> staging",
+        ),
         ({"mergeable": False}, approval_gate.CONFLICT),
         ({"mergeable": None}, approval_gate.UNSETTLED),
         ({"checks": "none"}, approval_gate.NO_CHECKS),
         ({"checks": "pending"}, approval_gate.RUNNING),
+        ({"truncated": True}, approval_gate.TRUNCATED),
+        ({"missing": (A38,)}, f"required check missing on the head: {A38}"),
         ({"checks": "failure", "failing": ("build", "test")}, "CI on the head is not green: build, test"),
         ({"checks": "failure"}, "CI on the head is not green: a check"),
         ({"review_reasons": ("review completion comment missing",)}, "review: review completion comment missing"),
@@ -150,9 +182,9 @@ def test_held_runs_need_review_1_but_not_review_2() -> None:
     assert approval_gate.evaluate(RULE, facts(review_reasons=(approval_gate.SECOND_REVIEW_MISSING,))).release_runs
     assert not approval_gate.evaluate(RULE, facts(review_reasons=("review completion comment missing",))).release_runs
     assert not approval_gate.evaluate(RULE, facts(open=False)).release_runs
+    assert not approval_gate.evaluate(RULE, facts(shared=True)).release_runs
     assert not approval_gate.evaluate(RULE, facts(base_ref="main", head_ref="feature-x")).release_runs
-    off = replace(RULE, release_held_runs=False)
-    assert not approval_gate.evaluate(off, facts()).release_runs
+    assert not approval_gate.evaluate(POLICY.rule, facts()).release_runs  # off in the shipped policy
 
 
 def test_the_owner_waiver_lifts_only_review_2() -> None:
@@ -171,7 +203,7 @@ def test_a_release_base_asks_no_reviews_and_main_names_a_person() -> None:
     main = approval_gate.evaluate(RULE, facts(base_ref="main", head_ref="staging"))
     assert main.approve
     assert main.merge == "human"
-    assert "A person merges into this base." in approval_gate.summary(main, facts())[1]
+    assert "A person merges into this base." in approval_gate.summary(main, HEAD)[1]
 
 
 def test_reasons_are_bounded() -> None:
@@ -181,10 +213,10 @@ def test_reasons_are_bounded() -> None:
 
 
 def test_the_summary_names_the_head_and_is_bounded() -> None:
-    approved = approval_gate.summary(approval_gate.evaluate(RULE, facts()), facts())
+    approved = approval_gate.summary(approval_gate.evaluate(RULE, facts()), HEAD)
     assert approved[0] == f"Approved by agent.dfx.swiss for {HEAD[:12]}"
     refused = approval_gate.Decision(False, ("x" * 5000,), False, None)
-    title, text = approval_gate.summary(refused, facts())
+    title, text = approval_gate.summary(refused, HEAD)
     assert title.startswith("Not approved for")
     assert len(text) == approval_gate.SUMMARY_LIMIT
     assert text.endswith("...")
@@ -232,48 +264,44 @@ def test_the_guard_interface_answers_on_the_app_client() -> None:
 WAIVING = replace(RULE, waiver_accounts=frozenset({42}))
 
 
-def comment(account: Any, created: str | None, body: Any) -> dict[str, Any]:
-    return {"user": {"id": account}, "created_at": created, "body": body}
+def comment(account: Any, body: Any) -> dict[str, Any]:
+    return {"user": {"id": account}, "body": body}
 
 
-def test_the_waiver_needs_a_listed_account_after_the_head_commit_and_the_prefix() -> None:
-    at = "2026-12-09T10:00:00Z"
-    good = comment(42, "2026-12-09T11:00:00Z", "\n  Ohne Review 2: release fix\nmore")
-    assert approval_gate.waived(WAIVING, [good], at)
-    assert not approval_gate.waived(RULE, [good], at)  # no account listed: no waiver
-    assert not approval_gate.waived(WAIVING, [good], None)
-    assert not approval_gate.waived(WAIVING, [good], "not a time")
+def test_the_waiver_needs_a_listed_account_the_prefix_and_the_head_commit() -> None:
+    good = comment(42, f"\n  Ohne Review 2: {HEAD[:7]} release fix\nmore")
+    assert approval_gate.waived(WAIVING, [good], HEAD)
+    assert approval_gate.waived(WAIVING, [comment(42, f"ohne review 2: {HEAD.upper()}")], HEAD)
+    assert not approval_gate.waived(RULE, [good], HEAD)  # no account listed: no waiver
+    assert not approval_gate.waived(WAIVING, [good], OTHER)  # a line for another head
     refused = [
-        comment(43, "2026-12-09T11:00:00Z", "ohne review 2: x"),
-        comment(True, "2026-12-09T11:00:00Z", "ohne review 2: x"),
-        comment(42, "2026-12-09T09:00:00Z", "ohne review 2: x"),
-        comment(42, None, "ohne review 2: x"),
-        comment(42, "2026-12-09T11:00:00Z", None),
-        comment(42, "2026-12-09T11:00:00Z", "please: ohne review 2: x"),
-        {"user": None, "created_at": "2026-12-09T11:00:00Z", "body": "ohne review 2: x"},
+        comment(43, f"ohne review 2: {HEAD}"),
+        comment(True, f"ohne review 2: {HEAD}"),
+        comment(42, None),
+        comment(42, "   "),
+        comment(42, f"please: ohne review 2: {HEAD}"),
+        comment(42, "ohne review 2:"),
+        comment(42, f"ohne review 2: {HEAD[:6]}"),
+        {"user": None, "body": f"ohne review 2: {HEAD}"},
     ]
-    assert not approval_gate.waived(WAIVING, refused, at)
+    assert not approval_gate.waived(WAIVING, refused, HEAD)
 
 
-class Snap(SimpleNamespace):
-    pass
-
-
-def guard_helpers(monkeypatch: pytest.MonkeyPatch, *, reasons: list[str], fail: bool = False) -> list[Any]:
+def guard_helpers(
+    monkeypatch: pytest.MonkeyPatch, *, reasons: list[str], fail: BaseException | None = None
+) -> list[Any]:
     seen: list[Any] = []
-    snap = Snap(head_sha=HEAD, base_sha=OTHER, author_id=5, author_login="someone")
+    snap = SimpleNamespace(head_sha=HEAD, base_sha=OTHER, author_id=5, author_login="someone")
 
     def fetch(api: Any, repo: str, number: int) -> Any:
-        if fail:
-            raise GuardError("pull request unavailable")
+        if fail is not None:
+            raise fail
         return snap
 
     monkeypatch.setattr(a38_guard, "fetch_pull", fetch)
     monkeypatch.setattr(a38_guard, "resolve_trusted_guard_config", lambda api, s: SimpleNamespace(config={}))
     monkeypatch.setattr(
-        a38_guard,
-        "collect_comments",
-        lambda api, repo, number: [comment(42, "2026-12-09T11:00:00Z", "ohne review 2: ok")],
+        a38_guard, "collect_comments", lambda api, repo, number: [comment(42, f"ohne review 2: {HEAD}")]
     )
     monkeypatch.setattr(readme_only, "pull_markdown_and_guard_docs", lambda api, repo, number: (False, False))
     monkeypatch.setattr(pr_guard_config, "one_review_for", lambda config, login: False)
@@ -286,51 +314,65 @@ def guard_helpers(monkeypatch: pytest.MonkeyPatch, *, reasons: list[str], fail: 
     return seen
 
 
-def test_the_review_rule_is_the_guards_and_a_read_failure_never_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_review_rule_is_the_guards_and_any_failure_of_it_never_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = guard_helpers(monkeypatch, reasons=[approval_gate.SECOND_REVIEW_MISSING])
-
-    class Api:
-        def get_json(self, path: str) -> Any:
-            assert path == f"/repos/{REPO}/commits/{HEAD}"
-            return {"commit": {"committer": {"date": "2026-12-09T10:00:00Z"}}}
-
-    found = approval_gate.reviews_sync(Api(), WAIVING, REPO, 5)  # type: ignore[arg-type]
-    assert found == ((approval_gate.SECOND_REVIEW_MISSING,), True)
+    api: Any = object()
+    assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == ((approval_gate.SECOND_REVIEW_MISSING,), True)
     assert seen[0]["head"] == HEAD
     assert seen[0]["base_sha"] == OTHER
     assert seen[0]["one_review_author"] is False
-
-    class Broken:
-        def get_json(self, path: str) -> Any:
-            return {"commit": "odd"}
-
-    assert approval_gate.reviews_sync(Broken(), WAIVING, REPO, 5) == ((approval_gate.SECOND_REVIEW_MISSING,), False)  # type: ignore[arg-type]
-    guard_helpers(monkeypatch, reasons=[], fail=True)
-    assert approval_gate.reviews_sync(Api(), WAIVING, REPO, 5) == (  # type: ignore[arg-type]
-        ("review rule unreadable: pull request unavailable",),
+    guard_helpers(monkeypatch, reasons=[], fail=GuardError("pull request unavailable"))
+    assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == (
+        ("review rule unreadable: GuardError: pull request unavailable",),
         False,
     )
+    guard_helpers(monkeypatch, reasons=[], fail=KeyError("head"))
+    assert approval_gate.reviews_sync(api, WAIVING, REPO, 5)[0][0].startswith("review rule unreadable: KeyError")
+    error = GitHubError("rate_limited", status=403, retryable=True)
+    guard_helpers(monkeypatch, reasons=[], fail=Transient(error))
+    with pytest.raises(Transient):
+        approval_gate.reviews_sync(api, WAIVING, REPO, 5)
 
 
-# --- facts, publication, release ------------------------------------------------------------------------------------
+# --- facts, publication, withdrawal, release ------------------------------------------------------------------------
 
 
-def test_facts_leave_out_the_gates_own_check(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_facts_read_required_checks_forks_and_shared_heads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: (("x",), False))
-    routes = {
-        ("GET", f"/repos/{REPO}/pulls/5"): pull(mergeable="unknown"),
-        **checks(
-            [run("build"), run("agent/approval", "failure"), run("lint", "cancelled")],
-            [{"context": "A38 / report (develop)", "state": "error"}, {"context": "agent/approval", "state": "error"}],
-        ),
-    }
+    rules = [
+        {"type": "pull_request", "parameters": {}},
+        {
+            "type": "required_status_checks",
+            "parameters": {
+                "required_status_checks": [
+                    {"context": "build"},
+                    {"context": "agent/approval"},
+                    {"context": "build"},
+                    {"context": 7},
+                    {"context": "e2e"},
+                ]
+            },
+        },
+        {"type": "required_status_checks", "parameters": {}},
+    ]
+    routes = routes_of(
+        pull(mergeable="unknown", fork=True),
+        [run("build"), run("agent/approval", "failure"), run("lint", "cancelled")],
+        [{"context": A38, "state": "error"}, {"context": "agent/approval", "state": "error"}],
+        rules=rules,
+        sharing=[listed(5), listed(6), listed(7, state="closed"), listed(True), {"number": 8, "state": "open"}],
+    )
     client = FakeClient(routes)
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
     assert found.checks == "failure"
-    assert found.failing == ("lint", "A38 / report (develop)")
+    assert found.failing == ("lint", A38)
+    assert found.missing == ("e2e",)
     assert found.mergeable is None
     assert found.review_reasons == ("x",)
     assert found.head_ref == "feature-x"
+    assert found.same_repo is False
+    assert found.shared is True
+    assert found.truncated is False
 
 
 def test_facts_of_a_release_base_read_no_reviews_and_a_transient_failure_is_raised(
@@ -340,9 +382,13 @@ def test_facts_of_a_release_base_read_no_reviews_and_a_transient_failure_is_rais
         raise AssertionError("a release base reads no reviews")
 
     monkeypatch.setattr(approval_gate, "reviews_sync", never)
-    client = FakeClient({("GET", f"/repos/{REPO}/pulls/5"): pull(base="staging"), **checks([run("build")])})
+    data = pull(base="staging")
+    data["head"]["repo"] = None  # a deleted fork
+    client = FakeClient(routes_of(data, [run("build")], [{"context": "A38 / report (staging)", "state": "success"}]))
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
-    assert (found.checks, found.review_reasons, found.base_ref) == ("success", (), "staging")
+    assert (found.checks, found.review_reasons, found.base_ref, found.missing) == ("success", (), "staging", ())
+    assert found.same_repo is False
+    assert found.shared is False
 
     error = GitHubError("rate_limited", status=403, retryable=True)
 
@@ -350,26 +396,58 @@ def test_facts_of_a_release_base_read_no_reviews_and_a_transient_failure_is_rais
         raise Transient(error)
 
     monkeypatch.setattr(approval_gate, "reviews_sync", transient)
-    client = FakeClient({("GET", f"/repos/{REPO}/pulls/5"): pull(), **checks([run("build")])})
+    client = FakeClient(routes_of(pull(), [run("build")]))
     with pytest.raises(GitHubError) as raised:
         asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
     assert raised.value is error
 
 
+def test_facts_of_a_list_of_checks_read_only_in_part_are_marked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False))
+    many = [run(f"job {index}") for index in range(1001)] + [run(A38)]
+    client = FakeClient(routes_of(pull(), many))
+    found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
+    assert found.truncated is True
+    assert approval_gate.TRUNCATED in approval_gate.evaluate(RULE, found).reasons
+
+
 def test_a_verdict_is_published_once_per_head_and_again_when_it_changes() -> None:
-    gate = approval_gate.Gate()
+    gate = approval_gate.Gate(clock=lambda: 100.0)
     client = FakeClient({("POST", f"/repos/{REPO}/check-runs"): {"id": 1}})
     good = approval_gate.evaluate(RULE, facts())
     assert asyncio.run(approval_gate.publish(client, gate, "agent/approval", good, facts()))  # type: ignore[arg-type]
     assert not asyncio.run(approval_gate.publish(client, gate, "agent/approval", good, facts()))  # type: ignore[arg-type]
     bad = approval_gate.evaluate(RULE, facts(checks="pending"))
     assert asyncio.run(approval_gate.publish(client, gate, "agent/approval", bad, facts()))  # type: ignore[arg-type]
-    posted = [body for method, _path, body in client.calls if method == "POST"]
+    posted = client.posted()
     assert [body["conclusion"] for body in posted] == ["success", "failure"]
     assert posted[0]["name"] == "agent/approval"
     assert posted[0]["head_sha"] == HEAD
     assert posted[0]["status"] == "completed"
     assert posted[1]["output"]["summary"].startswith("- " + approval_gate.RUNNING)
+    assert gate.quiet[(REPO.lower(), HEAD)] == 100.0 + approval_gate.QUIET_S
+
+
+def test_a_success_is_withdrawn_when_its_pull_request_cannot_be_judged() -> None:
+    gate = approval_gate.Gate()
+    client = FakeClient({("POST", f"/repos/{REPO}/check-runs"): {"id": 1}})
+    fake: Any = client
+
+    def withdraw() -> bool:
+        return asyncio.run(
+            approval_gate.withdraw(fake, gate, "agent/approval", repo=REPO, number=5, why="server_error")
+        )
+
+    assert not withdraw()  # never judged
+    gate.judged[(REPO.lower(), 5)] = (HEAD, 0.0)
+    assert not withdraw()  # judged, but no success published
+    good = approval_gate.evaluate(RULE, facts())
+    asyncio.run(approval_gate.publish(fake, gate, "agent/approval", good, facts()))
+    assert withdraw()
+    last = client.posted()[-1]
+    assert last["conclusion"] == "failure"
+    assert last["head_sha"] == HEAD
+    assert f"{approval_gate.UNREADABLE}: server_error" in last["output"]["summary"]
 
 
 def held(run_id: Any, **changes: Any) -> dict[str, Any]:
@@ -413,7 +491,9 @@ def test_only_initial_held_pull_request_runs_of_the_head_are_released() -> None:
     ]
 
 
-def test_judge_reads_releases_and_publishes_and_forgets_a_closed_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_judge_reads_releases_and_publishes_and_a_closed_pull_request_gets_no_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def read(client: Any, rule: Any, repo: str, number: int, check: str) -> approval_gate.Facts:
         return current
 
@@ -426,18 +506,26 @@ def test_judge_reads_releases_and_publishes_and_forgets_a_closed_pull_request(mo
     monkeypatch.setattr(approval_gate, "read_facts", read)
     monkeypatch.setattr(approval_gate, "release", release)
     client = FakeClient({("POST", f"/repos/{REPO}/check-runs"): {}})
-    gate = approval_gate.Gate()
+    gate = approval_gate.Gate(clock=lambda: 50.0)
     current = facts()
     decision = asyncio.run(approval_gate.judge(client, gate, POLICY, RULE, repo=REPO, number=5))  # type: ignore[arg-type]
     assert decision.approve
     assert released == [5]
-    assert gate.known == {REPO.lower(): {5}}
+    assert gate.judged == {(REPO.lower(), 5): (HEAD, 50.0)}
     assert gate.heads[(REPO.lower(), HEAD)] == 5
     current = facts(open=False)
     asyncio.run(approval_gate.judge(client, gate, POLICY, RULE, repo=REPO, number=5))  # type: ignore[arg-type]
-    assert gate.known == {REPO.lower(): set()}
     assert released == [5]
-    assert len([call for call in client.calls if call[0] == "POST"]) == 1  # a closed pull request gets no check
+    assert len(client.posted()) == 1
+
+
+def test_the_state_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(approval_gate, "MAX_KEPT", 3)
+    found: dict[int, None] = {}
+    for key in range(5):
+        approval_gate._keep(found, key, None)
+    approval_gate._keep(found, 3, None)  # a key set again becomes the newest
+    assert list(found) == [2, 4, 3]
 
 
 # --- the repository's rule ------------------------------------------------------------------------------------------
@@ -447,42 +535,54 @@ def contents(data: Any) -> dict[str, Any]:
     return {"content": base64.b64encode(json.dumps(data).encode()).decode()}
 
 
-def test_the_rule_is_the_central_one_with_the_default_branchs_override() -> None:
+def test_the_rule_is_the_central_one_narrowed_by_the_default_branchs_override() -> None:
     meta = {("GET", f"/repos/{REPO}"): {"default_branch": "develop"}}
     path = f"/repos/{REPO}/contents/{approval_policy.OVERRIDE_PATH}"
-    assert asyncio.run(approval_gate.rule_of(FakeClient(meta), POLICY, REPO)) == RULE  # type: ignore[arg-type]
-    narrowed = {"schema": approval_policy.SCHEMA, "release_held_runs": {"enabled": False, "never": []}}
+    rule_of = approval_gate.rule_of
+    assert asyncio.run(rule_of(FakeClient(meta), POLICY, REPO)) == POLICY.rule  # type: ignore[arg-type]
+    narrowed = {"schema": approval_policy.SCHEMA, "required_checks": ["A38 / report ({base})", "build"]}
     client = FakeClient({**meta, ("GET", path): contents(narrowed)})
-    found = asyncio.run(approval_gate.rule_of(client, POLICY, REPO))  # type: ignore[arg-type]
-    assert found.release_held_runs is False
+    found = asyncio.run(rule_of(client, POLICY, REPO))  # type: ignore[arg-type]
+    assert found.checks_for("develop") == (A38, "build")
     assert client.calls[-1] == ("GET", path, {"ref": "develop"})
-    with pytest.raises(approval_policy.PolicyInvalid, match="no file"):
-        asyncio.run(approval_gate.rule_of(FakeClient({**meta, ("GET", path): [{"name": "x"}]}), POLICY, REPO))  # type: ignore[arg-type]
-    with pytest.raises(approval_policy.PolicyInvalid, match="no file"):
-        asyncio.run(approval_gate.rule_of(FakeClient({**meta, ("GET", path): {"content": 1}}), POLICY, REPO))  # type: ignore[arg-type]
+    wider = {"schema": approval_policy.SCHEMA, "release_held_runs": {"enabled": True, "never": []}}
+    with pytest.raises(approval_policy.PolicyInvalid, match="widens"):
+        asyncio.run(rule_of(FakeClient({**meta, ("GET", path): contents(wider)}), POLICY, REPO))  # type: ignore[arg-type]
+    for odd in ([{"name": "x"}], {"content": 1}):
+        with pytest.raises(approval_policy.PolicyInvalid, match="no file"):
+            asyncio.run(rule_of(FakeClient({**meta, ("GET", path): odd}), POLICY, REPO))  # type: ignore[arg-type]
     broken = {"content": base64.b64encode(b"{").decode()}
     with pytest.raises(approval_policy.PolicyInvalid, match="no JSON"):
-        asyncio.run(approval_gate.rule_of(FakeClient({**meta, ("GET", path): broken}), POLICY, REPO))  # type: ignore[arg-type]
+        asyncio.run(rule_of(FakeClient({**meta, ("GET", path): broken}), POLICY, REPO))  # type: ignore[arg-type]
     failing = FakeClient({**meta, ("GET", path): GitHubError("server_error", status=502, retryable=True)})
     with pytest.raises(GitHubError):
-        asyncio.run(approval_gate.rule_of(failing, POLICY, REPO))  # type: ignore[arg-type]
+        asyncio.run(rule_of(failing, POLICY, REPO))  # type: ignore[arg-type]
     with pytest.raises(GitHubError):
-        asyncio.run(approval_gate.rule_of(FakeClient({("GET", f"/repos/{REPO}"): {}}), POLICY, REPO))  # type: ignore[arg-type]
+        asyncio.run(rule_of(FakeClient({("GET", f"/repos/{REPO}"): {}}), POLICY, REPO))  # type: ignore[arg-type]
 
 
 # --- events, targets, identity --------------------------------------------------------------------------------------
 
 
-def test_events_wake_the_gate_with_what_they_name() -> None:
+def test_events_wake_the_gate_with_what_they_name_but_not_its_own_check() -> None:
     context = SimpleNamespace()
+    gate = approval_gate.gate_for(context)
+    assert gate is approval_gate.gate_for(context)
+    now = [10.0]
+    gate.clock = lambda: now[0]
+    gate.quiet[(REPO.lower(), OTHER)] = 20.0
     assert approval_gate.wake(context, {"event": "pull_request", "repo": REPO, "number": 5})
     assert approval_gate.wake(context, {"event": "check_suite", "repo": REPO, "head_sha": HEAD, "number": True})
+    assert not approval_gate.wake(context, {"event": "check_suite", "repo": REPO, "head_sha": OTHER})  # its own
+    assert approval_gate.wake(context, {"event": "status", "repo": REPO, "head_sha": OTHER, "number": 6})
+    assert not approval_gate.wake(context, {"event": "check_run", "repo": REPO, "number": 5})
     assert not approval_gate.wake(context, {"event": "push", "repo": REPO, "number": 5})
     assert not approval_gate.wake(context, {"event": "status", "repo": "not a repo", "head_sha": HEAD})
     assert not approval_gate.wake(context, {"event": "status", "repo": REPO, "head_sha": "short"})
-    gate = approval_gate.gate_for(context)
-    assert gate is approval_gate.gate_for(context)
-    assert gate.wanted == {(REPO, 5, None), (REPO, None, HEAD)}
+    now[0] = 30.0
+    assert approval_gate.wake(context, {"event": "check_suite", "repo": REPO, "head_sha": OTHER})  # quiet ended
+    assert gate.wanted == {(REPO, 5, None), (REPO, None, HEAD), (REPO, 6, OTHER), (REPO, None, OTHER)}
+    assert gate.known == {REPO.lower(): None}
     assert gate.wake.is_set()
 
 
@@ -494,24 +594,20 @@ def test_the_feed_hands_every_event_to_the_gate(monkeypatch: pytest.MonkeyPatch)
         def touch(self, *_args: Any) -> None:
             pass
 
-        def set_live(self, *_args: Any) -> None:
-            pass
-
     settings = SimpleNamespace(cache=Cache(), wall=lambda: 0.0)
     context = SimpleNamespace(log=StringIO())
     answer = {"events": [{"event": "pull_request", "repo": REPO, "number": 5}], "hooks": []}
-    feed = events.Feed()
-    assert asyncio.run(events.route(context, b"k", feed, settings, answer)) == 1  # type: ignore[arg-type]
+    assert asyncio.run(events.route(context, b"k", events.Feed(), settings, answer)) == 1  # type: ignore[arg-type]
     assert woken == ["pull_request"]
 
 
 def test_targets_keep_served_repositories_and_add_the_known_ones_on_a_sweep() -> None:
     gate = approval_gate.Gate()
     gate.wanted = {(REPO, 5, None), (REPO, None, HEAD), ("someone/else", 1, None), ("DFXswiss/x", None, None)}
-    gate.known = {"dfxswiss/agent": {3}}
+    gate.known = {"dfxswiss/agent": None, "someone/else": None}
     numbers, commits = approval_gate.targets_of(gate, POLICY, sweep=True)
-    assert numbers == {REPO: {5}, "dfxswiss/agent": set()}
-    assert commits == {REPO: {HEAD}}
+    assert numbers == {REPO.lower(): {5}, "dfxswiss/agent": set()}
+    assert commits == {REPO.lower(): {HEAD}}
     assert gate.wanted == set()
     assert approval_gate.targets_of(gate, POLICY, sweep=False) == ({}, {})
 
@@ -528,42 +624,37 @@ def test_only_an_app_installed_for_the_owner_serves_it() -> None:
     assert approval_gate.app_for(found, "nobody") is None
 
 
-def test_apps_are_only_the_organizations_company_records(monkeypatch: pytest.MonkeyPatch) -> None:
-    @asynccontextmanager
-    async def session(_pool: Any) -> AsyncIterator[Any]:
-        yield None
-
-    async def cached_ids(_conn: Any) -> list[str]:
-        return ["gone", "person", "broken", "token", "company"]
-
-    rows = {
-        "person": SimpleNamespace(owner_kind="user"),
-        "broken": SimpleNamespace(owner_kind="org", body=None),
-        "token": SimpleNamespace(owner_kind="org", body={"token": "t"}),
-        "company": SimpleNamespace(owner_kind="org", body={"app": "yes"}),
-    }
-
-    async def meta(_context: Any, identity_id: str) -> Any:
-        return rows.get(identity_id)
-
-    @asynccontextmanager
-    async def opened(_context: Any, row: Any) -> AsyncIterator[Any]:
-        if row.body is None:
-            raise RuntimeError("does not open")
-        yield row.body
-
+def test_apps_are_only_the_organizations_company_records(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The records come from the device's real store (`runner.github_identity_cache`); only the opening of a sealed
+    record is replaced, by a stand-in that reads the record's test marker."""
     record = app_record("DFXswiss")
-    monkeypatch.setattr(db, "session", session)
-    monkeypatch.setattr(identities, "cached_ids", cached_ids)
-    monkeypatch.setattr(identities, "meta", meta)
+
+    @asynccontextmanager
+    async def opened(_context: Any, row: identities.Identity) -> AsyncIterator[Any]:
+        if row.record["name"] == "broken":
+            raise RuntimeError("does not open")
+        yield {"app": row.record["name"] == "company"}
+
     monkeypatch.setattr(identities, "opened", opened)
     monkeypatch.setattr(app, "app_of", lambda body: record if body.get("app") else None)
-    context = SimpleNamespace(pool=None, log=StringIO())
-    assert asyncio.run(approval_gate.apps(context)) == [record]
-    assert "record_unusable error=RuntimeError" in context.log.getvalue()
+
+    async def main() -> None:
+        async with kit_env(store_dsn, verified=False) as env:
+            async with env.pool.connection() as conn:
+                for name, kind in (("person", "user"), ("broken", "org"), ("token", "org"), ("company", "org")):
+                    await conn.execute(
+                        "INSERT INTO runner.github_identity_cache"
+                        " (id, owner_id, owner_kind, is_primary, version, record)"
+                        " VALUES (%s, %s, %s, false, 1, %s)",
+                        (pid(name), pid("owner"), kind, Jsonb({"name": name})),
+                    )
+            assert await approval_gate.apps(env.context) == [record]
+            assert "record_unusable error=RuntimeError" in env.log()
+
+    asyncio.run(main())
 
 
-# --- one round, the daemon task -------------------------------------------------------------------------------------
+# --- one round, where it runs, the daemon task ----------------------------------------------------------------------
 
 
 def round_context() -> Any:
@@ -572,39 +663,51 @@ def round_context() -> Any:
 
 def test_judge_repo_finds_pull_requests_of_commits_and_of_a_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
     judged: list[int] = []
+    withdrawn: list[int] = []
 
     async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int) -> Any:
         judged.append(number)
-        if number == 9:
+        if number in (9, 10):
             raise GitHubError("server_error", status=502, retryable=True)
         return approval_gate.Decision(number == 5, (), False, "agent")
 
+    async def withdraw(client: Any, gate: Any, check: str, *, repo: str, number: int, why: str) -> bool:
+        withdrawn.append(number)
+        if number == 10:
+            raise GitHubError("forbidden", status=403)
+        return True
+
     monkeypatch.setattr(approval_gate, "judge", judge)
+    monkeypatch.setattr(approval_gate, "withdraw", withdraw)
     context = round_context()
-    approval_gate.gate_for(context).heads[(REPO.lower(), OTHER)] = 4
+    gate = approval_gate.gate_for(context)
+    gate.clock = lambda: 10_000.0
+    gate.heads[(REPO.lower(), OTHER)] = 4
+    gate.judged[(REPO.lower(), 11)] = (HEAD, 9_000.0)  # judged on this head lately: the sweep leaves it
+    gate.judged[(REPO.lower(), 12)] = (HEAD, 1_000.0)  # long ago: judged again
+    gate.judged[(REPO.lower(), 10)] = (OTHER, 9_500.0)  # another head: judged again
     client = FakeClient(
         {
             ("GET", f"/repos/{REPO}"): {"default_branch": "develop"},
-            ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/pulls"): [
-                {"number": 6, "state": "open"},
-                {"number": 7, "state": "closed"},
-                {"number": True, "state": "open"},
-            ],
-            ("ITEMS", f"/repos/{REPO}/pulls?state=open"): [{"number": 9, "state": "open"}],
+            ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/pulls"): [listed(6), listed(7, state="closed"), listed(True)],
+            ("ITEMS", f"/repos/{REPO}/pulls?state=open"): [listed(9), listed(10), listed(11), listed(12)],
         }
     )
     count = asyncio.run(
         approval_gate.judge_repo(context, client, POLICY, REPO, numbers={5}, commits={HEAD, OTHER}, sweep=True)  # type: ignore[arg-type]
     )
-    assert sorted(judged) == [4, 5, 6, 9]
-    assert count == 3
-    judged.clear()
-    without_sweep = approval_gate.judge_repo(context, client, POLICY, REPO, numbers={5}, commits=set(), sweep=False)  # type: ignore[arg-type]
-    assert asyncio.run(without_sweep) == 1
-    assert judged == [5]  # no list of open pull requests is read outside a sweep
+    assert sorted(judged) == [4, 5, 6, 9, 10, 12]
+    assert count == 4
+    assert withdrawn == [9, 10]
     log = context.log.getvalue()
     assert f"judged repo={REPO} number=5 approve=true" in log
     assert "judge_failed" in log
+    assert f"withdraw_failed repo={REPO} number=10 error=forbidden" in log
+    judged.clear()
+    fake: Any = client
+    without_sweep = approval_gate.judge_repo(context, fake, POLICY, REPO, numbers={5}, commits=set(), sweep=False)
+    assert asyncio.run(without_sweep) == 1
+    assert judged == [5]  # no list of open pull requests is read outside a sweep
 
 
 def test_a_round_acts_only_through_an_app_of_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -616,11 +719,11 @@ def test_a_round_acts_only_through_an_app_of_the_owner(monkeypatch: pytest.Monke
         return [record]
 
     outcomes: dict[str, Any] = {
-        "DFXswiss/app": 2,
-        "DFXswiss/gone": app.NotInstalled("DFXswiss/gone", "dfx-agent"),
-        "DFXswiss/odd": approval_policy.PolicyInvalid("override is no JSON"),
-        "DFXswiss/down": GitHubError("server_error", status=502, retryable=True),
-        "DFXswiss/cut": ops.NotConnected(),
+        "dfxswiss/app": 2,
+        "dfxswiss/gone": app.NotInstalled("DFXswiss/gone", "dfx-agent"),
+        "dfxswiss/odd": approval_policy.PolicyInvalid("override is no JSON"),
+        "dfxswiss/down": GitHubError("server_error", status=502, retryable=True),
+        "dfxswiss/cut": ops.NotConnected(),
     }
 
     @asynccontextmanager
@@ -644,14 +747,14 @@ def test_a_round_acts_only_through_an_app_of_the_owner(monkeypatch: pytest.Monke
     assert asyncio.run(approval_gate.run_once(context, policy, sweep=False)) == 2
     log = context.log.getvalue()
     for line in (
-        "no_app repo=Elsewhere/x",
-        "not_installed repo=DFXswiss/gone",
-        "override_invalid repo=DFXswiss/odd reason=override is no JSON",
-        "round_failed repo=DFXswiss/down error=server_error",
-        "round_failed repo=DFXswiss/cut error=NotConnected",
+        "no_app repo=elsewhere/x",
+        "not_installed repo=dfxswiss/gone",
+        "override_invalid repo=dfxswiss/odd reason=override is no JSON",
+        "round_failed repo=dfxswiss/down error=server_error",
+        "round_failed repo=dfxswiss/cut error=NotConnected",
     ):
         assert line in log
-    assert "Other/app" not in log  # a repository the policy does not serve is not even looked at
+    assert "other/app" not in log  # a repository the policy does not serve is not even looked at
 
 
 class Stopping:
@@ -663,16 +766,29 @@ class Stopping:
         return self.left < 0
 
 
-def daemon(hub_url: str | None, rounds: int) -> Any:
+def daemon(hub_url: str | None, rounds: int, *, gate: bool = True, kind: str = "platform") -> Any:
     async def sleep(_seconds: float) -> None:
         await asyncio.sleep(0)
 
     return SimpleNamespace(
         log=StringIO(),
-        config=SimpleNamespace(hub_url=hub_url),
+        config=SimpleNamespace(hub_url=hub_url, approval_gate=gate),
+        identity=SimpleNamespace(device=SimpleNamespace(kind=kind)),
         stopping=Stopping(rounds),
         host=SimpleNamespace(sleep=sleep),
     )
+
+
+def test_the_gate_runs_only_where_the_operator_placed_it() -> None:
+    assert approval_gate.placed(daemon("https://dev-agent.dfx.swiss", 0))
+    assert not approval_gate.placed(daemon("https://dev-agent.dfx.swiss", 0, gate=False))
+    assert not approval_gate.placed(daemon("https://dev-agent.dfx.swiss", 0, kind="org"))
+    unenrolled = daemon("https://dev-agent.dfx.swiss", 0)
+    unenrolled.identity = None
+    assert not approval_gate.placed(unenrolled)
+    context = daemon("https://dev-agent.dfx.swiss", 1, gate=False)
+    asyncio.run(approval_gate.run(context))
+    assert "approval_gate off device" in context.log.getvalue()
 
 
 def test_the_task_is_off_without_a_valid_policy_or_outside_dev(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -75,6 +75,7 @@ NAMES = (
     "LOGIN_AUTOMATION",
     "LOGIN_SANDBOX",
     "GUEST_OPERATOR_ROOT",
+    "APPROVAL_GATE",
     "GOLDEN_TEMPLATE",
     "TEST_MODE",
     "TEST_POOL_EMPTY",
@@ -298,6 +299,9 @@ class Config:
     dfx_key_max_usd_per_day: int = 500
     """USD of room the issuer grants all its keys together per UTC day at most (`DFX_KEY_MAX_USD_PER_DAY`): new limits
     and raises beyond it wait for the next day (ADR-081 section 7)."""
+    approval_gate: bool = False
+    """`APPROVAL_GATE=on`: this device runs the approval gate (ADR-871) - only the one central executor of an
+    environment, a platform device (refused on an organization's device)."""
 
     @property
     def pg_dir(self) -> Path:
@@ -437,7 +441,11 @@ def load_config(
     operator_root_raw = raw("GUEST_OPERATOR_ROOT") or ("on" if device_kind == "platform" else "off")
     if operator_root_raw not in ("on", "off"):
         raise RunnerError("config_invalid", "GUEST_OPERATOR_ROOT")
+    gate_raw = raw("APPROVAL_GATE") or "off"
+    if gate_raw not in ("on", "off") or (gate_raw == "on" and device_kind == "org"):
+        raise RunnerError("config_invalid", "APPROVAL_GATE")
     return Config(
+        approval_gate=gate_raw == "on",
         home=_home(raw("HOME") or DEFAULT_HOME, expand_user),
         hub_url=hub_url,
         platform_root_key=root_key,
@@ -615,6 +623,8 @@ def environment(config: Config) -> dict[str, str]:
         out[PREFIX + "LOGIN_AUTOMATION"] = "on" if config.login_automation else "off"
     if config.guest_operator_root_set:
         out[PREFIX + "GUEST_OPERATOR_ROOT"] = "on" if config.guest_operator_root else "off"
+    if config.approval_gate:
+        out[PREFIX + "APPROVAL_GATE"] = "on"
     switches = {
         "TEST_MODE": config.test_mode,
         "WORKVM_SLOTS_SELF": config.workvm_slots_self,

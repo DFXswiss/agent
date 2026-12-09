@@ -4,38 +4,48 @@ The gate is no operation: no session, workflow or label can ask it to approve. I
 repository the policy serves (`approval_policy`) by the same facts each time and publishes the verdict as the check
 run `agent/approval` (the policy's `check_name`) on the pull request's head commit, created by the organization's
 GitHub App. The repositories' rulesets require that check from that App alone (`integration_id`), so it is the merge
-gate; a GitHub review approval counts for nothing there (ADR-871 section 4).
+gate; a GitHub review approval counts for nothing there (ADR-871 section 2).
 
-**When it judges** (`run`): the webhook feed (`events.route` hands every `pull_request`, `pull_request_review`,
-`issue_comment`, `check_run`, `check_suite`, `workflow_run` and `status` event to `wake`) names the pull request or
-the commit; a slow sweep (`SWEEP_S`) judges the open pull requests of every repository an event named before, so a
-lost delivery costs at most `SWEEP_S`. Nothing polls while nothing changes.
+**Where it runs** (`run`): only on a platform device whose operator switched it on (`APPROVAL_GATE=on`, the one
+central executor of an environment; refused on an organization's device), and only while the policy's switch is on
+for the environment of the device's hub (`approval_policy.environment_of`).
+
+**When it judges**: the webhook feed (`events.route` hands every `pull_request`, `pull_request_review`,
+`issue_comment`, `check_suite`, `workflow_run` and `status` event to `wake`; `check_run` events are left out, the
+suite's event follows them, and so is a commit's event for `QUIET_S` after the gate published on it, which is the
+event of its own check run) names the pull request or the commit; a slow sweep (`SWEEP_S`) reads the list of open pull
+requests of every repository an event named before and judges those whose head it has not judged, or not within
+`REJUDGE_S`. Nothing polls while nothing changes.
 
 **What it judges** (`evaluate`, a pure function of `Facts`): the pull request is open and no draft; its base is a base
-of the policy and its head may target it (the release rule `develop` -> `staging` -> `main`); GitHub reports no
-conflict (`mergeable` true); every check run and status of the head is green - none failed, cancelled, held or still
-running, and at least one exists - leaving out the gate's own check; and, where the base asks for `a38` reviews, the
-A38 guard's own review rule (`agent_cli.a38_review.evaluate_review_gate`: Review 1 on the head, Review 2 unless the
-repository's trusted `one_review_authors` waive it, no blocking second run, no open review thread), with the owner's
-Review 2 waiver line (`review2_waiver`: a comment of a listed account on the pull request, newer than the head commit,
-whose first line starts with the prefix). The verdict names every reason that failed.
+of the policy and its head may target it (the release rule `develop` -> `staging` -> `main`, a listed head only from
+the repository itself, never a fork's branch of that name); no other open pull request has the same head commit (a
+check run belongs to a commit, so a shared head would share the verdict); GitHub reports no conflict (`mergeable`
+true); every check the base branch's rulesets require and every `required_checks` of the policy is present on the head,
+and every check run and status of the head is green - none failed, cancelled, held or still running, at least one
+exists, and the list was read whole - leaving out the gate's own check; and, where the base asks for `a38` reviews,
+the A38 guard's own review rule (`agent_cli.a38_review.evaluate_review_gate`: Review 1 on the head, Review 2 unless the
+repository's trusted `one_review_authors` waive it, no blocking second run, no open review thread), Review 2 also
+waived by the owner's line (`review2_waiver`: a comment of a listed account whose first line starts with the prefix
+and names the head commit, at least its first `SHA_MIN` digits). Any failure to read the guard's facts is a reason,
+never a pass.
 
 **Dismissal**: a check run belongs to one commit. A new head has no `agent/approval` until the gate judged it, so a
 push takes the approval away at once, without any request. A verdict that changes on the same head (a check turned
-red, a blocking Review 2) publishes a new run, which replaces the old one in GitHub's required checks.
+red, a blocking Review 2) publishes a new run, which replaces the old one in GitHub's required checks. When a
+judgment cannot be made (a read fails), a success the gate published on the last head it knows of that pull request is
+withdrawn (`withdraw`: a `failure` naming the failed read).
 
-**Held CI runs** (`release`): with `release_held_runs` the gate approves the initial `pull_request` runs of the head
-that GitHub holds for a fork (`action_required`, `run_attempt` 1) once the base needs no reviews or Review 1 of the
-head exists (ADR-692: CI after Review 1), never a workflow `never` names (the heavy suites), never a run of another
-commit. It never dispatches, re-runs or cancels a run.
+**Held CI runs** (`release`): with `release_held_runs` (off in the shipped policy until the guards stop approving,
+ADR-871 section 8) the gate approves the initial `pull_request` runs of the head that GitHub holds for a fork
+(`action_required`, `run_attempt` 1) once the base needs no reviews or Review 1 of the head exists (ADR-692), never a
+workflow `never` names, never a run of another commit. It never dispatches, re-runs or cancels a run.
 
-**Identity** (`_app`): only the organization's GitHub App record whose installation names the repository's owner
-(ADR-681) - never a person's token, so the gate spends the App installation's own quota and a person's quota never.
-Without such a record the round does nothing for that owner (`no_app`).
+**Identity** (`apps`): only an organization's GitHub App record whose installation names the repository's owner
+(ADR-681) - never a person's token, so the gate spends the App installation's own quota and a person's never. Without
+such a record the round does nothing for that owner (`no_app`).
 
-**Requests**: the pull request, the head's check runs and status (`merge.checks_of`), and for `a38` bases the guard's
-reads (comments, files, the trusted `pr-guard.json`, commits, review threads); conditional reads of unchanged things
-are free (ADR-370), and a verdict that did not change is not published again (`Gate.published`).
+**State** (`Gate`): what the daemon remembers is bounded (`MAX_KEPT` entries per map, the oldest dropped first).
 """
 
 from __future__ import annotations
@@ -44,9 +54,9 @@ import asyncio
 import base64
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+import time
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 from agent_cli.a38_errors import GuardError
@@ -59,20 +69,27 @@ TYPE = "github.approval_gate"
 """The background reader's type (`app.WANTED`): its App token's permissions."""
 SWEEP_S = 600.0
 """The fallback round over the open pull requests of the repositories an event named."""
+REJUDGE_S = 3600.0
+"""A sweep judges a pull request whose head it judged before only after this long."""
 EVENT_MIN_S = 10.0
 """A burst of events is judged together: the round waits this long after the first one."""
+QUIET_S = 60.0
+"""Events that name only a commit the gate just published on are its own check run's: left out this long."""
+MAX_KEPT = 10_000
 MAX_REASONS = 20
 SUMMARY_LIMIT = 4000
+SHA_MIN = 7
 SECOND_REVIEW_MISSING = "second review comment missing"
-WAKING = frozenset(
-    {"pull_request", "pull_request_review", "issue_comment", "check_run", "check_suite", "workflow_run", "status"}
-)
+WAKING = frozenset({"pull_request", "pull_request_review", "issue_comment", "check_suite", "workflow_run", "status"})
 CLOSED = "the pull request is not open"
 DRAFT = "the pull request is a draft"
+SHARED = "another open pull request has the same head commit"
 CONFLICT = "GitHub reports a merge conflict"
 UNSETTLED = "GitHub has not computed whether the pull request merges yet"
 NO_CHECKS = "no CI check ran on the head"
 RUNNING = "CI on the head is still running"
+TRUNCATED = "the checks of the head could not be read whole"
+UNREADABLE = "the facts of the head could not be read"
 
 
 @dataclass(frozen=True)
@@ -90,6 +107,11 @@ class Facts:
     checks: str
     """`success`, `failure`, `pending` or `none` (`merge.checks_state`), the gate's own check left out."""
     failing: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
+    """Required checks (rulesets and policy) not present on the head."""
+    truncated: bool = False
+    same_repo: bool = True
+    shared: bool = False
     review_reasons: tuple[str, ...] = ()
     waiver: bool = False
 
@@ -106,6 +128,20 @@ class Decision:
         return "success" if self.approve else "failure"
 
 
+def _checks_reasons(facts: Facts) -> list[str]:
+    reasons = [f"required check missing on the head: {name}" for name in facts.missing[:MAX_REASONS]]
+    if facts.truncated:
+        reasons.append(TRUNCATED)
+    if facts.checks == "none":
+        reasons.append(NO_CHECKS)
+    elif facts.checks == "pending":
+        reasons.append(RUNNING)
+    elif facts.checks != "success":
+        named = ", ".join(facts.failing[:MAX_REASONS]) or "a check"
+        reasons.append(f"CI on the head is not green: {named}")
+    return reasons
+
+
 def evaluate(rule: approval_policy.Rule, facts: Facts) -> Decision:
     """The verdict on `facts` under `rule` (module docstring)."""
     reasons: list[str] = []
@@ -114,34 +150,31 @@ def evaluate(rule: approval_policy.Rule, facts: Facts) -> Decision:
     if facts.draft:
         reasons.append(DRAFT)
     base = rule.base(facts.base_ref)
+    allowed = rule.head_allowed(facts.base_ref, facts.head_ref, same_repo=facts.same_repo)
     if base is None:
         reasons.append(f"the base {facts.base_ref} is no base of the approval policy")
-    elif not rule.head_allowed(facts.base_ref, facts.head_ref):
-        reasons.append(f"the release rule does not allow {facts.head_ref} -> {facts.base_ref}")
+    elif not allowed:
+        source = "" if facts.same_repo else " from a fork"
+        reasons.append(f"the release rule does not allow {facts.head_ref}{source} -> {facts.base_ref}")
+    if facts.shared:
+        reasons.append(SHARED)
     if facts.mergeable is False:
         reasons.append(CONFLICT)
     elif facts.mergeable is None:
         reasons.append(UNSETTLED)
-    if facts.checks == "none":
-        reasons.append(NO_CHECKS)
-    elif facts.checks == "pending":
-        reasons.append(RUNNING)
-    elif facts.checks != "success":
-        named = ", ".join(facts.failing[:MAX_REASONS]) or "a check"
-        reasons.append(f"CI on the head is not green: {named}")
+    reasons.extend(_checks_reasons(facts))
     review1 = True
     if base is not None and base.reviews == "a38":
         left = [reason for reason in facts.review_reasons if not (facts.waiver and reason == SECOND_REVIEW_MISSING)]
         reasons.extend(f"review: {reason}" for reason in left)
         review1 = set(facts.review_reasons) <= {SECOND_REVIEW_MISSING}
-    allowed = base is not None and rule.head_allowed(facts.base_ref, facts.head_ref)
-    release = rule.release_held_runs and facts.open and allowed and review1
+    release = rule.release_held_runs and facts.open and allowed and not facts.shared and review1
     return Decision(not reasons, tuple(reasons[:MAX_REASONS]), release, None if base is None else base.merge)
 
 
-def summary(decision: Decision, facts: Facts) -> tuple[str, str]:
+def summary(decision: Decision, head_sha: str) -> tuple[str, str]:
     """The title and text of the check run (English; no names beyond the facts)."""
-    short = facts.head_sha[:12]
+    short = head_sha[:12]
     if decision.approve:
         title = f"Approved by agent.dfx.swiss for {short}"
         lines = ["Every condition of the approval policy holds for this head."]
@@ -201,37 +234,32 @@ class GateApi(GuardApi):
         return bot, f"{slug}[bot]"
 
 
-def _time(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def waived(rule: approval_policy.Rule, comments: Iterable[Mapping[str, Any]], committed_at: object) -> bool:
-    """The owner's Review 2 waiver: a comment of an account `review2_waiver.accounts` names, created after the head
-    commit (`committed_at`), whose first non-empty line starts with the prefix (case-insensitive)."""
-    since = _time(committed_at)
-    if since is None or not rule.waiver_accounts:
+def waived(rule: approval_policy.Rule, comments: Iterable[Mapping[str, Any]], head_sha: str) -> bool:
+    """The owner's Review 2 waiver: a comment of an account `review2_waiver.accounts` names whose first non-empty line
+    starts with the prefix (case-insensitive) and then names the head commit (`SHA_MIN` or more of its first hex
+    digits). Bound to the commit, not to a time: a commit's dates are set by whoever made it."""
+    if not rule.waiver_accounts:
         return False
     for comment in comments:
         user = comment.get("user")
         account = user.get("id") if isinstance(user, Mapping) else None
-        created = _time(comment.get("created_at"))
         body = comment.get("body")
-        if type(account) is not int or account not in rule.waiver_accounts or created is None or created <= since:
+        if type(account) is not int or account not in rule.waiver_accounts or not isinstance(body, str):
             continue
-        lines = [line.strip() for line in body.splitlines() if line.strip()] if isinstance(body, str) else []
-        if lines and lines[0].lower().startswith(rule.waiver_prefix):
+        lines = [line.strip() for line in body.splitlines() if line.strip()]
+        if not lines or not lines[0].lower().startswith(rule.waiver_prefix):
+            continue
+        words = lines[0][len(rule.waiver_prefix) :].split()
+        named = words[0].lower() if words else ""
+        if len(named) >= SHA_MIN and head_sha.lower().startswith(named):
             return True
     return False
 
 
 def reviews_sync(api: GateApi, rule: approval_policy.Rule, repo: str, number: int) -> tuple[tuple[str, ...], bool]:
     """The A38 guard's review rule on the pull request's head and the owner's waiver, as the guard reads them
-    (synchronous: in a worker thread). A failure of the guard's reads is a reason, never a pass."""
+    (synchronous: in a worker thread). Any failure of the guard's code is a reason, never a pass; only a transient
+    GitHub failure is raised, so the round tries again."""
     from agent_cli.a38_guard import collect_comments, fetch_pull, resolve_trusted_guard_config  # noqa: PLC0415
     from agent_cli.a38_review import evaluate_review_gate  # noqa: PLC0415
     from agent_cli.pr_guard_config import one_review_for  # noqa: PLC0415
@@ -254,22 +282,49 @@ def reviews_sync(api: GateApi, rule: approval_policy.Rule, repo: str, number: in
             markdown_only=markdown_only,
             one_review_author=one_review_for(trusted.config, snap.author_login),
         )
-        commit = api.get_json(f"/repos/{repo}/commits/{snap.head_sha}")
-    except GuardError as error:
-        return (f"review rule unreadable: {str(error)[:200]}",), False
-    inner = commit.get("commit") if isinstance(commit, Mapping) else None
-    committer = inner.get("committer") if isinstance(inner, Mapping) else None
-    committed_at = committer.get("date") if isinstance(committer, Mapping) else None
-    return tuple(str(reason) for reason in reasons), waived(rule, comments, committed_at)
+    except Transient:
+        raise
+    except Exception as error:  # fail closed: the guard's code may raise anything on an answer it does not expect
+        return (f"review rule unreadable: {type(error).__name__}: {str(error)[:200]}",), False
+    return tuple(str(reason) for reason in reasons), waived(rule, comments, snap.head_sha)
+
+
+async def required_of(client: GitHubClient, repo: str, base_ref: str, check_name: str) -> tuple[str, ...]:
+    """The status checks the rulesets of `base_ref` require (`GET /repos/{r}/rules/branches/{b}`), the gate's own
+    left out."""
+    found: list[str] = []
+    for raw in await client.items(f"/repos/{repo}/rules/branches/{base_ref}", max_pages=3):
+        rule = ops.obj(raw)
+        if rule.get("type") != "required_status_checks":
+            continue
+        for check in ops.obj(rule.get("parameters")).get("required_status_checks") or []:
+            context = ops.obj(check).get("context")
+            if isinstance(context, str) and context != check_name and context not in found:
+                found.append(context)
+    return tuple(found)
+
+
+async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
+    """Open pull requests of a list (`/pulls`, `/commits/{sha}/pulls`) with their head commits."""
+    found: dict[int, str] = {}
+    for raw in await client.items(path, max_pages=3):
+        item = ops.obj(raw)
+        number, head = item.get("number"), item.get("head")
+        sha = head.get("sha") if isinstance(head, Mapping) else None
+        if type(number) is int and number > 0 and item.get("state") == "open" and isinstance(sha, str):
+            found[number] = sha
+    return found
 
 
 async def read_facts(
     client: GitHubClient, rule: approval_policy.Rule, repo: str, number: int, check_name: str
 ) -> Facts:
-    """The facts of pull request `number` (module docstring, "Requests")."""
+    """The facts of pull request `number` (module docstring, "What it judges")."""
     data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head, base = ops.obj(data.get("head")), ops.obj(data.get("base"))
     head_sha = ops.text(head.get("sha"), ops.SHA_RE)
+    head_repo, base_repo = ops.obj(head.get("repo") or {}).get("full_name"), ops.obj(base.get("repo")).get("full_name")
+    base_ref = str(base.get("ref"))
     found = await checks_of(client, repo, head_sha)
     runs = [run for run in found["check_runs"] if run["name"] != check_name]
     statuses = [status for status in found["statuses"] if status["context"] != check_name]
@@ -277,7 +332,10 @@ async def read_facts(
         [run["name"] for run in runs if run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS]
         + [status["context"] for status in statuses if status["state"] in ("failure", "error")]
     )
-    base_ref = str(base.get("ref"))
+    present = {run["name"] for run in runs} | {status["context"] for status in statuses}
+    required = (*await required_of(client, repo, base_ref, check_name), *rule.checks_for(base_ref))
+    missing = tuple(dict.fromkeys(name for name in required if name not in present))
+    sharing = await _open_numbers(client, f"/repos/{repo}/commits/{head_sha}/pulls")
     reasons: tuple[str, ...] = ()
     waiver = False
     base_rule = rule.base(base_ref)
@@ -299,26 +357,43 @@ async def read_facts(
         mergeable=mergeable if isinstance(mergeable, bool) else None,
         checks=checks_state(runs, statuses),
         failing=failing,
+        missing=missing,
+        truncated=found["truncated"] is True,
+        same_repo=isinstance(head_repo, str) and isinstance(base_repo, str) and head_repo.lower() == base_repo.lower(),
+        shared=any(other != number for other in sharing),
         review_reasons=reasons,
         waiver=waiver,
     )
 
 
+def _keep[K, V](found: dict[K, V], key: K, value: V) -> None:
+    """Set `key` in a bounded map: the oldest entries go first once it holds `MAX_KEPT`."""
+    found.pop(key, None)
+    found[key] = value
+    while len(found) > MAX_KEPT:
+        del found[next(iter(found))]
+
+
 @dataclass
 class Gate:
-    """The daemon's state of the gate."""
+    """The daemon's state of the gate, each map bounded (`MAX_KEPT`)."""
 
     published: dict[tuple[str, str], str] = field(default_factory=dict)
-    """(repository, head) -> digest of the verdict published last, so an unchanged verdict is not posted again."""
-    released: set[tuple[str, int]] = field(default_factory=set)
+    """(repository, head) -> the verdict published last on that commit (`digest`), so an unchanged one is not posted."""
+    judged: dict[tuple[str, int], tuple[str, float]] = field(default_factory=dict)
+    """(repository, number) -> the head judged last and when (the sweep's choice, `withdraw`'s head)."""
+    released: dict[tuple[str, int], None] = field(default_factory=dict)
     """(repository, run ID) of held runs this daemon approved."""
+    heads: dict[tuple[str, str], int] = field(default_factory=dict)
+    """(repository, head) -> pull request, so an event that names only its commit finds its pull request."""
+    quiet: dict[tuple[str, str], float] = field(default_factory=dict)
+    """(repository, head) -> until when events that name only this commit are the gate's own (`QUIET_S`)."""
+    known: dict[str, None] = field(default_factory=dict)
+    """Repositories an event named, for the sweep."""
     wanted: set[tuple[str, int | None, str | None]] = field(default_factory=set)
     """(repository, number, head) the events named since the last round."""
-    known: dict[str, set[int]] = field(default_factory=dict)
-    """Repository -> open pull requests seen, for the sweep."""
-    heads: dict[tuple[str, str], int] = field(default_factory=dict)
-    """(repository, head) -> pull request, so a check event that names only its commit finds its pull request."""
     wake: asyncio.Event = field(default_factory=asyncio.Event)
+    clock: Callable[[], float] = time.monotonic
 
 
 ATTRIBUTE = "github_approval_gate"
@@ -348,22 +423,25 @@ def wake(context: Any, item: Mapping[str, Any]) -> bool:
     if found[1] is None and found[2] is None:
         return False
     gate = gate_for(context)
+    if found[1] is None and gate.quiet.get((repo.lower(), str(found[2])), 0.0) > gate.clock():
+        return False  # the event of the gate's own check run
     gate.wanted.add(found)
+    _keep(gate.known, repo.lower(), None)
     gate.wake.set()
     return True
 
 
-def digest(decision: Decision, facts: Facts) -> str:
-    return hashlib.sha256(repr((decision.conclusion, decision.reasons, facts.head_sha)).encode()).hexdigest()
+def digest(conclusion: str, reasons: tuple[str, ...], head_sha: str) -> str:
+    return hashlib.sha256(repr((conclusion, reasons, head_sha)).encode()).hexdigest()
 
 
 async def publish(client: GitHubClient, gate: Gate, check_name: str, decision: Decision, facts: Facts) -> bool:
     """Create the check run of the verdict on the head (module docstring); False when the same verdict was published
     on this head before."""
-    key, value = (facts.repo.lower(), facts.head_sha), digest(decision, facts)
+    key, value = (facts.repo.lower(), facts.head_sha), digest(decision.conclusion, decision.reasons, facts.head_sha)
     if gate.published.get(key) == value:
         return False
-    title, text = summary(decision, facts)
+    title, text = summary(decision, facts.head_sha)
     await client.request(
         "POST",
         f"/repos/{facts.repo}/check-runs",
@@ -375,8 +453,23 @@ async def publish(client: GitHubClient, gate: Gate, check_name: str, decision: D
             "output": {"title": title, "summary": text},
         },
     )
-    gate.published[key] = value
+    _keep(gate.published, key, value)
+    _keep(gate.quiet, key, gate.clock() + QUIET_S)
     return True
+
+
+async def withdraw(client: GitHubClient, gate: Gate, check_name: str, *, repo: str, number: int, why: str) -> bool:
+    """When a pull request cannot be judged: a success the gate published on the last head it knows of the pull
+    request is replaced by a `failure` naming `why` (module docstring, "Dismissal"); False when there is none."""
+    last = gate.judged.get((repo.lower(), number))
+    if last is None:
+        return False
+    head = last[0]
+    if gate.published.get((repo.lower(), head)) != digest("success", (), head):
+        return False
+    decision = Decision(False, (f"{UNREADABLE}: {why}",), False, None)
+    facts = Facts(repo, number, True, False, head, "", "", None, "none")
+    return await publish(client, gate, check_name, decision, facts)
 
 
 async def release(client: GitHubClient, gate: Gate, rule: approval_policy.Rule, facts: Facts) -> list[int]:
@@ -397,28 +490,18 @@ async def release(client: GitHubClient, gate: Gate, rule: approval_policy.Rule, 
         if not isinstance(path, str) or path.split("@", 1)[0] in rule.never_release:
             continue
         await client.request("POST", f"/repos/{facts.repo}/actions/runs/{run_id}/approve")
-        gate.released.add((facts.repo.lower(), run_id))
+        _keep(gate.released, (facts.repo.lower(), run_id), None)
         approved.append(run_id)
     return approved
 
 
 async def judge(
-    client: GitHubClient,
-    gate: Gate,
-    policy: approval_policy.Policy,
-    rule: approval_policy.Rule,
-    *,
-    repo: str,
-    number: int,
+    client: GitHubClient, gate: Gate, policy: approval_policy.Policy, rule: approval_policy.Rule, *, repo: str, number: int
 ) -> Decision:
     """Read, judge, release held runs and publish for one pull request."""
     facts = await read_facts(client, rule, repo, number, policy.check_name)
-    gate.heads[(repo.lower(), facts.head_sha)] = number
-    known = gate.known.setdefault(repo.lower(), set())
-    if facts.open:
-        known.add(number)
-    else:
-        known.discard(number)
+    _keep(gate.heads, (repo.lower(), facts.head_sha), number)
+    _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock()))
     decision = evaluate(rule, facts)
     if decision.release_runs:
         await release(client, gate, rule, facts)
@@ -433,7 +516,7 @@ def _line(context: Any, text: str) -> None:
 
 
 async def rule_of(client: GitHubClient, policy: approval_policy.Policy, repo: str) -> approval_policy.Rule:
-    """The repository's rule: the central one with the override of its trusted default branch
+    """The repository's rule: the central one, narrowed by the override of its trusted default branch
     (`approval_policy.OVERRIDE_PATH`; none there is the central rule)."""
     meta = ops.obj((await client.request("GET", f"/repos/{repo}")).data)
     branch = meta.get("default_branch")
@@ -457,16 +540,6 @@ async def rule_of(client: GitHubClient, policy: approval_policy.Policy, repo: st
     except (ValueError, UnicodeDecodeError):
         raise approval_policy.PolicyInvalid("override is no JSON") from None
     return approval_policy.override(policy.rule, data)
-
-
-async def _numbers(client: GitHubClient, path: str) -> set[int]:
-    found: set[int] = set()
-    for raw in await client.items(path, max_pages=3):
-        item = ops.obj(raw)
-        number = item.get("number")
-        if type(number) is int and number > 0 and item.get("state") == "open":
-            found.add(number)
-    return found
 
 
 async def apps(context: Any) -> list[app.App]:
@@ -512,13 +585,25 @@ def targets_of(
         if not policy.serves(repo):
             continue
         if number is not None:
-            numbers.setdefault(repo, set()).add(number)
+            numbers.setdefault(repo.lower(), set()).add(number)
         elif sha is not None:
-            commits.setdefault(repo, set()).add(sha)
+            commits.setdefault(repo.lower(), set()).add(sha)
     if sweep:
-        for repo in list(gate.known):
-            numbers.setdefault(repo, set())
+        for repo in gate.known:
+            if policy.serves(repo):
+                numbers.setdefault(repo, set())
     return numbers, commits
+
+
+async def _swept(client: GitHubClient, gate: Gate, repo: str) -> set[int]:
+    """The open pull requests a sweep judges: a head not judged yet, or judged longer than `REJUDGE_S` ago."""
+    now = gate.clock()
+    chosen: set[int] = set()
+    for number, head in (await _open_numbers(client, f"/repos/{repo}/pulls?state=open")).items():
+        last = gate.judged.get((repo.lower(), number))
+        if last is None or last[0] != head or now - last[1] >= REJUDGE_S:
+            chosen.add(number)
+    return chosen
 
 
 async def judge_repo(
@@ -531,22 +616,27 @@ async def judge_repo(
     commits: set[str],
     sweep: bool,
 ) -> int:
-    """Judge the named pull requests of one repository, those of the named commits, and on a sweep its open ones; the
-    number judged."""
+    """Judge the named pull requests of one repository, those of the named commits, and on a sweep the open ones
+    `_swept` chooses; the number judged. A pull request that cannot be judged loses a success of its last head
+    (`withdraw`)."""
     gate = gate_for(context)
     rule = await rule_of(client, policy, repo)
     targets = set(numbers)
     for sha in sorted(commits):
         known = gate.heads.get((repo.lower(), sha))
-        targets |= {known} if known is not None else await _numbers(client, f"/repos/{repo}/commits/{sha}/pulls")
+        targets |= {known} if known is not None else set(await _open_numbers(client, f"/repos/{repo}/commits/{sha}/pulls"))
     if sweep:
-        targets |= await _numbers(client, f"/repos/{repo}/pulls?state=open")
+        targets |= await _swept(client, gate, repo)
     judged = 0
     for number in sorted(targets):
         try:
             decision = await judge(client, gate, policy, rule, repo=repo, number=number)
         except GitHubError as error:
             _line(context, f"judge_failed repo={repo} number={number} error={error.kind}")
+            try:
+                await withdraw(client, gate, policy.check_name, repo=repo, number=number, why=error.kind)
+            except GitHubError as again:
+                _line(context, f"withdraw_failed repo={repo} number={number} error={again.kind}")
             continue
         judged += 1
         _line(context, f"judged repo={repo} number={number} approve={str(decision.approve).lower()}")
@@ -585,11 +675,21 @@ async def run_once(context: Any, policy: approval_policy.Policy, *, sweep: bool)
     return judged
 
 
+def placed(context: Any) -> bool:
+    """Whether this device runs the gate: switched on by its operator (`APPROVAL_GATE`) on a platform device."""
+    identity = getattr(context, "identity", None)
+    device = getattr(identity, "device", None)
+    return getattr(context.config, "approval_gate", False) is True and getattr(device, "kind", None) == "platform"
+
+
 async def run(context: Any) -> None:
-    """The daemon task: off unless the policy loads and its switch is on for this device's environment; then a round
-    after every burst of events (`EVENT_MIN_S`) and a sweep every `SWEEP_S`."""
+    """The daemon task (module docstring, "Where it runs"): a round after every burst of events (`EVENT_MIN_S`) and a
+    sweep every `SWEEP_S`."""
     from agent_runner.github import events  # noqa: PLC0415 - events hands its deliveries to `wake`
 
+    if not placed(context):
+        _line(context, "off device")
+        return
     try:
         policy = approval_policy.load()
     except approval_policy.PolicyInvalid as invalid:

@@ -12,8 +12,9 @@
     "staging": {"heads": ["develop"], "reviews": "none", "merge": "agent"},
     "main": {"heads": ["staging"], "reviews": "none", "merge": "human"}
   },
+  "required_checks": ["A38 / report ({base})"],
   "release_held_runs": {
-    "enabled": true,
+    "enabled": false,
     "never": []
   },
   "review2_waiver": {

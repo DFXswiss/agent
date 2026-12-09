@@ -2,14 +2,18 @@
 
 `approval-policy.json` next to this module is the versioned policy: which repositories the approval gate
 (`approval_gate`) serves, and per base branch which head branches may target it (the release rule `develop` ->
-`staging` -> `main`), which reviews it needs (`a38`: the A38 guard's Review 1 and Review 2 rule; `none`: a release pull
-request, whose commits were reviewed in their own pull requests) and who merges (`agent` or `human`); the release of
-held CI runs and the owner's Review 2 waiver line. It also holds the feature switch per environment (`environments`:
-`dev`, `stg`, `prd`, ADR-758); an environment whose switch is off runs no gate at all.
+`staging` -> `main`; a listed head must be a branch of the repository itself, never a fork's branch of the same name),
+which reviews it needs (`a38`: the A38 guard's Review 1 and Review 2 rule; `none`: a release pull request, whose commits
+were reviewed in their own pull requests) and who merges (`agent` or `human`); the checks every head needs besides the
+ruleset's (`required_checks`, `{base}` stands for the base branch); the release of held CI runs and the owner's Review 2
+waiver line. It also holds the feature switch per environment (`environments`: `dev`, `stg`, `prd`, ADR-758); an
+environment whose switch is off runs no gate at all.
 
-A repository may narrow its rule in its trusted default branch's `.github/agent-approval.json` (`override`): the
-same keys `bases`, `release_held_runs` and `review2_waiver`, each replacing the central value as a whole. A pull
-request can never change its own rule, because only the default branch's file counts.
+A repository may only **narrow** its rule in its trusted default branch's `.github/agent-approval.json` (`override`):
+fewer bases, fewer heads, reviews where none were asked, a person's merge where the agent merged, more required checks,
+no release of held runs or more workflows it never releases, fewer waiver accounts. Anything wider is `PolicyInvalid`,
+so a change merged by an agent can never relax the gate that let it in. A pull request never changes its own rule,
+because only the default branch's file counts.
 
 Every form error fails closed (`PolicyInvalid`): a policy that does not load approves nothing.
 """
@@ -29,10 +33,9 @@ SCHEMA = "approval-policy/v1"
 PATH = Path(__file__).with_name("approval-policy.json")
 OVERRIDE_PATH = ".github/agent-approval.json"
 ENVIRONMENTS = ("dev", "stg", "prd")
-TOP_KEYS = frozenset(
-    {"schema", "check_name", "environments", "repositories", "bases", "release_held_runs", "review2_waiver"}
-)
-OVERRIDE_KEYS = frozenset({"schema", "bases", "release_held_runs", "review2_waiver"})
+RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
+TOP_KEYS = frozenset({"schema", "check_name", "environments", "repositories"}) | RULE_KEYS
+OVERRIDE_KEYS = frozenset({"schema"}) | RULE_KEYS
 BASE_KEYS = frozenset({"heads", "reviews", "merge"})
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -40,15 +43,17 @@ REVIEWS = frozenset({"a38", "none"})
 MERGERS = frozenset({"agent", "human"})
 FEATURE = "feature"
 """`heads` of a base that takes any head branch except a base branch of the policy (a feature branch)."""
+BASE_TOKEN = "{base}"
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,255}$")
 PATTERN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/([A-Za-z0-9._-]{1,100}|\*)$")
-CHECK_RE = re.compile(r"^[A-Za-z0-9 ._/()-]{1,100}$")
+CHECK_RE = re.compile(r"^[A-Za-z0-9 ._/(){}:-]{1,100}$")
 WORKFLOW_RE = re.compile(r"^\.github/workflows/[A-Za-z0-9._-]{1,200}\.ya?ml$")
 MAX_ITEMS = 64
 
 
 class PolicyInvalid(ValueError):
-    """The policy (or a repository's override) is not in the form of `SCHEMA`; nothing is approved."""
+    """The policy (or a repository's override) is not in the form of `SCHEMA`, or an override widens the central
+    rule; nothing is approved."""
 
 
 @dataclass(frozen=True)
@@ -61,9 +66,10 @@ class BaseRule:
 
 @dataclass(frozen=True)
 class Rule:
-    """The rule of one repository: its bases, the release of held runs and the Review 2 waiver."""
+    """The rule of one repository: its bases, required checks, the release of held runs and the Review 2 waiver."""
 
     bases: Mapping[str, BaseRule]
+    required_checks: tuple[str, ...]
     release_held_runs: bool
     never_release: frozenset[str]
     waiver_prefix: str
@@ -72,14 +78,19 @@ class Rule:
     def base(self, name: str) -> BaseRule | None:
         return self.bases.get(name)
 
-    def head_allowed(self, base: str, head: str) -> bool:
-        """Whether a pull request from `head` into `base` follows the release rule."""
+    def head_allowed(self, base: str, head: str, *, same_repo: bool) -> bool:
+        """Whether a pull request from `head` into `base` follows the release rule: a listed head only from the
+        repository itself."""
         found = self.bases.get(base)
         if found is None:
             return False
         if found.heads is None:
             return head not in self.bases
-        return head in found.heads
+        return same_repo and head in found.heads
+
+    def checks_for(self, base: str) -> tuple[str, ...]:
+        """The required checks of a head into `base`, `{base}` replaced."""
+        return tuple(name.replace(BASE_TOKEN, base) for name in self.required_checks)
 
 
 @dataclass(frozen=True)
@@ -167,7 +178,8 @@ def _waiver(value: Any) -> tuple[str, frozenset[int]]:
 def _rule(data: Mapping[str, Any]) -> Rule:
     held, never = _held(data["release_held_runs"])
     prefix, accounts = _waiver(data["review2_waiver"])
-    return Rule(_bases(data["bases"]), held, never, prefix, accounts)
+    checks = _strings(data["required_checks"], CHECK_RE, "required_checks", empty=True)
+    return Rule(_bases(data["bases"]), checks, held, never, prefix, accounts)
 
 
 def parse(data: Any) -> Policy:
@@ -176,7 +188,7 @@ def parse(data: Any) -> Policy:
     if entry["schema"] != SCHEMA:
         raise PolicyInvalid(f"schema must be {SCHEMA}")
     check = entry["check_name"]
-    if not isinstance(check, str) or not CHECK_RE.fullmatch(check):
+    if not isinstance(check, str) or not CHECK_RE.fullmatch(check) or BASE_TOKEN in check:
         raise PolicyInvalid("check_name is out of form")
     switches = _object(entry["environments"], frozenset(ENVIRONMENTS), "environments")
     environments = {name: _bool(switches[name], f"environments.{name}") for name in ENVIRONMENTS}
@@ -197,30 +209,46 @@ def load(path: Path = PATH) -> Policy:
     return parse(data)
 
 
+def _narrower_base(name: str, central: BaseRule, found: BaseRule) -> None:
+    if central.heads is not None and (found.heads is None or not set(found.heads) <= set(central.heads)):
+        raise PolicyInvalid(f"override widens the heads of {name}")
+    if central.reviews == "a38" and found.reviews != "a38":
+        raise PolicyInvalid(f"override drops the reviews of {name}")
+    if central.merge == "human" and found.merge != "human":
+        raise PolicyInvalid(f"override gives the merge into {name} to the agent")
+
+
 def override(rule: Rule, data: Any) -> Rule:
     """`rule` with a repository's override (`OVERRIDE_PATH` of its trusted default branch, loaded JSON) applied:
-    every key it names replaces the central value as a whole; `PolicyInvalid` for anything out of form."""
+    every key it names replaces the central value, which it may only narrow (module docstring); `PolicyInvalid` for
+    anything out of form or wider."""
     entry = _object(data, OVERRIDE_KEYS, "override", required=frozenset({"schema"}))
     if entry["schema"] != SCHEMA:
         raise PolicyInvalid(f"override schema must be {SCHEMA}")
-    bases = _bases(entry["bases"]) if "bases" in entry else rule.bases
-    held, never = (
-        _held(entry["release_held_runs"])
-        if "release_held_runs" in entry
-        else (
-            rule.release_held_runs,
-            rule.never_release,
-        )
-    )
-    prefix, accounts = (
-        _waiver(entry["review2_waiver"])
-        if "review2_waiver" in entry
-        else (
-            rule.waiver_prefix,
-            rule.waiver_accounts,
-        )
-    )
-    return Rule(bases, held, never, prefix, accounts)
+    bases = rule.bases
+    if "bases" in entry:
+        bases = _bases(entry["bases"])
+        for name, found in bases.items():
+            central = rule.bases.get(name)
+            if central is None:
+                raise PolicyInvalid(f"override adds the base {name}")
+            _narrower_base(name, central, found)
+    checks = rule.required_checks
+    if "required_checks" in entry:
+        checks = _strings(entry["required_checks"], CHECK_RE, "required_checks", empty=True)
+        if not set(rule.required_checks) <= set(checks):
+            raise PolicyInvalid("override drops a required check")
+    held, never = rule.release_held_runs, rule.never_release
+    if "release_held_runs" in entry:
+        held, never = _held(entry["release_held_runs"])
+        if (held and not rule.release_held_runs) or not rule.never_release <= never:
+            raise PolicyInvalid("override widens the release of held runs")
+    prefix, accounts = rule.waiver_prefix, rule.waiver_accounts
+    if "review2_waiver" in entry:
+        prefix, accounts = _waiver(entry["review2_waiver"])
+        if prefix != rule.waiver_prefix or not accounts <= rule.waiver_accounts:
+            raise PolicyInvalid("override widens the Review 2 waiver")
+    return Rule(bases, checks, held, never, prefix, accounts)
 
 
 def environment_of(hub_url: str | None) -> str | None:

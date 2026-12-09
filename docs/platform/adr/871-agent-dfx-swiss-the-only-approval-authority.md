@@ -4,7 +4,7 @@ Status: Accepted (2026-12-09)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: A pull request may be merged only when the check run `agent/approval` of the organization's GitHub App is green on its current head; the rulesets require that check from that App alone, so no review approval of a person, a session, a workflow or a label decides a merge any more. The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and also releases the held CI runs of a fork's pull request; a new head has no approval until it is judged. The gate and every other GitHub request of the organization act through the App's installation token, never through a person's token. Behind a feature switch: on in DEV, off in STG and production. Carries out ADR-798 follow-up 2 for approvals.
+- Summary: A pull request may be merged only when the check run `agent/approval` of the organization's GitHub App is green on its current head; the rulesets require that check from that App alone, so no review approval of a person, a session, a workflow or a label decides a merge any more. The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and, once the guards stop doing it, also releases the held CI runs of a fork's pull request; a new head has no approval until it is judged. The gate and every other GitHub request of the organization act through the App's installation token, never through a person's token. Behind a feature switch: on in DEV, off in STG and production. Carries out ADR-798 follow-up 2 for approvals.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -133,54 +133,78 @@ approves nothing):
 
 - `check_name` `agent/approval`; `repositories` the patterns the gate serves (`DFXswiss/*`);
 - `bases`: `develop` takes any head that is no base branch and asks `reviews: a38`; `staging` takes only `develop`,
-  `main` only `staging`, both `reviews: none` (a release pull request: each of its commits was reviewed in its own pull
-  request, the rule ADR-692 already applies to their CI); `merge` `agent` or `human` (`main`);
-- `release_held_runs` `{enabled, never}`: the gate releases held runs, never those of the workflows `never` names;
-- `review2_waiver` `{prefix: "ohne review 2:", accounts: []}`: the owner's line counts only from the GitHub account IDs
-  listed (none yet: the owner names them, section 8);
+  `main` only `staging` - a listed head only from the repository itself, never a fork's branch of that name - both
+  `reviews: none` (a release pull request: each of its commits was reviewed in its own pull request, the rule ADR-692
+  already applies to their CI); `merge` `agent` or `human` (`main`);
+- `required_checks` `["A38 / report ({base})"]`: checks every head needs present and green besides those the base
+  branch's rulesets require, so a check that was never posted blocks as a red one does;
+- `release_held_runs` `{enabled: false, never: []}`: off until the guards stop approving held runs (section 8 step 5),
+  so there is never a second approver; `never` names workflows the gate never releases;
+- `review2_waiver` `{prefix: "ohne review 2:", accounts: []}`: the owner's line `ohne review 2: <head commit> <reason>`
+  counts only from the GitHub account IDs listed (none yet: the owner names them, section 8) and only for the head
+  commit it names (at least seven hex digits); a commit's dates are set by whoever made it, so no time is compared;
 - `environments` `{dev: true, stg: false, prd: false}`: the feature switch (section 6).
 
-A repository narrows its rule in its trusted default branch's `.github/agent-approval.json` (the keys `bases`,
-`release_held_runs`, `review2_waiver`, each replacing the central value); the pull request's own head never counts.
+A repository may only narrow its rule in its trusted default branch's `.github/agent-approval.json` (the keys `bases`,
+`required_checks`, `release_held_runs`, `review2_waiver`): fewer bases or heads, reviews where none were asked, a
+person's merge where the agent merged, more checks, no release or more workflows never released, fewer waiver
+accounts; anything wider fails closed, so a change merged by an agent never relaxes the gate. The pull request's own
+head never counts.
 
 ### 4. The gate
 
 `agent_runner.github.approval_gate`, daemon task `github_approval_gate` of the central executor. It is no operation:
 no session can ask for an approval, and a person or session influences it only through the facts it reads.
 
-- **When.** Every `pull_request`, `pull_request_review`, `issue_comment`, `check_run`, `check_suite`, `workflow_run` and
-  `status` event of the webhook feed (ADR-798 addendum 1) names the pull request or commit to judge; a burst is judged
-  together after 10 s; a sweep every 10 minutes judges the open pull requests of each repository an event named before,
-  so a lost delivery costs at most 10 minutes. Nothing polls while nothing changes. Only platform devices read the
-  feed, so an organization's device never runs a round.
+- **Where.** Only on the one central executor of an environment: a platform device whose operator set
+  `AGENT_RUNNER_APPROVAL_GATE=on` (off by default, refused on an organization's device; 05-runner.md), so no runner
+  device and no second executor opens the App's key for it or judges twice (E-62).
+- **When.** Every `pull_request`, `pull_request_review`, `issue_comment`, `check_suite`, `workflow_run` and `status`
+  event of the webhook feed (ADR-798 addendum 1) names the pull request or commit to judge; `check_run` events are left
+  out (the suite's event follows them), and so is an event that names only a commit the gate published on in the last
+  minute - the event of its own check run. A burst is judged together after 10 s. A sweep every 10 minutes reads the
+  list of open pull requests of each repository an event named before (one request, `304` while unchanged) and judges
+  those whose head it has not judged, or not within an hour, so a lost delivery costs at most 10 minutes for a new head
+  and an hour for a changed fact of a known head. Nothing polls while nothing changes.
 - **What** (`evaluate`, a pure function): open and no draft; a base of the policy and a head the release rule allows;
-  `mergeable` true (unknown is not approved); every check run and status of the head green - none failed, cancelled,
-  held (`action_required`) or still running, and at least one exists - except `agent/approval` itself; for `reviews:
-  a38` the A38 guard's own rule (`agent_cli.a38_review.evaluate_review_gate` with the trusted `pr-guard.json`: Review 1
-  on the head, Review 2 unless `one_review_authors` waives it, no blocking second run, no open review thread), Review
-  2 also waived by the owner's line from a listed account, newer than the head commit. The A38 status of the head is
-  one of the checks, so the repository's A38 policy is met when it is green. A failure to read the guard's facts is a
-  reason, never a pass.
+  no other open pull request with the same head commit (a check run belongs to a commit, so a shared head would share
+  the verdict); `mergeable` true (unknown is not approved); every check the base branch's rulesets require
+  (`GET /repos/{r}/rules/branches/{b}`) and every `required_checks` of the policy present on the head, and every check
+  run and status of the head green - none failed, cancelled, held (`action_required`) or still running, at least one
+  exists, and the list was read whole - except `agent/approval` itself; for `reviews: a38` the A38 guard's own rule
+  (`agent_cli.a38_review.evaluate_review_gate` with the trusted `pr-guard.json`: Review 1 on the head, Review 2 unless
+  `one_review_authors` waives it, no blocking second run, no open review thread), Review 2 also waived by the owner's
+  line. The A38 status of the head is a required check, so the repository's A38 policy is met only when it is present
+  and green. Any failure of the guard's code is a reason, never a pass.
 - **Publication.** The verdict is a check run `agent/approval` on the head commit: `success` with "Approved by
   agent.dfx.swiss", or `failure` naming each open condition. An unchanged verdict on the same head is not posted again.
 - **Dismissal.** A check run belongs to one commit: a push leaves the new head without `agent/approval`, so the merge
   is blocked at once, with no request; the gate judges the new head on its `pull_request` event. A changed verdict on
-  the same head (a check turned red, a blocking Review 2) posts a new run, which GitHub's required check follows.
+  the same head (a check turned red, a blocking Review 2) posts a new run, which GitHub's required check follows. When
+  a pull request cannot be judged (a read fails), a success the gate published on the last head it knows of it is
+  replaced by a `failure` naming the failed read: an uncertain state never keeps an approval.
 - **Held runs.** With `release_held_runs` the gate approves the initial `pull_request` runs of the head that GitHub
   holds for a fork (`action_required`, attempt 1) once the base asks no reviews or Review 1 of the head exists
-  (ADR-692), never a workflow of `never`, never a run of another commit. It never dispatches, re-runs or cancels a run,
-  so a heavy suite (ADR-863: manual start only) is never started by it.
+  (ADR-692), never a workflow of `never`, never a run of another commit, never for a shared head. It never dispatches,
+  re-runs or cancels a run, so a heavy suite (ADR-863: manual start only) is never started by it.
+- **State.** What the daemon remembers (verdicts published, heads judged, runs released) is bounded at 10 000 entries
+  per map, the oldest dropped first.
 
 ### 5. Quota
 
 - With section 1 the account `TaprootFreakAI` carries no platform traffic of the organization any more; the
   installation's budget is at least 5 000 and, with about ninety repositories in DFXswiss, the documented formula gives
   more (at most 12 500).
-- The gate costs per judgment: the pull request (1), the head's check runs and status (2), for an `a38` base the
-  guard's reads (comments, files, `pr-guard.json` and its commit, the head commit, the review threads in one GraphQL
-  query on the `graphql` budget: about 6 `core`), one check run when the verdict changed; conditional reads of
-  unchanged things are free (ADR-370) and the App's kept answers survive the hourly token (ADR-809). A sweep adds one
-  list per repository with events.
+- The gate costs per judgment, counted from its code paths (not measured in production yet, follow-up 5): the pull
+  request (1), the head's check runs and status (2), the base's rules (1), the open pull requests of the head commit
+  (1), for an `a38` base the guard's reads (the pull request, the default branch's commit and `pr-guard.json`, the
+  comments, the files, the review rules, the head commit and the commits that cover earlier review heads: about 7 to
+  10 `core`, and the review threads as one GraphQL query on the `graphql` budget), one check run when the verdict
+  changed: about 12 to 15 counted requests in the worst case, fewer where conditional reads of unchanged things are
+  free (ADR-370) and the App's kept answers survive the hourly token (ADR-809). A sweep costs one list per repository
+  an event named and judges only new heads and heads not judged within the hour. With about 30 open pull requests,
+  each pushed a few times and its CI finishing once per head, that is a few hundred to about 1 500 requests per hour on
+  an installation budget of at least 5 000.
 - Volume stays low by what exists: webhooks instead of polling (ADR-798 A1, `github.get_checks` with `wait_seconds`),
   GraphQL rounds of the keeper and the watch (ADR-809), one scheduler per quota owner (ADR-798 section 3). The largest
   consumer today is agents reading `github.get_pull_request` again and again (4 453 today); answering a brief read
@@ -196,11 +220,13 @@ pull request of its own, after DEV has run (section 8).
 
 ### 7. What changes elsewhere
 
-- The A38 guard keeps judging reports, reviews and Ready, but no longer approves held runs:
-  `workflow_approval.enabled` false in each repository's `pr-guard.json`, and its workflow drops `actions: write`. That
-  change of `pr-guard.json` and of a workflow is a policy migration of the guard (`docs/a38-guard.md`): the guard
+- Until section 8 step 5 nothing changes for held runs: the guards approve them as `docs/a38-guard.md` describes and
+  the gate releases none (`release_held_runs.enabled` false). In step 5 the A38 guard stops approving held runs -
+  `workflow_approval.enabled` false in each repository's `pr-guard.json`, and its workflow drops `actions: write` -
+  and the same pull request of this repository switches `release_held_runs.enabled` on, so there is never a moment
+  with two approvers. That change of `pr-guard.json` and of a workflow is a policy migration of the guard: the guard
   itself asks a maintainer's review for it, which stays a person's act until the guard reads `agent/approval` instead
-  (follow-up).
+  (follow-up 3); the texts of `docs/a38-guard.md`, `docs/a38.md` and CONTRIBUTING change with it.
 - `platform-review-hold` (ADR-692) stays as long as heavy suites wait for Review 1; once the gate's verdict is the
   merge gate, its re-run is replaced by the gate's release of held runs (follow-up).
 - The release pull requests stay `agent CI`'s and the release workflows' (opening is no approval).
@@ -215,17 +241,21 @@ pull request of its own, after DEV has run (section 8).
 2. **App.** Create the App (section 1 permissions; webhook on, ADR-798 A1.7 step 4), install it on DFXswiss (all
    repositories), store it: `agent-platform github connect --org <DFX> --app-id <id> --private-key <file>`, then
    `github enable` and `github default set` for the workgroups (ADR-681 section 6).
-3. **DEV.** The merge of this pull request runs the gate in DEV only; its check runs appear on every pull request of
-   DFXswiss but nothing requires them yet. Compare its verdicts with the guard's Ready for a week.
+3. **DEV.** The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
+   DEV only; its check runs appear on the pull requests of DFXswiss but nothing requires them yet. Compare its
+   verdicts with the guard's Ready for a week.
 4. **Rulesets** (owner's admin account, per repository, in this order): add the required check `agent/approval` with
    the App's `integration_id` to `develop`, `staging`, `main`; then set `required_approving_review_count` 0; then the
    `main` update restriction; then the organization setting of section 2.
-5. **Guard.** `workflow_approval.enabled` false and `actions: write` removed in the five repositories (section 7).
-6. **STG, production.** `environments.stg`, then `environments.prd` true, each in its own pull request.
+5. **Held runs.** `workflow_approval.enabled` false and `actions: write` removed in the five repositories, and
+   `release_held_runs.enabled` true here, in the same window (section 7).
+6. **STG, production.** `environments.stg`, then `environments.prd` true, each in its own pull request, and
+   `APPROVAL_GATE=on` on that environment's central executor.
 
 ### 9. Rollback
 
-Each step is undone alone: `environments.<env>` false stops the gate at the next start of the daemon; removing the
+Each step is undone alone: `AGENT_RUNNER_APPROVAL_GATE=off` or `environments.<env>` false stops the gate at the next
+start of the daemon; removing the
 required check `agent/approval` from a ruleset and restoring `required_approving_review_count` gives the merge back to
 review approvals; `workflow_approval.enabled` true gives the held runs back to the guard; `github default unset` gives
 the operations back to the person's account. No data is migrated, so nothing has to be restored.
