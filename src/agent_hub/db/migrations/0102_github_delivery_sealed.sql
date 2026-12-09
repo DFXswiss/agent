@@ -7,7 +7,9 @@
 --
 -- - `epoch`, `sealed`: new, both set or both NULL (a delivery that names nothing to route by, or one received while
 --   no epoch of the platform key was certified).
--- - The four clear columns stay (additive: the previous hub code starts on this schema), but a constraint refuses any
+-- - The four clear columns stay (additive: the previous hub code starts on this schema; while it still runs during a
+--   rollout or a rollback its writes of a delivery fail on the constraint below and are answered 503, and the slow
+--   fallback poll covers what they would have told), but a constraint refuses any
 --   value in them for every row written or changed from now on. It is `NOT VALID`: rows stored before keep their values
 --   until the job `webhooks.seal` seals them for the newest certified epoch and empties the clear columns in the same
 --   statement - the information is kept, sealed, never deleted (E-66).

@@ -21,14 +21,17 @@ failure is refused, counted per reason (`store.count`, outcome `refused`) and no
    kept is a replay as well: the hub has it already).
 
 An event the platform does not subscribe to is answered `{status: "ignored"}` and not stored. Every other one is
-stored (`store.record`, its routed fields only) and counted, and after the commit every active platform device gets
+stored (`store.record`: event, action and times, its routed fields - repository, head commit, pull request number,
+state - only sealed for the platform key, `store.sealed_fields`) and counted, and after the commit every active
+platform device gets
 the content-free hint `github_events`; it reads the feed. The answer is `{status: "stored", seq}`; GitHub only looks at
 the status code.
 
 **The feed** (`GET /v1/device/github-events`): `store.feed` - the deliveries after `after` (none without it: a device
 that starts reads from the current end), `next`, `more` and the owners of the active hooks with their last delivery.
-The feed carries repositories, commits and pull request numbers of every hooked owner, so only platform devices read it
-(`403 forbidden` for an organization's device): they run the GitHub steps of every organization (ADR-538). A malformed
+Each event carries its routed fields only as `epoch` and `sealed`; only platform devices read the feed (`403
+forbidden` for an organization's device): they run the GitHub steps of every organization (ADR-538) and hold the
+platform key that opens the fields. A malformed
 `after` is `400 request_invalid`.
 
 **Hooks**: `POST /v1/platform/github-hooks {owner}` creates one (`store.create_hook`) and answers `{id, owner, url,
