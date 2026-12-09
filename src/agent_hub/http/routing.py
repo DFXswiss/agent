@@ -65,6 +65,7 @@ RIGHTS = frozenset(
         "agent",
     }
 )
+ANON_LIMITS = frozenset({"anonymous", "webhook"})
 SPEC_ATTRIBUTE = "agent_hub_spec"
 API_PREFIX = "/v1/"
 REQUEST_BODY_BYTES = LIMITS["request_body_bytes"]
@@ -81,6 +82,9 @@ class RouteSpec:
     read_resource: str | None
     max_body: int
     streaming: bool
+    anon_limit: str = "anonymous"
+    """The rate-limit class an unsigned request of the route takes (`agent_hub.http.limits.PER_MINUTE`): `anonymous`,
+    or `webhook` for GitHub's deliveries, which come in bursts from few addresses (ADR-798 A1)."""
 
     @property
     def signed(self) -> bool:
@@ -97,11 +101,14 @@ def make_spec(
     read_resource: str | None,
     max_body: int,
     streaming: bool,
+    anon_limit: str = "anonymous",
 ) -> RouteSpec:
     """Check a declaration; a broken one stops the import of the area (fail closed)."""
     rights = (right,) if isinstance(right, str) else tuple(right)
     if auth not in AUTH_CLASSES:
         raise ValueError(f"{method} {path}: unknown auth class")
+    if anon_limit not in ANON_LIMITS or (anon_limit != "anonymous" and auth != "anon"):
+        raise ValueError(f"{method} {path}: anon_limit must be anonymous, or webhook for an anon route")
     if not rights or not set(rights) <= RIGHTS:
         raise ValueError(f"{method} {path}: right must name rights of 03-api.md section 3")
     if not 0 <= max_body <= EVENT_BATCH_BYTES:
@@ -114,7 +121,14 @@ def make_spec(
         raise ValueError(f"{method} {path}: only an authenticated GET has a read_resource")
     elif _RESOURCE_RE.fullmatch(read_resource) is None or f"read.{read_resource}" not in AUDIT_ACTIONS:
         raise ValueError(f"{method} {path}: read.{read_resource} is not an audit action")
-    return RouteSpec(auth=auth, rights=rights, read_resource=read_resource, max_body=max_body, streaming=streaming)
+    return RouteSpec(
+        auth=auth,
+        rights=rights,
+        read_resource=read_resource,
+        max_body=max_body,
+        streaming=streaming,
+        anon_limit=anon_limit,
+    )
 
 
 class HubRouter(APIRouter):
@@ -138,6 +152,7 @@ class HubRouter(APIRouter):
         read_resource: str | None = None,
         max_body: int = REQUEST_BODY_BYTES,
         streaming: bool = False,
+        anon_limit: str = "anonymous",
         **kwargs: Any,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         spec = make_spec(
@@ -148,6 +163,7 @@ class HubRouter(APIRouter):
             read_resource=read_resource,
             max_body=max_body,
             streaming=streaming,
+            anon_limit=anon_limit,
         )
         decorator = self.api_route(path, methods=[method, "HEAD"] if method == "GET" else [method], **kwargs)
 

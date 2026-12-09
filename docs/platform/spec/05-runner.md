@@ -2959,9 +2959,12 @@ or 1 h (the others), one login per record at a time, in the background; the logi
 Pipeline for every `request_operation`:
 1. Guest api: tool arguments that break `mcp/tools/request_operation.input.json` or that the runner could not store
    (a NUL character or lone surrogate in a string, nesting deeper than 64 levels) are refused with `params_invalid`
-   (journaled `platform.refused`; no `operation_id`, nothing reaches the hub, KOR-09). An unknown `type` or `params`
-   that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so it is recorded), then
-   `rejected` returned.
+   (journaled `platform.refused`; no `operation_id`, nothing reaches the hub, KOR-09). The parameters may come as the
+   object `params` or as its JSON text `params_json` (PARAMS-JSON, task #813: a model path that sends an object of
+   free keys empty); the guest decodes the text first, with the same strict parser and storable rule as the object
+   form, and refuses both forms with content, neither form, and a text that is no such object the same way. An
+   unknown `type` or `params` that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so
+   it is recorded), then `rejected` returned.
 2. Control journals `operation.request`; runner receives it, assigns state `received`.
 3. Runner formal checks (`03-api.md` §9) on plaintext (target of ADR-538 §4a, rule E-62, last steps of P7: for the
    sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` the session's guest makes these checks
@@ -3160,6 +3163,17 @@ installation, the repository and the permission set every token of that key shar
 keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
+GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) addendum 1, `github.events`, platform devices only): the
+daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute; each event ends
+exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
+waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
+(three minutes after its last answer) the repository and the checks of a commit are answered from the kept answer for
+10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
+event starts the branch keeper's next round early (at least 15 s after the last). `github.get_checks` with
+`wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
+fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
+time still finds none), `timed_out` or `restart` (a drain began;
+checked at least every 30 s).
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message

@@ -1,0 +1,11 @@
+{
+  "table": "buy_crypto",
+  "select": [
+    {
+      "kind": "column",
+      "column": "id"
+    }
+  ],
+  "where_json": "{\"kind\": \"leaf\", \"column\": \"amlCheck\", \"op\": \"=\", \"value\": \"Pass\"}",
+  "limit": 5
+}

@@ -156,7 +156,10 @@ every action is recorded with a picture of the page and the user can watch it li
 ## Every other action is an operation
 
 Request every other action with `mcp__platform__request_operation` (arguments `type`, `params` and an optional
-`idempotency_key`). The platform checks each request formally and against the rights of the task owner, recognises
+`idempotency_key`). When a request is refused `params_invalid` although you gave parameters (your `params` object
+arrived empty), send the same parameters as JSON text in `params_json` instead of `params`, for example
+`{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
+`dfx_debug` takes its `where` the same way as `where_json`. The platform checks each request formally and against the rights of the task owner, recognises
 duplicates, executes it with its own components and returns a result. The answer has a `status`: `succeeded`,
 `failed`, `rejected`, `duplicate`, `denied` or `pending`. If it is `pending`, ask again later with
 `mcp__platform__get_operation`. An answer `pending` for a GitHub operation means the platform is waiting for the
@@ -305,8 +308,11 @@ Operation types and parameter examples:
 - `github.list_reviews` – the reviews of a pull request at GitHub and the platform verdicts given on it:
   `{"type": "github.list_reviews", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.get_checks` – the check runs and statuses of a commit or branch with one `state` (`success`, `failure`,
-  `pending`, `none`):
-  `{"type": "github.get_checks", "params": {"repo": "example-org/example-repo", "ref": "fix-typo"}}`
+  `pending`, `none`). To wait for CI, give `wait_seconds` (up to 1800) instead of asking again and again: the operation
+  answers once the checks are no longer `pending` (GitHub tells the platform), and the notice `operation.finished`
+  tells you; `wait_ended` says why it answered (`finished`; `no_checks`: the commit still has no check, it runs no
+  CI; `timed_out`; or `restart`: ask again). Ask right after the push: a commit without checks yet is waited for too:
+  `{"type": "github.get_checks", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "wait_seconds": 1800}}`
 - `review.verdict` – give your verdict on exactly one head of a pull request (`passed` or `rejected`, a summary and
   optional evidence such as test runs); a new head needs a new verdict:
   `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
@@ -403,8 +409,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   names the repository. The A38 guard of a public repository waives the local CI report once its trusted guard
   configuration sets `public_ci_on_github`; until then the repository's other waivers apply (for example the author's
   write access), and its GitHub checks stay required in every case.
-- Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA, or
-  `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
+- Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA and
+  `wait_seconds`, or `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
   request from a fork wait for the repository's approval. Never run them in a work VM instead. A held run of

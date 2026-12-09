@@ -1,0 +1,13 @@
+{
+  "events": [
+    {
+      "seq": 42,
+      "event": "issue_comment",
+      "body": "a comment text the feed never carries",
+      "received_at": "2026-12-08T15:00:00.000Z"
+    }
+  ],
+  "next": 42,
+  "more": false,
+  "hooks": []
+}
