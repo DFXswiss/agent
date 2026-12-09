@@ -30,6 +30,6 @@ Every hunk of the diff ceded4c..20cb08e of the device packages (`src/agent_runne
 - CT-08 (moves, WP-11): a checkpoint leaves out the git bundles of `github.bundle` under `bundles/` (`gitpart.bundle_dir`, `BUNDLE_FILE`), and the restore names them to fetch again (`restore`).
 - AR-04 (moves, WP-07): a remote child is watched like a local one: its kept events are dropped an hour after its end (`MAX_ENDED_AGE` (142), `Remote.reconcile` 686-694; then `get_subagent_result` answers its final state with an empty `final_text`), and a daemon that starts pings again within `store.RECENT_S` (`Remote._restore`, 758-770).
 - SE-56 (moves, WP-07): the turn ends and the end of a remote child settle with the controller's `SETTLE_S` and `SETTLE_MAX_S` (`Remote._settled` 810-829, `Remote._end_settled` 795-808).
-- SE-15 (moves, WP-07): `Remote.reconcile` (676) leaves a remote child the hub no longer lists alone for `FRESH_S`, and `Remote.report_jobs` (960) sends its jobs report again after it.
+- SE-15 (moves, WP-07): `Remote.reconcile` (676) leaves a remote child the hub does not list yet alone for `FRESH_S` after its creation (`created_at`), then records it `stopped`, and `Remote.report_jobs` (960) sends its jobs report again after it.
 - SE-54 (removed, WP-07): `store.counts` now counts the `runner.remote_child` rows in the device's own pre-check of the subagent limits.
 - MQ-37 (moves, WP-22): when `model.retry` gives up a turn of a child, it ends the turn first (`instructions.turn_ended`).
