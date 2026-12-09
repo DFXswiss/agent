@@ -721,6 +721,11 @@ def test_a_row_whose_key_is_gone_reads_its_references_only(store_dsn: str, tmp_p
             await records.update(conn, task.op_child, state="succeeded", result=None, answer=answer)
         assert taskkeys.current().destroy(task.task)
         async with rig.pool.connection() as conn:
+            gone = await records.get(conn, task.op_main)
+        assert gone is not None
+        assert gone.result == result
+        await records.task_key(task.task)  # the task was reopened: its new key is another one
+        async with rig.pool.connection() as conn:
             pull, debug = await records.get(conn, task.op_main), await records.get(conn, task.op_child)
         assert pull is not None
         assert debug is not None

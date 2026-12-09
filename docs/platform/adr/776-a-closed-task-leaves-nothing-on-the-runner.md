@@ -4,7 +4,7 @@ Status: Accepted (2026-12-07)
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [Idee 39](../KONZEPT.md#k-idee-39), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
-- Summary: When a task is closed, the runner removes everything the task left on its device - store rows, scratch and cache files, the session directories in the guests of its workgroup VMs - once nothing of it runs and nothing of it is owed to the hub, reports it with the audit `runner.task_wiped`, and retries a failed wipe until it succeeds, loudly (log alert, counter and Grafana rule, audit `failed`). Operation results reach the store only sealed with a key of their task, which the wipe destroys, so no copy PostgreSQL keeps (dead row versions, WAL, a clone) can be read afterwards. The encrypted history on the hub stays.
+- Summary: When a task is closed, the runner removes everything the task left on its device - store rows, scratch and cache files, the session directories in the guests of its workgroup VMs - once nothing of it runs and nothing of it is owed to the hub, reports it with the audit `runner.task_wiped`, and retries a failed wipe until it succeeds, loudly (log alert, counter and Grafana rule, audit `failed`). An operation's result and answer reach its row only sealed with a key of their task, which the wipe destroys, so no copy PostgreSQL keeps of those rows (dead row versions, WAL, a clone) can be read afterwards; the event and outbox copies stay ciphertext under the workgroup's and the device's keys (§4). The encrypted history on the hub stays.
 
 ## Context
 

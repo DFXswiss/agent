@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from agent_runner import taskkeys
+from agent_runner import bulkio, identity, taskkeys
 from agent_runner.crypto import storage
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
@@ -67,7 +69,7 @@ def test_destroy_overwrites_the_key_before_it_removes_it(tmp_path: Path, monkeyp
 def test_two_writers_keep_the_first_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     keys = TaskKeys(tmp_path / "tasks")
     first = bytes(range(taskkeys.KEY_BYTES))
-    write = taskkeys.write_new_file
+    write = identity.write_new_file
 
     def racing(path: Path, data: bytes) -> None:
         write(path, first)  # another writer was first
@@ -83,6 +85,30 @@ def test_two_writers_keep_the_first_key(tmp_path: Path, monkeypatch: pytest.Monk
     with pytest.raises(RunnerError) as refused:
         keys.key(OTHER, create=True)
     assert refused.value.code == "identity_symlink"
+
+
+def test_the_key_is_read_off_the_event_loop_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`records.task_key` reads or makes the key in the bulk-file pool; a key the process holds needs no file work."""
+    keys = taskkeys.current()
+    calls: list[str] = []
+    run = bulkio.run
+
+    async def counted(work: Any, *args: Any, **keywords: Any) -> Any:
+        calls.append(work.__name__)
+        return await run(work, *args, **keywords)
+
+    monkeypatch.setattr(bulkio, "run", counted)
+
+    async def main() -> None:
+        assert await records.task_key(TASK, create=False) is None
+        made = await records.task_key(TASK)
+        assert made == keys.path(TASK).read_bytes()
+        assert await records.task_key(TASK) == made  # from memory
+        keys.destroy(TASK)
+        assert await records.task_key(TASK, create=False) is None
+
+    asyncio.run(main())
+    assert calls == ["key", "key", "key"]
 
 
 def test_bad_names_keys_and_a_missing_installation(tmp_path: Path) -> None:

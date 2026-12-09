@@ -50,7 +50,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from agent_runner import taskkeys
+from agent_runner import bulkio, taskkeys
 from agent_runner.crypto import storage
 from agent_runner.crypto.errors import CryptoError
 
@@ -157,22 +157,31 @@ ANSWER_KEYS = ("operation_id", "status")
 """What `answer` keeps in plaintext (`pending_work`, the pipeline's state of the answer)."""
 
 
-def _row(data: Mapping[str, Any]) -> Operation:
+async def task_key(task_id: str, *, create: bool = True) -> bytes | None:
+    """The sealing key of the task (`taskkeys.TaskKeys.key`), read - and on its first use made - in the bulk-file
+    pool, never on the event loop (`bulkio`). A writer loads it before its transaction (`update(conn, id, key, ...)`),
+    so no file work runs while the transaction is open; a key this process already holds needs none at all."""
+    keys = taskkeys.current()
+    return keys.cached(task_id) or await bulkio.run(keys.key, task_id, create=create)
+
+
+async def _row(data: Mapping[str, Any]) -> Operation:
     found = dict(data)
-    for column in SEALED:
-        blob = found.pop(f"{column}_ct", None)
-        if blob is not None:
-            opened = _open(found["task_id"], found["id"], column, bytes(blob))
+    blobs = {column: found.pop(f"{column}_ct", None) for column in SEALED}
+    if any(blob is not None for blob in blobs.values()):
+        key = await task_key(found["task_id"], create=False)
+        for column, blob in blobs.items():
+            opened = None if key is None or blob is None else _open(key, found["id"], column, bytes(blob))
             if opened is not None:
                 found[column] = opened
     return Operation(**found)
 
 
-def _open(task_id: str, operation_id: str, column: str, blob: bytes) -> dict[str, Any] | None:
-    """The sealed value, None when the task's key is gone or is another one (module docstring)."""
+def _open(key: bytes, operation_id: str, column: str, blob: bytes) -> dict[str, Any] | None:
+    """The sealed value, None when the task's key is another one (a store restored from before a wipe)."""
     try:
-        plain = taskkeys.current().open(task_id, storage.operation_context(operation_id, column), blob)
-    except (taskkeys.KeyGone, CryptoError):
+        plain = storage.open_local(key, taskkeys.PURPOSE, storage.operation_context(operation_id, column), blob)
+    except CryptoError:
         return None
     value = json.loads(plain)
     return value if isinstance(value, dict) else None
@@ -187,8 +196,11 @@ def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
-async def _sealed(conn: AsyncConnection[Any], operation_id: str, fields: dict[str, object]) -> dict[str, object]:
-    """`fields` with a result and an answer sealed into their `_ct` columns (module docstring)."""
+async def _sealed(
+    conn: AsyncConnection[Any], operation_id: str, fields: dict[str, object], key: bytes | None
+) -> dict[str, object]:
+    """`fields` with a result and an answer sealed into their `_ct` columns (module docstring); `key` is the task's
+    (`task_key`), loaded here when the caller did not."""
     present = [column for column in SEALED if fields.get(column) is not None]
     if not present:
         return fields
@@ -197,13 +209,16 @@ async def _sealed(conn: AsyncConnection[Any], operation_id: str, fields: dict[st
     if row is None:
         return fields
     task_id, op_type = str(row[0]), str(row[1])
-    keys = taskkeys.current()
+    if key is None:
+        key = await task_key(task_id)
+    assert key is not None
     out = dict(fields)
     for column in present:
         value = fields[column]
         assert isinstance(value, Mapping)
         plain = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        out[f"{column}_ct"] = keys.seal(task_id, storage.operation_context(operation_id, column), plain)
+        context = storage.operation_context(operation_id, column)
+        out[f"{column}_ct"] = storage.seal_local(key, taskkeys.PURPOSE, context, plain)
         if column == "result":
             out[column] = references(op_type, value)
         else:
@@ -256,11 +271,14 @@ async def get(conn: AsyncConnection[Any], operation_id: str) -> Operation | None
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(_SELECT + " WHERE id = %s", (operation_id,))
         found = await cur.fetchone()
-    return None if found is None else _row(found)
+    return None if found is None else await _row(found)
 
 
-async def update(conn: AsyncConnection[Any], operation_id: str, **fields: object) -> None:
-    """Set columns of `COLUMNS` (JSON columns as JSON) and `updated_at`."""
+async def update(
+    conn: AsyncConnection[Any], operation_id: str, sealing_key: bytes | None = None, /, **fields: object
+) -> None:
+    """Set columns of `COLUMNS` (JSON columns as JSON) and `updated_at`; a result or an answer is sealed with the
+    task's key (module docstring), `sealing_key` when the caller loaded it before its transaction (`task_key`)."""
     unknown = set(fields) - COLUMNS
     if unknown or not fields:
         raise ValueError(f"not updatable: {sorted(unknown)}")
@@ -269,7 +287,7 @@ async def update(conn: AsyncConnection[Any], operation_id: str, **fields: object
     for column in SEALED:
         if column in fields and fields[column] is None:
             fields = {**fields, f"{column}_ct": None}
-    fields = await _sealed(conn, operation_id, fields)
+    fields = await _sealed(conn, operation_id, fields, sealing_key)
     names = sorted(fields)
     values = [
         Jsonb(fields[name]) if name in JSON_COLUMNS and fields[name] is not None else fields[name] for name in names

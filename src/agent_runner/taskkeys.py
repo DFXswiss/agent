@@ -19,7 +19,9 @@ update (`install.update`) - can no longer be opened.
   for a blob of another key (a store restored from before a wipe: the task's next key is another one).
 
 The daemon installs one `TaskKeys` for its home (`install`, `lifecycle`); the operation rows (`operations.records`) and
-the wipe use `current()`.
+the wipe use `current()`. Every file access runs in the bulk-file pool, never on the event loop and never while a
+writer's transaction is open: the pipeline loads the key before its transaction (`records.task_key`), and a key once
+read stays in this process's memory (`cached`) until `destroy` forgets it.
 """
 
 from __future__ import annotations
@@ -49,6 +51,8 @@ class TaskKeys:
 
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
+        self._known: dict[str, bytes] = {}
+        """The keys read or made by this process (`cached`), so a seal or open after the first does no file work."""
 
     @classmethod
     def for_home(cls, home: Path) -> TaskKeys:
@@ -59,8 +63,19 @@ class TaskKeys:
             raise ValueError("task ID must be a lower-case UUID")
         return self.directory / f"{task_id}.key"
 
+    def cached(self, task_id: str) -> bytes | None:
+        """The task's key when this process already read or made it, without file work; else None."""
+        return self._known.get(task_id)
+
     def key(self, task_id: str, *, create: bool) -> bytes | None:
-        """The task's key; with `create` a new one when it has none (module docstring), else None."""
+        """The task's key; with `create` a new one when it has none (module docstring), else None. File work: call it
+        in the bulk-file pool (`operations.records.task_key`)."""
+        found = self.cached(task_id) or self._file_key(task_id, create=create)
+        if found is not None:
+            self._known[task_id] = found
+        return found
+
+    def _file_key(self, task_id: str, *, create: bool) -> bytes | None:
         path = self.path(task_id)
         found = _read(path)
         if found is not None or not create:
@@ -89,8 +104,10 @@ class TaskKeys:
         return storage.open_local(key, PURPOSE, context, blob)
 
     def destroy(self, task_id: str) -> bool:
-        """Overwrite, sync and remove the task's key file; False when it had none (module docstring)."""
+        """Forget the task's key, then overwrite, sync and remove its file; False when it had none (module
+        docstring)."""
         path = self.path(task_id)
+        self._known.pop(task_id, None)
         try:
             fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
         except FileNotFoundError:
