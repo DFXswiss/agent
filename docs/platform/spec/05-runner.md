@@ -1061,8 +1061,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   `workvm_unavailable` with the volume's sentence, a tool call the tool error `unavailable` with "The stopped work VM
   could not start yet: " and that sentence; no pool entry gives its slot back while the volume is away (13 §6.1). A VM
   that does not start is deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only
-  when a fresh look finds the volume in place and its slot listed again lacks it, else it stays stopped
-  (`deletion_held step=resume`, answered as above); a
+  when a fresh look finds the volume in place and its slot listed again lacks it, and one whose start failed otherwise
+  only with the volume in place, else it stays stopped (`deletion_held step=resume`, answered as above - when the
+  second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
+  and is kept instead of the volume's; 13 §6.1); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped. A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
@@ -1523,9 +1525,12 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   repository; the empty initial commit, a refused, denied or failed commit and a push are not. The first change of a
   repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of
   the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; the branch does not matter) gets
-  the instruction to open the draft now - in the same hook answer, for a commit in the answer of that
-  `request_operation` call - as a session notice (`agent.dfx.swiss session notice: `) before the other notices, and
-  the journal record `session.pr_missing {since, at}` once per task and repository. Later changes, reads and files
+  the journal record `session.pr_missing {since, at}` once per task and repository, and a main session gets the
+  instruction to open the draft now - in the same hook answer, for a commit in the answer of that
+  `request_operation` call - as a session notice (`agent.dfx.swiss session notice: `) before the other notices. A
+  subagent (`depth` above 0) is never told: it works for its main session, which opens the task's draft; its change
+  is journaled as above and settles the repository only for that subagent, so a main session of the task is still
+  told on its own first change. Later changes, reads and files
   outside a checkout say nothing and cost no database write (a path outside a checkout and a repository already
   settled are decided in memory; other `request_operation` calls ask nothing). The runner turns the record into the
   outbox audit `session.pr_missing {since}`; the hub names `task_row.no_pr_at` (that time plus ten minutes) while the
@@ -1843,7 +1848,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
   unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
-  route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
+  route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); the limit of one checkpoint
+  that a `quota_exceeded` of scope `object` names is kept in memory for that session, and a later checkpoint of the
+  session whose sealed size is above it is not sent at all (`refused`, log line `upload_skipped`); `404` after
+  accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a

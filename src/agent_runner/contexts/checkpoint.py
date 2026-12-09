@@ -71,13 +71,12 @@ the hub expired the interrupted upload (6 h): the object is `refused` (the local
 checkpoint becomes due again, so a new object with a new ID is uploaded (review no. 7). Any other refusal
 (`quota_exceeded`, `size_exceeded`, `forbidden`, ...) ends the object `refused` and keeps the local copy (log line
 `upload_refused`; a restore on this device still uses it, review no. 6). A missing commit never makes a checkpoint
-visible: the hub lists only committed objects. An object larger than the hub allows (`quota_exceeded` with scope
-`object`, ADR-111 addendum 2026-12-07) is named with the limit and its size (`upload_refused code=quota_exceeded
-scope=object limit=… size=…`); what the hub received of it stays until `contexts.expire` removes it after 6 hours
-without a chunk, as for every interrupted upload, and the runner keeps that limit for objects of the same kind (a
-checkpoint and a log have limits of their own at the hub, ADR-111 addendum 2026-12-08), so a later object of that kind
-larger than it is refused here before a chunk leaves the device (`local=1`). A runner restart forgets the limits; the
-first such object after it asks the hub again.
+visible: the hub lists only committed objects.
+A `quota_exceeded` of scope `object` names the hub's limit of one checkpoint (`detail.quota.limit`, 32 MiB by default,
+ADR-111 addendum 2026-12-08); the runner keeps it for that session (`ContextEnv.object_limits`), and a later
+checkpoint of the session whose sealed size is above it is not sent at all: it ends `refused` the same way, with the
+log line `upload_skipped` (on 2026-12-09 every periodic checkpoint of such a session sent 30 MiB before the hub
+refused it, every 10 minutes). Another session's first checkpoint over the limit is still sent, so the hub audits it.
 
 **Cache** (`evict`, review no. 12): the newest object of every task is always kept; an older object of a task is
 removed once it is no longer being uploaded (committed, refused or fetched); then, while the cache is over
@@ -208,26 +207,17 @@ def _expired(refused: HubRefusal, *, commit: bool, started: bool) -> bool:
 
 
 def _object_limit(refused: HubRefusal) -> int | None:
-    """The hub's limit of one object from a refusal `quota_exceeded` with `detail.quota.scope` `object`, else None."""
-    quota = refused.detail.get("quota") if refused.code == "quota_exceeded" else None
-    if not isinstance(quota, dict) or quota.get("scope") != "object":
+    """The limit of one checkpoint a `quota_exceeded` of scope `object` names (`detail.quota`), else None."""
+    quota = refused.detail.get("quota")
+    if refused.code != "quota_exceeded" or not isinstance(quota, dict) or quota.get("scope") != "object":
         return None
     limit = quota.get("limit")
-    return limit if type(limit) is int and limit > 0 else None
-
-
-def _too_large(limit: int, size: int) -> str:
-    """The reason of an object larger than the hub's limit, for the log line `upload_refused`."""
-    return f"code=quota_exceeded scope=object limit={limit} size={size}"
+    return limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else None
 
 
 class Checkpointer:
     def __init__(self, env: ContextEnv) -> None:
         self.env = env
-        self.object_limits: dict[str, int] = {}
-        """Object kind (`context`, `log`) -> the hub's limit of one object of that kind as its last refusal named it
-        (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, `AGENT_HUB_LOG_MAX_OBJECT_BYTES`): a larger object of that kind is
-        refused here without sending a chunk (module docstring, ADR-111 addenda 2026-12-07 and 2026-12-08)."""
 
     # -- one checkpoint ------------------------------------------------------------------------------------------
 
@@ -500,14 +490,20 @@ class Checkpointer:
     # -- upload --------------------------------------------------------------------------------------------------
 
     async def upload(self, obj: StoredObject) -> str:
-        """`committed`, `retry`, `refused` or `expired` (see the module docstring)."""
+        """`committed`, `retry`, `refused` or `expired` (see the module docstring); a checkpoint above the limit a
+        refusal of the same session named before is not sent (`ContextEnv.object_limits`)."""
+        limit = self.env.object_limits.get(obj.session_id)
+        if obj.kind == "context" and limit is not None and obj.bytes > limit:
+            return await self._finish(
+                obj, "refused", f"upload_skipped code=quota_exceeded bytes={obj.bytes} limit={limit}"
+            )
+        return await self._send(obj)
+
+    async def _send(self, obj: StoredObject) -> str:
+        """Send the chunks the hub has not confirmed and the commit (`upload`)."""
         env = self.env
         oid = obj.object_id
         chunks = int(obj.manifest["chunks"])
-        size = int(obj.manifest["size"])
-        known = self.object_limits.get(obj.kind)
-        if known is not None and size > known:
-            return await self._finish(obj, "refused", f"upload_refused {_too_large(known, size)} local=1")
         commit = False
         try:
             for index in range(obj.uploaded, chunks):
@@ -527,23 +523,18 @@ class Checkpointer:
         except HubTransportError as failed:
             return await self._retry(obj, failed.describe())
         except HubRefusal as refused:
-            return await self._refused(obj, refused, commit=commit)
-        return await self._finish(obj, "committed", "checkpoint_committed")
-
-    async def _refused(self, obj: StoredObject, refused: HubRefusal, *, commit: bool) -> str:
-        """A refusal of a chunk or of the commit: retried, expired or refused for good (module docstring)."""
-        if refused.code in UPLOAD_RETRY_CODES:
-            return await self._retry(obj, f"code={refused.code}")
-        async with self.env.sessions.transaction() as conn:
-            current = await store.get_object(conn, obj.object_id)
-        started = (current.uploaded if current is not None else obj.uploaded) > 0
-        if _expired(refused, commit=commit, started=started):
-            return await self._expired(obj, refused.code)
-        limit = _object_limit(refused)
-        if limit is None:
+            if refused.code in UPLOAD_RETRY_CODES:
+                return await self._retry(obj, f"code={refused.code}")
+            async with env.sessions.transaction() as conn:
+                current = await store.get_object(conn, oid)
+            started = (current.uploaded if current is not None else obj.uploaded) > 0
+            if _expired(refused, commit=commit, started=started):
+                return await self._expired(obj, refused.code)
+            learned = _object_limit(refused)
+            if obj.kind == "context" and learned is not None:
+                env.object_limits[obj.session_id] = learned
             return await self._finish(obj, "refused", f"upload_refused code={refused.code}")
-        self.object_limits[obj.kind] = limit
-        return await self._finish(obj, "refused", f"upload_refused {_too_large(limit, int(obj.manifest['size']))}")
+        return await self._finish(obj, "committed", "checkpoint_committed")
 
     async def _expired(self, obj: StoredObject, code: str) -> str:
         """The hub dropped the interrupted upload: the object stays local, the session's checkpoint is due again; a log

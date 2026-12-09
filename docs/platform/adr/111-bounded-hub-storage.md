@@ -179,11 +179,12 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
 1. **Retention of closed tasks: unchanged.** `AGENT_HUB_CONTEXT_CLOSED_DAYS` keeps its default of 30 days (section 1).
 2. **A refused checkpoint stays on its device.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` bounds one checkpoint (32 MiB
    since the addendum of 2026-12-08 below; 500 MiB was proposed here first). The hub refuses the chunk that would
-   cross it (`413 quota_exceeded`, `detail.quota {scope: "object", limit, used}`) and writes the audit row `session.context_refused`; what the upload stored before goes, as for every interrupted
-   upload, after 6 hours without a chunk (`contexts.expire`). The runner ends the object `refused` (log line
-   `upload_refused code=quota_exceeded scope=object limit=… size=…`; the session's checkpoint is not saved at the hub,
-   the device keeps its local copy) and keeps the limit: a later object above it is refused on the device before a
-   chunk is sent (`local=1`). The hub cannot refuse before the first chunk: it learns the size only at the commit.
+   cross it (`413 quota_exceeded`, `detail.quota {scope: "object", limit, used}`) and writes the audit row
+   `session.context_refused`; what the upload stored before goes, as for every interrupted upload, after 6 hours
+   without a chunk (`contexts.expire`). The runner ends the object `refused` (log line `upload_refused`; the session's
+   checkpoint is not saved at the hub, the device keeps its local copy) and keeps the limit for that session, so its
+   later checkpoint above it is not sent at all (`upload_skipped`, develop's `ContextEnv.object_limits`). The hub
+   cannot refuse before the first chunk: it learns the size only at the commit.
 3. **No Git bundles in a checkpoint.** The hub cannot read a checkpoint (ADR-003), so the cause of the jump since
    3 December is found in the code, not measured: it matches in time the A38 flow in which sessions fetch
    `github.bundle` (HOT-58; ADR-552 and ADR-655 of 3 and 4 December). The bundle - one pack of a repository's whole
@@ -229,9 +230,12 @@ stops the hub from storing what it does not need. Two changes:
   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB before), the value the production hub runs with. A
   larger checkpoint is refused as before (`413 quota_exceeded`, scope `object`) and stays on its runner device: the
   runner keeps its local copy and reports it (ADR-072 §6). Refusing to store is no deletion; the refusal writes the
-  audit row `session.context_refused` as before and removes nothing. The limit bounds checkpoints only: a log
-  (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit `AGENT_HUB_LOG_MAX_OBJECT_BYTES`
-  (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the limit that applied.
+  audit row `session.context_refused` as before and removes nothing. A later checkpoint of the same session above that
+  limit is not sent again: the runner keeps it local the same way (`upload_skipped`, ADR-072 §6), so each such session
+  is audited at its first refusal and does not send 30 MiB every 10 minutes for nothing. The limit bounds checkpoints
+  only: a log (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit
+  `AGENT_HUB_LOG_MAX_OBJECT_BYTES` (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the
+  limit that applied.
 
 No migration and no change of the hub API or the contracts; the guest and the runner leave the file history out
 (ADR-072 addendum 2026-12-08). Nothing is deleted: the checkpoints already stored stay under the rules of section 1,

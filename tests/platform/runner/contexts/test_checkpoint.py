@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import random
 from datetime import timedelta
 from types import SimpleNamespace
@@ -407,75 +406,49 @@ def test_upload_refusals_and_transport_errors(rig: Rig) -> None:
     run(rig, body)
 
 
-def _object_limit(ck: CKit, limit: Any, scope: str = "object") -> list[str]:
-    """A hub that refuses every chunk with `413 quota_exceeded` of `scope` and `limit`; the paths of the PUTs."""
-    puts: list[str] = []
-
-    def route(method: str, path: str, body: Any) -> Any:
-        if method == "PUT":
-            puts.append(path)
-            quota = {"scope": scope, "limit": limit, "used": 0}
-            return 413, {"error": "quota_exceeded", "detail": {"quota": quota}}
-        return None
-
-    ck.store.route = route  # type: ignore[method-assign]
-    return puts
-
-
-def test_an_object_above_the_hubs_limit_is_named_and_the_next_one_stays_on_the_device(rig: Rig) -> None:
-    """ADR-111 addendum 2026-12-07: the refusal names limit and size; a later larger object of the same kind sends no
-    chunk, an object of the other kind (its own limit at the hub, addendum 2026-12-08) is sent."""
+def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) -> None:
+    """2026-12-09: every periodic checkpoint of a session over the hub's 32 MiB sent 30 MiB before its refusal. The
+    limit a refusal of scope `object` names is kept for that session; its later checkpoint above it is not sent, one
+    within it is, and another session's first checkpoint above it still reaches the hub (and its audit row)."""
 
     async def body(env: Any) -> None:
-        ck, sid = await prepared(env)
-        assert Checkpointer(ck.contexts).object_limits == {}  # a new worker knows no limit
-        worker = Checkpointer(ck.contexts)
-        puts = _object_limit(ck, 1)
-        ck.hub.errors = [transport_error()]  # keep the object sealed while it is taken
+        noise = random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)
+        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck.store.refuse["put"] = (413, "quota_exceeded")
+        ck.store.refuse_detail["put"] = {"quota": {"scope": "org", "limit": 1, "used": 0}}
         assert await taken(ck, sid) == "taken"
-        [obj] = await objects(ck)
-        size = int(obj.manifest["size"])
-        assert await worker.upload(obj) == "refused"
-        assert worker.object_limits == {"context": 1}
-        assert any(f"upload_refused code=quota_exceeded scope=object limit=1 size={size}" in line for line in ck.lines)
-        assert len(puts) == 1
-        # the next object above the limit is refused here, without a chunk
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.context_object SET state = 'sealed', uploaded = 0")
-        assert await worker.upload((await objects(ck))[0]) == "refused"
-        assert len(puts) == 1
-        assert any(f"limit=1 size={size} local=1" in line for line in ck.lines)
-        # a log is not held to the limit of a checkpoint: it is sent, and its own refusal is kept for logs
-        log = dataclasses.replace((await objects(ck))[0], kind="log")
-        assert await worker.upload(log) == "refused"
-        assert len(puts) == 2
-        assert worker.object_limits == {"context": 1, "log": 1}
-        # an object within the known limit is sent as before
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.context_object SET state = 'sealed', uploaded = 0")
-        worker.object_limits["context"] = size
-        assert await worker.upload((await objects(ck))[0]) == "refused"
-        assert len(puts) == 3
-
-    run(rig, body)
-
-
-@pytest.mark.parametrize(("scope", "limit"), [("org", 1), ("object", 0), (None, 1)])
-def test_only_an_object_refusal_with_a_limit_is_kept(rig: Rig, scope: str | None, limit: Any) -> None:
-    """An org quota, a refusal without a usable limit or without a quota leaves the runner without a limit."""
-
-    async def body(env: Any) -> None:
-        ck, sid = await prepared(env)
-        worker = Checkpointer(ck.contexts)
-        if scope is None:
-            ck.store.refuse["put"] = (413, "quota_exceeded")
-        else:
-            _object_limit(ck, limit, scope)
-        ck.hub.errors = [transport_error()]
+        [first] = await objects(ck)
+        assert first.state == "refused"
+        assert ck.contexts.object_limits == {}  # the organisation's quota says nothing about one checkpoint
+        limit = first.bytes - 1
+        ck.store.refuse_detail["put"] = {"quota": {"scope": "object", "limit": limit, "used": 0}}
+        ck.guest.archives[sid] = archive(work={"blob.bin": noise[1:]}, workspace_bytes=len(noise) - 1)
         assert await taken(ck, sid) == "taken"
-        assert await worker.upload((await objects(ck))[0]) == "refused"
-        assert worker.object_limits == {}
-        assert any("upload_refused code=quota_exceeded object_id=" in line for line in ck.lines)
+        assert ck.contexts.object_limits == {sid: limit}
+        # the next checkpoint over the limit: no chunk is sent, the local copy stays
+        ck.guest.archives[sid] = archive(work={"blob.bin": noise[2:]}, workspace_bytes=len(noise) - 2)
+        puts = len([t for m, t in ck.hub.targets if m == "PUT"])
+        assert await taken(ck, sid) == "taken"
+        newest = (await objects(ck))[0]
+        assert newest.bytes > limit
+        assert newest.state == "refused"
+        assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts
+        assert ck.contexts.cache.read_chunk(newest.object_id, 0) is not None
+        skipped = f"upload_skipped code=quota_exceeded bytes={newest.bytes} limit={limit} object_id={newest.object_id}"
+        assert any(skipped in line for line in ck.lines)
+        # another session's first checkpoint over the limit is still sent: the hub refuses and audits it
+        other = await ck.pk.add_session(2, state="working")
+        ck.guest.archives[other] = archive(
+            work={"blob.bin": noise[3:]}, workspace_bytes=len(noise) - 3, session_id=session_id(2)
+        )
+        assert await taken(ck, other) == "taken"
+        assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts + 1
+        assert ck.contexts.object_limits == {sid: limit, other: limit}
+        # a checkpoint within the limit is uploaded as before
+        del ck.store.refuse["put"]
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"small"})
+        assert await taken(ck, sid) == "taken"
+        assert (await objects(ck))[0].state == "committed"
 
     run(rig, body)
 
