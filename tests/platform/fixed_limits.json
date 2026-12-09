@@ -716,6 +716,9 @@
   "src/agent_runner/contexts/checkpoint.py": {
    "MAX_ATTEMPTS": "retry"
   },
+  "src/agent_runner/contexts/env.py": {
+   "object_limits": "size"
+  },
   "src/agent_runner/contexts/gitpart.py": {
    "GIT_JSON_MAX": "size"
   },
