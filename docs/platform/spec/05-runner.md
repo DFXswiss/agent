@@ -385,9 +385,9 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page. One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
-  cannot read fails the organization's starts loudly instead of being missing. The hub records which scopes a pull in this form drained; the scheduler places
-  a new session on a device that is still catching up on the workgroup only when no other device with room has work
-  starts that do not wait (03-api.md §4.6.2).
+  cannot read fails the organization's starts loudly instead of being missing. The hub records which scopes a pull in this form drained
+  (`device_presence.inbox_drained`); the record is kept, but the scheduler no longer reads it: a device that is still
+  catching up on the workgroup is no longer passed over (ADR-819 §4, 03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull. The features of
   the upgrade (`Agent-Features`) are computed again after every heartbeat, off the event loop; when they differ from
@@ -752,7 +752,7 @@ twice as many handlers, half the handlers for model requests (`agent_guest.capac
 A VM whose guest does not answer within 2 s is **not measured** and counts as having no room for a new task: a
 guest that cannot answer its own metrics in 2 s is the overloaded VM of the finding, not a VM with room ("first look
 whether there is room, and if not take a new VM"). The device itself is not measured here: whether a further VM may start is the device admission's (§3.8: free RAM
-above the reserve, the host's CPU load, disk). The numbers are no count of sessions; a VM takes as many as its
+above the reserve and disk; a session's VM passes no CPU check, ADR-819 §8). The numbers are no count of sessions; a VM takes as many as its
 measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
@@ -803,8 +803,8 @@ A new VM fits when its memory plus host share fits into the room; what idle work
 workgroup VM, not for the warm pool's refill. Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding). Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
 `vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
-the room takes now (derived from the bytes; `vm_slots_free = 0` while the CPU is over its bound). A session needing a
-new VM goes through the device admission (§3.8): CPU load and disk first, then the room - when only idle work VMs hold
+the room takes now (derived from the bytes; the free slots follow the RAM only, the CPU never sets them to zero, ADR-819 §8). A session needing a
+new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
 it, they give way (`RECLAIM`, §3.7); else a pool VM is given up, idle work VMs are stopped, or the least recently used
 idle VM of another workgroup (no running or suspended session younger than `VM_IDLE_SECONDS`) is stopped; else the
 request fails with `capacity_exhausted` and the reason `memory` (the hub then

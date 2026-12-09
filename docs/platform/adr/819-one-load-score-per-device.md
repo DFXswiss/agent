@@ -189,7 +189,8 @@ section 6.
 ### 6. A device without a fresh score
 
 A score is **fresh** while `load_measured_at` is at most 30 seconds - two intervals - before the hub's clock
-(`LOAD_FRESH_SECONDS = 30`, a constant beside the order, both times from the hub's clock).
+(`LOAD_FRESH_SECONDS = 30`, a constant beside the order, both times from the hub's clock; the two existing windows it
+stands beside are named below in this section).
 
 - A device without a fresh score is **not eligible**. The hub never falls back to an older score, to another figure
   or to a default.
@@ -200,7 +201,20 @@ A score is **fresh** while `load_measured_at` is at most 30 seconds - two interv
   device reports its load"); for a chosen device the same reason. It is placed by the re-scheduling that every
   capacity report already triggers, or by the 15-second sweep.
 - A runner of a release before this change sends no measurement and is therefore never eligible. The roll-out
-  (section 9) updates the devices before the hub applies the new order.
+  (section 9) releases the hub first - it accepts both forms of the heartbeat - and the devices right after: an
+  older hub closes a new runner's connection (1008) for the counters `cpu_use_pct` and `memory_use_pct` it does not
+  know. Until a device is updated it stays connected and takes no new session.
+
+**The window is one of its own, beside two existing ones with other jobs** (REVIEW.md, "Use what already exists": a
+time window). Neither is reused, and each keeps its job:
+
+| Existing window | Its job | Why it is not the freshness of a score |
+|---|---|---|
+| `agent_hub.monitoring.read.STALE_SECONDS` (60 s) with `is_stale` | The monitoring display: whether the newest sample of a chart series is current. Those samples are stamped by the device's clock and arrive through the outbox, late under a backlog, hence four intervals. | A score is stamped by the hub's clock at the receipt of the heartbeat and decides a placement: 60 s would place on a measurement four intervals old, and `is_stale` reads a sample's `ts`, not `load_measured_at`. |
+| The presence online window (`HubConfig.device_online_seconds`, `AGENT_HUB_DEVICE_ONLINE_SECONDS`, default 30 s, at most 3600 s; `scheduler.load.online_after`) | Whether the device is connected: its last heartbeat of any content is recent enough. | It does not say whether the load measurement is current: a heartbeat without a measurement keeps a device online while its score ages, and an operator may set the window to an hour. The freshness must stay two measurement intervals whatever that setting is. |
+
+The two default values are equal (30 s) and the jobs are not, so `LOAD_FRESH_SECONDS` is a constant of its own and
+follows no setting.
 
 With the default online window of 30 seconds a device that stopped sending heartbeats goes offline at the same moment
 its score stops being fresh; the rule of its own matters for a device that sends heartbeats without a measurement and
@@ -248,11 +262,18 @@ away, and it does not guess the hub's next attempt ([E-62](../KONZEPT.md#e-62)).
 - `vm.records.refused_before` and the use of the hub's `resume_from` to tie a refusal to the next attempt.
 - `vm.capacity.Capacity.measured_short` (the "less than a tenth really free" bound for sessions).
 - The CPU verdict in the report: `VmManager.report` no longer computes `cpu_short`, `capacity.compute(cpu_short=…)`
-  no longer sets the free slots to zero for the CPU, and `cpu_percents`, `cpu_load_per_core` and the two heartbeat
-  fields go (section 9). `vm_slots_free` then says only what the RAM holds.
-- The refusal of a **session's** VM for the CPU: for the kind `SESSION` the admission no longer answers `cpu`
-  (`Admission.cpu_ok(SESSION)` and the session branch of `cpu_numbers`). A session the hub placed is not sent back
+  no longer sets the free slots to zero for the CPU, and `cpu_percents` and the two heartbeat fields go (section 9).
+  `vm_slots_free` then says only what the RAM holds.
+- The refusal of a **placed session's** VM for the CPU: the VM of a session the hub placed passes no CPU check
+  (`VmManager._take_slot`), so the admission never answers `cpu` for it. A session the hub placed is not sent back
   because the device finds itself busy.
+
+**Stays, although it reads the CPU** (none of it judges a placed session):
+
+- `vm.capacity.cpu_load_per_core`: the doctor prints it (`doctor/cli.py`), and it is the admission's stand-in where
+  no CPU sample is measured (`admission.py`).
+- `Admission.cpu_ok(SESSION)` and the session branch of `cpu_numbers`: the warm-pool refill uses them (`vm/pool.py`),
+  a speculative start of the device's own that needs one idle core. It is no placement and sends no session away.
 
 **Kept**, because the session physically cannot start:
 
@@ -300,16 +321,20 @@ bodies keep the five base counters, so no vector of a signed body changes.
 
 **Fixtures**
 
-- `ws/device/heartbeat`: valid `load` (both figures); invalid `load-cpu-only`, `load-over-100`, `load-fraction`; the
-  valid `cpu-load` and `memory-queue` lose the two removed counters (`cpu-load` is renamed or dropped); a new invalid
-  `cpu-load-removed` proves that a heartbeat with `cpu_load_pct` is refused (step 2 below); the invalid
-  `cpu-load-fraction` goes with the field it tested.
+- `ws/device/heartbeat`: valid `load` (both figures), `load-bounds` (0 and 100) and `cpu-load-removed`
+  (`contracts/fixtures/ws/device/heartbeat/valid/cpu-load-removed.json`: the tolerated old form of step 1 below, a
+  heartbeat that still carries `cpu_load_pct` and `cpu_load_max_pct`; it moves to the invalid ones in step 2). The
+  refusal fixtures of the new figures are the invalid `load-cpu-only`, `load-memory-only` (only one of the two),
+  `load-over-100`, `load-negative` and `load-fraction`. The valid `memory-queue` loses the two old counters; the
+  valid `cpu-load` and the invalid `cpu-load-fraction` go with the counters they tested.
 - `api/org-devices.response`: valid `load` and `load-null`; invalid `cpu-use-removed` (a row with `cpu_use`) and
   `capacity-reason-cpu-removed`; the existing fixtures of the five device lists lose `cpu_use` and the two counters
   (the grep of section "Files to change" lists them).
 
-**Roll-out, two steps.** The hub's heartbeat check closes a connection with an unknown capacity counter (1008), and a
-runner of the old release sends the two removed ones, so the order of the steps matters:
+**Roll-out, two steps; within step 1 the hub first, then the devices.** The hub's heartbeat check closes a connection
+with an unknown capacity counter (1008). An older hub would therefore close a new runner for `cpu_use_pct` and
+`memory_use_pct`, so the hub (with the web) is released first and the devices right after; and a runner of the old
+release sends the two removed counters, so the order of the two steps matters as well:
 
 1. *This pull request.* The hub accepts `cpu_use_pct` and `memory_use_pct`, stores the history and the score, places
    by the new order and serves `load`; the runner sends the two new figures and no longer the two old ones; the API
