@@ -133,6 +133,39 @@ def test_an_album_of_files_gets_its_text_once(store_dsn: str, monkeypatch: pytes
     run(store_dsn, monkeypatch, body)
 
 
+def video(update_id: int, album: object = None) -> Any:
+    """An update with a video of the linked account, in the album `album` (`media_group_id`) when one is named."""
+    extra: dict[str, Any] = {"video": {"file_id": f"m{update_id}", "file_unique_id": "m", "duration": 3}}
+    if album is not None:
+        extra["media_group_id"] = album
+    return message(update_id, None, extra=extra)
+
+
+def test_an_album_of_videos_gets_the_text_only_answer_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An album of videos gets one text-only answer, its other videos settled without one; an album of photos and
+    videos gets each of the two texts once; videos without an album one answer each."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [video(1, "g1"), video(2, "g1"), photo(3, "g2"), video(4, "g2"), video(5, "g2"), video(6)]
+        rig.bot.updates.append(video(7))
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [
+            (CHAT, texts.TEXT_ONLY),
+            (CHAT, texts.FILES_NOT_YET),
+            (CHAT, texts.TEXT_ONLY),
+            (CHAT, texts.TEXT_ONLY),
+            (CHAT, texts.TEXT_ONLY),
+        ]
+        assert {state for state, _a, _e in (await updates(rig)).values()} == {store.ANSWERED}
+        linked = Bot(version=1, bot_id=1, accounts=(Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),))
+        assert inbound.classify(video(1, "g1"), linked) == inbound.Verdict(inbound.TEXT_ONLY, USER, CHAT, album="g1")
+        assert inbound.classify(video(1), linked) == inbound.Verdict(inbound.TEXT_ONLY, USER, CHAT)
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_albums_answered_are_bounded_and_a_pause_does_not_count_one(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -250,7 +283,9 @@ def test_a_download_that_fails_for_now_keeps_the_update(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     """Telegram unreachable, a timeout, a server error or a `429`: nothing was handed over, so the update is kept
-    without an unknown outcome and downloaded again at a later pass (after the bot's pause)."""
+    without an unknown outcome and downloaded again at a later pass - after the bot's pause, and after `VOICE_HOLD_S`
+    when the download did not reach Telegram or ran out of time (it may have taken `DOWNLOAD_MAX_S`), never before."""
+    spaced = failure in ("unreachable", "timeout")
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -264,12 +299,18 @@ def test_a_download_that_fails_for_now_keeps_the_update(
         }[failure]
         rig.bot.scripted["download"] = [answer]
         rig.bot.updates = [voice(1)]
-        assert await poll(rig) > 0
+        wait = await poll(rig)
+        assert wait == inbound.VOICE_HOLD_S if spaced else 0 < wait < inbound.VOICE_HOLD_S
         assert delivery.env.voices == []
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 1, False)]
         assert "voice_download_failed owner=" in rig.env.log()
         rig.env.clock.now += 3
+        if spaced:  # within the voice hold's wait: kept, not downloaded again
+            assert await poll(rig) == inbound.VOICE_HOLD_S - 3
+            assert rig.bot.calls.count("download") == 1
+            assert (await updates(rig))[1][:2] == (store.HELD, 2)
+            rig.env.clock.now += inbound.VOICE_HOLD_S - 3
         assert await poll(rig) == 0.0
         assert delivery.env.voices == [(MAIN, AUDIO)]
         assert rig.bot.sent == []
@@ -638,7 +679,7 @@ def test_another_bots_update_with_the_same_id_has_no_wait_of_the_first(
         assert other.calls.count("download") == 1
         assert len(delivery.env.voices) == 2
         assert (await updates(rig))[1][0] == store.ACCEPTED
-        assert list(inbound._voice_waits(rig.context)) == [(ALICE, BOT_ID, 1)]  # the first bot's, left to expire
+        assert inbound._voice_waits(rig.context) == {}  # the first bot's went with the owner's update of the new one
 
     run(store_dsn, monkeypatch, body)
 
@@ -709,6 +750,77 @@ def test_a_text_after_a_hand_over_kept_for_the_pause_is_owed_without_a_new_hand_
         assert rig.bot.sent == [(CHAT, text)]
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         assert (await updates(rig))[1][0] == store.ANSWERED
+        assert inbound._voice_waits(rig.context) == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+async def owe_a_text(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Leave the voice message update 1 of the owner's bot held with an owed text ("untranscribable", refused for the
+    bot's pause); the guest's double."""
+    await ready(rig)
+    delivery = guest(rig, monkeypatch)
+    rig.bot.files["v1"] = AUDIO
+    delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid", cause="untranscribable")]
+    rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+    rig.bot.updates = [voice(1)]
+    assert await poll(rig) > 0
+    assert [wait.owed for wait in inbound._voice_waits(rig.context).values()] == [texts.UNTRANSCRIBABLE]
+    return delivery
+
+
+def test_an_owed_text_goes_with_its_update_when_the_account_is_unlinked_in_the_pause(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account is unlinked during the bot's pause: the voice message's update now reads as a stranger's and is
+    settled `refused` without a text - and its owed wait goes with it, whatever the verdict is now."""
+
+    async def body(rig: Rig) -> None:
+        await owe_a_text(rig, monkeypatch)
+        await rig.record(bot_body(accounts=[]), version=2)
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == []
+        assert (await updates(rig))[1][0] == store.REFUSED
+        assert inbound._voice_waits(rig.context) == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_restart_forgets_an_owed_text_and_hands_the_voice_message_over_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owed text lives in the daemon's memory: after a restart the next pass downloads and hands the voice message
+    over again, the guest answers it again and its text goes - one more pass of the update's stored ones."""
+
+    async def body(rig: Rig) -> None:
+        delivery = await owe_a_text(rig, monkeypatch)
+        delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid", cause="untranscribable")]
+        inbound._voice_waits(rig.context).clear()  # the restart
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (2, 2)
+        assert rig.bot.sent == [(CHAT, texts.UNTRANSCRIBABLE)]
+        assert (await updates(rig))[1][:2] == (store.ANSWERED, 1)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_owed_text_of_a_former_bot_goes_with_the_owners_next_update(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner records another bot during the pause: the former bot's updates are not polled any more, so its waits
+    - also one that owes a text - are dropped at the owner's next update of the new bot."""
+
+    async def body(rig: Rig) -> None:
+        other = rig.telegram.add(OTHER_TOKEN, OTHER_BOT_ID)
+        await owe_a_text(rig, monkeypatch)
+        assert list(inbound._voice_waits(rig.context)) == [(ALICE, BOT_ID, 1)]
+        await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID), version=2)
+        other.updates = [photo(1)]
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert other.sent == [(CHAT, texts.FILES_NOT_YET)]
         assert inbound._voice_waits(rig.context) == {}
 
     run(store_dsn, monkeypatch, body)
@@ -873,6 +985,9 @@ def test_the_bounds_of_runner_and_guest_are_equal() -> None:
     assert transcribe.GRACE_SECONDS == guestlink.TRANSCRIBE_GRACE_S
     assert transcribe.UNAVAILABLE == inbound.TRANSCRIBER_UNAVAILABLE  # the cause the runner holds the update for
     assert set(inbound.REFUSED_VOICE) == {transcribe.UNTRANSCRIBABLE, transcribe.VOICE_TOO_LONG}
+    # the causes of the guest's `409 state_conflict` the runner holds a voice message for (`_voice_busy`)
+    assert inbound.VOICE_IN_PROGRESS == guest_orchestrator.VOICE_IN_PROGRESS
+    assert inbound.TRANSCRIBER_BUSY == guest_orchestrator.TRANSCRIBER_BUSY
     # the runner waits for the guest's worst case - the transcription with its grace, then the tool's run - and the
     # margin of the guest's answer: it never gives up on a guest that is still within its own bounds
     worst = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS + guest_orchestrator.TOOL_TIMEOUT_SECONDS

@@ -121,11 +121,17 @@ def test_the_cap_counts_a_body_that_arrives_in_several_chunks() -> None:
 
 
 def test_a_download_past_its_total_bound_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A body that has not ended within `DOWNLOAD_MAX_S` (patched small) is `unreachable`, without the URL. Only the
-    outcome is checked, so the test runs under coverage (the wall-clock bound is the `timing` test's)."""
+    """A body whose second chunk never comes has not ended within `DOWNLOAD_MAX_S` (patched small): `unreachable`,
+    without the URL. Only the outcome is checked, so the test runs under coverage (the wall-clock bound is the `timing`
+    test's); a body that waits forever cannot end the test any other way than by the bound."""
     monkeypatch.setattr(client_module, "DOWNLOAD_MAX_S", 0.05)
-    slow = Telegram(httpx.Response(200, content=chunks(b"a", b"b", pause=0.5)))
-    error = failure(slow, lambda client: client.download(PATH))
+
+    async def stalled() -> AsyncIterator[bytes]:
+        yield b"a"
+        await asyncio.Event().wait()  # never set
+        yield b"b"
+
+    error = failure(Telegram(httpx.Response(200, content=stalled())), lambda client: client.download(PATH))
     assert error.kind == "unreachable"
     assert_clean(error)
 

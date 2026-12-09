@@ -21,9 +21,10 @@ links nothing (a wrong code, which still counts as a miss of that sender, a barr
 without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). A
 voice message of a linked account (`media.voice_of`, ADR-835) is a prompt too, whose text the guest transcribes
 (`VOICE`); a document, a photo or an audio file (`FILES`) gets the fixed text that files are not accepted yet (the
-owner's decision D-835-2 is open), once per album (`media_group_id`, `_files`). An authorized private message of another
-kind (sticker, video, an `edited_message`, any other message without text, and a forwarded
-message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer; a service
+owner's decision D-835-2 is open), once per album (`media_group_id`, `_once_per_album`). An authorized private message
+of another kind (sticker, video, an `edited_message`, any other message without text, and a forwarded
+message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer, also once per
+album (an album of videos); a service
 message in that chat (`SERVICE_FIELDS`: a message pinned, a setting changed) is settled without an answer and not
 counted `refused`. Everything
 else - another
@@ -64,7 +65,9 @@ offers it again):
   of a file that is too big get the "too large" text, any other `400` and a `404` of either (`NOT_FOUND`) the text
   that the voice message could not be fetched from Telegram (`texts.NOT_FETCHED`: Telegram will not give this file -
   an unknown or expired `file_id`, a path it no longer serves -, and the person can only send it again), a `401`
-  raises `Revoked`, every other failure keeps the update (nothing was handed over). The guest
+  raises `Revoked`, every other failure keeps the update (nothing was handed over) - one that did not reach Telegram
+  or ran out of time (`UNREACHABLE`) is not downloaded again before `VOICE_HOLD_S`, still bounded by `MAX_HOLDS`. The
+  guest
   transcribes it and its tool signs the transcript as the prompt; the guest's `request_invalid` with the cause
   `untranscribable` or `voice_too_long` (the decoded audio is longer than the bound) gets that fixed text - nothing was
   sent; its `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed, the audio was not
@@ -79,14 +82,16 @@ offers it again):
   have arrived", or "not delivered" when no hand-over of it had an unknown outcome (`_voice_busy`). Every fixed text
   of a voice message after its download or hand-over that is kept for the bot's pause is owed (`_voice_text`,
   `_VoiceWait.owed`): a later pass sends only that text, without a new download or hand-over, however long the pause
-  lasts. The waits live in the daemon's memory and start anew after a restart; the update's stored passes bound them
-  across a restart (`MAX_VOICE_HOLDS` in all). An update found `delivering` (the daemon stopped after the hand-over)
-  is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the fixed "not delivered"
-  text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome. Such an update (`unknown` on
-  its row, also one found `delivering`) is never told "not running" or "not delivered": an ended or not relaying
-  session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have arrived" and nothing else;
-  an account no longer linked settles it `uncertain` with no text (the chat is no longer linked), never counted
-  `refused`.
+  lasts; its wait goes when the update settles, whatever it reads as then, and at the owner's next update after a
+  record of another bot (`handle`). The waits live in the daemon's memory and start anew after a restart, which also
+  forgets an owed text: the next pass downloads and hands the voice message over again. The update's stored passes
+  bound them across a restart (`MAX_HOLDS`, `MAX_VOICE_HOLDS` in all). An update found `delivering` (the daemon
+  stopped after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the
+  fixed "not delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome.
+  Such an update (`unknown` on its row, also one found `delivering`) is never told "not running" or "not delivered":
+  an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have
+  arrived" and nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer
+  linked), never counted `refused`.
 - the fixed texts go at most once: the update's state is stored first, then the text is sent (`_fixed`). A text that
   fails otherwise is logged and not tried again (a `403` counts a blocked chat; a timeout or a server error may have
   delivered it), and a `401` raises `Revoked` (the poller stops until the record changes). The bot's pause after a
@@ -146,6 +151,9 @@ TOO_BIG = "too big"
 NOT_FOUND = 404
 """The status of a file Telegram no longer serves (`getFile` or the download of an expired file path): answered like a
 `400`, with `texts.NOT_FETCHED` (`_audio`)."""
+UNREACHABLE = "unreachable"
+"""The error kind of a download that did not reach Telegram or ran out of time (`client.DOWNLOAD_TIMEOUT_S` per read,
+`DOWNLOAD_MAX_S` in all): the voice message is not downloaded again before `VOICE_HOLD_S` (`_audio`)."""
 SERVICE_FIELDS = frozenset(
     {
         "new_chat_members",
@@ -187,7 +195,8 @@ transcribes (`_voice_busy`)."""
 VOICE_HOLD_S = 30.0
 """The wait before a voice message held after its hand-over is downloaded and handed over again - the guest still
 transcribes it (`VOICE_IN_PROGRESS`) or another one (`TRANSCRIBER_BUSY`), its transcription's call failed
-(`TRANSCRIBER_UNAVAILABLE`), a refusal of `KEEP` or an outcome nobody can tell (`_hold_handed`): no download and no
+(`TRANSCRIBER_UNAVAILABLE`), a refusal of `KEEP` or an outcome nobody can tell (`_hold_handed`) - and before a
+download that did not reach Telegram or ran out of time is tried again (`UNREACHABLE`, `_audio`): no download and no
 hand-over of 20 MB every `bridge.HOLD_S`."""
 VOICE_HOLD_MAX_S = VOICE_TIMEOUT_S + VOICE_HOLD_S
 """How long after the first `VOICE_IN_PROGRESS` (or `TRANSCRIBER_BUSY`) since its last hand-over with another outcome a
@@ -205,8 +214,8 @@ nothing was sent for this one, so it is held as for `VOICE_IN_PROGRESS` but with
 VOICE_WAITS = "telegram_voice_waits"
 """The attribute of the daemon's context that holds the `_VoiceWait` of each update the guest still transcribes."""
 ALBUMS = "telegram_file_albums"
-"""The attribute of the daemon's context that holds the albums (`media_group_id`) of files answered already
-(`_files`)."""
+"""The attribute of the daemon's context that holds the albums (`media_group_id`) of files or videos answered already
+(`_once_per_album`), each with its text."""
 ALBUMS_MAX = 256
 """The most albums kept in memory (`ALBUMS`), the oldest dropped first: a Telegram album arrives within seconds."""
 KEEP = frozenset({"state_conflict", "not_found"})
@@ -236,7 +245,8 @@ class Verdict:
     voice: media.Voice | None = None
     """The voice message of a `VOICE` verdict."""
     album: str | None = None
-    """The `media_group_id` of a `FILES` verdict's message, when it belongs to an album."""
+    """The `media_group_id` of a `FILES` or `TEXT_ONLY` verdict's message, when it belongs to an album (photos and
+    files, or videos): its fixed text goes once per album (`_once_per_album`)."""
 
 
 @dataclass(frozen=True)
@@ -282,9 +292,11 @@ def voice_wait(context: Any, owner: str, bot_id: int | None, update_id: int) -> 
     """The seconds until the kept update `update_id` of the owner's bot `bot_id` - the one that stopped the poller's
     batch, not yet settled - may be handed over again (0 when it has no wait): the poller offers it after them, not
     after `bridge.HOLD_S`. Only that update's own wait counts: no wait of another bot, of another update or of one
-    settled meanwhile. A wait is dropped when its update settles (`handle`); one left behind otherwise (the rows of a
-    former bot dropped) is dropped once its `until` lies `VOICE_HOLD_MAX_S` behind - but never one that owes a text
-    (`_VoiceWait.owed`), which waits for its update however long the bot's pause lasts."""
+    settled meanwhile. A wait is dropped when its update settles, whatever its verdict then, and the waits of a former
+    bot of the owner at the owner's next update (`handle`); one left behind otherwise (the owner's bot unlinked, no
+    update polled any more) is dropped once its `until` lies `VOICE_HOLD_MAX_S` behind - but not one that owes a text
+    (`_VoiceWait.owed`), which waits for its update however long the bot's pause lasts and goes only with a restart
+    (at most one per update held when the bot went)."""
     waits, now = _voice_waits(context), context.host.clock()
     for key in [key for key, wait in waits.items() if wait.owed is None and wait.until + VOICE_HOLD_MAX_S <= now]:
         del waits[key]
@@ -375,17 +387,18 @@ def _of_account(update: Mapping[str, Any], message: Mapping[str, Any], text: obj
     user_id, chat_id = ids
     if any(name in message for name in SERVICE_FIELDS):
         return Verdict(IGNORE, user_id, chat_id)
+    found = message.get("media_group_id")
+    album = found if isinstance(found, str) and found else None
     # an edit never carries a prompt, and a forwarded message was written or spoken by another person
     if not isinstance(update.get("message"), Mapping) or "forward_origin" in message:
-        return Verdict(TEXT_ONLY, user_id, chat_id)
+        return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
     voice = media.voice_of(message)
     if voice is not None:
         return Verdict(VOICE, user_id, chat_id, voice=voice)
     if media.has_file(message):
-        album = message.get("media_group_id")
-        return Verdict(FILES, user_id, chat_id, album=album if isinstance(album, str) and album else None)
-    if not isinstance(text, str) or not text.strip():
-        return Verdict(TEXT_ONLY, user_id, chat_id)
+        return Verdict(FILES, user_id, chat_id, album=album)
+    if not isinstance(text, str) or not text.strip():  # a video, a sticker, ...: a video album gets one answer
+        return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
     return Verdict(PROMPT, user_id, chat_id, text)
 
 
@@ -666,7 +679,8 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
 
 async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | None) -> bytes | bool:
     """The audio for a hand-over of a voice message (`_audio`), or the update's outcome: kept without a download while
-    a former hand-over the guest still transcribes has its wait (`_VoiceWait.next_at`). A downloaded voice message is
+    its wait lasts (`_VoiceWait.next_at`: a hold after a hand-over, or after a download that did not reach Telegram or
+    ran out of time). A downloaded voice message is
     handed over anew, so its wait is dropped here; `_voice_busy` puts it back, with its first budget, if that former
     hand-over still runs. (A wait that owes a text never gets here: `_act` sends that text first.)"""
     if waiting is not None and item.context.host.clock() < waiting.next_at:
@@ -679,8 +693,10 @@ async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | No
 
 async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
     """The audio of a voice message (`media.fetch`), or the outcome of the update when it cannot be had (module
-    docstring): nothing was handed over for this attempt, so a failure keeps the update without an unknown outcome. A
-    fixed text kept for the bot's pause is owed (`_voice_text`): no new download for it."""
+    docstring): nothing was handed over for this attempt, so a failure keeps the update without an unknown outcome -
+    one that did not reach Telegram or ran out of time (`unreachable`, which may have taken the download's whole
+    `DOWNLOAD_MAX_S`) not downloaded again before `VOICE_HOLD_S` (`_hold_voice`), still bounded by `MAX_HOLDS`. A fixed
+    text kept for the bot's pause is owed (`_voice_text`): no new download for it."""
     try:
         return await media.fetch(item.client, voice)
     except FileTooLarge:
@@ -692,7 +708,7 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
         if error.kind == "bad_request" or error.status == NOT_FOUND:
             too_big = TOO_BIG in (error.description or "").lower()
             return await _voice_text(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_FETCHED)
-        return await _hold_voice(item)
+        return await _hold_voice(item, spaced=error.kind == UNREACHABLE)
 
 
 async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) -> bool:
@@ -801,19 +817,20 @@ async def _keep(item: _Item, *, unknown: bool = False, owed: str | None = None) 
     return False
 
 
-async def _files(item: _Item) -> bool:
-    """A file: the fixed text that files are not accepted yet - once per album (`media_group_id`: Telegram sends each
-    picture of an album as an update of its own), the other files of an album answered already are settled without a
-    text. The albums answered are kept in this daemon's memory (`ALBUMS`, at most `ALBUMS_MAX`, the oldest dropped
-    first); a text kept for the bot's pause does not count its album as answered."""
+async def _once_per_album(item: _Item, text: str) -> bool:
+    """A fixed text that goes once per album (`media_group_id`: Telegram sends each picture or video of an album as an
+    update of its own): `FILES_NOT_YET` for a file, `TEXT_ONLY` for a video. The other messages of an album answered
+    with that text already are settled without one (an album of photos and videos gets each text once). The albums
+    answered are kept in this daemon's memory (`ALBUMS`, at most `ALBUMS_MAX`, the oldest dropped first); a text kept
+    for the bot's pause does not count its album as answered."""
     album = item.verdict.album
     if album is None:
-        return await _answer(item, texts.FILES_NOT_YET)
+        return await _answer(item, text)
     albums = _albums(item.context)
-    key = (item.owner, item.verdict.chat_id, album)
+    key = (item.owner, item.verdict.chat_id, album, text)
     if key in albums:
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
-    settled = await _answer(item, texts.FILES_NOT_YET)
+    settled = await _answer(item, text)
     if settled:
         albums[key] = None
         while len(albums) > ALBUMS_MAX:
@@ -821,13 +838,13 @@ async def _files(item: _Item) -> bool:
     return settled
 
 
-def _albums(context: Any) -> dict[tuple[str, int, str], None]:
-    """The albums answered already, oldest first (`_files`, `ALBUMS`)."""
+def _albums(context: Any) -> dict[tuple[str, int, str, str], None]:
+    """The albums answered already with each text, oldest first (`_once_per_album`, `ALBUMS`)."""
     found = getattr(context, ALBUMS, None)
     if not isinstance(found, dict):
         found = {}
         setattr(context, ALBUMS, found)
-    return cast(dict[tuple[str, int, str], None], found)
+    return cast(dict[tuple[str, int, str, str], None], found)
 
 
 async def _act(item: _Item, bot: Bot) -> bool:
@@ -836,11 +853,11 @@ async def _act(item: _Item, bot: Bot) -> bool:
     if action == REFUSE:
         return await _settle(item.context, item.owner, item.update_id, store.REFUSED, refused=1)
     if action == TEXT_ONLY:
-        return await _answer(item, texts.TEXT_ONLY)
+        return await _once_per_album(item, texts.TEXT_ONLY)
     if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
     if action == FILES:  # the sealed upload waits for the owner's decision D-835-2 (ADR-835)
-        return await _files(item)
+        return await _once_per_album(item, texts.FILES_NOT_YET)
     voice = item.verdict.voice
     if voice is None:
         return await _prompt(item)
@@ -860,7 +877,21 @@ async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
 
 
 async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
-    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`."""
+    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`. The voice waits of the owner's former bots
+    are dropped first (their updates are not polled any more), and once the update settled - whatever its verdict now,
+    also an account unlinked during the bot's pause - its own wait, owed text or not, has no use any more."""
+    owner, update_id = poll.owner_id, int(update["update_id"])
+    waits = _voice_waits(context)
+    for key in [key for key in waits if key[0] == owner and key[1] != poll.bot_id]:
+        del waits[key]
+    outcome = await _handle(context, poll, bot, client, update)
+    if outcome != WAIT:
+        waits.pop((owner, poll.bot_id, update_id), None)
+    return outcome
+
+
+async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
+    """`handle` without the voice waits."""
     owner, update_id = poll.owner_id, int(update["update_id"])
     async with session(context.pool) as conn:
         found = await store.update(conn, owner, update_id)
@@ -891,8 +922,4 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
         return await _start(item, bot)
     # also an update found `delivering` (the daemon stopped after the hand-over): handed over again with the same
     # event ID (module docstring)
-    if not await _act(item, bot):
-        return WAIT
-    if item.verdict.voice is not None:  # settled: its voice wait, if any, has no use any more
-        _voice_waits(context).pop(_voice_key(item), None)
-    return SETTLED
+    return SETTLED if await _act(item, bot) else WAIT

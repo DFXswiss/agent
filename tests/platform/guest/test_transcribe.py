@@ -6,7 +6,6 @@ a test)."""
 from __future__ import annotations
 
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -30,7 +29,8 @@ AUDIO = b"OggS\x00fake-opus"
 
 
 class Runs:
-    """`subprocess.run`'s double: each call answers with the next exit code and stdout, or raises."""
+    """The double of `run_capped` (`LinuxTranscriber.run_command`): each call records the command line and the keyword
+    arguments (`input`, `timeout`, `env`, `limit`) and answers with the next exit code and stdout, or raises."""
 
     def __init__(self, *answers: tuple[int, bytes] | BaseException) -> None:
         self.answers = list(answers)
@@ -164,31 +164,14 @@ PINNED_ENVIRONMENT = (
 
 
 def test_the_unit_s_settings_are_exactly_the_pinned_ones() -> None:
-    """Smoke test of the sandbox: every property and every variable of the unit, in order, and nothing else."""
+    """Smoke test of the sandbox: every property and every variable of the unit, in order, and nothing else (the real
+    unit with these settings: `tests/platform/guest_linux/test_transcribe_linux.py`)."""
     argv = LinuxTranscriber().argv()
     assert [word.removeprefix("--property=") for word in argv if word.startswith("--property=")] == list(
         PINNED_PROPERTIES
     )
     assert [word.removeprefix("--setenv=") for word in argv if word.startswith("--setenv=")] == list(PINNED_ENVIRONMENT)
     assert len(argv) == 5 + len(PINNED_PROPERTIES) + len(PINNED_ENVIRONMENT) + 2
-
-
-@pytest.mark.linux
-@pytest.mark.skipif(
-    not (Path("/run/systemd/system").is_dir() and shutil.which("systemd-run") and os.geteuid() == 0),
-    reason="needs systemd as the init system and root (the guest's control process runs the unit as root)",
-)
-def test_the_real_unit_starts_with_every_setting() -> None:
-    """The real `systemd-run` accepts every pinned setting and runs a command in the sandbox: its work directory is a
-    file system in RAM of `TMP_SIZE_MAX`, its umask 0077, its user a dynamic one (not root)."""
-    argv = LinuxTranscriber(script="/bin/sh").argv()
-    script = 'd=$(mktemp -d); findmnt -no FSTYPE,SIZE -T "$d"; umask; id -u'
-    done = subprocess.run([*argv, "-c", script], capture_output=True, timeout=60, check=False)
-    assert done.returncode == 0, done.stderr
-    fstype, umask, uid = done.stdout.decode().split("\n")[:3]
-    assert fstype.split() == ["tmpfs", "64M"]
-    assert umask == "0077"
-    assert uid != "0"
 
 
 @pytest.mark.parametrize(
@@ -278,7 +261,8 @@ def test_run_capped_ends_when_a_child_holds_the_pipes_past_the_timeout() -> None
 )
 def test_run_capped_stops_at_its_timeout_whatever_holds_the_pipes(script: str) -> None:
     """A process that ignores its pipes: the call ends at its timeout (`subprocess.TimeoutExpired`), not when the last
-    holder of the pipes lets go - closing the unbuffered pipes never waits for a blocked read or write."""
+    holder of the pipes lets go - the caller never waits for the threads that feed and drain the pipes past the
+    deadline (each closes its own pipe when it is done)."""
     started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         transcribe.run_capped(

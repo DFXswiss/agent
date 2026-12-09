@@ -360,6 +360,27 @@ def test_an_end_during_the_transcription_keeps_nothing(
     assert len(tool.calls) == calls
 
 
+def test_an_end_before_the_hash_of_the_audio_keeps_nothing(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The orchestrator ends right after the first check of the record, before the audio's hash: the end counter was
+    read with that check (`_telegram_task`), so the transcript is not kept and nothing is sent."""
+    record = ready.record()
+    assert record is not None
+
+    def sha256(data: bytes) -> object:
+        if data == AUDIO:
+            ready.end_pairing(SESSION_ID, record.pairing_id)
+        return hashlib.sha256(data)
+
+    monkeypatch.setattr(orchestrator, "hashlib", type("Hashes", (), {"sha256": staticmethod(sha256)}))
+    calls = len(tool.calls)
+    assert refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID)).code == "state_conflict"
+    assert ready._transcripts == {}
+    assert ready.record() is None
+    assert len(tool.calls) == calls
+
+
 @pytest.mark.parametrize("fails", [False, True], ids=["replaced", "failed"])
 def test_an_import_that_replaces_the_record_drops_every_kept_transcript(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, fails: bool

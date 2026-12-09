@@ -30,7 +30,10 @@ the voice message is answered and settled. The call failed - `systemd-run` could
 systemd-run or the bus hung, since the unit itself is ended after `TIMEOUT_SECONDS` and stopped within `STOP_SECONDS`),
 the unit did not start or ended with any other status (`systemd-run` exits 1 itself when it cannot start the unit) - is
 `TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known, so the guest answers `unavailable` and the runner
-hands the voice message over again later.
+hands the voice message over again later. Residual risk, stated: whether the unit ran its whole time is measured over
+the whole call, from before `systemd-run` starts the unit (the unit's own start is not reported with `--quiet`), so a
+unit that failed for another reason after a start so slow that both together took `TIMEOUT_SECONDS` is taken as ran
+out - `UNTRANSCRIBABLE` (the person is asked to send it again or write) instead of a later hand-over.
 
 `prompt_text(transcript)` is the prompt's text: the fixed first line `LINE`, a blank line and the transcript, cut to the
 agent tool's `PROMPT_MAX` characters with the fixed note `CUT` at its end.
@@ -284,7 +287,9 @@ class LinuxTranscriber:
             raise TranscribeFailed(UNTRANSCRIBABLE)
         if done.returncode != 0:
             # `RuntimeMaxSec` ended the unit (final: the same audio would run out of time again), or it did not start or
-            # failed otherwise
+            # failed otherwise. The time is the whole call's, from before `systemd-run` started the unit: a unit that
+            # failed otherwise after a start so slow that both together took `TIMEOUT_SECONDS` reads as ran out
+            # (residual risk, module docstring)
             ran_out = self.clock() - started >= TIMEOUT_SECONDS
             raise TranscribeFailed(UNTRANSCRIBABLE if ran_out else UNAVAILABLE)
         transcript = clean(done.stdout)

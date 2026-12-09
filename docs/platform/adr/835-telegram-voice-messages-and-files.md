@@ -56,11 +56,12 @@ What exists after step 1 ([ADR-706](706-telegram-channel-of-the-hosted-orchestra
 - A `document`, a `photo` or an `audio` file (an audio file is a file: only a voice message is transcribed) gets the
   fixed text that files and pictures are not accepted yet and becomes no prompt (§2) - once per album: Telegram sends
   each item of an album as a message of its own with the same `media_group_id`, and the runner answers the album's
-  first item and settles the others without a text (`inbound._files`; the albums answered live in the daemon's memory,
-  at most 256, `inbound.ALBUMS_MAX`).
+  first item and settles the others without a text (`inbound._once_per_album`; the albums answered live in the
+  daemon's memory, at most 256, `inbound.ALBUMS_MAX`).
 - A forwarded or edited voice message, a video, a sticker, an animation (a GIF, which Telegram sends with a `document`
   field as well; `media.has_file` tells it apart) and every other kind keep the text-only answer, whose wording now
-  names text and voice messages.
+  names text and voice messages - also once per album (an album of videos; an album of photos and videos gets each
+  of the two texts once).
 - One message is one prompt; an album is several messages. Replies stay text: the mirror (ADR-706 §5) is unchanged.
 
 ### 2. The sealed attachments (open: D-835-2)
@@ -144,7 +145,12 @@ against ADR-538 §4a / P7). The options before the owner:
   the 21 waits of one budget), so a restart never makes it endless. Every fixed text of a voice message after its
   download or hand-over that Telegram refused for the bot's pause is owed (`inbound._VoiceWait.owed`): a pass after the
   pause sends only that text, without a new download or hand-over, however long the pause lasted; such a wait never
-  expires by time and is dropped when its update settles. The transcript is not kept in the runner
+  expires by time and is dropped when its update settles, whatever the update reads as then (an account unlinked
+  meanwhile too), and at the owner's next update after a record of another bot (the former bot's updates are not
+  polled any more). It lives in the daemon's memory as well: a restart forgets the owed text, and the next pass
+  downloads and hands the voice message over again - the guest answers it again (a transcript it still keeps is not
+  transcribed again) - bounded, as every repeat, by the update's stored passes (`inbound.MAX_HOLDS`,
+  `inbound.MAX_VOICE_HOLDS` in all). The transcript is not kept in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
 - The script has two exit codes of its own: 3 means "longer than 10 minutes" and nothing else, 65 (`EX_DATAERR`)
@@ -161,7 +167,9 @@ against ADR-538 §4a / P7). The options before the owner:
   request_invalid` with the cause `untranscribable`, and the chat gets the fixed text that the voice message could not
   be transcribed; audio longer than 10 minutes is the cause `voice_too_long` with its fixed text. Nothing was sent in
   either case. Running out of time is final as well (`untranscribable`): the unit ran its 420 s (`RuntimeMaxSec`) -
-  the same audio would run out of time again.
+  the same audio would run out of time again. Residual risk, stated: that time is measured over the whole call, from
+  before `systemd-run` starts the unit, so a unit that failed for another reason after a start so slow that both
+  together took 420 s is taken as ran out (`untranscribable`) instead of a failed call that is handed over again.
 - A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, it ended with
   any other status, or the guest's own wait of 450 s (the 420 s and the grace of 30 s) ran out - which only a hung
   `systemd-run` or bus can cause, since the unit itself ends after 420 s and its stop within 10 s more. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
@@ -190,7 +198,8 @@ against ADR-538 §4a / P7). The options before the owner:
   longer serves) the text that the voice message could not be fetched from Telegram and should be sent again
   (`texts.NOT_FETCHED`; the client names the status of a refusal, `TelegramError.status`); a `401` stops
   the bridge (`token_revoked`); every other failure keeps the update without an unknown outcome (nothing was handed
-  over).
+  over) - one that did not reach Telegram or ran out of time (`unreachable`, after up to `DOWNLOAD_MAX_S`) is not
+  downloaded again before the voice hold's 30 s (`inbound.VOICE_HOLD_S`), still bounded by `inbound.MAX_HOLDS`.
 - A repeat after an unknown outcome (ADR-706 §4) downloads it again and hands it over with the same event ID, so the
   prompt arrives at most once (but for the residual risk of ADR-706 §4).
 - The guest route is `POST /v1/sessions/{id}/orchestrator/telegram/voice` `{audio (b64u), prompt_id}`, the guest change
@@ -218,8 +227,9 @@ against ADR-538 §4a / P7). The options before the owner:
     so a sender that trickles bytes within each read's timeout cannot hold the poller.
   - `inbound.VOICE_HOLD_S` (30 s) next to `bridge.HOLD_S` (5 s), and `inbound.VOICE_HOLD_MAX_S` with
     `inbound.MAX_VOICE_HOLDS` next to `inbound.MAX_HOLDS`: a voice message held after its hand-over (the guest still
-    transcribes it or another one, its call failed, a refusal that keeps it, an outcome nobody can tell) is neither
-    downloaded (up to 20 MB) nor handed over every 5 s, and one the guest still transcribes is kept for the guest
+    transcribes it or another one, its call failed, a refusal that keeps it, an outcome nobody can tell) or after a
+    download that did not reach Telegram or ran out of time is neither downloaded (up to 20 MB) nor handed over every
+    5 s, and one the guest still transcribes is kept for the guest
     link's whole voice timeout, which the 60 passes of 5 s would cut to about half; the stored passes bound that budget
     across a restart.
   - `guestlink.client.TRANSCRIBE_TIMEOUT_S`, `TRANSCRIBE_GRACE_S` and `VOICE_TIMEOUT_S` next to `TELEGRAM_TIMEOUT_S`:

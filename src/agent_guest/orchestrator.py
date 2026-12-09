@@ -564,8 +564,10 @@ class Orchestrator:
 
     # -- Telegram (runner) ------------------------------------------------------------------------------------------
 
-    def _telegram_task(self, session_id: str) -> str:
-        """The task of the claimed orchestrator's running session ``session_id`` (module docstring, ``telegram``)."""
+    def _telegram_task(self, session_id: str) -> tuple[str, int]:
+        """The task of the claimed orchestrator's running session ``session_id`` (module docstring, ``telegram``) and
+        the end counter (``_ends``) read under the same lock as the record: a voice message keeps its transcript only
+        while that counter stands (``_keep_transcript``)."""
         with self._lock:
             record = self.record()
             if record is None or record.session_id != session_id:
@@ -575,11 +577,12 @@ class Orchestrator:
             task_id = self.task(session_id) if self.task is not None else _task(self.context, session_id)
             if task_id is None:
                 raise OrchestratorError("state_conflict")
-            return task_id
+            return task_id, self._ends
 
     def telegram(self, session_id: str, text: str, prompt_id: str) -> dict[str, Any]:
         """The text as a prompt of the orchestrator's own task, signed by its tool (module docstring)."""
-        return self._telegram_prompt(session_id, self._telegram_task(session_id), text, prompt_id)
+        task_id, _ = self._telegram_task(session_id)
+        return self._telegram_prompt(session_id, task_id, text, prompt_id)
 
     def telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
         """A voice message: its transcript (``transcribe``, outside the lock: it takes minutes) as the prompt's text
@@ -606,27 +609,26 @@ class Orchestrator:
         another is ``state_conflict`` with the cause ``voice_in_progress`` - the runner keeps the update and hands it
         over again later, when the first one's transcript is kept or its prompt went out - so two transcriptions of
         the same voice message never run at once."""
-        self._telegram_task(session_id)
+        _, ends = self._telegram_task(session_id)
         with self._lock:
             if prompt_id in self._voices:
                 raise OrchestratorError("state_conflict", VOICE_IN_PROGRESS)
             self._voices.add(prompt_id)
         try:
-            return self._telegram_voice(session_id, audio, prompt_id)
+            return self._telegram_voice(session_id, audio, prompt_id, ends)
         finally:
             with self._lock:
                 self._voices.discard(prompt_id)
 
-    def _telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
-        """`telegram_voice` while it holds its ``prompt_id``."""
+    def _telegram_voice(self, session_id: str, audio: bytes, prompt_id: str, ends: int) -> dict[str, Any]:
+        """`telegram_voice` while it holds its ``prompt_id``; ``ends`` is the end counter read with the first check of
+        the record (``_telegram_task``), so an end at any time after that check keeps nothing."""
         digest = hashlib.sha256(audio).hexdigest()
-        with self._lock:
-            ends = self._ends
         text = self._kept_transcript(prompt_id, digest)
         if text is None:
             text = self._transcribe(audio)
             self._keep_transcript(prompt_id, digest, text, ends)
-        task_id = self._telegram_task(session_id)
+        task_id, _ = self._telegram_task(session_id)
         try:
             return self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)
         except OrchestratorError as error:
