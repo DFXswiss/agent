@@ -112,13 +112,13 @@ def test_a_replay_answers_the_child_profile_again(ops: Ops) -> None:
 def test_the_device_state_names_the_effective_profiles(ops: Ops) -> None:
     task, session = ops.session()
     other_task, other = ops.session()
-    _task_profile(ops, task, "review")
+    _task_profile(ops, task, "security")  # `review` starts no subagents (ADR-094 section 2)
     child = _child(ops, session, "read_only")["child_session_id"]
     state = ops.fleet.client(ops.device).get("/v1/device/state").json()
     section = state["agent_profiles"]
     assert section["api"] == 1
-    read_only = BUILTIN["read_only"].operations & BUILTIN["review"].operations
-    assert section["sessions"][session] == BUILTIN["review"].as_json()
+    read_only = BUILTIN["read_only"].operations & BUILTIN["security"].operations
+    assert section["sessions"][session] == BUILTIN["security"].as_json()
     assert section["sessions"][child] == {"name": "read_only", "operations": sorted(read_only), "reads": "all"}
     assert section["sessions"][other] is None
     assert sorted(section["workgroups"][ops.desk.wg]) == sorted(BUILTIN)

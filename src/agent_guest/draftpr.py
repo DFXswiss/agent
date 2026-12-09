@@ -28,6 +28,12 @@ the task list from ``since`` + ``agent_hub.sessions.rows.NO_PR_AFTER`` (ten minu
 the task is open and has no linked pull request that is open or merged. Later changes of that repository say nothing,
 so a session is not told the same thing on every edit, and nothing here claims what the hub shows.
 
+A **subagent** (a session whose identity has a parent, ``depth`` above 0) is never told: its main session opens the
+draft and names it in the subagent's instruction (the harness rules). The subagent usually runs on another VM, whose
+guest knows no pull request of the task, so the text sent it to open a second draft or to request
+``github.create_pull_request`` again (693 ``duplicate`` answers in 2026-12-02..09). Its first change is journaled as
+before, so the hub's "no PR" mark of the task is unchanged.
+
 A pull request is **known** for a repository after a ``github.create_pull_request`` of the task that ``succeeded`` or
 was a ``duplicate`` (``event`` ``kind`` ``opened``, from ``request_operation``); repository names compare
 case-insensitively and the branch does not matter (a commit to another branch of a repository with a pull request is no
@@ -148,7 +154,14 @@ def _first(
     state["repos"].append(repo)
     at = iso_ms(context.journal.clock.now())
     context.journal.insert(db, JOURNAL_KIND, {"since": at, "at": at}, session_id)
-    return INSTRUCTION.format(repo=repo)
+    return None if subagent(context, session_id) else INSTRUCTION.format(repo=repo)
+
+
+def subagent(context: ControlContext, session_id: str) -> bool:
+    """Whether the session is a subagent (its stored identity has a parent: ``depth`` above 0); it is never told
+    (module docstring)."""
+    depth = sessions.manager(context).depth(session_id)
+    return depth is not None and depth > 0
 
 
 def observe(context: ControlContext, session_id: str, path: str | None) -> str | None:

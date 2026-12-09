@@ -79,10 +79,12 @@ type falls into the roles by its class without a list being edited:
 | `read_only` | `read`, `delegate`, `ask` | `all` |
 | `development` | `read`, `write`, `run`, `delegate`, `ask` | `all` |
 | `security` | `read`, `run`, `scan`, `delegate`, `ask` (scans through `test.run` kind `security`, the result through `security.report`) | `all` |
-| `review` | `read`, `review`, `run`, `delegate`, `ask` | `all` |
+| `review` | `read`, `review`, `run`, `ask` | `all` |
 | `merge` | `read`, `merge`, `delegate`, `ask` | `all` |
 
-- `delegate` is in every role: a child is bounded by its parent (§1), so starting one never widens anything.
+- `delegate` is in every role but `review`: a child is bounded by its parent (§1), so starting one never widens
+  anything. A review session starts no subagents of its own (amended 2026-12-09: review sessions did, at the cost of
+  their task); a profile assigned before keeps its snapshot (§1).
 - **Own profiles** are named definitions of an organization (`scope: org`) or of a workgroup (`scope: wg`), created,
   changed and deleted by admins of the organization (org) or writers of the workgroup (wg): `PUT/DELETE
   /v1/agent-profiles/{scope}/{scope_id}/{name}`, listed with the built-ins by `GET /v1/agent-profiles?wg={wg}` (every

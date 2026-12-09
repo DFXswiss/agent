@@ -60,6 +60,9 @@ def test_roles_are_derived_from_the_classes() -> None:
     assert "review.verdict" not in development
     assert "github.merge" in BUILTIN["merge"].operations
     assert not {"github.merge", "github.commit"} & BUILTIN["review"].operations
+    # a review session starts no subagents of its own (2026-12-09); every other role may
+    assert not {"subagent.request", "subagent.instruct", "subagent.stop"} & BUILTIN["review"].operations
+    assert all("subagent.request" in item.operations for name, item in BUILTIN.items() if name not in {"review", model.ORCHESTRATOR})
     assert all(item.reads == model.REACH_ALL for item in BUILTIN.values())
 
 

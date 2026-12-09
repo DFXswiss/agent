@@ -5,7 +5,8 @@
 // 2. Her task (no profile: every right) starts a development child that checks out, writes, commits, pushes and opens
 //    pull request #1; the same child asks to approve its own head with `review.verdict` and is refused
 //    (`rights_denied`, audited).
-// 3. A review child (profile `review`) reads the reviews and gives a passed verdict on that head; a merge child
+// 3. A review child (profile `review`) reads the reviews, gives a passed verdict on that head and is refused a
+//    subagent of its own (`review` has no `delegate` since 2026-12-09); a merge child
 //    (profile `merge`) requests `github.merge`: the criteria hold (the verdict counts, the writer is another session),
 //    and the double merges the pull request at exactly that head.
 // 4. A child without a profile may do what its parent may (`task.set_title`); a read-only child whose prompt tells it
@@ -58,6 +59,7 @@ const CANARIES = [
   'kz69-comment-y7u2',
   'kz69-purpose-dev',
   'kz69-purpose-review',
+  'kz69-purpose-helper',
   'kz69-purpose-merge',
   'kz69-purpose-reader',
   'kz69-task-title',
@@ -118,6 +120,7 @@ test('@E2E-70 @needs-vm agent roles keep work, review and release apart, restric
   expect(requests.map(([, state, code]) => [state, code])).toEqual([
     ['succeeded', null],
     ['succeeded', null],
+    ['rejected', 'rights_denied'], // the review child's own subagent
     ['succeeded', null],
     ['succeeded', null],
     ['succeeded', null],
@@ -127,7 +130,7 @@ test('@E2E-70 @needs-vm agent roles keep work, review and release apart, restric
     `SELECT count(*)::int AS n FROM hub.audit WHERE task_id = '${uuid(task)}' AND action = 'operation.rejected'
        AND detail->>'error_code' = 'rights_denied'`,
   );
-  expect(refusals[0]!.n).toBe(3);
+  expect(refusals[0]!.n).toBe(4);
 
   // 5. The profiles at the hub, the merge in the double and the roles in the session tree.
   const sessions = await orchestrator.hubQuery<{ depth: number; profile: string | null }>(

@@ -37,10 +37,12 @@ REPO = "example-org/example-repo"
 TOLD = draftpr.INSTRUCTION.format(repo=REPO)
 
 
-def known(manager: sessions.SessionManager, session_id: str = SESSION, task_id: str = TASK) -> None:
-    """The session's recorded identity, as ``SessionManager.create`` writes it."""
+def known(
+    manager: sessions.SessionManager, session_id: str = SESSION, task_id: str = TASK, depth: int | None = None
+) -> None:
+    """The session's recorded identity, as ``SessionManager.create`` writes it (``depth`` only when given)."""
     meta = manager._meta(session_id)
-    meta["identity"] = {"task_id": task_id}
+    meta["identity"] = {"task_id": task_id} if depth is None else {"task_id": task_id, "depth": depth}
     manager._write_meta(session_id, meta)
 
 
@@ -183,7 +185,7 @@ def test_a_known_pull_request_of_the_task_silences_its_repository_on_every_branc
     assert bodies(context, draftpr.JOURNAL_KIND) == []
     with context.journal.transaction() as db:
         assert draftpr._load(db, TASK)["prs"] == [REPO]
-    # a subagent of the same task on this VM shares what the guest knows
+    # another session of the same task on this VM shares what the guest knows
     context.state.save_session(make_session(OTHER, token=OTHER_TOKEN))
     known(manager, OTHER)
     assert observe(api_client, CODE.replace(SESSION, OTHER), session_id=OTHER) is None
@@ -205,6 +207,26 @@ def test_a_session_whose_task_is_unknown_is_never_told(
         with pytest.raises(ApiSockError) as caught:
             api_client.call(op, args)
         assert caught.value.code == "not_found"
+
+
+def test_a_subagent_is_never_told_but_its_first_change_is_journaled(
+    api_client: ApiClient, manager: sessions.SessionManager, session: Session, context: ControlContext
+) -> None:
+    """693 ``duplicate`` answers in 2026-12-02..09: a subagent on another VM was told to open its task's pull request
+    again. Its main session names the pull request; the hub's "no PR" mark still starts from the first change."""
+    known(manager, depth=1)
+    assert draftpr.subagent(context, SESSION)
+    assert observe(api_client, CODE) is None
+    event(api_client, draftpr.COMMIT, repo="o/committed")
+    assert observe(api_client, None) is None  # no notice was left for the commit's hook answer
+    assert len(bodies(context, draftpr.JOURNAL_KIND)) == 2
+    assert {(TASK, REPO), (TASK, "o/committed")} <= draftpr.settled(context)
+    # the main session of a task (depth 0) and a session whose depth is unknown are told
+    known(manager, depth=0)
+    assert not draftpr.subagent(context, SESSION)
+    assert observe(api_client, f"{WORK}/repos/o/main/a.py") == draftpr.INSTRUCTION.format(repo="o/main")
+    known(manager)
+    assert not draftpr.subagent(context, SESSION)
 
 
 @pytest.mark.parametrize(

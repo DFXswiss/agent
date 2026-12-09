@@ -87,13 +87,14 @@ ROLE_CLASSES: Mapping[str, frozenset[str]] = MappingProxyType(
         "read_only": frozenset({READ, DELEGATE, ASK}),
         "development": frozenset({READ, WRITE, RUN, DELEGATE, ASK}),
         "security": frozenset({READ, RUN, SCAN, DELEGATE, ASK}),
-        "review": frozenset({READ, REVIEW, RUN, DELEGATE, ASK}),
+        "review": frozenset({READ, REVIEW, RUN, ASK}),
         "merge": frozenset({READ, MERGE, DELEGATE, ASK}),
         "analysis": frozenset({READ, DELEGATE, ASK}),
     }
 )
 """The built-in roles by the classes they allow (ADR-094 section 2; `analysis`: the process analysis, ADR-097 section
-2 - the classes of `read_only`, and the session start names the analysis brief of the harness)."""
+2 - the classes of `read_only`, and the session start names the analysis brief of the harness). `review` starts no
+subagents (no `delegate`, since 2026-12-09); an assignment keeps the classes it was made with."""
 
 ANALYSIS = "analysis"
 

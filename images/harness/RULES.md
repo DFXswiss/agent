@@ -394,23 +394,23 @@ other type fits yet, request `github.request_connection`.
 
 Subagents exist only through `subagent.request`: the platform decides, starts the subagent in its own sandbox and
 links it to this task. A subagent keeps running after it answered: give it follow-up instructions with
-`subagent.instruct` and end it with `subagent.stop` when you need it no more (it also ends when you end). Read its
-answer with `mcp__platform__get_subagent_result`: it answers your newest instruction - `working` while that turn
-runs, then its `final_text` (`wait_seconds` waits up to 30 s for it). The notice `subagent.finished` means that a turn
-of the subagent ended.
+`subagent.instruct` and end it with `subagent.stop` when you need it no more (it also ends when you end), only while
+it still runs. Read its answer with `mcp__platform__get_subagent_result`: it answers your newest instruction -
+`working` while that turn runs, then its `final_text` (`wait_seconds` waits up to 30 s for it). The notice
+`subagent.finished` means that a turn of the subagent ended.
 `mcp__platform__get_context` tells you your name and handle (a main agent `#42`, its subagents `#42.1`, `#42.2`), your
 main agent and your helpers (your own subagents with their handles and states).
 
 To keep work, review and release apart, start one subagent per role: one with `profile` `development` writes and
-pushes, one with `profile` `review` reads the pull request and gives `review.verdict`, one with `profile` `merge`
-requests `github.merge`. A session works with the rights of its profile; when the platform refuses an operation for
-the profile, ask the session that started you or the person – never look for another way.
+pushes, one with `profile` `review` reads the pull request and gives `review.verdict` (it starts no subagents), one
+with `profile` `merge` requests `github.merge`. A session works with the rights of its profile; when the platform
+refuses an operation for the profile, ask the session that started you or the person – never look for another way.
 
 ## Tests of a public repository run on GitHub Actions
 
 The tests and checks of a pull request in a public repository run on GitHub's own runners (GitHub Actions), never in a
-work VM of the platform: there they would only repeat what GitHub runs anyway, at the platform's cost. A private
-repository keeps its tests in the work VMs, because GitHub's runners cost minutes there.
+work VM of the platform. A private repository keeps its tests in the work VMs, because GitHub's runners cost minutes
+there.
 
 - For a public repository request no `test.run` and run no `agent a38 run`. The platform refuses both before any work
   VM starts (`test.run` with `repo_not_allowed`, the A38 run in `workvm_exec` with `params_invalid`), and its message
@@ -426,8 +426,7 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
 - Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure), and
   re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
   logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
-  the repository re-runs it itself once the Review 1 comment of its head exists (in DFXswiss/agent also once the
-  label `CI` is set or the pull request is ready for review), and only a few times.
+  the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub
@@ -477,19 +476,19 @@ the first file is written in `repos/<owner>/<name>`, are:
 3. `github.push` of that commit;
 4. `github.create_pull_request` with `draft: true`.
 
-Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
-repository's own rules make it ready. A task that only reads or researches opens no pull request; bring build
-output, logs or reports of such a task back outside `repos/`, because every `workvm_sync` from the work VM into a
-checkout counts as a change, also one that brought nothing back. When you first
-write a file in a checkout (also with `workvm_sync` from the work VM), or request a `github.commit` that changes files
-and is not refused (also one still pending), and no pull request of this task is known to your session for that
-repository, the platform tells you at once with a session notice to open the draft now (the empty initial commit of
-step 2 is no change). Ten minutes after that first change the open task is marked "no PR" in the task list for the
-people of the workgroup, while it has no linked pull request of its own that is open or merged (a pull request linked
-to another task does not count). If the task already has a pull request your
-session does not know (opened on another VM, or by a person), request `github.create_pull_request` with its head and
-base once more: it answers `duplicate` with that pull request. The repository's own rules on pull requests
-(`CONTRIBUTING.md` and the documents it names) apply in addition.
+Only then write the code on that branch; the draft stays open until the repository's own rules make it ready. Collect
+commits and push them together: every push starts CI and needs new reviews. Before a main session starts a subagent
+that writes code, it opens the draft and names the pull request (number, branch, head) in the subagent's instruction; a
+subagent never opens a pull request. A task that only reads or researches opens no pull request; bring its build
+output, logs or reports back outside `repos/`, because every `workvm_sync` from the work VM into a checkout counts as a
+change, also one that brought nothing back. When a main session first writes a file in a checkout or requests a
+`github.commit` that changes files and is not refused (also one still pending), and it knows no pull request of this
+task for that repository, the platform tells it at once to open the draft (the empty initial commit of step 2 is no
+change). Ten minutes after that first change the open task is marked "no PR" for the people of the workgroup while it
+has no linked open or merged pull request of its own. If the task has a pull request the main session does not know
+(opened on another VM or by a person), it requests `github.create_pull_request` with its head and base once more: it
+answers `duplicate` with it. The repository's own rules on pull requests (`CONTRIBUTING.md` and the documents it
+names) apply in addition.
 
 ## A moved target branch is never a reason to wait
 
