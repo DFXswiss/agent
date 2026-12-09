@@ -25,6 +25,11 @@ A session's gateway holds the credential it was provisioned with at the start (`
   `platform` need no crossing rule): it gets a `switch` pause without `until` (`model.pauses`), its prompts are held,
   and the reconcile step `model_fallback` pauses it and resumes it on that access with the removal sentence. Without
   such an access, for a subagent and for a session that is still starting it fails as before.
+- **Served across families** (ADR-791 section 5): before a renewal, and for a `suspended` session at every run, a
+  session whose gateway refused a model of another provider family (`model.usage`), or whose binding names another
+  family than its access or a model of the other family (a session served across families before the binding
+  existed), fails with `model_not_allowed` (with its `session.status` event) and its guest session is stopped, so it
+  never stays idle swallowing prompts; a new prompt starts a new session of the task.
 - Renewal and withdrawal of one session run under one lock (`Provisions.lock`) and a withdrawn session is never
   renewed again, so a renewal that decrypted the old record before the purge cannot put it back afterwards (until a
   resume resolved its access anew, `model.access.resolve`).
@@ -45,6 +50,18 @@ A session's gateway holds the credential it was provisioned with at the start (`
   must have that week left. When none is usable the gateway keeps what it holds (and `model.fallback` pauses it). A
   file deferred by a `429` keeps its sessions. When the organization is no longer approved the access is withdrawn.
   The owner's record does not matter for a bound session (a purge of it does not withdraw it).
+- **Ended release** (ADR-788 section 4): a session bound to a shared subscription that is no longer released for its
+  organization (`operator.Pool.ended`: the hub's list - the one rule of the page "Subscriptions" and of the placement
+  - no longer names the organization for this device, also when the device lost the owner's key eligibility, or the
+  sealed use no longer allows it) moves to another usable entry of the pool
+  as above. When none can take it, the gateway never keeps the ended subscription's token (`ENDED`, not `KEEP`): the
+  access is withdrawn at once like a deleted own access - every further request is refused - and a running main
+  session (`working`, `idle`) gets a `switch` pause when another access kind is allowed now, or a `wait` pause while
+  the accesses it may use are used up (as on an exhausted pool, ADR-081); `model.fallback` suspends it and continues
+  it on the access it gets. A subagent, a session that is still starting and one without any access fail with
+  `model_access_unavailable`. A pool that has read no list yet, an entry that is still released but cannot be opened
+  right now and an entry listed without `orgs` (a hub before ADR-788) keep the rules above; an entry a list with an
+  unreadable row does not name (`Pool.unsettled`) is neither ended nor revoked: the gateway keeps what it holds.
 - **Refused access** (HOT-26): every provisioning of a running session (renewal, reprovisioning) is noted for
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
 - **Hand-over of a renewal** (`hand_over`, HOT-26, ADR-092 section 5): a renewal on this device puts the new token of
@@ -85,10 +102,16 @@ from agent_runner.vm import records as vm_records
 LIVE = frozenset({"sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "resuming"})
 # a resume provisions the session itself (with a possibly different kind): it is withdrawn, never renewed
 RENEWED = LIVE - {"resuming"}
+CHECKED = RENEWED | {"suspended"}
+"""States whose binding the renewal checks (ADR-791 section 5): the renewed ones, and a paused session that would only
+show its wrong binding at its next resume."""
 MOVABLE = frozenset({"working", "idle"})
 """States in which a session whose own record was deleted is moved instead of failed (`model.fallback` pauses only
 these)."""
 KEEP = "keep"
+ENDED = "release_ended"
+"""`target` of a session whose shared subscription is no longer released for its organization (ADR-788 section 4); also
+the cause of its withdrawal."""
 ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
 
 
@@ -141,13 +164,16 @@ async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, d
 
 async def required_week(env: SessionEnv, session: LocalSession) -> str | None:
     """The model whose family's week counts for a running session (ADR-641 section 6): the model it runs when that is
-    a required one - the task's (`model_required` of its entry, `desired_of`, and the entry names the very model the
-    session runs: a session still finishing its turn on another model after the task's model changed counts only the
-    whole windows, section 3) or the `model_id` a subagent asked for (`subagents.instructions.requested_model`) -, else
-    None: the whole windows only."""
+    a required one - the model it is bound to (ADR-791, `access.binding`: the walk runs a bound model as a required
+    one, whatever its entry names now), for a session from before the binding the task's (`model_required` of its
+    entry, `desired_of`, naming the very model the session runs) or the `model_id` a subagent asked for
+    (`subagents.instructions.requested_model`) -, else None: the whole windows only."""
     if session.model_id is None:
         return None
     wanted = desired_of(env, session)
+    family, bound = await access.binding(env, wanted)
+    if family is not None:
+        return bound
     if wanted.model_required and wanted.model_id_pref == session.model_id:
         return session.model_id
     if session.depth == 0:
@@ -164,16 +190,20 @@ async def operator_target(
     pool = await operator.refreshed(env.context)
     assert pool is not None  # `operator.bound` found a binding
     org = await hosted.org_for(env.context, session)
-    if not pool.serves(org):
-        _line(env, f"operator_access_revoked session_id={session.id}")
-        return None
+    # an entry of a hub before ADR-788 (a row without `orgs`) keeps a session already on it by the former rules
+    former = pool.former(name, org)
+    if not pool.serves(org) and not former:
+        return _not_served(env, session, pool, name, org)
     model = revocation.model_of(env.context, session)
     week = await required_week(env, session)
-    usable = pool.allowed(name, org) and not pool.refuses(name, model) and pool.week_full(name, week) is None
+    stays = pool.allowed(name, org) or former
+    usable = stays and not pool.refuses(name, model) and pool.week_full(name, week) is None
     current = pool.current(name) if usable else None
     if current is None:
         other = pool.choose(exclude=(name,), org_id=org, model=model, week=week)
         if other is None:
+            if pool.ended(name, org):
+                return _ended(env, session, name)
             pool.note(f"exhausted:{session.id}", name, f"operator_pool_exhausted session_id={session.id} file={name}")
             return KEEP
         await operator.bind(env.context, pool, session.id, other)
@@ -188,6 +218,25 @@ async def operator_target(
         return known, None
     upstream = access.upstream_anthropic(env.context)
     return stamp, provision.owner_credential(kind="subscription", secret=token, upstream=upstream, catalog=env.catalog)
+
+
+def _not_served(env: SessionEnv, session: LocalSession, pool: operator.Pool, name: str, org: str | None) -> str | None:
+    """`target` of a bound session whose organization the pool serves no more: `ENDED` for an ended release, `KEEP`
+    while a list with an unreadable row leaves it unknown (ADR-788 section 4), else None (no longer approved)."""
+    if pool.ended(name, org):
+        return _ended(env, session, name)
+    if pool.unsettled(name):
+        pool.note(f"unsettled:{session.id}", name, f"shared_list_unreadable session_id={session.id} file={name}")
+        return KEEP
+    _line(env, f"operator_access_revoked session_id={session.id}")
+    return None
+
+
+def _ended(env: SessionEnv, session: LocalSession, name: str) -> str:
+    """`ENDED` for a session whose shared subscription is no longer released for its organization and that no other
+    entry of the pool can take now (module docstring: ended release)."""
+    _line(env, f"shared_release_ended session_id={session.id} file={name}")
+    return ENDED
 
 
 async def put(env: SessionEnv, session: LocalSession, body: Mapping[str, Any]) -> bool:
@@ -227,7 +276,7 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     upstream = env.upstream_openrouter if kind == "platform" else access.upstream_anthropic(env.context)
     await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream))
     provisions(env.context).stamps.pop(session.id, None)
-    if await _moved(env, session):
+    if await _moved(env, session, cause):
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} moved=true")
         return
     async with env.transaction() as conn:
@@ -237,47 +286,90 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
         await stop_guest(env, session.id)
 
 
-async def _moved(env: SessionEnv, session: LocalSession) -> bool:
-    """A running main session on the owner's removed own access gets a `switch` pause instead of failing when another
-    access is allowed now (module docstring: removed own access); True when it got one."""
+async def _moved(env: SessionEnv, session: LocalSession, cause: str) -> bool:
+    """A running main session on the owner's removed own access, or on a shared subscription whose release ended
+    (`ENDED`), gets a pause instead of failing (module docstring: removed own access, ended release): a `switch` pause
+    when another access is allowed now; for an ended release also a `wait` pause while the accesses it may use are used
+    up, as on an exhausted pool. True when it got one."""
     if session.depth > 0 or session.model_access not in ("subscription", "api_key"):
         return False
-    if await operator.bound(env.context, session.id) is not None:
+    ended = cause == ENDED
+    if not ended and await operator.bound(env.context, session.id) is not None:
         return False  # the operator's pool: its access was revoked, not the owner's record deleted
     outcome = await access.decide(env, desired_of(env, session))
-    if not isinstance(outcome, access.Resolved):
+    wait = isinstance(outcome, access.Wait)
+    if not isinstance(outcome, access.Resolved) and not (ended and wait):
         return False
     async with env.transaction() as conn:
         current = await records.get(conn, session.id)
         if current is None or current.state not in MOVABLE:
             return False
         before = await pauses.get(conn, session.id)
-        if before is not None and before.kind == pauses.WAIT:
+        if isinstance(outcome, access.Wait):
+            await pauses.report(conn, env, session.id, outcome.until, outcome.choice)
+        elif before is not None and before.kind == pauses.WAIT:
             await pauses.report(conn, env, session.id, None, False)  # the wait became a move: it ended
         await pauses.record(
             conn,
             session.id,
-            kind=pauses.SWITCH,
+            kind=pauses.WAIT if wait else pauses.SWITCH,
             interrupted=current.state == "working",
             at=env.wall(),
-            until=None,
-            choice=False,
-            from_access=str(session.model_access),
+            until=outcome.until if isinstance(outcome, access.Wait) else None,
+            choice=outcome.choice if isinstance(outcome, access.Wait) else False,
+            from_access=access.OPERATOR if ended else str(session.model_access),
             from_model=current.model_id,
         )
     pauses.pend(env.context, session.id)
     return True
 
 
+async def misbound(env: SessionEnv, session: LocalSession) -> bool:
+    """The session is served across provider families (ADR-791 section 5): its gateway refused a model of another
+    family (`access.Provisions.refused`, `model.usage`), or its binding names another family than its access, or a
+    model of the other family (a session served across families before the binding existed). A model of its own family
+    that this device's catalog does not list is no such case (a catalog of another release)."""
+    if session.id in provisions(env.context).refused:
+        return True
+    family, model = await access.binding(env, desired_of(env, session))
+    if family is None:
+        return False
+    return access.FAMILY_OF[str(session.model_access)] != family or access.foreign(env.catalog, family, model)
+
+
+async def _ended_misbound(env: SessionEnv, session: LocalSession) -> bool:
+    """End a session served across families visibly: `failed` with `model_not_allowed` and its guest session stopped,
+    never an idle session that swallows prompts; True when it was such a session. The caller holds its lock. It counts
+    as withdrawn only once the failure is stored: a store error leaves it to the next check instead of skipping it."""
+    if not await misbound(env, session):
+        return False
+    async with env.transaction() as conn:
+        # `fail` marks it, so that no cached checkpoint of it is restored again (`contexts.restore`)
+        moved = await fail(conn, env.outbox, session.id, access.NOT_ALLOWED, at=env.at())
+    provisions(env.context).withdrawn.add(session.id)
+    _line(env, f"model_not_allowed session_id={session.id} access={session.model_access}")
+    if moved is not None:
+        await stop_guest(env, session.id)
+    return True
+
+
+async def check_binding(env: SessionEnv, session: LocalSession) -> None:
+    """`_ended_misbound` for a session that holds no credential now (`suspended`), under its lock."""
+    found = provisions(env.context)
+    async with found.lock(session.id):
+        if session.id not in found.withdrawn:
+            await _ended_misbound(env, session)
+
+
 async def refresh(env: SessionEnv, session: LocalSession) -> None:
     found = provisions(env.context)
     async with found.lock(session.id):
-        if session.id in found.withdrawn:
+        if session.id in found.withdrawn or await _ended_misbound(env, session):
             return
         wanted = await target(env, session)
-        if wanted is None:
+        if wanted is None or wanted == ENDED:
             found.withdrawn.add(session.id)
-            await _withdraw(env, session, "credential_deleted")
+            await _withdraw(env, session, "credential_deleted" if wanted is None else ENDED)
             return
         if wanted != KEEP:
             assert not isinstance(wanted, str)
@@ -313,12 +405,12 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     """Renew or withdraw the credential of every live session; the state kept for other sessions is dropped. A
     session whose start runs (`busy`) is renewed - or withdrawn when its record was deleted meanwhile - on the first
     run after its start ended."""
-    live = await live_sessions(env, busy, RENEWED)
+    live = await live_sessions(env, busy, CHECKED)
     found = provisions(env.context)
     keep = {s.id for s in await live_sessions(env, set())} | busy
-    for kept in (found.stamps, found.models):
-        for stale in [sid for sid in kept if sid not in keep]:
-            del kept[stale]
+    for stale in [sid for sid in found.stamps if sid not in keep]:
+        del found.stamps[stale]
+    found.refused &= keep | {s.id for s in live}
     done_at = reprovisions(env.context).done_at
     for stale in [sid for sid in done_at if sid not in keep]:
         del done_at[stale]
@@ -328,7 +420,7 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     await operator.prune(env.context, keep)
     for session in live:
         try:
-            await refresh(env, session)
+            await (refresh if session.state in RENEWED else check_binding)(env, session)
         except Exception as exc:
             _line(env, f"refresh_failed session_id={session.id} error={type(exc).__name__}")
 
@@ -449,9 +541,9 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
             return
         found.stamps.pop(session_id, None)
         wanted = await target(env, session)
-        if wanted is None:
+        if wanted is None or wanted == ENDED:
             found.withdrawn.add(session_id)
-            await _withdraw(env, session, "credential_missing")
+            await _withdraw(env, session, "credential_missing" if wanted is None else ENDED)
             return
         if isinstance(wanted, str):
             _line(env, f"reprovision_deferred session_id={session_id}")

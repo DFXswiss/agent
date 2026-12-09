@@ -4,8 +4,8 @@
 name: platform-guest-linux
 
 # Runs once per change through platform-runner.yml (workflow_call); workflow_dispatch allows a manual run. `held`: the
-# calling run waits for the defect-free Review 1 comment of its head (ADR-692); the job then fails at once, so its check
-# is never skipped while the tests did not run.
+# job `review 1` of the calling run could not decide whether the heavy CI starts (ADR-823); the job then fails at once,
+# so its check is never green while the tests did not run. A held run does not call it at all.
 on:
   workflow_call:
     inputs:
@@ -24,10 +24,10 @@ jobs:
     # every job stays under ten minutes; platform-runner.yml's combine (2 minutes) waits for this one
     timeout-minutes: 7
     steps:
-      - name: The run is not held for Review 1
+      - name: The CI trigger was decided
         if: inputs.held
         run: |
-          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
+          echo "::error title=review 1::the job review 1 could not decide whether the heavy CI starts"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

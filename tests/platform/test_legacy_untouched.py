@@ -13,7 +13,8 @@ reviewed with the unification; they may change but not disappear. The CI files t
 `.github/pr-guard.json`, `.github/a38.json`, the coverage floor of `CONTRIBUTING.md` and the guard groups the docstring
 of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the legacy files the owner ordered changed
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
-ADR-657).
+ADR-657), and the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
+(`ORDERED_IMPORT_FILES`).
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ PLATFORM_PREFIXES = (
     "e2e/platform/",
     ".github/workflows/platform-",
 )
-PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
+# `.agent/ci.json`: the checks the platform CI runs for this repository (ADR-817); it runs scripts/agent_ci_check.py
+PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"})
 # The CI installation of the legacy side that the owner ordered changed on 4 December. When GitHub refused the guard's
 # pull_request_target trigger on this public repository, the guard took pull request events from a permissionless
 # signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them, and
@@ -109,6 +111,19 @@ ORDERED_NAME_FILES = frozenset(
         "tests/test_order_report.py",
         "tests/test_orders_runtime.py",
         "tests/test_runner_worker.py",
+    }
+)
+# The legacy files the task owner ordered changed on 8 December with the combined repair of develop's platform suite
+# (#801, which brings in #781): #598 made `agent_cli.keys` import `agent_cli.store` (psycopg) for the check of a private
+# file, so the agent tool in the VM image, which carries only `agent_cli/__init__.py` and `keys.py`
+# (images/provision/install.sh), no longer imported; the check moved to `agent_cli/private_file.py` and its two callers
+# import it from there. These files may change as well.
+ORDERED_IMPORT_FILES = frozenset(
+    {
+        "src/agent_cli/account_login.py",
+        "src/agent_cli/cli_bridge.py",
+        "src/agent_cli/keys.py",
+        "src/agent_cli/private_file.py",
     }
 )
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
@@ -385,7 +400,9 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     agent_paths, core_paths = paths_of(origin, root), paths_of(core, root)
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
-        if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES:
+        if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
+            ORDERED_IMPORT_FILES
+        ):
             continue
         if path in agent_paths and path in core_paths:
             found += united_problems(path, agent_base, core, root)

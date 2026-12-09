@@ -27,7 +27,7 @@ SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
-    "kind", "level", "account", "resource", "type", "endpoint", "outcome",
+    "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {

@@ -14,7 +14,7 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import history, shared, store, usage
+from agent_hub.subscriptions import history, store, usage
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
@@ -155,8 +155,9 @@ def test_another_owners_subscription_stays_read_only_for_the_caller(meter: Meter
     assert [row["id"] for row in _shared(writer)] == [released]
 
 
-def test_the_answer_is_bounded_newest_change_first(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-086 section 2: at most `MAX_SHARED` subscriptions of other owners, the newest changes first."""
+def test_the_answer_lists_every_one_newest_change_first(meter: Meter) -> None:
+    """ADR-788 section 2 l: every subscription of another owner the caller's sessions may use, the newest changes first,
+    never cut - there is no `shared_truncated` any more."""
     writer, reader = meter.scene.writer, meter.scene.reader
     older = _record(meter, reader, primary=False)
     _use(meter, older, reader, orgs=[meter.desk.org])
@@ -164,11 +165,7 @@ def test_the_answer_is_bounded_newest_change_first(meter: Meter, monkeypatch: py
     _use(meter, newer, reader, orgs=[meter.desk.org])
     _later(meter, newer)
     answer = writer.browser.get("/v1/me/subscriptions").json()
-    assert answer["shared_truncated"] is False
-    monkeypatch.setattr(shared, "MAX_SHARED", 1)
-    answer = writer.browser.get("/v1/me/subscriptions").json()
-    # the cut is said: the page and the tool tell the user that more may be used than listed (ADR-086 section 2)
-    assert ([row["id"] for row in answer["shared"]], answer["shared_truncated"]) == ([newer], True)
+    assert ([row["id"] for row in answer["shared"]], "shared_truncated" in answer) == ([newer, older], False)
 
 
 def test_a_pool_without_the_role_or_the_grant_is_not_listed(meter: Meter) -> None:

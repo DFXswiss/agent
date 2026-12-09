@@ -117,7 +117,7 @@ def test_the_filters_of_the_contract(contracts: Contracts) -> None:
 BAD_BODIES: list[tuple[str, object]] = [
     ("name", ""),
     ("shared", "yes"),
-    ("mode", "board"),
+    ("mode", "kanban"),
     ("columns", ["title", "title"]),
     ("columns", ["nope"]),
     ("columns", ["title"] * 101),
@@ -138,6 +138,8 @@ BAD_BODIES: list[tuple[str, object]] = [
 
 def test_the_body_a_view_is_written_with(contracts: Contracts) -> None:
     assert viewcheck.body_problem(BODY) is None
+    assert viewcheck.body_problem({**BODY, "mode": "board"}) is None
+    assert viewcheck.body_problem({**BODY, "mode": "kanban"}) == "mode"
     for key, value in BAD_BODIES:
         assert viewcheck.body_problem({**BODY, key: value}) == key, key
         if value == ["title", "title"]:

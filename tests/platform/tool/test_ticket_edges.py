@@ -55,6 +55,10 @@ class Hub:
         """No read cache here: every read reaches the answer function."""
         return contextlib.nullcontext()
 
+    def rate_refusals(self) -> contextlib.AbstractContextManager[None]:
+        """No signed client here: every refusal of the answer function reaches the caller at once."""
+        return contextlib.nullcontext()
+
 
 def test_locked_values_are_never_overwritten() -> None:
     locked = customfields.Stored({}, [], locked=True)
@@ -957,7 +961,7 @@ def test_a_reading_command_asks_each_source_once() -> None:
 
 def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(PlatformError) as error:
-        taskviews.view_save(None, ORG, "X", taskviews.ViewChange(mode="board"))  # type: ignore[arg-type]
+        taskviews.view_save(None, ORG, "X", taskviews.ViewChange(mode="kanban"))  # type: ignore[arg-type]
     assert _reason(error) == "mode_invalid"
     for given, reason in (
         ({"state": "later"}, "state_invalid"),

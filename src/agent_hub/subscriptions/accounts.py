@@ -6,7 +6,10 @@ account as `account_ref` (`agent_runner.quota.account`). `hub.subscription_accou
 name the old account again).
 
 An account is **an organization's subscription for a user** when a further subscription record (of any owner) names
-it and the plaintext mirror of its use (`hub.subscription_use`) lists an organization the user is an active member of.
+it and the plaintext mirror of its use (`hub.subscription_use`) lists an organization the user and the record's owner
+are both active members of - the membership condition of the one rule of list and placement
+(`agent_hub.subscriptions.shared.OWNER_IN_ORG`, ADR-788): a record the rule does not release for the user's
+organizations never serves the user's sessions, so it never makes the user's own subscription a duplicate.
 An own subscription (the user's primary record) of such an account is a **duplicate**: it would come first in the
 selection (ADR-081 section 3) and spend the same quota twice.
 
@@ -31,17 +34,22 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.errors import HubError
+from agent_hub.subscriptions.shared import OWNER_IN_ORG
 
 Connection = psycopg.Connection[Any]
 DUPLICATE = "subscription_duplicate_account"
 
-# a further subscription naming the account whose mirrored use lists an organization of the user (module docstring)
+# a further subscription naming the account that the one rule releases for an organization of the user (module
+# docstring): its mirrored use lists an organization the user and its owner are both active members of
 _ORG_HOLDS = (
     "SELECT 1 FROM hub.subscription_account h"
     " JOIN hub.credential hc ON hc.id = h.credential_id AND hc.kind = 'claude_subscription' AND NOT hc.is_primary"
     " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
-    " WHERE h.account_ref = {ref} AND u.orgs ?| ARRAY(SELECT m.org_id::text FROM hub.org_member m"
-    " WHERE m.principal_id = {user} AND m.removed_seq IS NULL)"
+    " WHERE h.account_ref = {ref} AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(u.orgs) o(value) WHERE "
+    + OWNER_IN_ORG.format(owner="{user}", org="o.value")
+    + " AND "
+    + OWNER_IN_ORG.format(owner="hc.owner_id", org="o.value")
+    + ")"
 )
 HOLDS = f"SELECT EXISTS ({_ORG_HOLDS.format(ref='%(ref)s', user='%(user)s')})"
 DUPLICATES = (

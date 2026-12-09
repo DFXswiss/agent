@@ -1113,6 +1113,17 @@
         "runtime_since": {
           "$ref": "#/$defs/runtime_since"
         },
+        "binding": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_binding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-791: the provider family and model the session is bound to for its lifetime; null until its first transition that reported a model access (a hub of an older release sends none)"
+        },
         "effective_profile": {
           "anyOf": [
             {
@@ -1790,7 +1801,8 @@
         "support.access",
         "support.people",
         "subscription.attention",
-        "task.reply"
+        "task.reply",
+        "skills.failed"
       ]
     },
     "notification_ref": {
@@ -2143,6 +2155,31 @@
           "additionalProperties": false
         },
         {
+          "type": "object",
+          "description": "skills.failed (ADR-433 section 5): the settings.skills event the start used (null for none) and the skill error",
+          "properties": {
+            "setting": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "error": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          "required": [
+            "setting",
+            "error"
+          ],
+          "additionalProperties": false
+        },
+        {
           "type": "null"
         }
       ]
@@ -2171,7 +2208,8 @@
             "members",
             "devices",
             "workgroups",
-            "workgroup_settings"
+            "workgroup_settings",
+            "org_skills"
           ]
         },
         "org": {

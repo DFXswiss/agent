@@ -115,7 +115,12 @@ def hub_headers(key: Ed25519PrivateKey, request: Any, status: int, body: bytes) 
 def signed_response(key: Ed25519PrivateKey, request: httpx.Request, status: int, data: object) -> httpx.Response:
     """A signed answer of the hub for a mocked transport."""
     body = json.dumps(data).encode()
-    return httpx.Response(status, headers=hub_headers(key, request.headers, status, body), content=body)
+    return raw_response(status, body, hub_headers(key, request.headers, status, body))
+
+
+def raw_response(status: int, body: bytes, headers: dict[str, str] | None = None) -> httpx.Response:
+    """An answer of a mocked transport whose body the client still streams (`content=` would read it at once)."""
+    return httpx.Response(status, headers=headers or {}, stream=httpx.ByteStream(body))
 
 
 @contextlib.asynccontextmanager
@@ -351,7 +356,7 @@ def test_a_probe_without_a_verified_answer_in_time_is_a_failed_probe(answer: str
             raise httpx.PoolTimeout("no connection")
         if answer == "late":
             await asyncio.sleep(1.0)
-        return httpx.Response(200, json={"ok": True})
+        return raw_response(200, b'{"ok":true}')
 
     async def record(event: HubEvent) -> None:
         events.append(event)
@@ -544,7 +549,7 @@ def test_an_answer_that_does_not_verify_neither_counts_nor_ends_the_failures() -
         attempts.append(request.url.path)
         if len(attempts) == 1:
             raise httpx.ConnectTimeout("slow")
-        return httpx.Response(502, content=b"bad gateway")
+        return raw_response(502, b"bad gateway")
 
     async def body() -> None:
         client = client_for("http://hub.test", key, transport=httpx.MockTransport(handler))
@@ -623,7 +628,7 @@ def test_the_answer_of_the_probe_is_capped_like_every_answer() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path != http.PROBE_TARGET:
             raise httpx.PoolTimeout("full")
-        return httpx.Response(200, content=json.dumps({"pad": "x" * 64}).encode())
+        return raw_response(200, json.dumps({"pad": "x" * 64}).encode())
 
     events: list[HubEvent] = []
 

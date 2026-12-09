@@ -5,16 +5,16 @@
   writer: the task runs on its owner's accesses, which the list below describes for its caller), a model of the catalog
   (`agent_hub.models.allowed.check`) behind the feature gate `task.model` (`require_feature`; clearing always passes),
   the audit row `task.model {model_id}` (none for an unchanged value),
-  the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions, which give the new model to
-  the main session from its next turn (ADR-641 section 3). The pattern of `PUT /v1/tasks/{task}/github-identity`
-  (`agent_hub.github.routes.set_task_identity`).
+  the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions (the new model serves the
+  task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791). The
+  pattern of `PUT /v1/tasks/{task}/github-identity` (`agent_hub.github.routes.set_task_identity`).
 - `org_models(connection, org, user, *, now, window, platform, catalog)`: `GET /v1/orgs/{org}/models` - the caller's
   default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
   prices and, per access, whether it offers the model now and why not:
   * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
     subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the token files of the
-    platform devices the verified platform log grants the organization, ADR-079, and the further subscriptions shared
-    with the organization or, while it is granted, with the operator's pool, ADR-090 section 3, `shared_with`):
+    platform devices the verified platform log grants the organization, ADR-079, and the further subscriptions the one
+    rule of list and placement releases for the organization, ADR-788, `shared_with`):
     `not_offered` when the catalog does not allow the model for `subscription`,
     `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
     that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
@@ -67,6 +67,7 @@ from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, audit
 from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import reading_of
 from agent_hub.tasks.service import task_for_write
 
@@ -196,19 +197,18 @@ def _operator(files: list[dict[str, Any]] | None, model: str, now: datetime) -> 
 
 
 SHARED_WITH = (
-    "SELECT q.windows, q.unreadable FROM hub.subscription_use u"
-    " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
-    " LEFT JOIN hub.subscription_quota q ON q.credential_id = u.credential_id"
-    " WHERE u.orgs ? %(org)s OR (u.pool AND %(granted)s) ORDER BY u.credential_id"
+    "SELECT q.windows, q.unreadable FROM unnest(%(ids)s::uuid[]) r(id)"
+    " LEFT JOIN hub.subscription_quota q ON q.credential_id = r.id ORDER BY r.id"
 )
 
 
-def shared_with(connection: Connection, org: UUID, granted: bool) -> list[dict[str, Any]]:
-    """The further subscriptions the organization's pool serves besides the operator's token files (ADR-090 section 3,
-    the mirrored `use`: shared with the organization, or with the operator's pool while the organization is granted
-    it), as pool entries with their newest reading (`subscription_quota`). One without a reading, or whose reading is
-    unreadable, counts as usable: the runner tries it (`agent_runner.model.operator.Pool`)."""
-    rows = connection.execute(SHARED_WITH, {"org": str(org), "granted": granted}).fetchall()
+def shared_with(connection: Connection, org: UUID, platform: PlatformState | None) -> list[dict[str, Any]]:
+    """The further subscriptions the organization's pool serves besides the operator's token files: those the one rule
+    of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
+    ADR-788), as pool entries with their newest reading (`subscription_quota`). One without a reading, or whose reading
+    is unreadable, counts as usable: the runner tries it (`agent_runner.model.operator.Pool`)."""
+    ids = [release.id for release in released_in(connection, [str(org)], platform)]
+    rows = connection.execute(SHARED_WITH, {"ids": ids}).fetchall()
     return [
         {"state": USABLE, "windows": [] if windows is None or unreadable else list(windows), "until": None}
         for windows, unreadable in rows
@@ -312,7 +312,7 @@ def org_models(
         (user,),
     ).fetchone()
     granted = platform is not None and platform.operator_subscribed(str(org))
-    shared = shared_with(connection, org, granted)
+    shared = shared_with(connection, org, platform)
     pool = (quotas.operator_files(connection, org) if granted else []) + shared
     accesses = {
         "preference": "auto" if settings is None else settings[0],

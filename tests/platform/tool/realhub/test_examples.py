@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.http import limits
 from agent_platform import cli, creds, lookup
 from agent_runner.crypto.ids import uuid7
 from tests.platform.tool.conftest import Tool, make_tool
@@ -38,6 +39,7 @@ EXCEPTIONS = {
     "claude service install": "installs a login item of this computer (test_claude)",
     "claude service remove": "removes the login item of this computer (test_claude)",
     "claude watch": "runs until it is stopped (test_claude)",
+    "window log": "follows the task live until its window closes (test_window, test_window_realhub)",
     "claude login": "starts the Claude Code login, which a person approves in the browser (test_claude)",
     "claude setup-token": "starts `claude setup-token`, which a person approves in the browser (test_claude)",
     "community serve": "a server on stdin and stdout for a chat program (test_community)",
@@ -46,9 +48,15 @@ EXCEPTIONS = {
     "passkey add": "opens the user's browser for the new passkey (test_security)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
+    "window install": "without --org it needs an account of one organization; this one has several (test_window)",
+    "window new": "without --org it needs an account of one organization; this one has several (test_window)",
+    "optimize adopt": "takes the answer of a process analysis task, which this account has none of (test_optimize)",
+    "task view delete": "removes the view `Security` that the other view examples use (test_jira_realhub)",
+    "telegram-prompt": "the guest's own command in the hosted orchestrator's session VM, its input from the guest and "
+    "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
 }
 # Commands that change the account for the ones after them: run in this order at the end.
-LAST = ("task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
+LAST = ("task view rename", "task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
 REFUSED = {"invalid_argument", "internal"}
 HUB_REFUSED = {"request_invalid", "invalid_argument", "internal"}
 PLACEHOLDER = re.compile(r"<[^<>]*>|\$[A-Z]+|…|https://agent\.dfx\.swiss")
@@ -173,9 +181,12 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<invitation link>": str(second["invite_link"]),
         "<your user's name>": "Ada",
         "<name>": "Carol",
+        "<model_id>": "default",  # `task model`: clears the task's own model (an ID the hub offers depends on it)
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",
+        "$TOKEN": "123456789:" + "A" * 35,  # a bot token of the form (`forms.TOKEN_PATTERN`), obviously fake
+        "<telegram_user_id>": "42",  # a Telegram account the bot does not name: refused on the merits
         "…": "Also the logout",
         "<author>": bob_id,
         "recovery_code": str(moved["recovery_code"]),
@@ -189,6 +200,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<run_id>": "tr-" + "0" * 12,
         "<browser_id>": "br-" + "0" * 12,
         "<vm_id>": "vm-" + "0" * 8,  # an unknown VM: refused on the merits (KOR-70)
+        "<account id>": "0123456789abcdef" * 2,  # a Cloudflare account: 32 hex digits (ADR-524)
+        "<project>": "docs-site",  # a Cloudflare Pages project name
         "https://agent.dfx.swiss": real.origin,
     }, ada
 
@@ -196,6 +209,10 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
 def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
     # a device request the device double never answers (`credentials check`) waits one second, not its default 60
     monkeypatch.setattr(creds, "DEFAULT_WAIT_S", 1)
+    # the examples run back to back, far faster than any person: without the limit of an agent's key each one is judged
+    # on its merits (the tool waits out a `429 rate_limited`, `agent_platform.hub`, so at 600 a minute the run would
+    # take minutes; a refusal for the rate is no answer of an example)
+    monkeypatch.setitem(limits.PER_MINUTE, "agent", 1_000_000)
     values, ada = account(real)
     found = commands()
     order = [name for name in found if name not in EXCEPTIONS and name not in LAST] + list(LAST)

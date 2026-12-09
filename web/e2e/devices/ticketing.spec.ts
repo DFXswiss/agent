@@ -28,6 +28,14 @@ async function openTasks(page: Page): Promise<void> {
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
+/** Opens the card that owns the secondary task filters when the current screen has it collapsed. */
+async function openMoreFilters(page: Page): Promise<void> {
+  const more = page.getByTestId('tasks.filters.more');
+  if ((await more.count()) === 0 || (await more.getAttribute('open')) !== null) return;
+  await more.locator('summary').click();
+  await expect(more).toHaveAttribute('open', '');
+}
+
 /** No layout problem and no horizontal scroll of the page. */
 async function fits(page: Page): Promise<void> {
   expect(await layoutProblems(page)).toEqual([]);
@@ -199,6 +207,7 @@ test('defines fields, labels and links, shows the history and the table of the l
 
   // the dashboard filters by label
   await openTasks(page);
+  await openMoreFilters(page);
   const rows = page.getByTestId('tasks.row');
   const labelFilter = page.getByTestId('tasks.filter.label');
   const backend = page.getByTestId('tasks.filter.label.picker.option').and(page.getByLabel('Backend'));
@@ -300,6 +309,7 @@ test('defines fields, labels and links, shows the history and the table of the l
 
   // the list grouped by topic in one click: the security tasks stand apart from every other task
   await page.getByTestId('tasks.mode.list').click();
+  await openMoreFilters(page);
   await page.getByTestId('tickets.filter.topic').selectOption('');
   await page.getByTestId('tasks.group.topic').click();
   await expect(page.getByTestId('tasks.group.header').first()).toHaveText('▾Security (2)');
@@ -375,6 +385,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   });
 
   // the table of the topic with both fields and the creation time
+  await openMoreFilters(page);
   await page.getByTestId('tickets.filter.topic').selectOption({ label: 'Ops' });
   await page.getByTestId('tasks.mode.table').click();
   await page.getByTestId('table.columns').click();

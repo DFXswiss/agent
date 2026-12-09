@@ -41,6 +41,16 @@ def test_an_imap_reply_follows_its_record(mail: Mail, imap_session: Callable[...
 
 
 @pytest.mark.usefixtures("slow_recorder")
+def test_the_bye_of_logout_follows_its_record(mail: Mail, imap_session: Callable[..., Wire]) -> None:
+    """imaplib's logout() returns at the untagged BYE before the tagged reply: test_legacy.py reads the journal."""
+    client = imap_session()
+    client.send("z LOGOUT\r\n")
+    assert client.line() == "* BYE mail double logging out\r\n"
+    assert last_path(mail) == "LOGOUT"
+    assert client.line() == "z OK LOGOUT completed\r\n"
+
+
+@pytest.mark.usefixtures("slow_recorder")
 def test_an_smtp_reply_follows_its_record(mail: Mail, wire: Callable[..., Wire]) -> None:
     client = wire(mail.double.smtp.host, mail.double.smtp.port)
     assert client.line().startswith("220 ")

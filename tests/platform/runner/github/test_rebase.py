@@ -54,6 +54,7 @@ class Git:
         self.on_read_ref: Callable[[], None] | None = None
         self.wrong_tree = False  # answers a new tree with another SHA than git computes
         self.wrong_blob = False  # answers a new blob with another SHA than git computes
+        self.inline_refused = False  # refuses a new tree that carries a text inline (`422`)
         self.verify = True  # answers `GET /commits/{sha}` with GitHub's verification (FIX-03); False: 404
 
     def blob(self, text: str) -> tuple[str, str]:
@@ -169,9 +170,13 @@ class Git:
         return httpx.Response(200, json={"tree": items, "truncated": False})
 
     def _new_tree(self, body: dict[str, Any]) -> httpx.Response:
+        if self.inline_refused and any("content" in entry for entry in body["tree"]):
+            return httpx.Response(422, json={"message": "Invalid tree"})
         files = dict(self.trees[body["base_tree"]])
         for entry in body["tree"]:
-            if entry["sha"] is None:
+            if "content" in entry:  # a text inline, as GitHub stores it (ADR-809 section 2)
+                files[entry["path"]] = (entry["mode"], self.blob(entry["content"])[1])
+            elif entry["sha"] is None:
                 files.pop(entry["path"], None)
             else:
                 files[entry["path"]] = (entry["mode"], entry["sha"])
@@ -543,11 +548,33 @@ def test_a_file_both_sides_changed_merges_line_by_line() -> None:
     assert git.blobs[tree["a"][1]].decode() == "0\n1\n2\nthree\n"
 
 
+def test_a_merged_text_goes_inline_into_the_tree_without_a_blob_of_its_own() -> None:
+    """ADR-809 section 2: the text both sides changed is written inline in the replayed commit's tree, so a rebase
+    of text files costs a tree and a commit per replayed commit, not one more write per merged file."""
+    git, _c = top_line()
+    result = run(git)
+    writes = [seen for seen in git.seen if seen.startswith(("POST", "PATCH"))]
+    assert not [seen for seen in writes if seen.endswith("/git/blobs")]
+    trees, commits = writes.count(f"POST /repos/{FORK}/git/trees"), writes.count(f"POST /repos/{FORK}/git/commits")
+    assert trees == commits == result["commits"]
+
+
+def test_a_text_github_refuses_inline_goes_as_a_blob() -> None:
+    git, _c = top_line()
+    git.inline_refused = True
+    result = run(git)
+    tree = git.trees[git.commits[result["new_sha"]]["tree"]]
+    assert git.blobs[tree["a"][1]].decode() == "0\n1\n2\nthree\n"
+    assert f"POST /repos/{FORK}/git/blobs" in git.seen
+
+
 def test_a_blob_github_stores_differently_is_refused() -> None:
     git, c = top_line()
+    git.inline_refused = True  # so the merged text goes as a blob
     git.wrong_blob = True
     assert fails(git).code == "tree_mismatch"
     assert (git.refs[(FORK, "feat")], git.patches) == (c["c2"], [])
+    assert not [seen for seen in git.seen if seen == f"POST /repos/{FORK}/git/commits"]  # nothing was committed
 
 
 def test_a_message_that_is_no_text_is_refused() -> None:
@@ -556,9 +583,7 @@ def test_a_message_that_is_no_text_is_refused() -> None:
         async with client_for(git) as github:
             item = {"commit": {"author": git.commits[c["c1"]]["author"].api(), "message": None}}
             with pytest.raises(GitHubError):
-                await rebase._replay(
-                    context(git, {}), github, item, parent=c["u1"], tree=git.commits[c["u1"]]["tree"], entries=[]
-                )
+                await rebase._replay(context(git, {}), github, item, parent=c["u1"], tree=git.commits[c["u1"]]["tree"])
 
     asyncio.run(main())
 

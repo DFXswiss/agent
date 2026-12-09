@@ -31,5 +31,8 @@
   "chosen-device": "Gerät",
   "assign-device": "Gerät zuweisen",
   "ask-admin": "Ein Admin der Organisation kann eines zuweisen.",
-  "choose-automatic": "Automatisch wählen"
+  "choose-automatic": "Automatisch wählen",
+  "code.expires": "Der Code läuft in {time} ab.",
+  "code.expired": "Der Code ist abgelaufen.",
+  "code.expires.announce": "Der Code läuft in weniger als {minutes} Min. ab."
 }

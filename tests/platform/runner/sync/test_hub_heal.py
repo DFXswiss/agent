@@ -52,7 +52,7 @@ def test_a_rebuilt_lane_is_logged_and_audited_at_the_hub(harness: Harness) -> No
             client = env.sync.client
             for _ in range(2):
                 with pytest.raises(HubTransportError):
-                    await client.request("GET", "/v1/device/state?wait=0")
+                    await client.request("GET", "/v1/device/inbox")
             assert not stuck.stuck
             line = f"runner.alert {REBUILT_ALERT} lane=control failures=2 seconds=0 cause=PoolTimeout"
             assert line in env.log()
