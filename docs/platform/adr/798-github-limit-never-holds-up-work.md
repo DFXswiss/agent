@@ -323,7 +323,9 @@ epoch of the platform key (ADR-470; label `platform-github-delivery`, bound to t
 it holds. Before the first epoch is certified the hub keeps nothing routed, and a device that does not hold the epoch
 of a delivery (or whose ciphertext does not open) applies nothing for it: the slow fallback covers both, as for a
 delivery that never came. So an organization's repositories, commits and pull requests are known to the platform
-devices that already serve them, never to the hub's database or a copy of it.
+devices that already serve them, never to the hub's database or a copy of it. The deliveries `0100_github_webhooks`
+stored in the clear lose those fields in `0101_github_delivery_sealed`, which drops the columns and rewrites the table,
+so its files keep no dropped value; the write-ahead log and the physical backups of before age out on their own.
 
 The executor (`agent_runner.github.events`) reads the feed on every hint and at least every minute (a hint may be lost:
 the hub never queues one). Its first read starts at the current end: what happened before is in no kept answer of the

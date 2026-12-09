@@ -6,11 +6,14 @@
 -- certificate of `epoch` of the platform key (`hub.platform_key`), opened by the platform devices that read the feed;
 -- both NULL when no epoch is certified or the delivery names nothing to route by.
 --
--- The four plaintext columns are dropped, and with them the plaintext the hub stored before: those deliveries stay in
--- the feed with their event, action and times only, which a device routes as an event that names nothing (the slow
--- fallback poll covers what they changed). A hub of the previous code that still writes the dropped columns during the
--- rollout gets its insert refused; GitHub's delivery is then answered with an error and the fallback covers it too.
--- The grants stay as they are (no DELETE).
+-- The four plaintext columns are dropped: the deliveries stored before stay in the feed with their event, action and
+-- times only, which a device routes as an event that names nothing (the slow fallback poll covers what they changed).
+-- `DROP COLUMN` only hides a column and the table is append-only (its rows are never rewritten), so the migration then
+-- rewrites the table (`CLUSTER`, in this transaction, under a short exclusive lock of a small table): the new files hold
+-- no dropped value. The old values are still in the write-ahead log and in physical backups taken before; they age out
+-- with them. A hub of the previous code that still writes the dropped columns during the rollout gets its insert
+-- refused; GitHub's delivery is then answered with an error and the fallback covers it too. The grants stay as they
+-- are (no DELETE).
 
 ALTER TABLE hub.github_delivery
   ADD COLUMN epoch integer CHECK (epoch >= 1),
@@ -20,3 +23,6 @@ ALTER TABLE hub.github_delivery
   DROP COLUMN head_sha,
   DROP COLUMN number,
   DROP COLUMN state;
+
+CLUSTER hub.github_delivery USING github_delivery_pkey;
+ALTER TABLE hub.github_delivery SET WITHOUT CLUSTER;
