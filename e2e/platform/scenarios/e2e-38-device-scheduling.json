@@ -1,9 +1,9 @@
 {
   "name": "e2e-38-device-scheduling",
-  "description": "E2E-38: tasks in a workgroup with two devices (capacity-based choice, the sticky running VM, the stopped VM) and one in a workgroup with only one of them assigned.",
+  "description": "E2E-38: one task in a workgroup with two devices (the device with the lowest stored load score, the smaller device ID among equal scores) and four in a workgroup that first has only one of them assigned (only assigned devices, its running VM, its stopped VM) and then both (the lower score wins, the running VM attracts nothing).",
   "steps": [
     {
-      "id": "capacity",
+      "id": "lowest-score",
       "expect": {
         "user_text_contains": "E2E38-FIRST",
         "has_tools": true,
@@ -14,41 +14,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Most capacity kz38-answer-f1g3h5."
-          }
-        ]
-      }
-    },
-    {
-      "id": "sticky",
-      "expect": {
-        "user_text_contains": "E2E38-STICKY",
-        "has_tools": true,
-        "has_tool_result": false,
-        "stream": true
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "Same VM kz38-answer-j7k9l2."
-          }
-        ]
-      }
-    },
-    {
-      "id": "stopped",
-      "expect": {
-        "user_text_contains": "E2E38-STOPPED",
-        "has_tools": true,
-        "has_tool_result": false,
-        "stream": true
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "Restarted VM kz38-answer-m3n5b7."
+            "text": "Lowest score kz38-answer-f1g3h5."
           }
         ]
       }
@@ -71,9 +37,9 @@
       }
     },
     {
-      "id": "sticky-against-capacity",
+      "id": "running-vm",
       "expect": {
-        "user_text_contains": "E2E38-STICKY-PLATFORM",
+        "user_text_contains": "E2E38-SAME-VM",
         "has_tools": true,
         "has_tool_result": false,
         "stream": true
@@ -82,7 +48,41 @@
         "content": [
           {
             "type": "text",
-            "text": "Running VM wins kz38-answer-t8y1u3."
+            "text": "Same VM kz38-answer-j7k9l2."
+          }
+        ]
+      }
+    },
+    {
+      "id": "stopped-vm",
+      "expect": {
+        "user_text_contains": "E2E38-STOPPED",
+        "has_tools": true,
+        "has_tool_result": false,
+        "stream": true
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Restarted VM kz38-answer-m3n5b7."
+          }
+        ]
+      }
+    },
+    {
+      "id": "lower-score-against-running-vm",
+      "expect": {
+        "user_text_contains": "E2E38-LOWER-SCORE",
+        "has_tools": true,
+        "has_tool_result": false,
+        "stream": true
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Lower score wins kz38-answer-t8y1u3."
           }
         ]
       }
