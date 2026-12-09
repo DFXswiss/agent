@@ -475,7 +475,7 @@
 
 ### CR-28  Which key requests the issuer admits
 - where: `src/agent_runner/dfxkeys/issuer.py` `Issuer.requests` (274), `Issuer.refusal` (307), `Issuer.issue` (345)
-- names: `agent_runner.dfxkeys.issuer:Issuer.requests`, `agent_runner.dfxkeys.issuer:Issuer.refusal`, `agent_runner.dfxkeys.issuer:Issuer.issue`, `agent_runner.dfxkeys.issuer:DEFAULT_MAX_PER_ORG`, `agent_runner.dfxkeys.issuer:DEFAULT_MAX_KEYS`, `agent_runner.config:DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD`
+- names: `agent_runner.dfxkeys.issuer:Issuer.requests`, `agent_runner.dfxkeys.issuer:Issuer.refusal`, `agent_runner.dfxkeys.issuer:Issuer.issue`, `agent_runner.dfxkeys.issuer:DEFAULT_MAX_PER_ORG`, `agent_runner.dfxkeys.issuer:DEFAULT_MAX_KEYS`, `agent_runner.config:DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD`, `agent_runner.config:_MAX_DFX_KEY_HEADROOM_MICRO_USD`
 - kind: admit, threshold, local-state
 - decides: refusal with `no_headroom`, `device_has_key`, `org_limit` (50), `issuer_limit` (1000), `day_limit`; the key's limit is `min(headroom, cap 5 USD, room left today)`.
 - inputs: the hub's request list, `runner.dfx_key_issued` (this issuer's own rows), `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG`, `AGENT_RUNNER_DFX_KEY_MAX_KEYS`, `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD`.

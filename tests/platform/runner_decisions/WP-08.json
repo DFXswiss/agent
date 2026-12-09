@@ -1,10 +1,13 @@
 {
-  "ceiling": 18,
+  "ceiling": 19,
   "names": {
     "agent_runner.operations.cli": {
       "MAX_WAIT_S": "SE-51",
       "POLL_S": "SE-51",
       "WAIT_S": "SE-51"
+    },
+    "agent_runner.operations.dedupe": {
+      "WINDOWS": "SE-50"
     },
     "agent_runner.operations.drain": {
       "MAX_DRAIN_S": "SE-51"

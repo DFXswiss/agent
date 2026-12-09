@@ -348,6 +348,7 @@
       "WG_WAIT_NOTED_S": "format"
     },
     "agent_runner.vm.lima": {
+      "DEFAULT_TIMEOUTS": "transport",
       "EXIT_TIMEOUT": "format"
     },
     "agent_runner.vm.pool": {

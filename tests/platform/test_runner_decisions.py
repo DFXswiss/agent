@@ -100,8 +100,11 @@ CONSTANT_WORDS = re.compile(
 )
 """A numeric constant whose name says that it is a time, a count of tries or a threshold."""
 
-NUMBER_CALLS = frozenset({"timedelta", "float", "int", "round", "ceil", "floor", "min", "max", "len", "sum"})
-"""Calls whose result is a number when their arguments are numbers or names."""
+NUMBER_CALLS = frozenset(
+    {"timedelta", "float", "int", "round", "ceil", "floor", "min", "max", "len", "sum"}
+    | {"MappingProxyType", "tuple", "list", "frozenset", "dict"}
+)
+"""Calls whose result is a number, or a schedule of numbers, when their arguments are numbers or names."""
 
 SIZE_WORDS = re.compile(r"(^|_)(BYTES|CHARS|LEN|LENGTH|SIZE|KIB|MIB|GIB|LINES|ITEMS|DEPTH)($|_)")
 """A constant named after a size: a memory or buffer bound, not a decision (it is not flagged)."""
@@ -121,9 +124,10 @@ class Hit:
 
 
 def _numeric(node: ast.expr) -> bool:
-    """A number, a value derived from names (`3 * POLL_S`, `LINK_WAIT_S`, `math.ceil(…)`), or a schedule of them: a
-    tuple, list or set, a dict whose values are such, or the `len` or `sum` of a name (`len(BACKOFF_S)`). A name
-    counts as a number because the scan cannot know its value; a name that is no number is listed with its reason."""
+    """A number, a value derived from names (`3 * POLL_S`, `LINK_WAIT_S`, `math.ceil(…)`, `len(BACKOFF_S)`), or a
+    schedule of them: a tuple, list or set, a dict whose values are such, or one of `NUMBER_CALLS` of them
+    (`MappingProxyType({...})`). A name counts as a number because the scan cannot know its value; a name that is no
+    number is listed with its reason."""
     if isinstance(node, ast.Constant):
         return isinstance(node.value, int | float) and not isinstance(node.value, bool)
     if isinstance(node, ast.Name | ast.Attribute):
@@ -611,6 +615,9 @@ def test_the_scan_finds_a_seeded_decision(tmp_path: Path) -> None:
         ("LIMIT_ATTEMPTS = MAX_ATTEMPTS + math.ceil(A_S / B_S)", {"LIMIT_ATTEMPTS"}),
         ("START_DELAYS = (1, 5, 30)", {"START_DELAYS"}),
         ("READY_TIMEOUTS = [1, 2]", {"READY_TIMEOUTS"}),
+        ("X_WINDOWS = MappingProxyType({'a': 1})", {"X_WINDOWS"}),
+        ("X_INTERVALS = list((1, 2))", {"X_INTERVALS"}),
+        ("X_WINDOWS = MappingProxyType({'a': 'b'})", set()),
         ("X_TIMEOUT: float = 5.0", {"X_TIMEOUT"}),
         ("X_TIMEOUT: float", set()),
         ("A_S, B_S = 1, 2", {"A_S", "B_S"}),
