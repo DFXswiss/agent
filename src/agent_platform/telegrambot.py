@@ -30,7 +30,8 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   five of them, so no stranger who writes to the bot ends the user's link.
 - `telegram unlink TELEGRAM_USER_ID`: the stored record opened, the account left out and sealed again as the next
   version (`not_found` with reason `account_not_linked` when it is not linked); a record that changed meanwhile is read
-  again, so a concurrent link is never lost.
+  again, so a concurrent link is never lost. The write names the stored bot again, so a bot another account's claim
+  holds meanwhile is `bot_in_use`, as for `connect`.
 - `telegram disconnect`: `DELETE /v1/me/credentials/telegram_bot` (a missing record counts as done).
 """
 
@@ -246,10 +247,15 @@ def _unlink_once(account: Account, telegram_user: int) -> dict[str, Any]:
 
 def unlink(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     telegram_user = args.telegram_user_id
-    for _attempt in range(WRITE_ATTEMPTS):
-        stored = _unlink_once(account, telegram_user)
-        if stored is not CHANGED:
-            return {**stored, "unlinked": telegram_user}
+    try:
+        for _attempt in range(WRITE_ATTEMPTS):
+            stored = _unlink_once(account, telegram_user)
+            if stored is not CHANGED:
+                return {**stored, "unlinked": telegram_user}
+    except PlatformError as error:
+        # the write names the stored bot again: when another account's device confirmed that bot after this record
+        # stored it unclaimed, that account's claim holds it and the hub refuses the write as for `connect`
+        raise _refused_bot(error) from None
     raise PlatformError("hub_refused", hub_error="version_conflict")
 
 

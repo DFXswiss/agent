@@ -521,6 +521,29 @@ def test_unlink_builds_again_on_a_record_that_changed_meanwhile(
     assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [888, 999, 111]
 
 
+def test_unlink_of_a_bot_another_account_claimed_meanwhile_is_in_use(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """The next version names the stored bot again: once another account's device confirmed the same bot (its row
+    claims it, while this record only names it), the hub's `409 id_conflict` (`bot_in_use`) is `bot_in_use`, as for
+    `connect`, and nothing is written."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    with_accounts(tool, hub, device, 555)
+    other_user = hub.add_user()
+    other = make_tool(tmp_path / "other")
+    pair_user(other, hub, other_user)
+    assert connect(other, "--confirm-notice")[0] == 0
+    fake.state(hub).claimed.add(other_user.id)
+    stored = hub.credentials[(account.id, telegrambot.KIND)]["version"]
+    code, refused = tool.run("telegram", "unlink", "555")
+    assert (code, refused["error"]) == (1, "bot_in_use")
+    assert "@BotFather" in refused["next"]
+    assert hub.credentials[(account.id, telegrambot.KIND)]["version"] == stored
+    assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [555]
+    no_token_anywhere(hub, refused)
+
+
 def test_disconnect_deletes_the_record_and_counts_a_missing_one_as_done(
     tool: Tool, hub: HubFake, account: User
 ) -> None:

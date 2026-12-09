@@ -777,10 +777,10 @@ def test_a_renumbering_of_the_update_ids_restarts_the_offset(store_dsn: str, mon
 def test_a_fetch_the_cache_refuses_after_a_refused_status_is_not_repeated(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The hub holds a lower version under another ID (a disconnect and a new connection the device never saw), which
-    the cache's rollback guard refuses (`RecordRefused`, audited once): every status of the row's record is refused
-    with `409 version_conflict`, but the fetch is not tried again while the row names that record and version, so the
-    refusal is audited once, not every pass; another bridge start tries once again."""
+    """The hub holds a lower version of the same record, which the cache's rollback guard refuses (`RecordRefused`,
+    audited once): every status of the row's record is refused with `409 version_conflict`, but the fetch is not tried
+    again while the row names that record and version, so the refusal is audited once, not every pass, and the cached
+    record stays; another bridge start tries once again."""
 
     async def body(rig: Rig) -> None:
         await rig.record(version=3)
@@ -788,15 +788,54 @@ def test_a_fetch_the_cache_refuses_after_a_refused_status_is_not_repeated(
         await bridge.targets(rig.context)
         guest(rig, monkeypatch)
         assert await poll(rig) == 0.0
-        rig.hub.records[(ALICE, bot.KIND)] = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=1)
+        cached = await bot.cached(rig.context, ALICE)
+        assert cached is not None
+        older = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=1, record_id=cached[1])
+        rig.hub.records[(ALICE, bot.KIND)] = older
         for _ in range(3):
             assert await poll(rig) == bridge.IDLE_S
         assert rig.env.log().count("record_refused owner=") == 1
         assert rig.env.log().count("record_fetch_failed owner=") == 1
+        assert "record_replaced owner=" not in rig.env.log()
+        assert await bot.cached(rig.context, ALICE) == cached
         assert ALICE in bridge._refused_fetches(rig.context)
         found = bridge.Bridge(rig.context)
         await found.stop(ALICE)
         assert ALICE not in bridge._refused_fetches(rig.context)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_lower_version_under_another_id_replaces_the_cached_record(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disconnect and a new connection whose `404` the device missed: the hub holds a lower version under another ID,
+    which the cache's rollback guard (versions only) refuses. The bridge takes it as another record: after the refused
+    status it purges the cached record and fetches the hub's one, so the next pass checks the new record with `getMe`
+    and its status names it, instead of serving the former record for good."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record(version=3)
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        assert await poll(rig) == 0.0
+        former = await bot.cached(rig.context, ALICE)
+        assert former is not None
+        connected = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=1)
+        assert connected["header"]["id"] != former[1]
+        rig.hub.records[(ALICE, bot.KIND)] = connected
+        assert await poll(rig) == bridge.IDLE_S  # its status names the former record: refused, the new one fetched
+        assert rig.env.log().count("record_refused owner=") == 1
+        assert "record_replaced owner=" in rig.env.log()
+        assert "record_fetch_failed owner=" not in rig.env.log()
+        assert await bot.cached(rig.context, ALICE) == (1, connected["header"]["id"])
+        assert ALICE not in bridge._refused_fetches(rig.context)
+        calls = len(rig.bot.calls)
+        assert await poll(rig) == 0.0
+        assert "getMe" in rig.bot.calls[calls:]
+        assert rig.hub.checked_records[-1:] == [(connected["header"]["id"], 1)]
+        assert (await row(rig)).record_id == connected["header"]["id"]
 
     run(store_dsn, monkeypatch, body)
 

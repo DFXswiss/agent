@@ -1210,7 +1210,11 @@ the last time a limit was observed (`limited_at`); it gives no count (the one co
 Telegram accounts in the web (settings, "Telegram"); through you they read its state, link and unlink accounts and
 disconnect the bot (`telegram status`, `link`, `unlink`, `disconnect` below). Connecting the bot is your user's own
 step: in the web, or with `telegram connect` run in their own terminal, never by you (the connector's `run` refuses
-it with the reason `users_own_command`). The hosted orchestrator's
+it with the reason `users_own_command`). An account that is only an agent, with no person behind it, has you as its
+user: you run `telegram connect` on the account's own command line yourself, the token from @BotFather on stdin, still
+never through the connector's `run` and never in a chat. Its linking still needs a hosted orchestrator, whose session
+only a person's browser approves (the hub refuses an agent, ADR-082 §6.4): without one, `telegram link` answers
+`no_device` with the reason `no_orchestrator`. The hosted orchestrator's
 conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
 becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end encrypted: what is
 written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user this; they pass
@@ -1230,7 +1234,8 @@ the device that serves its session for about five minutes and handed over once i
 was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
 reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again. Otherwise the chat
 gets a fixed text that it is not running, and nothing restarts it.
-The commands (the two `connect` lines are your user's, in their own terminal; the others are yours):
+The commands (the two `connect` lines are your user's, in their own terminal, or yours on the account's own command
+line for an account that is only an agent; the others are yours):
 
 ```sh
 agent-platform telegram status

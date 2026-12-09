@@ -543,6 +543,40 @@ describe('TelegramView', () => {
     expect(hub.status).toEqual({ telegram: null });
   });
 
+  it('closes an open disconnect confirmation when the section reads again, and deletes nothing', async () => {
+    const { t, hub, d } = await page({
+      seed: async (h, w) => {
+        await h.seed(botBody({ accounts: [account(7)] }), { author: w.device });
+        h.hosted = orchestrator(w, 'running', w.device.id);
+      },
+    });
+    fireEvent.click(await screen.findByTestId('telegram.link'));
+    await screen.findByTestId('tglink.waiting');
+    // the confirmation is open while the link is still waiting
+    fireEvent.click(screen.getByTestId('telegram.disconnect'));
+    expect(screen.getByTestId('telegram.disconnect.yes')).toBeEnabled();
+    // from now on the hub's state of the bot answers only when the test lets it go: the reload stays in its read
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on('GET /v1/me/telegram', async () => {
+      await held;
+      return hub.status;
+    });
+    // the link ends: the section reads again, and the confirmation about what it showed before closes
+    await hub.seed(botBody({ accounts: [account(7), account(42)] }), { author: t.device, version: 2 });
+    await d.respond(0, { step: 'done' });
+    await waitFor(() => expect(screen.queryByTestId('telegram.disconnect.confirm')).toBeNull());
+    expect(screen.getByTestId('telegram.disconnect')).toBeDisabled();
+    release();
+    expect(await screen.findByTestId('telegram.account.42')).toBeVisible();
+    expect(screen.getByTestId('telegram.disconnect')).toBeEnabled();
+    expect(screen.queryByTestId('telegram.disconnect.confirm')).toBeNull();
+    // nothing was deleted: the record of the link stays
+    expect(hub.stored!.version).toBe(2);
+  });
+
   it.each([
     ['unchecked', 'Waiting for the check: the device of the orchestrator checks the token with Telegram.'],
     ['ok', 'Connected: the bot receives the messages of linked accounts.'],

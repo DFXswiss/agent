@@ -320,7 +320,7 @@ function Accounts({
 }
 
 // `loading`: the section reads again; no Disconnect then, as no Remove (a click on what the section showed before could
-// delete a bot connected meanwhile, for example in another tab)
+// delete a bot connected meanwhile, for example in another tab), and an open confirmation closes
 function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly loading: boolean }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -328,7 +328,18 @@ function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // a reload that starts while the confirmation is open (a link that ended meanwhile, for example) closes it: it asked
+  // about what the section showed before the read (React's state adjusted during render, no effect)
+  const [reading, setReading] = useState(loading);
+  if (loading !== reading) {
+    setReading(loading);
+    if (loading && !busy) {
+      setAsking(false);
+      setFailure(null);
+    }
+  }
   const confirm = async () => {
+    if (loading) return;
     setBusy(true);
     setFailure(null);
     try {
@@ -374,7 +385,7 @@ function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly
               type="button"
               className={PRIMARY}
               onClick={() => void confirm()}
-              disabled={busy}
+              disabled={busy || loading}
               data-testid="telegram.disconnect.yes"
             >
               {t('telegram-bot.disconnect.yes')}
