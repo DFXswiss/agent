@@ -855,19 +855,28 @@ def dispatches(path: str) -> str:
     return f"/repos/{REPO}/actions/workflows/{path.rsplit('/', 1)[-1]}/dispatches"
 
 
+def run_count(path: str) -> str:
+    """GitHub's count of one workflow's runs, of any event, for the head."""
+    return f"/repos/{REPO}/actions/workflows/{path.rsplit('/', 1)[-1]}/runs?head_sha={HEAD}&per_page=1"
+
+
 def release_github(*, runs: list[dict[str, Any]] | None = None, tip: str = HEAD, **kwargs: Any) -> GitHub:
-    """The release pull request `develop` -> `staging` (number NUMBER, head HEAD) with `runs` for its head, of any
-    event; `tip` is the tip of `develop`."""
+    """The release pull request `develop` -> `staging` (number NUMBER, head HEAD) with `runs` of any event; `tip` is
+    the tip of `develop`. The list of all runs of the head is full of the default branch's other runs (every comment,
+    schedule and status run carries its tip), so a run of a held workflow is found only by its own count."""
     github = GitHub(**kwargs)
     github.pull["base"] = {"sha": BASE, "ref": "staging"}
     github.pull["head"] = {"sha": HEAD, "ref": "develop", "repo": {"full_name": REPO}}
     listed = runs or []
     pulls = [item for item in listed if item["event"] == "pull_request"]
     github.set(RUNS, 200, {"total_count": len(pulls), "workflow_runs": pulls})
-    github.set(ALL_RUNS, 200, {"total_count": len(listed), "workflow_runs": listed})
-    github.set(DEVELOP_TIP, 200, {"ref": "refs/heads/develop", "object": {"sha": tip}})
+    others = [run(100 + index, ".github/workflows/a38-guard.yml") for index in range(100)]
+    github.set(ALL_RUNS, 200, {"total_count": 100 + len(listed), "workflow_runs": others})
     for path in hold.CONFIG.workflows:
+        mine = [item for item in listed if item["path"] == path and item["head_sha"] == HEAD]
+        github.set(run_count(path), 200, {"total_count": len(mine), "workflow_runs": mine[:1]})
         github.set(dispatches(path), 204, None)
+    github.set(DEVELOP_TIP, 200, {"ref": "refs/heads/develop", "object": {"sha": tip}})
     return github
 
 
@@ -907,6 +916,31 @@ def test_a_release_pull_request_re_runs_its_held_runs_and_starts_only_what_never
         "rerun:2",
         "dispatch:platform-runner.yml",
     ]
+
+
+def test_a_held_run_hidden_among_the_default_branchs_other_runs_is_re_run_and_never_started_twice() -> None:
+    """Review 1 of #854: the head of the release pull request is the default branch's tip, whose list of runs fills
+    with the guard's and the release's runs; the held runs are found by each workflow's own count, never by that list,
+    so no workflow runs twice."""
+    github = release_github(
+        runs=[run(2, TEST, conclusion="success"), run(3, RUNNER, conclusion="success")], labels=CI_LABEL
+    )
+    held_jobs(github, 2)
+    held_jobs(github, 3)
+    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
+    github.set(f"/repos/{REPO}/actions/runs/3/rerun", 201, {})
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2", "rerun:3"]
+    assert not any("/dispatches" in post for post in github.posts)
+    assert f"GET {ALL_RUNS}" not in github.calls
+
+
+@pytest.mark.parametrize("data", [{"total_count": None}, {"total_count": "1"}, {}])
+def test_an_unreadable_run_count_starts_nothing(data: dict[str, Any]) -> None:
+    github = release_github(labels=CI_LABEL)
+    github.set(run_count(TEST), 200, data)
+    with pytest.raises(hold.HoldError, match=r"the run count of test\.yml is unreadable"):
+        hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER)
+    assert github.posts == []
 
 
 def test_a_release_branch_that_moved_on_is_not_started_by_hand() -> None:

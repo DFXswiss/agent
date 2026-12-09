@@ -543,6 +543,18 @@ def _rerun(api: Any, repo: str, held: Sequence[tuple[int, int]], dry_run: bool) 
     return writes
 
 
+def _has_run(api: Any, repo: str, path: str, sha: str) -> bool:
+    """Whether the workflow `path` has any run, of any event, for the commit `sha`: GitHub's count of that workflow's
+    runs for the commit (one read), so the runs of other workflows on the same commit - the default branch's tip
+    carries every comment, schedule and status run - never hide one."""
+    name = path.rsplit("/", 1)[-1]
+    data = _object(api.get_json(f"/repos/{repo}/actions/workflows/{name}/runs?head_sha={sha}&per_page=1"), "run list")
+    total = data.get("total_count")
+    if type(total) is not int:
+        raise HoldError(f"the run count of {name} is unreadable")
+    return total > 0
+
+
 def _release_pull_request(
     api: Any, config: HoldConfig, *, repo: str, pull: Mapping[str, Any], sha: str, dry_run: bool
 ) -> list[str]:
@@ -555,8 +567,7 @@ def _release_pull_request(
         return []
     head_ref = _object(pull.get("head"), "pull request head").get("ref")
     writes = _rerun(api, repo, _held_runs(api, config, repo=repo, sha=sha, head_repo=repo), dry_run)
-    ran = {run.get("path") for run in _runs(api, repo, f"head_sha={sha}") if run.get("head_sha") == sha}
-    missing = [path for path in config.workflows if path not in ran]
+    missing = [path for path in config.workflows if not _has_run(api, repo, path, sha)]
     if not missing:
         return writes
     ref = _object(api.get_json(f"/repos/{repo}/git/ref/heads/{head_ref}"), "head branch")
