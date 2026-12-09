@@ -64,6 +64,15 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   or none yet; `agent_hub.sessions.device_state`). The hub never deletes that record (rule E-66), so a closed task
   that is prompted again, or that continues on another device, still never starts outside Anthropic
   (`agent_runner.model.policy.logs_read`, taken by `model.access.logs_read` next to the local mark).
+- Across devices (a child placed on another device, ADR-631) that device learns `logs_read` only with its next
+  desired state, so a session of the task there may begin to resume onto another access between that fetch and the
+  hub's admission. The hub therefore checks the task's sessions twice: at the admission and again before it relays the
+  store's answer (`agent_hub.loki.routes._still_permitted`); a session that began to resume or moved outside the
+  permitted access meanwhile withholds the result (`rights_denied`; the attempt stays recorded `ok`, so `logs_read`
+  stays set and the session is held from then on). What remains is a resume the other device starts after the relay
+  and before its next desired state - its state reported to the hub only afterwards; it needs a hub-side lease on
+  resumes of a task with `logs_read` and is a known gap of this decision; it arises only while the hub places
+  children on another device (`AGENT_HUB_CAPACITY_MOVE`).
 
 ### 4. The query
 

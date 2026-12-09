@@ -7,7 +7,10 @@
   `run`) and records the outcome (`service.finish`, always once admitted: an unexpected failure is recorded as
   `upstream_error` before the request fails). The answer is `{outcome: "ok", result}` or `{outcome:
   "failed", code, message, retryable}`: the result exists only in this request's memory - nothing stores, caches or
-  logs it (the hub's request log names no body).
+  logs it (the hub's request log names no body). Before an answer of the store is relayed, the task's sessions are
+  checked again (`_still_permitted`): a session that began to resume or moved outside the permitted model access
+  while the query ran - on another device, which learns `logs_read` only with its next desired state - withholds the
+  result (`rights_denied`); the attempt stays recorded `ok`, so `logs_read` stays set (ADR-775 section 3).
 - `GET /v1/workgroups/{wg}/logs` (`wg:read`) and `PUT /v1/workgroups/{wg}/logs` (`org:admin`): the release and the
   record of the workgroup's log queries (`release`).
 
@@ -146,6 +149,12 @@ def _admit(context: HubContext, device: UUID, request: service.Request) -> Admis
             return failed(refused.code, refused.message, retryable=refused.retryable)
 
 
+def _still_permitted(context: HubContext, admission: Admission) -> bool:
+    """No session of the task began to resume or moved outside the permitted access while the query ran."""
+    with context.pool.connection() as connection:
+        return not service.outside_anthropic(connection, admission.operation.task_id)
+
+
 def _finish(context: HubContext, admission: Admission, outcome: str, entries: int) -> None:
     with context.pool.connection() as connection, connection.transaction():
         service.finish(connection, admission, outcome, entries, context.clock())
@@ -161,6 +170,8 @@ async def post_query(context: Context, principal: ActiveDevice, body: QueryReque
     outcome, entries = "upstream_error", 0
     try:
         outcome, entries, found = await run(cast(LokiLogin, context.config.loki), admitted)
+        if outcome == "ok" and not await asyncio.to_thread(_still_permitted, context, admitted):
+            found = failed("rights_denied", service.NOT_ANTHROPIC)  # recorded `ok`: the store answered the hub
     finally:
         await asyncio.to_thread(_finish, context, admitted, outcome, entries)
     return found

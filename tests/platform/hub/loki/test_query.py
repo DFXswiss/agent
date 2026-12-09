@@ -193,6 +193,39 @@ def test_an_ended_subagent_outside_anthropic_does_not_count(logs: Logs, store: L
     assert len(store.requests) == 1
 
 
+@pytest.mark.parametrize("change", ["resuming", "platform"])
+def test_a_session_that_leaves_the_permitted_access_while_the_query_runs_withholds_the_result(
+    logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """ADR-775 section 3: a child on another device learns `logs_read` only with its next desired state; one that began
+    to resume or moved outside the permitted access while the query ran gets nothing of the result."""
+    _task, session, operation = ready(logs)
+    child = new_id()
+    logs.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " model_access, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'suspended',"
+        " model_access, created_at FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    real = client.fetch
+
+    async def meanwhile(*args: Any) -> Any:
+        if change == "resuming":
+            logs.desk.execute("UPDATE hub.session SET state = 'resuming' WHERE id = %s", child)
+        else:
+            logs.desk.execute(
+                "UPDATE hub.session SET state = 'working', model_access = 'platform' WHERE id = %s", child
+            )
+        return await real(*args)
+
+    monkeypatch.setattr(client, "fetch", meanwhile)
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert len(store.requests) == 1
+    # recorded as the store answered it: the task keeps `logs_read`, so the child is held from its next desired state
+    assert logs.queries() == [(operation, 1, QUERY, 50, "backward", "ok", 3, True)]
+
+
 def test_without_a_login_the_hub_reads_nothing(ops: Ops, store: LogStore) -> None:
     logs = Logs(ops, store)
     _task, session, operation = ready(logs)
