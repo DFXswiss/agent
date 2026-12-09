@@ -93,8 +93,10 @@ challenge off as a sign-in. The authenticator shows the person no content, only 
 - **A dedicated approval passkey** (section 5): a credential of its own, named for its purpose, never used to sign in
   and never with PRF. A sign-in never asks for it, so an OS prompt that names it always means an approval; a sign-in
   credential produces nothing a target accepts, because it is in no allowed-signers list.
-- **At most one passkey approval counts** (target requirement T3, section 6): the target counts approvals of keys of the
-  type `sk-ecdsa-sha2-nistp256@openssh.com` (the passkeys) as at most one of its required approvals; the other one still
+- **At most one passkey approval counts** (target requirement T3, section 6): the target counts approvals of **platform passkey
+  keys** – type `sk-ecdsa-sha2-nistp256@openssh.com` with an `application` equal to the platform's RP ID – as at most
+  one of its required approvals (an ordinary FIDO key of an approver device has another `application` and is not
+  capped); the other one still
   comes from an approver device outside the platform, whose script shows the commit from its own fetch of `main`. A
   compromised platform can therefore at most add one approval to a commit, never deploy alone.
 - **The full commit SHA and the exact text to be signed** are on the page, above the confirm button, next to the
@@ -109,8 +111,9 @@ or the person. Platform passkeys offer no source the hub does not serve: their m
 mostly give no attestation a target could check. So for this residual "the platform can never make an approval" does
 not hold. What answers it:
 
-- **T3 again:** such a key is a passkey key (`sk-ecdsa-sha2-nistp256@openssh.com`), so it counts as at most one
-  approval, and the other one still comes from an approver device outside the platform. A compromised hub can add one
+- **T3 again:** the operators install a line the platform shows only when it is a platform passkey key (type
+  `sk-ecdsa-sha2-nistp256@openssh.com`, `application` the platform's RP ID; section 5), so a substituted key is one as
+  well and counts as at most one approval, and the other one still comes from an approver device outside the platform. A compromised hub can add one
   approval, never deploy alone, also with a substituted key.
 - **The fingerprint is compared outside the platform** (section 5), which catches a substitution only when the person
   reads the fingerprint on a device and at a time where the hub is not yet compromised; this narrows the window, it does
@@ -166,7 +169,7 @@ says so to its person, or asks another approver.
   `{branch}` = `main`, `{commit}`; the result must be the target's fixed four lines, at most 1024 bytes, printable
   ASCII), computes the signed-data blob and stores the request sealed under the workgroup key as an event of the task
   (`deploy.request`: `{request_id, operation_id, target, repository, commit_sha, deployed_sha, compare, status, namespace,
-  text, blob_sha256, approver, note, expires}`), so the hub sees its metadata only (§5). The registration carries, as
+  text, blob_sha256, approver, note, expires}`), so the hub sees its metadata only ([04-crypto.md](../spec/04-crypto.md) §7). The registration carries, as
   plaintext metadata the hub needs, `request_id`, `approver_id` and `expires` (as `person.request` carries its
   `assignee_id`). The request expires after 24 h.
 - **The session's answer** ends the operation: `succeeded` with `{request_id, url, expires, deployed_sha}` once the
@@ -240,7 +243,9 @@ instruction. Dedupe field: request_id; window 24 h. The same access check as the
    refused with the target's reason (printable ASCII, bounded, every value of the record replaced by `[hidden]`).
 
 Result: `{request_id, target, repository, commit_sha, delivered, approvals: {n, m}, reason}`. When approvals are still
-missing it says that the other approver signs on their own device. Steps 1–3 are retryable. After the push has left
+missing it says that the other approver signs on their own device. A refusal by the target ends the operation
+`failed` (`upstream_error` with the target's reason), which frees its dedupe slot, so the same approved signature can
+be delivered again once the cause is mended. Steps 1–3 are retryable. After the push has left
 the executor, two paths end the operation `timeout` without a retry, each with the same message of this type ("The
 push of the approval may have reached the target. Read `deploy.status` before you deliver again."):
 
@@ -256,8 +261,9 @@ A drain holds it like every executor, and it never runs longer than the push.
 target's status (deployed commit, dirty marks, approvals per pending commit with `n of m`, rollout state). With
 `commit_sha` and `wait_seconds` (0–600) it waits, querying every 30 s, until the deployed commit is `commit_sha`
 (`rollout: "rolled_out"`) or the target reports the rollout failed (`"failed"` with its reason), and otherwise answers
-the last state at the end of the wait (`"rolling"` or `"waiting_for_approvals"`). It changes nothing outside, so a
-restart retries it. The session follows the rollout with it after the delivery.
+the last state at the end of the wait (`"rolling"` or `"waiting_for_approvals"`). A restart while it waits
+ends it `timeout` (retryable) like every operation found `executing`; it changes nothing outside, so the session simply
+requests it again. The session follows the rollout with it after the delivery.
 
 **Audit.** The executor writes the audit item `deploy.approval` (target kind `credential`, target the `deploy_target`
 record) for every `deploy.approval_request` and `deploy.approval_deliver` that passed the access check:
@@ -315,7 +321,9 @@ values of the record that are secret never enter them (above).
 - The page then shows the **allowed-signers line** for the target's operators – `<principal>
   namespaces="<namespace>" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>`, the principal and namespace left for
   the operators to fill – and the key's SHA-256 fingerprint. The operators install it by hand on the target host after
-  comparing the fingerprint with the person on a channel outside the platform. The hub serves the page that shows the
+  comparing the fingerprint with the person on a channel outside the platform, and only when the line's key is of the
+  type `sk-ecdsa-sha2-nistp256@openssh.com` with the platform's RP ID as its `application` (any other line shown by the
+  platform is refused, because T3 would not cap it). The hub serves the page that shows the
   line, so this comparison narrows but does not close the enrollment residual of section 2. **The platform never
   writes a target's allowed-signers list.**
 - Deleting the approval credential is possible at any time; the page says that the line must also be removed from
@@ -329,7 +337,8 @@ implementation):
 - **T2** for a signature of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`, its script reads the flags and the
   origin from the signature and requires user verification (`0x04`), the exact origin of the platform and no
   `crossOrigin` true in the `clientDataJSON`; OpenSSH checks user presence itself.
-- **T3** counts approvals of `sk-ecdsa-sha2-nistp256@openssh.com` keys as at most one of its required approvals.
+- **T3** counts approvals of platform passkey keys (type `sk-ecdsa-sha2-nistp256@openssh.com` whose `application` is
+  the platform's RP ID) as at most one of its required approvals.
 - **T4** the status query names the deployed commit, the targets marked dirty (and their actions where it can), the
   approvals held per pending commit with their principals, and the rollout state with its reason.
 - **T5** the intake account stays restricted by its forced command to bundles, signatures and the status query, and
