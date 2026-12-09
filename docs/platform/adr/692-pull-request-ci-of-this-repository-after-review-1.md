@@ -11,8 +11,9 @@ instead of failing them, the release also starts on the label and on ready for r
 the state before), and `platform-static` is no longer held; extended by
 [ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): the gate delegates a head the platform CI checks (built
 switched off), the release workflow also starts on a commit status, and the release sweep cancels the runs of closed
-pull requests; amended by [ADR-863](863-heavy-suites-only-on-the-label-ci.md) (2026-12-09): the Review 1 comment no
-longer releases anything - only the label `CI` or a manual run starts the heavy suites
+pull requests; amended by [ADR-863](863-heavy-suites-only-by-manual-start.md) (2026-12-09): nothing is held or
+released any more - the heavy suites run only on an explicit manual start, never on a pull request event, a label or
+the Review 1 comment
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
