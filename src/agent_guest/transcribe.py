@@ -10,11 +10,11 @@ WAV, checks the decoded length again and prints the transcript. Nothing of it re
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
 root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
 private `/tmp` and no devices, a read-only system, the system call set of a service, at most `TASKS_MAX` tasks and
-files of at most `FILE_SIZE_MAX`, no core dump (which would hold the audio), `CPU_QUOTA` and `MEMORY_MAX`, ended after `TIMEOUT_SECONDS` (`RuntimeMaxSec`; the call
-itself gives up a little later). The audio goes in on stdin and the transcript comes back on stdout; neither is written
-to a log. A failure of any kind - the unit could not start, the decoder refused the audio, the engine failed or ran out
-of time, the output was empty - is `TranscribeFailed("untranscribable")`, audio longer than the bound
-`TranscribeFailed("voice_too_long")`.
+files of at most `FILE_SIZE_MAX`, no core dump (which would hold the audio), `CPU_QUOTA` and `MEMORY_MAX`, ended
+after `TIMEOUT_SECONDS` (`RuntimeMaxSec`; the call itself gives up a little later). The audio goes in on stdin and the
+transcript comes back on stdout; neither is written to a log. A failure of any kind - the unit could not start, the
+decoder refused the audio, the engine failed or ran out of time, the output was empty - is
+`TranscribeFailed("untranscribable")`, audio longer than the bound `TranscribeFailed("voice_too_long")`.
 
 `prompt_text(transcript)` is the prompt's text: the fixed first line `LINE`, a blank line and the transcript, cut to the
 agent tool's `PROMPT_MAX` characters with the fixed note `CUT` at its end.

@@ -374,5 +374,5 @@ def test_the_bounds_of_runner_and_guest_are_equal() -> None:
     # the runner waits for the guest's worst case - the transcription with its grace, then the tool's run - and the
     # margin of the guest's answer: it never gives up on a guest that is still within its own bounds
     worst = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS + guest_orchestrator.TOOL_TIMEOUT_SECONDS
-    assert guestlink.VOICE_TIMEOUT_S == worst + guestlink.TELEGRAM_MARGIN_S
+    assert worst + guestlink.TELEGRAM_MARGIN_S == guestlink.VOICE_TIMEOUT_S
     assert guestlink.TELEGRAM_MARGIN_S > 0
