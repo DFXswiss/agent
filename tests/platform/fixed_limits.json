@@ -583,6 +583,9 @@
   "src/agent_hub/subscriptions/sessions.py": {
    "SERVED_MAX": "answer"
   },
+  "src/agent_hub/models/limits.py": {
+   "LIMIT_KEY": "integer"
+  },
   "src/agent_hub/subscriptions/shared.py": {
    "SHARED_ANSWER": "answer"
   },
@@ -1258,8 +1261,14 @@
   "src/agent_runner/quota/renewal.py": {
    "MAX_EXPIRES_IN": "time"
   },
+  "src/agent_runner/quota/after_limit.py": {
+   "LIMITED": "external"
+  },
   "src/agent_runner/quota/further.py": {
    "limited": "time"
+  },
+  "src/agent_runner/quota/subscription.py": {
+   "limited_until": "time"
   },
   "src/agent_runner/reconcile/logs.py": {
    "MAX_PAGES": "time",
