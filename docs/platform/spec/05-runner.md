@@ -1848,7 +1848,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
   unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
-  route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
+  route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); the limit of one checkpoint
+  that a `quota_exceeded` of scope `object` names is kept in memory for that session, and a later checkpoint of the
+  session whose sealed size is above it is not sent at all (`refused`, log line `upload_skipped`); `404` after
+  accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a
