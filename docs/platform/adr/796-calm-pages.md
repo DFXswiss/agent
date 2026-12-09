@@ -178,8 +178,9 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   delivers, or the plain number of rows the hub delivered, or the number of those rows that carry one exact value of
   a field of the hub (a status, a category, a flag) or one of the values an existing shared predicate of the client
   names (the figure of `/subscriptions` that counts the subscriptions asking their owner to act counts the statuses
-  `login_needed` and `check_needed` of `asksOwner`, which the browser derives from the hub's `need` of the records
-  that verify, and from an older hub from an unreadable reading of a record holding a token) – never a threshold, a
+  `login_needed` and `check_needed` of `asksOwner` over every row of the page, a status the browser derives from what
+  the hub delivers – the `need` of a record, except one that does not verify, and the `readable` of a token file –
+  and, from an older hub, from an unreadable reading of a record holding a token) – never a threshold, a
   level or a sum the client makes up; sorting by a value of the hub is presentation. *Reason:* that 21 of 61
   subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
 
