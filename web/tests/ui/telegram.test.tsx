@@ -230,7 +230,8 @@ describe('TelegramView', () => {
     await waitFor(() =>
       expect(screen.getByTestId('telegram.connect.failed')).toHaveAttribute('data-code', 'forbidden'),
     );
-    expect(screen.getByTestId('telegram.connect.failed')).toHaveTextContent('The bot could not be connected:');
+    // the credential views' own text of a failed write (`credentials.save-failed`)
+    expect(screen.getByTestId('telegram.connect.failed')).toHaveTextContent(/^Saving failed: /);
     expect(hub.stored).toBeNull();
   });
 
@@ -306,13 +307,25 @@ describe('TelegramView', () => {
       await held;
       return hub.status;
     });
+    // a Remove starts before the load; its write waits until the test lets it go
+    let write = () => {};
+    const writing = new Promise<void>((resolve) => {
+      write = resolve;
+    });
+    t.client.on('PUT /v1/me/credentials/telegram_bot', async (body) => {
+      await writing;
+      return hub.put(body as Record<string, unknown>);
+    });
+    fireEvent.click(screen.getByTestId('telegram.account.7.remove'));
     // the link is done: the first reload starts and waits for the bot's state
     await hub.seed(botBody({ accounts: [account(7), account(42)] }), { author: t.device, version: 2 });
     await d.respond(0, { step: 'done' });
     expect(await screen.findByTestId('tglink.done')).toBeVisible();
     await waitFor(() => expect(asked).toBe(1));
-    // a Remove that finishes before that read ends reloads a second time
-    fireEvent.click(screen.getByTestId('telegram.account.7.remove'));
+    // while the section reads, no Remove starts a write on what it shows
+    expect(screen.getByTestId('telegram.account.7.remove')).toBeDisabled();
+    // the Remove finishes before that read ends (built once more on version 2) and reloads a second time
+    await act(async () => write());
     await waitFor(() => expect(asked).toBe(2));
     expect(hub.stored!.version).toBe(3);
     // the section keeps what it showed: no "loading" in its place, the flow and its outcome stay
@@ -323,6 +336,7 @@ describe('TelegramView', () => {
     await waitFor(() => expect(screen.queryByTestId('telegram.account.7')).toBeNull());
     expect(screen.getByTestId('telegram.account.42')).toHaveTextContent('Telegram user 42');
     expect(screen.getByTestId('tglink.done')).toBeVisible();
+    expect(screen.getByTestId('telegram.account.42.remove')).toBeEnabled();
   });
 
   it('keeps the flow of the tenth account open until it is closed, then offers no further link', async () => {
@@ -613,6 +627,10 @@ describe('TelegramView', () => {
   it('shows a record that does not open, which can be connected again or disconnected', async () => {
     const { hub } = await page({ seed: (h) => h.seed(botBody({ bot_id: 1 })) });
     expect(await screen.findByTestId('telegram.unverifiable')).toHaveAttribute('data-code', 'params_invalid');
+    // the credential list's text of an unverifiable record (`credentials.unverifiable.why`, `credentials.list.unused`)
+    expect(screen.getByTestId('telegram.unverifiable')).toHaveTextContent(
+      'Not verifiable (params_invalid): this record is not used. Connect the bot again or disconnect it.',
+    );
     expect(screen.getByTestId('telegram.notice')).toBeVisible();
     expect(screen.getByTestId('telegram.disconnect')).toBeVisible();
     expect(screen.queryByTestId('telegram.bot')).toBeNull();

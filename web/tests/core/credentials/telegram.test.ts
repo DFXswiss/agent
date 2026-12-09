@@ -398,8 +398,10 @@ describe('removeAccount', () => {
     expect(hub.puts[0]).toMatchObject({ expected_version: 2, bot_id: BOT_ID });
     expect(await hub.opened()).toEqual(botBody({ accounts: [account(2)] }));
     expect(hub.stored!.version).toBe(3);
-    // an account that is not linked changes nothing but the version
+    // an account the stored record does not name (removed meanwhile) writes nothing: no new version
     await removeAccount(t.context, 99);
+    expect(hub.puts).toHaveLength(1);
+    expect(hub.stored!.version).toBe(3);
     expect((await hub.opened()).accounts).toEqual([account(2)]);
   });
 

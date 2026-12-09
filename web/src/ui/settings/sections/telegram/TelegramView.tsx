@@ -189,7 +189,7 @@ function ConnectForm({
       )}
       {failure !== null && (
         <p role="alert" data-testid="telegram.connect.failed" data-code={failure}>
-          {t('telegram-bot.connect-failed', {
+          {t('credentials.save-failed', {
             // `bot_in_use` is a reason of `id_conflict` (contracts/common.json), not a code of the error catalog
             reason: failure === 'bot_in_use' ? t('telegram-bot.bot-in-use') : reason(failure),
           })}
@@ -248,9 +248,12 @@ function StatusLine({ status }: { readonly status: Status }) {
 function Accounts({
   record,
   onChanged,
+  loading,
 }: {
   readonly record: Extract<TelegramRecord, { status: 'verified' }>;
   readonly onChanged: () => void;
+  /** The section reads the record again: what it shows may be outdated, so no "Remove" starts a write on it. */
+  readonly loading: boolean;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -294,7 +297,7 @@ function Accounts({
               <button
                 type="button"
                 className={BUTTON}
-                disabled={removing !== null}
+                disabled={removing !== null || loading}
                 aria-busy={removing === item.userId}
                 onClick={() => void remove(item.userId)}
                 data-testid={`telegram.account.${item.userId}.remove`}
@@ -307,7 +310,7 @@ function Accounts({
       )}
       {failure !== null && (
         <p role="alert" data-testid="telegram.accounts.failed" data-code={failure}>
-          {t('telegram-bot.accounts.remove-failed', { reason: reason(failure) })}
+          {t('credentials.save-failed', { reason: reason(failure) })}
         </p>
       )}
       <TelegramLink username={record.botUsername} full={record.accounts.length >= MAX_ACCOUNTS} onLinked={onChanged} />
@@ -442,7 +445,10 @@ export function TelegramView() {
       {record?.status === 'unverifiable' && status !== null && (
         <>
           <p role="alert" className="text-red-800" data-testid="telegram.unverifiable" data-code={record.code}>
-            {t('telegram-bot.unverifiable', { code: record.code })}
+            {t('credentials.unverifiable.why', {
+              code: record.code,
+              why: `${t('credentials.list.unused')} ${t('telegram-bot.unverifiable.action')}`,
+            })}
           </p>
           <StatusLine status={status} />
           <ConnectForm onConnected={reload} />
@@ -465,7 +471,7 @@ export function TelegramView() {
           <p className="font-medium">{t('telegram-bot.status.title')}</p>
           <StatusLine status={status} />
           {reconnects(status) && <ConnectForm onConnected={reload} username={record.botUsername} />}
-          <Accounts record={record} onChanged={reload} />
+          <Accounts record={record} onChanged={reload} loading={state.kind === 'loading'} />
           <Disconnect onDone={reload} />
         </>
       )}

@@ -16,7 +16,8 @@
 //   another user's bot is `409 id_conflict` with `detail.reason` `bot_in_use`, refused here as `bot_in_use`. A new
 //   token of the same bot (the stored record opens and its `bot_id` is the new token's) keeps the linked accounts;
 //   another bot, no stored record or one that does not open starts with no account.
-// - `removeAccount`: the stored record opened, the account left out and sealed again as the next version.
+// - `removeAccount`: the stored record opened, the account left out and sealed again as the next version; nothing is
+//   written when the stored record does not name the account (no new version for nothing).
 // - Disconnecting is `deleteCredential` of `records.ts` with this kind, as for every record.
 // - A write that meets a concurrent one (`version_conflict`, `epoch_stale`) is built once more on the stored record.
 // - `loadTelegramStatus`: `GET /v1/me/telegram` - the state the hub keeps of the bot, shown as it is (E-58).
@@ -252,12 +253,14 @@ async function keptAccounts(
   }
 }
 
-/** Leaves the linked account `telegramUserId` out of the record (its next version). */
+/** Leaves the linked account `telegramUserId` out of the record (its next version); an account the stored record does
+ *  not name (removed meanwhile) writes nothing. */
 export async function removeAccount(context: RequestsContext, telegramUserId: number): Promise<void> {
   await retried(async () => {
     const record = (await fetchStored(context)) ?? refuse('not_found');
     const opened = await openStored(context, record);
     const accounts = opened.body.accounts.filter((item) => item.user_id !== telegramUserId);
+    if (accounts.length === opened.body.accounts.length) return;
     await put(context, opened.header, { ...opened.body, accounts });
   });
 }
