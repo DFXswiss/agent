@@ -40,7 +40,8 @@ changes the numbering; then, as after an open row, another chat or another link 
 not end that way, the read starts at the session's start or the first link again. A restart forgets the marks.
 
 **Gaps.** A draft lives one hour after the hub took it (`sync.outbox.prune`). A pending row of a linked chat whose
-message is no longer among the drafts (the read went on to the oldest draft without finding it) is marked `failed`,
+message is no longer among the drafts read (the read went on to the oldest draft without finding it: the draft is gone,
+or older than the read window `store.OUT_RETAIN_S` less `MARGIN`, which counts as gone) is marked `failed`,
 and that chat gets the fixed gap text (`texts.GAP`) once per gap, chat by chat (`_gaps`): a chat's rows are marked
 right before its text goes, so a crash in between sends nothing twice, and a text that fails otherwise is not tried
 again, like every fixed text (`inbound.send_fixed`). The bot's pause loses no gap text: while it holds, the pass stops
@@ -55,8 +56,9 @@ texts); `403` marks the message
 `blocked` for that chat and counts it; `401` sets the state `token_revoked` (the bridge stops polling and sending until
 the record changes); `400` fails the message for that chat (it would fail every time); a server error, a timeout or an
 unreachable Telegram keeps the message pending and waits `sync.backoff.Backoff` for that chat until its draft is gone
-(then a gap); an answer of the wrong form or a conflict waits the same way and fails the message for that chat at the
-`MAX_ATTEMPTS`-th attempt, without a gap text (the web conversation is the record), like a `400`.
+or older than the read window (then a gap); an answer of the wrong form or a conflict waits the same way and fails
+the message for that chat at the `MAX_ATTEMPTS`-th attempt, without a gap text (the web conversation is the record),
+like a `400`.
 The later messages of a waiting chat wait behind it, so the order holds.
 """
 
@@ -83,7 +85,8 @@ MAX_ATTEMPTS = 8
 """Attempts after which a send failing with an answer of the wrong form or a conflict fails the message."""
 KEEP_PENDING = frozenset({"server", "unreachable"})
 """Failures of a send (a `5xx`, a timeout, an unreachable Telegram) that keep the message pending with backoff until
-its draft is gone; `429` keeps it pending as well and pauses the bot."""
+its draft is gone or older than the read window (module docstring); `429` keeps it pending as well and pauses the
+bot."""
 DONE, RETRY = "done", "retry"
 MARKS = "_telegram_mirror_marks"
 """The attribute of the daemon's context that holds the high-water marks (module docstring)."""

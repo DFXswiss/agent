@@ -3640,7 +3640,8 @@ the chat texts it handles are session content under ADR-538 §4a / P7
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
 no inbound port; it asks only for the update kinds `message`, `edited_message` and `channel_post`) and `sendMessage`
 (plain text, no parse mode, no link preview). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
-units, preferably after a blank line, a line break or a space, never inside a character. Telegram's answers are a
+units, preferably after a blank line, a line break or a space, never inside a character, and leaves out a part of only
+whitespace (Telegram refuses an empty text with `400`). Telegram's answers are a
 closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409,
 `rate_limited` 429 with `retry_after` - the body's, else the header's, else 30 s, at most 3600 s -, `server` 5xx,
 `invalid`); the token is part of Telegram's URL, so no exception and no log line the client raises or writes carries a
@@ -3785,7 +3786,11 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    memory per owner and session), while no row of a linked chat is open, the linked chats are the same and the
    numbering has not changed, so a pass without new output decrypts no numbered draft and none committed later is
    skipped. `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
-   one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged.
+   one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged; it keeps the
+   unacknowledged items and the newest item longer, so the mirror never reads a draft older than the `telegram_out`
+   rows are kept (`store.OUT_RETAIN_S` less `MARGIN`): a message whose row was dropped is never sent again, also not
+   after a restart, which reads from the session's start, and a draft older than that counts as gone in this item and
+   item 5 (a pending row of it is failed with the gap text).
    `telegram_out` holds only the message ID, the chat, the state and how many parts went out (stored after each
    part: a part whose sending was stored is never sent again; a crash between Telegram's answer and storing it sends
    that one part again, so each part goes at least once - Telegram has no idempotency key), and its rows are dropped after 7 days. A message whose draft is gone before it went out is not

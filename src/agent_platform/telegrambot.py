@@ -80,11 +80,13 @@ WRITE_ATTEMPTS = 2
 
 
 def parse_token(text: str) -> tuple[str, int]:
-    """The trimmed token and the bot ID before its colon; `invalid_argument` (`invalid_token`) for another form. The
-    token is never part of an error."""
+    """The trimmed token and the bot ID before its colon (the number, leading zeros too); `invalid_argument`
+    (`invalid_token`) for another form or the ID 0, which no bot has (the contract's `bot_id` is at least 1). The token
+    is never part of an error."""
     token = text.strip()
     match = TELEGRAM_TOKEN_RE.fullmatch(token)
-    if match is None:  # at most 15 digits: the pattern alone keeps the bot ID below `MAX_BOT_ID`
+    # at most 15 digits: the pattern alone keeps the bot ID below `MAX_BOT_ID`, but not above 0
+    if match is None or int(match.group(1)) < 1:
         raise PlatformError("invalid_argument", reason="invalid_token")
     return token, int(match.group(1))
 

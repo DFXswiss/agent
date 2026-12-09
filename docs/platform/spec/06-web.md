@@ -2271,7 +2271,8 @@ and loaded lazily inside the page's `ChunkBoundary`:
 - **Bot.** A connected bot shows its ID, its username and when the notice was confirmed. "Disconnect the bot" asks one
   confirmation and deletes the record (`deleteCredential`, `DELETE /v1/me/credentials/telegram_bot`). A record that
   does not open is shown as not verifiable with its code, in the text the list of credentials shows for it
-  (`credentials.unverifiable.why`; for `author_not_writer` the repair of the error catalog), next to the form to connect the bot again and "Disconnect
+  (`credentials.unverifiable.why`; for `author_not_writer` the repair of the error catalog; for every other code the
+  sentence `telegram-bot.unverifiable.action` follows, to connect the bot again or disconnect it), next to the form to connect the bot again and "Disconnect
   the bot"; the same form is shown while the status is `token_revoked` or `mismatch`, whose texts ask to connect the
   bot again. In the list of credentials an unverifiable `telegram_bot` record points to this section, where it is
   managed, instead of asking to delete and store it again.

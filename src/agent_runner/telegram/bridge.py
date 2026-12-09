@@ -123,13 +123,14 @@ SENT, REFUSED, UNREACHABLE = "sent", "refused", "unreachable"
 
 
 async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession) -> bool:
-    """The session is the owner's hosted orchestrator (module docstring): the profile test of `model.hosted`
-    (`orchestrator_profile`) on the caller's connection, then the owner's private organization in the verified log."""
-    if not await orchestrator_profile(conn, current.id, current.parent_id):
-        return False
+    """The session is the owner's hosted orchestrator (module docstring): the owner's private organization in the
+    verified log (in memory once loaded, so a session of another organization costs no profile read), then the profile
+    test of `model.hosted` (`orchestrator_profile`) on the caller's connection."""
     book = book_for(context)
     await book.ensure_loaded(conn)
-    return private_refusal(book, current.org_id, current.owner_id) is None
+    if private_refusal(book, current.org_id, current.owner_id) is not None:
+        return False
+    return await orchestrator_profile(conn, current.id, current.parent_id)
 
 
 async def targets(context: Any) -> list[str]:

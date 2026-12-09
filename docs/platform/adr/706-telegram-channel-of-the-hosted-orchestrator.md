@@ -103,8 +103,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   device request (`TTL`, `device_request_seconds`), which is how long a device may take to answer: this request's
   lifetime is also the validity of a bearer code that travels in clear in a deep link and through Telegram, so it is
   kept as short as a person needs to open the link (`TTL_BY_KIND`, the runner's `EXPIRY_BY_KIND`) -, one open request per user; the
-  user's own agent sends the same request with `agent-platform telegram link`, §7, while the hosted orchestrator's
-  agent never reaches the route: `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
+  hosted orchestrator's agent never reaches the route (§7): `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
   the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10), sealed to that device (`04-crypto.md` §4.5) with
   `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser or the agent tool
   that drew it except in the deep link the user opens.
@@ -239,7 +238,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   [05-runner.md](../spec/05-runner.md) §17.8) and reads the text at send time from the session's local event drafts;
   the runner tables hold no text.
 - The drafts are kept one hour: the outbox deletes the items the hub acknowledged whose `created_at` is older than one
-  hour (`sync.outbox.prune`). A send that fails with `429`, `5xx`, a timeout or an unreachable Telegram stays pending
+  hour (`sync.outbox.prune`); it keeps what the hub has not acknowledged and its newest item longer, so the mirror
+  never reads a draft older than its rows are kept (7 days less `MARGIN`): a message whose row was pruned is never
+  sent again, and a draft older than that counts as gone below (a pending row of it gets the gap text). A send that fails with `429`, `5xx`, a timeout or an unreachable Telegram stays pending
   and is retried until its draft is gone; an answer whose draft is gone before it went out is lost for Telegram – the
   web conversation is the record – but never silently for a chat that had a pending row when its draft is gone: that
   row is marked failed and the chat gets one fixed text per gap that some answers could not be delivered there and are

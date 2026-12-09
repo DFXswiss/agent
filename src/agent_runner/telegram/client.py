@@ -185,11 +185,11 @@ def _cut(window: str) -> int:
 
 
 def split_text(text: str, limit: int = TEXT_MAX_UNITS) -> list[str]:
-    """`text` in parts of at most `limit` UTF-16 code units, in order; joined they give `text` again. A part ends
-    preferably after a blank line, then after a line break, then after a space, else at the limit; a character is never
-    cut (no surrogate pair is split), no part is empty, and an empty text has no part. A stretch of whitespace longer
-    than the limit would give a part of whitespace only, which Telegram refuses (`400`) and which shows nothing: such a
-    part is left out, so joined the parts give `text` less those stretches."""
+    """`text` in parts of at most `limit` UTF-16 code units, in order. A part ends preferably after a blank line, then
+    after a line break, then after a space, else at the limit; a character is never cut (no surrogate pair is split),
+    no part is empty, and an empty text has no part. A part of whitespace only - a stretch of whitespace longer than the
+    limit, or whitespace left over after the last cut - is left out: Telegram refuses it (`400`) and it shows nothing.
+    Joined, the parts give `text` less those parts."""
     if limit < 2:
         raise ValueError("the limit must hold a character outside the BMP")
     parts: list[str] = []

@@ -383,6 +383,12 @@ def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
     assert bot.serving_session() == newer
     refused(bot.status("unreachable", session=first), 403, "device_not_assigned")
     assert bot.status("unreachable", session=newer).status_code == 200
+    # the newest main session ends while its task is open: still the one the hub names, and it reports (the device that
+    # remembered it answers the chat with the fixed "not running" text); the same status again writes nothing
+    execute(bot.hub, "UPDATE hub.session SET state = 'stopped' WHERE id = %s", newer)
+    assert bot.serving_session() == newer
+    refused(bot.status("unreachable", session=first), 403, "device_not_assigned")
+    assert bot.status("unreachable", session=newer).status_code == 200
     # the user's only task closes: the hub still names it, and its newest main session reports
     execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", bot.scene.task)
     assert bot.serving_session() == newer

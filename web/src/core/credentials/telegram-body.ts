@@ -60,7 +60,7 @@ const isAccount = (value: unknown): value is TelegramAccount =>
   isPositive(value.chat_id) &&
   isTime(value.linked_at);
 
-/** The body exactly as the contract allows it: the bot ID equal to the token's prefix, unique accounts. */
+/** The body exactly as the contract allows it: the bot ID is the number before the colon, unique accounts. */
 export const isTelegramBotBody = (value: unknown): value is TelegramBotBody =>
   isRecord(value) &&
   keysAre(value, BODY_KEYS) &&

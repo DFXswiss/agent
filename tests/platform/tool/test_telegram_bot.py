@@ -230,6 +230,8 @@ def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(
         (connect(tool, "--confirm-notice", token="1" * 17 + ":" + "A" * 30), "invalid_token"),
         (connect(tool, "--confirm-notice", token="1" * 16 + ":" + "A" * 30), "invalid_token"),
         (connect(tool, "--confirm-notice", token=f"{2**53}:" + "A" * 30), "invalid_token"),
+        # the form, but the ID 0, which no bot has (the contract's `bot_id` is at least 1)
+        (connect(tool, "--confirm-notice", token="0000000:" + "A" * 30), "invalid_token"),
         (tool.run("telegram", "connect", "--username", "1bad", "--confirm-notice", stdin=TOKEN), "invalid_username"),
     ]
     for (code, document), reason in refusals:
@@ -241,6 +243,11 @@ def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(
         assert (code, done["bot_username"]) == (0, expected)
     code, done = tool.run("telegram", "connect", "--confirm-notice", stdin=TOKEN)
     assert (code, done["bot_username"]) == (0, None)
+    # leading zeros: the same bot (the number before the colon), stored and read back as a valid record
+    code, done = tool.run("telegram", "connect", "--confirm-notice", stdin="00" + TOKEN)
+    assert (code, done["bot_id"]) == (0, 123456789)
+    code, status = tool.run("telegram", "status")
+    assert (code, status["bot"]["verified"], status["bot"]["bot_id"]) == (0, True, 123456789)
     captured = capfd.readouterr()
     no_token_anywhere(hub, captured.out, captured.err)
 

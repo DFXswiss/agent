@@ -248,7 +248,8 @@ class Deliverer:
         self.locks: dict[str, asyncio.Lock] = {}
         self.wanted: dict[str, int] = {}
         """Sessions a prompt waits for the lock of (`wanting`: `advance`, the Telegram bridge's resume), with the number
-        of waiting calls: the branch keeper gives way to them (review of HOT-43)."""
+        of waiting calls: the branch keeper gives way to them (review of HOT-43), as every other reader of `wanted`
+        does (the GitHub watch, the moved-target merge, the mode drivers)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}

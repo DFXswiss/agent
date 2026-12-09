@@ -57,6 +57,8 @@ def test_the_metadata_of_a_body() -> None:
     assert longest < forms.MAX_BOT_ID
     largest = f"{longest}:FAKE-test-token-not-real-000000000000"
     assert bot.checked({**bot_body(), "token": largest, "bot_id": longest})[1] == longest
+    padded = "0012345:FAKE-test-token-not-real-000000000000"  # the number before the colon, as the contract's fixture
+    assert bot.checked({**bot_body(), "token": padded, "bot_id": 12345})[1] == 12345
     found = bot.Bot(version=1, bot_id=bot_id, accounts=accounts)
     assert found.account(USER) == bot.Account(USER, CHAT, LINKED_AT)
     assert found.account(CHAT + 1) is None

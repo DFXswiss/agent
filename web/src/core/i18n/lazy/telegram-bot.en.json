@@ -34,7 +34,7 @@
   "accounts.item": "Telegram user {id}",
   "accounts.linked": "Linked {time}",
   "accounts.remove": "Remove",
-  "accounts.removing": "Removing …",
+  "accounts.removing": "Removing…",
   "accounts.full": "At most {count} accounts can be linked.",
   "link.start": "Link a Telegram account",
   "link.checking": "Looking for your hosted orchestrator…",

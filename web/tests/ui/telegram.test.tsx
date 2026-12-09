@@ -467,7 +467,7 @@ describe('TelegramView', () => {
     await waitFor(() => expect(gates).toHaveLength(1));
     expect(removeOf(42)).toBeDisabled();
     expect(removeOf(42)).toHaveAttribute('aria-busy', 'true');
-    expect(removeOf(42)).toHaveTextContent('Removing …');
+    expect(removeOf(42)).toHaveTextContent('Removing…');
     // the other accounts wait as well, without being the one removed
     expect(removeOf(43)).toBeDisabled();
     expect(removeOf(43)).toHaveAttribute('aria-busy', 'false');

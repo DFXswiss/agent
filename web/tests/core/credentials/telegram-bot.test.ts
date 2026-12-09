@@ -44,10 +44,13 @@ describe('the Telegram bot record', () => {
     expect(validBody('telegram_bot', BODY)).toBe(true);
     expect(validBody('telegram_bot', { ...BODY, bot_username: null, accounts: [] })).toBe(true);
     expect(validBody('telegram_bot', { ...BODY, accounts: accounts(MAX_ACCOUNTS) })).toBe(true);
+    // the number before the colon, leading zeros too (as the runner and the agent tool read it)
+    const padded = '0123456789:FAKE-test-token-not-real-000000000000';
+    expect(validBody('telegram_bot', { ...BODY, token: padded })).toBe(true);
     for (const broken of [
       // the rules the schema cannot state
       { bot_id: 123456780 },
-      { token: '0123456789:FAKE-test-token-not-real-000000000000' },
+      { token: padded, bot_id: 1234567890 },
       { accounts: [ACCOUNT, { ...ACCOUNT, chat_id: 100000002 }] },
       // the token
       { token: 123456789 },
