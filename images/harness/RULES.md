@@ -179,10 +179,9 @@ Operation types and parameter examples:
   back with `workvm_sync` direction `from_vm`). Where you need real Git - a clean
   checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
   `github.bundle` (below) instead.
-- `github.get_pull_request` – read a pull request with its files and comments; with `"brief": true` (as below) only its
-  state, draft, head, base, `mergeable` and the state of the head's checks (use it to read the head or whether it
-  merges; the full answer of a large pull request is too long to read; leave `brief` out for files and comments):
-  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "brief": true}}`
+- `github.get_pull_request` – read a pull request: its state, draft, head, base, `mergeable` and the state of the head's
+  checks; `"brief": false` adds body, files and comments (long for a large pull request: only when you need them):
+  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
   `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
   When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,
@@ -191,6 +190,12 @@ Operation types and parameter examples:
   `github.create_pull_request` then opens the pull request from the fork. Always name the original repository; the
   result names the fork it used (`fork`). When no fork can be used, the answer is `repo_read_only` at once with the
   missing right and what a person can do; ask the person with `human.question` instead of trying another way.
+  When the account may write the repository, the branch and the pull request are in the repository itself. The
+  platform writes no merge commit into a fork (`github.merge_base` answers `merge_unsupported` with the way): move a
+  pull request from a fork into the repository - `github.create_branch` there with a new branch name from its head
+  commit, `github.create_pull_request` from that branch as a draft whose text names the old one - and merge there.
+  When the result of that `github.create_branch` names a fork, the account may not write the repository: ask the
+  person with `human.question` for write access first.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
   change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
@@ -341,7 +346,9 @@ Operation types and parameter examples:
   it is still where it was read (a lease; `expected_sha` pins it). Only a branch whose head this task created; a
   conflict moves nothing and names the paths - resolve it in the workspace, commit, push and rebase again (`upstream`
   and `expected_sha` optional). The result names GitHub's `verification` of every commit it wrote (`written`): check
-  it after each rebase as after a push; a commit with `verified` false is a defect - tell the person:
+  it after each rebase as after a push; a commit with `verified` false is a defect - tell the person. Use it only
+  where the repository's rules allow a rebase with a forced push; a conflict with the base is fixed with a signed
+  merge commit (`github.merge_base`), never with a rebase:
   `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
 - `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
   one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and
@@ -410,7 +417,7 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   configuration sets `public_ci_on_github`; until then the repository's other waivers apply (for example the author's
   write access), and its GitHub checks stay required in every case.
 - Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA and
-  `wait_seconds`, or `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
+  `wait_seconds`, or `github.get_pull_request`. Their result is the evidence: name it in a review verdict as evidence of kind
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
   request from a fork wait for the repository's approval. Never run them in a work VM instead. A held run of

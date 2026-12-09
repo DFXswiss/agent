@@ -64,9 +64,15 @@ basic form, §13; 04-crypto.md §5.1, §5.3, §5.4; 03-api.md §4.1, §4.3; ADR-
     (`isBrowserGated`): once the app bundle executes core code, the bundler's reprint (e.g. single-statement `if`
     bodies without braces) produces branch ranges that do not line up with Vitest's and count as uncovered. The
     "missing data" check still covers every file of `src/`. (b) Vitest uses the production JSX transform
-    (`oxc.jsx.development: false`) like the build. (c) Source rules for UI code that runs in both suites: no braces
-    around single-statement `if` bodies that only one suite executes; JSX branches reached by only one suite are
-    covered in the other too.
+    (`oxc.jsx.development: false`) like the build. (c) Source rules for code with merged branches (since (d) only
+    `src/` outside `src/core/**` and `src/ui/**`): no braces around single-statement `if` bodies that only one suite
+    executes; branches reached by only one suite are covered in the other too. (d) Since #789 (2026-12-08, the owner's
+    decision) the branches of `src/ui/**` count from Vitest alone as well (`isUnitBranched`, `gateBranches` in
+    `web/e2e/fixtures/`): the same reprint gives the browser data a second copy of branch ranges in the screens (78
+    such arms in 29 files at #789), so an arm that Vitest covers counts as open until a browser test also happens to
+    take that path; Vitest's thresholds hold `src/ui/**` at 100 % of lines, branches, functions and statements, and
+    (c) no longer binds it. The files of `src/ui/**` stay in the merge for their lines; every other file outside the
+    core keeps its merged branches.
 19. **Foreign test files adapted.** WEB-01/WEB-02 tests that asserted "empty so far" registries or the exact slice
     list now assert containment; WEB-01 specs that used `/` as "a page showing not-found" use `/nowhere`, and the
     not-found link now ends on `/login` (the start route redirects anonymous visitors). `boot` takes the platform
