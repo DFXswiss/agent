@@ -2152,8 +2152,10 @@ the feature `model.access_order`.
 
 - **Start, resume, continuation** (`ordered.attempt`; `ordered.resolve` for a start): exactly the ordered access is provisioned - the owner's own
   record of the kind, the further subscription `subscription_id`, the token file `file` of this device, or DFX
-  access - after the runner's own check: an own record opens on this device; for a further subscription only the
-  ordered record is opened (`operator.refresh_shared` opens no other listed record), its row of
+  access - after the runner's own check: an own record opens on this device; for a further subscription the
+  ordered record is opened (`operator.refresh_shared` opens the ordered records and, only to check their sealed use
+  while a gateway holds their token, the records its live sessions are bound to; it opens no other listed record),
+  its row of
   `subscriptions.shared` names the organization the session is served for, its sealed use allows it, the record
   verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
   operator's files; the catalog of the access serves the session's model. A failed check provisions nothing, is

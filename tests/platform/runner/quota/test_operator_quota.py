@@ -80,9 +80,9 @@ def test_every_file_is_polled_and_its_reading_is_kept_but_nothing_is_marked(stor
 
 def test_measuring_does_not_depend_on_what_the_hub_orders(store_dsn: str, tmp_path: Path) -> None:
     """ADR-818 section 5: towards a hub that decides the model access the pool opens only the further subscriptions
-    an access order names. Measuring is reporting, not choice: every token file is still read and reported while no
-    session is ordered onto anything, and the readings of the further subscriptions never came from the pool - the
-    measuring device reads those records itself (`quota.further`)."""
+    an access order names and those its live sessions are bound to. Measuring is reporting, not choice: every token
+    file is still read and reported while no session is ordered onto anything, and the readings of the further
+    subscriptions never came from the pool - the measuring device reads those records itself (`quota.further`)."""
 
     async def body(found: FKit) -> None:
         listed = [{"subscription_id": "01930060-0000-7000-8000-000000000060", "owner_id": ALICE, "orgs": []}]

@@ -1,8 +1,9 @@
 """U-RUN-model (KOR-69, ADR-090 section 3, ADR-788; KONZEPT E-70, ADR-818 section 5): shared subscriptions of users
 in the operator pool. Entries `sub-<record>` come from `subscriptions.shared` of the desired state - only the records
-an access order of this device names are opened -, are read from verified records and serve only the organizations
-their row names (the one rule of the hub's list) and their sealed `use` allows (`orgs`, or `pool` for an owner with the
-platform role `operator` and an organization the platform log grants); without a directory the pool holds them alone.
+an access order of this device names and those its live sessions are bound to are opened -, are read from verified
+records and serve only the organizations their row names (the one rule of the hub's list) and their sealed `use`
+allows (`orgs`, or `pool` for an owner with the platform role `operator` and an organization the platform log
+grants); without a directory the pool holds them alone.
 The pool checks an entry and never chooses one: which subscription a session runs on is the hub's order."""
 
 from __future__ import annotations

@@ -43,7 +43,8 @@ nothing is widened; where the placement took a subscription the list left out, t
    subscription for a session of O only when its row names O **and** its sealed use allows O. (Amended by
    [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 to §5, 2026-12-08: the hub asks the rule once
    more, for the placement itself - it chooses the released subscription a session runs on and names it in the
-   session's access order; the runner makes this check for the ordered record only.)
+   session's access order; the runner makes this check for the ordered records and, while a gateway holds their
+   token, for the records its live sessions are bound to - for no other listed record.)
 2. **Every difference found, and its decision.**
 
    | # | Difference between the list and the placement before | Decision |
@@ -65,8 +66,9 @@ nothing is widened; where the placement took a subscription the list left out, t
    in one point: it is applied in addition to the hub's `orgs` (`Pool.lists` and `Pool.seals`), so the hub can only
    narrow a release, never widen it. A row without valid `orgs` (a hub before this change) releases nothing.
    (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §5 and §9, 2026-12-08: the check is
-   made for the ordered record only, and a failed check is reported to the hub, which decides again; the runner takes
-   no other record in its place.)
+   made for the ordered records and, while a gateway holds their token, for the records its live sessions are bound
+   to - for no other listed record -, and a failed check of an order is reported to the hub, which decides again; the
+   runner takes no other record in its place.)
 4. **A running session whose subscription stops being released** (the owner leaves the organization, withdraws the
    release, the organization loses the pool's grant, the record is deleted, or the sealed use no longer names the
    organization - and, for one device, when that device loses the owner's key eligibility and so its row, §2 h):

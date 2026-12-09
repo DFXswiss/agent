@@ -6,7 +6,7 @@ each part. Built in the six steps of section 14, all of them built.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
-- Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start and whenever the access of a live session must change, also while it is suspended, so a resume and a continuation carry out the order that is current then; a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out. Among the subscriptions a session may use, the one with the most free quota wins: the figure "net free" of the page "My subscriptions", less 10 points for each session the hub placed on it since its reading. The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change. The hub decides on metadata only and opens no credential; the runner opens only the ordered record after its own check of the sealed use. Every decision is logged centrally with all candidates and shown on the session.
+- Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start and whenever the access of a live session must change, also while it is suspended, so a resume and a continuation carry out the order that is current then; a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out. Among the subscriptions a session may use, the one with the most free quota wins: the figure "net free" of the page "My subscriptions", less 10 points for each session the hub placed on it since its reading. The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change. The hub decides on metadata only and opens no credential; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record - and uses an ordered record only after its own check of the sealed use. Every decision is logged centrally with all candidates and shown on the session.
 
 The owner, 2026-12-08: „es kann nicht sein, dass ein Gerät selber entscheidet, welches Abo es benutzt. Das ist alles
 Hub-Arbeit, nicht Gerätearbeit. Die ganze Logik gehört in den Hub, sicher nicht auf das lokale Gerät. […] Die
@@ -308,8 +308,9 @@ As ADR-788 §5: a hub and a runner of different versions never use more than is 
 
 - **The hub stays blind.** It decides on metadata only - IDs, figures, states, releases - and opens no credential
   ([ADR-003](003-zero-knowledge-hub.md)).
-- **The runner's guard gets stricter, not weaker.** The runner opens only what it is ordered, and only after its own
-  check of the sealed use (section 5). So no order can make a runner use more than the sealed use allows: a hub that
+- **The runner's guard gets stricter, not weaker.** The runner opens the ordered records and, only to
+  check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other
+  listed record -, and it uses a record only after its own check of the sealed use (section 5). So no order can make a runner use more than the sealed use allows: a hub that
   orders a subscription for an organization its owner did not release is refused by the runner. A hub can hide a
   subscription or order a worse one; it cannot widen a use (ADR-090 §3, unchanged).
 - **The central model relay** (ADR-538 §3) "picks the access" in that decision's words. Amended: the hub decides, and
@@ -383,7 +384,7 @@ them and what stays as execution.)
 |---|---|---|---|
 | [ADR-052](052-operator-subscriptions.md) | §4, §6 | the runner selects the pool and the file, and holds refusals against files | the hub selects and holds them (sections 2, 3, 6) |
 | [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) | §2 to §5 | exhaustion, order, estimate, moves, pauses and waits are decided on the runner | decided in the hub with the same rules and values; the estimate is replaced by the free figure less placements in flight (sections 3, 4, 6) |
-| [ADR-090](090-every-subscription-logged-in-centrally.md) | §3 | the runner opens every listed record and chooses within the pool | it opens only the ordered record; its check of the sealed use stays (section 5) |
+| [ADR-090](090-every-subscription-logged-in-centrally.md) | §3 | the runner opens every listed record and chooses within the pool | it opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record; its check of the sealed use stays (section 5) |
 | [ADR-091](091-subscriptions-at-a-glance.md) | §3b | "nothing decided on the summary": the card `quota_choice` comes from the runner's own limit, and the pool chooses among its entries itself | the hub decides on the figure of the page and writes the wait and `dfx_choice` itself; no runner limit, no pool choice (sections 3, 6) |
 | [ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) | §5 | the runner blocks a refused file, moves the session to another file of the pool, leaves a subscription that does not cover the model out of the pool's choice and writes the audit row `renewed` | the runner reports the refusal; the hub keeps the block and the refused model, orders the next access and writes the row; the runner renews only the ordered access (sections 3, 6) |
 | [ADR-538](538-a-runner-is-only-hardware.md) | §3 | the central relay picks the access | the hub decides, the relay executes (section 9) |
@@ -452,7 +453,8 @@ Each is applied in its simplest reading until the owner decides otherwise.
    any reading of it shows that state on "My subscriptions" as well (`quotas.further_state`): page and decision read
    one state. **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
    a start, a resume and a continuation provision exactly the ordered access after the runner's own check
-   (`ordered.provide`), only the ordered records are opened (`operator.refresh_shared`), a failed check provisions
+   (`ordered.provide`), besides the ordered records only those its live sessions are bound to are opened, to check
+   their sealed use while a gateway holds their token (`operator.refresh_shared`), a failed check provisions
    nothing and reports `access_refused` - the session then takes the hub's next order for up to 90 s (longer than
    the period of the job `models.access_review`, which makes a decision that failed after the push), at most three
    orders; a start passes that time in the session's own task, a resume answers `retry` and is tried again with the
