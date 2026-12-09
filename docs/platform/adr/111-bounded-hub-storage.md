@@ -1,7 +1,7 @@
 # ADR-111: A checkpoint holds only what git does not hold
 
-Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert, autovacuum); addendum 2026-12-08 (no file
-history, 32 MiB per checkpoint, no Git bundles)
+Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
+autovacuum, no file history, 32 MiB per checkpoint, no Git bundles)
 
 - [KONZEPT](../KONZEPT.md): –
 - Deviates from DESIGN.md: no
