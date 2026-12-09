@@ -97,6 +97,16 @@ the last event it returned (a cut page of `audit`, `notifications list` or `task
 page on without `--limit`). A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
 code (`search no_device`) also gives that error's next step.
 
+The hub allows an agent 600 requests a minute, all commands of this computer together (a `task wait` alone reads
+about 60 a minute). The tool waits out a refusal for the rate (`429 rate_limited`, up to 30 s per request) and sends
+the request again; only after that does a command fail with `hub_error` `rate_limited`. `task create`, `task capture`,
+`subscriptions add` and `subscriptions login` say so when they fail after they already did something, or may have (a
+write whose answer was lost): `task_id` (repeat with `--id <task_id>`), `topic_id` (the topic of `--new-topic`:
+first `topic create --org <org_id> --name <name> --topic <topic_id>`, then repeat with `--topic <topic_id>` instead),
+`subscription_id`, `request_id`, and `resume`, the command that goes on. Go on with that, do not run the command again
+as it was, or you create a second task, topic or subscription. After a failed `task prompt` read `task show` first: a
+repetition may post the prompt twice.
+
 The tool has a virtual environment of its own and only `agent-platform` is linked: the package also contains other
 programs (for example `agent`), and `uv tool install` or `pipx install` of it would replace an `agent` tool that is
 already installed on this computer; `uv` itself stays in `~/.agent-platform-uv` and replaces no `uv` you have. Do not
@@ -323,6 +333,8 @@ alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `s
 agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id and title
 # an admin's task in a workgroup without a computer assigns one first (assigned_device); a task that failed for want
 # of model access goes on by itself once `claude connect` stored the subscription
+# a failed create names its task_id: repeat the same command with `--id <task_id>`, never without it - the task may
+# exist already (its answer was lost), and the repetition then answers it (`existing: true`) instead of a second one
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
@@ -837,6 +849,9 @@ agent-platform github default set --org <org_id> --identity <identity_id>   # or
 agent-platform github enable --identity <identity_id> --wg <wg_id>      # the workgroups of a company account (admins); --none: none
 agent-platform task create --wg <wg_id> --text "…" --github-identity <identity_id>   # the task acts as that account
 agent-platform task github-identity --task <task_id> --identity <identity_id>        # or --none: automatic
+agent-platform github webhook create --owner example-org   # a webhook of a GitHub owner: URL, secret (shown once), events (operators)
+agent-platform github webhook list                        # every GitHub webhook with its deliveries, never a secret (admins)
+agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 ```
 
 **GitHub with an existing token.** Instead of the device page, `github connect --from-gh` stores the GitHub CLI login
@@ -1099,7 +1114,7 @@ agent-platform platform invite [--expires-hours 72]              # a platform in
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list
-agent-platform platform revoke --id <invite_id>
+agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest
 ```
 

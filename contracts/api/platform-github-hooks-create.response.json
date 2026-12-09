@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-hooks-create.response.json",
+  "title": "POST /v1/platform/github-hooks response",
+  "description": "The new hook and what to enter at GitHub (ADR-798 section A1.7): the payload URL, the content type, the secret (64 hex characters, answered only this once) and the events to subscribe to; rotated names the older hooks of the owner that stay valid one more day.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "owner": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "content_type": {
+      "const": "application/json"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z_]{1,32}$"
+      }
+    },
+    "secret": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rotated": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    }
+  },
+  "required": [
+    "id",
+    "owner",
+    "url",
+    "content_type",
+    "events",
+    "secret",
+    "rotated"
+  ],
+  "additionalProperties": false
+}

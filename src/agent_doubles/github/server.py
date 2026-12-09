@@ -110,7 +110,10 @@ Control routes (not journaled, not counted): ``GET /_double/state``, ``GET /_dou
 
 ``GET …/pulls/{number}`` answers ``mergeable`` and ``mergeable_state`` as GitHub computes them, asynchronously: the
 first read after the head or the base moved is ``null``/``"unknown"`` and starts the computation (KOR-48,
-`agent_doubles.github.repos`); the fault ``mergeable_unknown`` keeps reads unknown. The list and the create answer
+`agent_doubles.github.repos`); the fault ``mergeable_unknown`` keeps reads unknown, the fault ``mergeable_stale``
+answers the value of the base commit computed last while the base moved on (c92f3ca0), also in the background rounds'
+GraphQL query. The list and
+the create answer
 carry no computed value (the list omits the fields).
 """
 
@@ -1812,7 +1815,16 @@ class _Handler(DoubleHandler):
     def _r_get_pull(self, call: Call) -> Result:
         pull = self._pull(call)
         repo = call.the_repo
-        known = repo.read_mergeability(pull) and not (call.fault is not None and call.fault.kind == "mergeable_unknown")
+        kind = None if call.fault is None else call.fault.kind
+        earlier = pull.mergeable_for
+        if kind == "mergeable_stale" and earlier is not None:
+            # GitHub still computing for a base that moved: the answer of the base commit computed last (c92f3ca0)
+            return (
+                200,
+                render.pull(self.double.urls, self.double.world, repo, pull, known=True, base_sha=earlier[1]),
+                [],
+            )
+        known = repo.read_mergeability(pull) and kind != "mergeable_unknown"
         return 200, render.pull(self.double.urls, self.double.world, repo, pull, known=known), []
 
     def _r_update_pull(self, call: Call) -> Result:
@@ -1919,16 +1931,19 @@ class _Handler(DoubleHandler):
                 message = f"Could not resolve to a PullRequest with the number of {number}."
                 errors.append({"type": "NOT_FOUND", "path": ["repository", alias], "message": message})
                 continue
-            found[alias] = self._pull_node(repo, pull)
+            stale = call.fault is not None and call.fault.kind == "mergeable_stale"
+            found[alias] = self._pull_node(repo, pull, stale=stale)
         answer: dict[str, Any] = {"data": {"repository": found}}
         if errors:
             answer["errors"] = errors
         return 200, answer, []
 
-    def _pull_node(self, repo: Repo, pull: Pull) -> dict[str, Any]:
-        """One pull request of `_background_pulls` in GraphQL's form."""
-        known = repo.read_mergeability(pull)
-        mergeable, _state = render.mergeability(repo, pull, known)
+    def _pull_node(self, repo: Repo, pull: Pull, *, stale: bool = False) -> dict[str, Any]:
+        """One pull request of `_background_pulls` in GraphQL's form; `stale` (the fault ``mergeable_stale``): the
+        ``mergeable`` of the base commit computed last, when there is one (c92f3ca0)."""
+        earlier = pull.mergeable_for if stale else None
+        known = True if earlier is not None else repo.read_mergeability(pull)
+        mergeable, _state = render.mergeability(repo, pull, known, None if earlier is None else earlier[1])
         head, base, _changes, _commits = render.pull_changes(repo, pull)
         source = pull.source or repo
         head_tip, base_tip = source.branch(pull.head), repo.branch(pull.base)

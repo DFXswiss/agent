@@ -82,7 +82,7 @@ def conversation(connection: Connection, catalog: ModelCatalog, session_id: str)
     its bound family, else the family of the access it reported (a session from before the binding), None when it
     reported none; crossed when it failed `model_not_allowed`, or when its model - the bound one, else the one it
     reported - is one of the other family (`models.families.foreign`: served across families before the binding
-    existed; migration `0099_session_model_binding` bound such a live session to the family of its access and the
+    existed; migration `0100_session_model_binding` bound such a live session to the family of its access and the
     model of the other family, however it ended afterwards)."""
     row = connection.execute(
         "SELECT bound_family, bound_model_id, model_access, model_id, state = 'failed' AND state_reason = %s"
