@@ -400,6 +400,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
         ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
         ("github_wait_at", TS),
+        ("requested_model", T),  # ADR-818 section 5, migration 0099_access_orders: the model a subagent asked for
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -555,6 +556,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("session_id", U),
         ("device_id", U),
         ("created_at", TS),
+        ("reason", T),  # migration 0099_access_orders: the reason of a runner's refusal (`access_refused`)
     ],
     "vm": [
         ("id", T),

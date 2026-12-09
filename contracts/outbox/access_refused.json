@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/outbox/access_refused.json",
+  "title": "outbox body access_refused",
+  "description": "Body of the outbox item kind access_refused (03-api.md section 6.1, ADR-818 section 5).",
+  "$ref": "objects.json#/$defs/body_access_refused"
+}

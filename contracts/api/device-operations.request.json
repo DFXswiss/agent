@@ -117,6 +117,10 @@
             "memory_mib"
           ],
           "additionalProperties": false
+        },
+        "child_model": {
+          "$ref": "../common.json#/$defs/model_id",
+          "description": "for subagent.request: the model the request asked for (its parameter model_id, which the runner allowed; plaintext, the ID only), only to a hub with subscriptions.api >= 6: the hub decides the access of the child for that model as a required model (ADR-818 section 5); absent: the task's or the owner's model"
         }
       },
       "required": [

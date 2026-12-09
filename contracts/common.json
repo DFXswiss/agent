@@ -456,7 +456,7 @@
     "placement_pause_reason": {
       "type": "string",
       "description": "why a platform operator closed a device for new sessions (PUT /v1/platform/devices/{device}/pause): one line of 1-200 code points with at least one character that is not a space; stored on the device row, never in an audit detail",
-      "pattern": "^[^\u0000-\u001f\u007f]*[^\u0000- \u007f][^\u0000-\u001f\u007f]*$",
+      "pattern": "^[^\u0000-\u001f]*[^\u0000- ][^\u0000-\u001f]*$",
       "minLength": 1,
       "maxLength": 200
     },
@@ -4828,6 +4828,212 @@
         "result_event_id"
       ],
       "additionalProperties": false
+    },
+    "access_order": {
+      "description": "the access order of a session (ADR-818 section 5): the model access the hub decided for it, which the runner carries out and never replaces by a choice of its own. seq grows with every new order of the session. The forms: no access (kind null; cause.reason says why); the owner's own record of the kind (source own); a further subscription (source shared, the record subscription_id); a token file of this device (source file, its name file); DFX platform access (kind platform, no source). wait is set while nothing the session may use is free: a main session with a kind starts on that access and waits until wait.until",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "null"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "subscription",
+                "api_key"
+              ]
+            },
+            "source": {
+              "type": "string",
+              "const": "own"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "source",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "string",
+              "const": "subscription"
+            },
+            "source": {
+              "type": "string",
+              "const": "shared"
+            },
+            "subscription_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "source",
+            "subscription_id",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "string",
+              "const": "subscription"
+            },
+            "source": {
+              "type": "string",
+              "const": "file"
+            },
+            "file": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "source",
+            "file",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "string",
+              "const": "platform"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "access_wait": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "until": {
+              "$ref": "#/$defs/time"
+            },
+            "dfx_choice": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "until",
+            "dfx_choice"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the wait of an access order (ADR-818 section 5; ADR-081 sections 3 and 4): null, or - while nothing the session may use is free - the earliest release until and dfx_choice (a DFX access would serve and only the crossing rule bars it)"
+    },
+    "access_cause": {
+      "type": "object",
+      "properties": {
+        "trigger": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,31}$"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "trigger",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "description": "why an access order was made (ADR-818 section 5): the trigger of the decision (start, child, observation, reading, refusal, runner) and, for an order without an access or a child that would have to wait, the reason (a session failure reason)"
     }
   }
 }

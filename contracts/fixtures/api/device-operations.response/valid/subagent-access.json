@@ -1,0 +1,14 @@
+{
+  "state": "accepted",
+  "child_session_id": "01930029-0000-7000-8000-000000000029",
+  "child_access": {
+    "seq": 1,
+    "kind": "subscription",
+    "source": "own",
+    "wait": null,
+    "cause": {
+      "trigger": "child",
+      "reason": null
+    }
+  }
+}

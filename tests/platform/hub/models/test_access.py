@@ -17,6 +17,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.models import access, choice
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
@@ -203,8 +204,20 @@ def test_the_choice_among_candidates() -> None:
 # --- the decision with the database ---
 
 
-def _decide(keys: Keys, session: str, at: datetime, **options: Any) -> Order | None:
+def _obeys(keys: Keys, session: str, obeys: bool = True) -> None:
+    """The runner of the session's device announced (or not) that it carries the access orders out."""
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [MODEL_ACCESS_ORDER] if obeys else [],
+        session,
+    )
+
+
+def _decide(keys: Keys, session: str, at: datetime, applied: bool | None = None, **options: Any) -> Order | None:
+    """Decide for a session; with `applied` its device's runner obeys the orders (or does not) from here on."""
     hub = keys.hub
+    if applied is not None:
+        _obeys(keys, session, applied)
     options.setdefault("trigger", access.START)
     with hub.pool.connection() as connection, connection.transaction():
         return access.decide(
@@ -530,6 +543,8 @@ def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys)
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
     sessions = [_session(keys), _session(keys, keys.issuer)]
+    for session in sessions:
+        _obeys(keys, session)
     hub = keys.hub
     decided, go = threading.Event(), threading.Event()
     orders: dict[int, Order | None] = {}
@@ -543,7 +558,6 @@ def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys)
                 trigger=access.START,
                 catalog=hub.config.model_catalog,
                 root_key=hub.config.platform_root_key,
-                applied=True,
             )
             if n == 0:
                 decided.set()

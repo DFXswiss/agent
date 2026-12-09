@@ -8,17 +8,22 @@ with every candidate to the log (`hub.access_decision`, never deleted, E-66) and
 placement of a main session (`agent_hub.sessions.lifecycle.place`) and the creation of a child session
 (`agent_hub.operations.children.create_child`) -, with what `agent_hub.scheduler.settings` bound.
 
-**Built so far (ADR-818 section 14, steps 1 and 2).** The order is computed and recorded, but no runner obeys it yet
-(the protocol is step 3): every order is recorded as not applied (`applied` false), and an order that is not applied
-is no placement and counts for no later choice (ADR-818 section 7). The hub keeps the limits of the accesses itself
+**Built so far (ADR-818 section 14, steps 1 to 3).** The runner of a device that announced the feature
+`model.access_order` carries the order out (`orders`: `sessions[].access` of `GET /v1/device/state` and `child_access`
+of the registration answer of `subagent.request`, ADR-818 section 5) and chooses nothing itself; an order made for
+such a device is recorded as applied (`applied` true) and is a placement that counts for the later choices. An order
+for a runner without the feature is recorded as not applied: that runner still chooses itself, among rows the one
+rule bounds, and its order counts for no later choice (ADR-818 section 7). When a device announces the feature for
+the first time the hub decides again for its live sessions (`adopt`). The hub keeps the limits of the accesses itself
 (`agent_hub.models.limits`, `hub.access_limit`) from what the runners observe, and every reader - this decision, "My
 subscriptions" and the model picker - reads them through the same functions (`quotas.further_usage`,
 `quotas.own_release`, `quotas.operator_files`); a token file also keeps the state its device reports until the
 runner's own marks are removed (step 5). `redecide` decides again for the sessions on an access when an observation
-limits it or a reading shows it used up (`agent_hub.models.outbox`): such a session keeps its subscription while that
-stays eligible and gets a new order only when its access must change. The model of a child session is the task's or
-the owner's (the model a subagent asks for is known to the runner alone until step 3), and the budget of the
-organization's DFX access is still refused by the runner.
+limits it or a reading shows it used up, `refused` for the session whose runner refused its order
+(`agent_hub.models.outbox`): such a session keeps its subscription while that stays eligible and gets a new order
+only when its access must change; a new order is announced to its device with the hint `reconcile {}`. The model of a
+child session is the model its `subagent.request` asked for (`hub.session.requested_model`, a required model), else
+the task's or the owner's. The budget of the organization's DFX access is still refused by the runner.
 
 **The order between the kinds** (ADR-818 section 2; moved from `agent_runner.model.access.plan`, `_steps` and
 `selection.order`, unchanged): `plan(preference)` - `auto` walks the own subscription, the own API key, the
@@ -54,7 +59,8 @@ on is gone), `blocked` and `deferred` (a central limit, or the device's state of
 (`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
-refused the order; written from step 3 on). Among
+refused the order, `limits.refuse`). The runner's refusal also bars the owner's own
+record (`own_step`) and DFX access (`platform_step`) on that device while it holds. Among
 the rest the highest **rank** wins: the free figure of "My subscriptions" (`summary.account_free`, the Fable variant
 for a Fable model) less `START_SHARE` points for each other session placed on it - on any device - after the
 `fetched_at` of the reading the figure comes from. A candidate without a figure ranks after every one with a figure,
@@ -72,7 +78,7 @@ import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import psycopg
@@ -84,6 +90,7 @@ from agent_hub.config import ModelCatalog
 from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, quotas
 from agent_hub.orgs.logs import platform_state
@@ -94,6 +101,9 @@ from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import Shared, released_in
 from agent_hub.subscriptions.store import reading_of
+
+if TYPE_CHECKING:
+    from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -123,9 +133,12 @@ FILE_STATES = {"ignored": TOKEN, "blocked": BLOCKED}
 UNAVAILABLE = "model_access_unavailable"
 QUOTA = "model_quota_exhausted"
 START, CHILD = "start", "child"
-OBSERVATION, READING = "observation", "reading"
+OBSERVATION, READING, REFUSAL, RUNNER = "observation", "reading", "refusal", "runner"
 """The triggers of a decision so far: the placement of a main session and the creation of a child session, and - for
-a session that has an order - an observation of its runner and a new reading of the access it runs on."""
+a session that has an order - an observation of its runner, a new reading of the access it runs on, a refusal of its
+order by the runner's own check, and a runner that announces for the first time that it obeys the orders."""
+RECONCILE_HINT = "reconcile"
+"""The hint that announces a new order to the session's device (ADR-818 section 5)."""
 
 START_SHARE = 10.0
 """Points of the free figure one session placed on a subscription after its reading is expected to draw before the
@@ -547,12 +560,15 @@ class Facts:
     platform_device: bool
     platform: PlatformState | None
     now: datetime
+    obeys: bool = False
+    """The runner of the device announced that it carries the access orders out (`model.access_order`)."""
 
 
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'),"
-    " COALESCE(t.model_id, u.model_id), t.model_id IS NOT NULL, COALESCE(u.fallback_own_to_dfx, false),"
-    " COALESCE(u.fallback_operator_to_platform, true), t.model_consent, d.kind = 'platform'"
+    " COALESCE(s.requested_model, t.model_id, u.model_id), s.requested_model IS NOT NULL OR t.model_id IS NOT NULL,"
+    " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
+    " d.kind = 'platform', %s = ANY(d.features)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id WHERE s.id = %s"
 )
@@ -560,7 +576,7 @@ SESSION = (
 
 def facts_of(connection: Connection, session_id: UUID | str, now: datetime, root_key: bytes) -> Facts | None:
     """The facts of a session that is placed on a device, None for any other."""
-    row = connection.execute(SESSION, (session_id,)).fetchone()
+    row = connection.execute(SESSION, (MODEL_ACCESS_ORDER, session_id)).fetchone()
     if row is None:
         return None
     # the operator's subscriptions reach platform devices only (`agent_hub.subscriptions.device_state`)
@@ -578,6 +594,7 @@ def facts_of(connection: Connection, session_id: UUID | str, now: datetime, root
         platform_device=bool(row[10]),
         platform=platform,
         now=now,
+        obeys=bool(row[11]),
     )
 
 
@@ -593,11 +610,15 @@ def own_step(connection: Connection, facts: Facts, step: str) -> Step:
     """The owner's own access of a step (module docstring): the subscription is used up by the rule of "My
     subscriptions" with its latest limit and the limit the hub keeps centrally (`quotas.own_release`), for a required
     model with the week of its family, and while it refused the session's model (`limits`, HOT-26); an API key never
-    is."""
+    is. A record the runner of the device refused (`limits.refuse`) is not usable there while the refusal holds."""
     if not has_record(connection, facts.owner, CREDENTIAL[step]):
         return Step(MISSING)
     if not is_eligible(connection, facts.device, facts.owner):
         return Step(UNUSABLE, until=facts.now + RECHECK)
+    own = limits.own_key(facts.owner) if step == "subscription" else limits.own_api_key(facts.owner)
+    barred_until = limits.refused(connection, own, facts.device, facts.now)
+    if barred_until is not None:
+        return Step(UNUSABLE, until=barred_until)
     if step == "api_key":
         return Step(FREE)
     reading = reading_of(connection, facts.owner, facts.owner, True)
@@ -617,12 +638,16 @@ def own_step(connection: Connection, facts: Facts, step: str) -> Step:
 def platform_step(connection: Connection, facts: Facts) -> Step:
     """DFX access on the session's device: the platform key of a platform device, or a live per-device DFX key of the
     organization on an org device (ADR-081 section 7) - used up while the hub keeps a limit for that key (its `402`,
-    `limits`)."""
+    `limits`), and not usable while the runner of the device refused it (`limits.refuse`)."""
+    access = limits.platform_key(facts.device) if facts.platform_device else limits.dfx_key(facts.device)
+    refused = limits.refused(connection, access, facts.device, facts.now)
+    if refused is not None:
+        return Step(UNUSABLE, until=refused)
     if facts.platform_device:
         return Step(FREE, offered=True)
     if not any(key["org_id"] == str(facts.org) for key in dfx.held(connection, facts.device)):
         return Step(MISSING)
-    limit = limits.of(connection, limits.dfx_key(facts.device), facts.now)
+    limit = limits.of(connection, access, facts.now)
     return Step(FREE, offered=True) if limit is None else Step(USED_UP, until=limit.until)
 
 
@@ -727,11 +752,16 @@ def _text(candidate: Candidate) -> str:
     return f"{candidate.key}={candidate.reason or ('unmeasured' if rank is None else format(rank, '.1f'))}"
 
 
-def record(
-    connection: Connection, facts: Facts, order: Order, found: Sequence[Candidate], *, trigger: str, applied: bool
-) -> int:
+def applies(facts: Facts, order: Order) -> bool:
+    """The order is a placement that counts for the later choices: the runner of the session's device carries it out
+    (`Facts.obeys`) and it names an access (ADR-818 section 7)."""
+    return facts.obeys and order.kind is not None
+
+
+def record(connection: Connection, facts: Facts, order: Order, found: Sequence[Candidate], *, trigger: str) -> int:
     """Keep the order as the session's current one, append the decision with its candidates to the log and write the
-    log line `access.chosen`; the order's `seq`. An order without a kind is never a placement."""
+    log line `access.chosen`; the order's `seq`. An order without a kind, or for a runner that does not obey the
+    orders, is never a placement (`applies`)."""
     wait = order.wait()
     values = {
         "session": facts.session,
@@ -745,7 +775,7 @@ def record(
         "cause": Jsonb({"trigger": trigger, "reason": order.reason}),
         "reason": order.reason,
         "candidates": Jsonb([candidate.as_json() for candidate in found]),
-        "applied": applied and order.kind is not None,
+        "applied": applies(facts, order),
         "at": facts.now,
     }
     row = connection.execute(RECORD, values).fetchone()
@@ -778,13 +808,15 @@ def decide(
     trigger: str,
     catalog: ModelCatalog,
     root_key: bytes,
-    applied: bool = False,
     again: bool = False,
+    effects: Effects | None = None,
 ) -> Order | None:
     """Decide and record the model access of a session placed on a device (module docstring); None for a session
-    that is not placed. `applied`: a runner carries the order out, so it counts as a placement. `again`: the hub
-    decides again for a session that has an order (ADR-818 section 6) - the session keeps the subscription it runs
-    on while that stays eligible, and the decision is recorded only when the order differs from the current one."""
+    that is not placed. The order counts as a placement when the runner of the device carries it out (`applies`).
+    `again`: the hub decides again for a session that has an order (ADR-818 section 6) - the session keeps the
+    subscription it runs on while that stays eligible, the decision is recorded only when the order differs from the
+    current one (or counts as a placement now and did not before), and a recorded one is announced to the device
+    with the hint `reconcile {}` on `effects`."""
     facts = facts_of(connection, session_id, now, root_key)
     if facts is None:
         return None
@@ -798,12 +830,15 @@ def decide(
         out = walk(facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate)
     exhausted = out.choice and credit.exhausted(connection, facts.org, now)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted)
-    if current is None or tuple(current) != (order.kind, order.source, order.key, order.wait()):
-        record(connection, facts, order, reader.candidates, trigger=trigger, applied=applied)
+    decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
+    if current is None or tuple(current) != decided:
+        record(connection, facts, order, reader.candidates, trigger=trigger)
+        if again and effects is not None:
+            effects.hint(facts.device, RECONCILE_HINT, {})
     return order
 
 
-CURRENT = "SELECT kind, source, key, wait FROM hub.session_access WHERE session_id = %s"
+CURRENT = "SELECT kind, source, key, wait, applied FROM hub.session_access WHERE session_id = %s"
 """The current order of a session as far as a new decision is compared with it."""
 
 
@@ -817,20 +852,93 @@ def decide_placed(connection: Connection, session_id: UUID | str, now: datetime,
     return decide(connection, session_id, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key)
 
 
-def redecide(
-    connection: Connection, keys: Iterable[str], now: datetime, *, trigger: str, waiting: bool = False
+def decide_again(
+    connection: Connection, sessions: Sequence[UUID], now: datetime, *, trigger: str, effects: Effects | None
 ) -> list[UUID]:
-    """Decide again for the live sessions whose order a runner carried out names one of the accesses `keys` (with
-    `waiting` only for those that wait on it), because a fact about that access changed (ADR-818 section 6: an
-    observation, a reading); the sessions asked. A session whose order stays the same gets no new one. Until the
-    runner obeys the orders (ADR-818 section 14, step 3) the new order is recorded as not applied. Without a bound
-    configuration nothing is decided (`access.undecided`)."""
-    sessions = limits.sessions_on(connection, keys, waiting=waiting)
+    """Decide again for `sessions` (`decide` with `again`); the sessions asked. A session whose order stays the same
+    gets no new one. Without a bound configuration nothing is decided (`access.undecided`)."""
     known = bound.access()
     if known is None:
         for session in sessions:
             LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session, trigger)
         return []
     for session in sessions:
-        decide(connection, session, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key, again=True)
-    return sessions
+        decide(
+            connection,
+            session,
+            now,
+            trigger=trigger,
+            catalog=known.catalog,
+            root_key=known.root_key,
+            again=True,
+            effects=effects,
+        )
+    return list(sessions)
+
+
+def redecide(
+    connection: Connection,
+    keys: Iterable[str],
+    now: datetime,
+    *,
+    trigger: str,
+    effects: Effects | None,
+    waiting: bool = False,
+) -> list[UUID]:
+    """Decide again for the live sessions whose order a runner carried out names one of the accesses `keys` (with
+    `waiting` only for those that wait on it), because a fact about that access changed (ADR-818 section 6: an
+    observation, a reading); the sessions asked (`decide_again`)."""
+    sessions = limits.sessions_on(connection, keys, waiting=waiting)
+    return decide_again(connection, sessions, now, trigger=trigger, effects=effects)
+
+
+def refused(connection: Connection, refusal: limits.Refused, now: datetime, *, effects: Effects) -> bool:
+    """The runner's own check refused an access order (`access_refused`, ADR-818 section 5): the hub keeps the
+    refusal (`limits.refuse`) and decides again for that session at once, without the refused access. False for an
+    order the hub never made."""
+    if not limits.refuse(connection, refusal, now):
+        return False
+    decide_again(connection, [refusal.session], now, trigger=REFUSAL, effects=effects)
+    return True
+
+
+UNADOPTED = (
+    "SELECT s.id FROM hub.session s LEFT JOIN hub.session_access a ON a.session_id = s.id WHERE s.device_id = %s"
+    " AND s.state NOT IN ('stopped', 'failed') AND (a.session_id IS NULL OR (a.kind IS NOT NULL AND NOT a.applied))"
+    " ORDER BY s.id"
+)
+"""The live sessions on a device without an order, or with an order that names an access and is no placement."""
+
+
+def adopt(connection: Connection, device: UUID, now: datetime) -> list[UUID]:
+    """A device announced that its runner obeys the access orders (ADR-818 section 7): the hub decides again for its
+    live sessions that have no order or one made for a runner that chose itself, so that order becomes a placement
+    that counts; the sessions asked. The runner reads the orders with the device state of the connection it
+    announced the feature on, so no hint is needed."""
+    sessions = [UUID(str(row[0])) for row in connection.execute(UNADOPTED, (device,)).fetchall()]
+    return decide_again(connection, sessions, now, trigger=RUNNER, effects=None)
+
+
+# --- the order on the wire ---
+
+ORDERS = "SELECT session_id, seq, kind, source, key, wait, cause FROM hub.session_access WHERE session_id = ANY(%s)"
+
+
+def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, dict[str, Any]]:
+    """The current access order of each of `sessions` that has one, as the runner gets it (`sessions[].access` of
+    `GET /v1/device/state`, `child_access` of a registration answer; ADR-818 section 5): `{seq, kind, wait, cause}`
+    with `source` for an own access or a subscription of the organization, `subscription_id` for a further
+    subscription and `file` for a token file of the device. `kind` is null for a session that gets no access; `cause`
+    then names the reason."""
+    found: dict[str, dict[str, Any]] = {}
+    wanted = sorted({str(session) for session in sessions})
+    for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (wanted,)).fetchall():
+        order: dict[str, Any] = {"seq": seq, "kind": kind, "wait": wait, "cause": cause}
+        if source is not None:
+            order["source"] = source
+        if source == SHARED:
+            order["subscription_id"] = key
+        elif source == FILE:
+            order["file"] = key.removeprefix(f"{OPERATOR}:")
+        found[str(session)] = order
+    return found

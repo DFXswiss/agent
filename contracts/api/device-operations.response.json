@@ -40,6 +40,17 @@
           "type": "boolean",
           "const": true,
           "description": "subagent.request (ADR-631 section 7): the hub placed the child on another device with room; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
+        },
+        "child_access": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/access_order"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the access order of the child session (ADR-818 section 5), only for an accepted subagent.request of a device that announced the feature model.access_order: the child starts before the next device state lists it; null while the hub has made no decision for it"
         }
       },
       "required": [

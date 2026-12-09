@@ -66,6 +66,13 @@ has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outd
 `prompt.withdraw` (KOR-46, ADR-083 section 3): the runner withdraws a pending prompt listed in `prompt_queue.withdrawn`
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
+
+`model.access_order` (KONZEPT E-67, ADR-818 sections 5 and 7): the runner carries out the access order of a session
+(`sessions[].access` of `GET /v1/device/state`, `child_access` of the registration answer of `subagent.request`) and
+chooses no model access itself. The hub records an order as applied - a placement that counts for the next choice -
+only for a device that announced it, decides again for the live sessions of a device that announces it for the first
+time (`agent_hub.models.access.adopt`), and answers `child_access` only to such a device (the parser of an older
+runner refuses unknown fields of that answer).
 """
 
 from __future__ import annotations
@@ -104,9 +111,11 @@ AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
+MODEL_ACCESS_ORDER = "model.access_order"
+"""The runner obeys the access order of a session and chooses no model access itself (ADR-818 section 5)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 24 since `log.agents_alongside` and `task.model`, ADR-432 and
-ADR-641: the 21 of `agent_runner.sync.ws.FEATURES` and the three GitHub ways) and some more; a token cut off here
+"""Room for every token a runner announces (at most 25 since `model.access_order`, ADR-818: the 22 of
+`agent_runner.sync.ws.FEATURES` and the three GitHub ways) and some more; a token cut off here
 would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
@@ -134,3 +143,9 @@ def outdated_devices(connection: Connection, devices: Iterable[str], feature: st
         "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND NOT (%s = ANY(features))", (wanted, feature)
     ).fetchall()
     return sorted(str(row[0]) for row in rows)
+
+
+def announced(connection: Connection, device_id: object, feature: str) -> bool:
+    """The device announced `feature` on its last connection."""
+    row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (feature, device_id)).fetchone()
+    return row is not None and bool(row[0])

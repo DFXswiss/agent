@@ -69,7 +69,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_uuid
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.quotas import further_usage as state_of
+from agent_hub.models.quotas import further_state as state_of
 from agent_hub.orgs import rights
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
@@ -382,14 +382,15 @@ def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: P
         spans = {name: window_span(name, reading, now) for name in WINDOWS}
         tasks, cut = _tasks(connection, shared, spans["week"], caller, readable)
         limit = held.get(str(shared.id))
+        windows = None if reading is None else reading["windows"]
         found.append(
             {
                 "id": str(shared.id),
                 "via": shared.via(),
                 "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),
-                "state": None if reading is None else state_of(reading["windows"], now, limit),
-                "fable_state": None if reading is None else state_of(reading["windows"], now, limit, fable=True),
+                "state": state_of(windows, now, limit),
+                "fable_state": state_of(windows, now, limit, fable=True),
                 "mine": {name: _window_use(connection, shared, span, caller) for name, span in spans.items()},
                 "tasks": tasks,
                 "tasks_truncated": cut,

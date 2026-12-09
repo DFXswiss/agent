@@ -61,6 +61,9 @@ ITEM_BOUNDS = {
         "one per request of a session the provider refused (401, 403, 429, 402, a model not in the plan): the agent"
         " ends its turn after a refused request, so a few per turn at most (ADR-818 section 6; sent from step 3 on)"
     ),
+    "access_refused": (
+        "one per access order the runner's own check refused: at most one per order of a session (ADR-818 section 5)"
+    ),
 }
 
 

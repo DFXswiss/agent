@@ -14,6 +14,11 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
   (not for a deferral, which holds for new placements only). Only the item's own content refuses it: an error of
   the hub or its database fails the push.
+- `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
+  own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
+  runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) and decides again
+  for that session at once (`agent_hub.models.access.refused`); a new order is announced with the hint
+  `reconcile {}`, as for every order the hub changes from an outbox item of this area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
   owner's own - is a new reading of its access, as a token file's (`_read`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
@@ -51,6 +56,7 @@ from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import (
     AccessObservationBody,
+    AccessRefusedBody,
     AuditBody,
     DfxKeyStateBody,
     OperatorQuotaBody,
@@ -86,8 +92,8 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
         ended = limits.read(item.connection, key, fetched, full=full)
         used = any(window["used_percent"] >= quotas.FULL for window in windows)
         (changed if used or ended else other).append(key)
-    access.redecide(item.connection, changed, item.now, trigger=access.READING)
-    access.redecide(item.connection, other, item.now, trigger=access.READING, waiting=True)
+    access.redecide(item.connection, changed, item.now, trigger=access.READING, effects=item.effects)
+    access.redecide(item.connection, other, item.now, trigger=access.READING, effects=item.effects, waiting=True)
 
 
 def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
@@ -134,7 +140,16 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay
     if key is not None and set(made) - {limits.DEFERRED}:
-        access.redecide(item.connection, [key], item.now, trigger=access.OBSERVATION)
+        access.redecide(item.connection, [key], item.now, trigger=access.OBSERVATION, effects=item.effects)
+
+
+def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
+    """Keep that the runner's own check refused an access order and decide again for the session (module
+    docstring)."""
+    org, _wg, _task, session = session_on_device(item, body.session_id)
+    refusal = limits.Refused(session, body.seq, org, item.device, body.reason)
+    if not access.refused(item.connection, refusal, item.now, effects=item.effects):
+        raise HubError("not_found")
 
 
 def usage_item(item: ItemContext, body: UsageBody) -> None:
@@ -214,8 +229,17 @@ HANDLERS: Mapping[str, Handler] = {
     "audit": switch_notice,
     "session_wait": session_wait,
     "access_observation": access_observation,
+    "access_refused": access_refused,
 }
 BASE_KINDS = frozenset(
-    {"operator_quota", "dfx_key_state", "dfx_key_issued", "dfx_key_usage", "session_wait", "access_observation"}
+    {
+        "operator_quota",
+        "dfx_key_state",
+        "dfx_key_issued",
+        "dfx_key_usage",
+        "session_wait",
+        "access_observation",
+        "access_refused",
+    }
 )
 """This area's handlers are the base handlers of these kinds (`agent_hub.outbox.chains`, ADR-037)."""

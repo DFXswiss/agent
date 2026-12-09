@@ -16,9 +16,9 @@ frame). The child's
 is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapshot of the profile the request named
 (ADR-094 section 1; NULL: the child works with its parent's rights). The hub decides the model access of the child in
 the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order, the decision log
-and the log line `access.chosen`); until the runner obeys that order (ADR-818 section 14, step 3) the model of the
-child is still chosen by the runner (the parent's access kind, or the `model_id` the runner allowed). The caller holds
-the task row (lock order of `agent_hub.sessions.taskstate`).
+and the log line `access.chosen`), for the model its request asked for when the registration names one (`child_model`,
+kept as `session.requested_model`: a required model), else for the task's or the owner's model. The caller holds the
+task row (lock order of `agent_hub.sessions.taskstate`).
 """
 
 from __future__ import annotations
@@ -70,14 +70,15 @@ def create_child(
     github_identity: str | None = None,
     triggered_by: UUID | None = None,
     agent_profile: Profile | None = None,
+    requested_model: str | None = None,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` (module docstring); its ID."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
-        " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,"
-        " COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s)",
+        " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
+        " requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,"
+        " COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s)",
         (
             child,
             task.id,
@@ -95,6 +96,7 @@ def create_child(
             github_identity,
             parent.id,
             snapshot(agent_profile),
+            requested_model,
         ),
     )
     connection.execute(

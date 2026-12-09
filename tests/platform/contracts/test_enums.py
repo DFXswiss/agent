@@ -123,6 +123,7 @@ SPEC_OUTBOX_KINDS = (
     " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
     " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
     " access_observation"  # ADR-818 section 6 (contracts/changes/ADR-818.md)
+    " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"

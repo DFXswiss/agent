@@ -28,6 +28,9 @@
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
   consent to DFX access (ADR-081 sections 1 and 5, KOR-50);
+- per session, only when the hub decided it: `access`, the access order of the session (KONZEPT E-67, ADR-818 section
+  5; `agent_hub.models.access.orders`): the model access the hub chose for it - `{seq, kind, source, subscription_id |
+  file, wait, cause}` -, which a runner that announced `model.access_order` carries out; an older runner reads past it.
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
@@ -50,6 +53,7 @@ from typing import Any
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.models import access
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
@@ -74,6 +78,14 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     for item in sessions:
         if item["session_id"] in found:
             item["interrupt_at"] = format_time(found[item["session_id"]])
+
+
+def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
+    """`access` of each session the hub decided the model access of (module docstring)."""
+    found = access.orders(request.connection, [item["session_id"] for item in sessions])
+    for item in sessions:
+        if item["session_id"] in found:
+            item["access"] = found[item["session_id"]]
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -134,6 +146,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 item["context_refused"] = {"object_id": refused}
         sessions.append(item)
     _interrupts(request, sessions)
+    _orders(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
     pending: list[dict[str, Any]] = []

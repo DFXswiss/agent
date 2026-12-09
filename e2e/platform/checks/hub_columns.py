@@ -244,6 +244,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   local_session:flag
   recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
   local_seen_at:time local_control:code draft_missing_since:time@contexts
+  requested_model:code
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
@@ -255,7 +256,7 @@ access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_i
 access_observation: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid access_key:code
   status:code model:code effect:code at:time received_at:time
 access_limit: tasks | id:uuid access_key:code kind:code model:code identity:code at:time until:time ended_at:time
-  org_id:uuid session_id:uuid device_id:uuid created_at:time
+  org_id:uuid session_id:uuid device_id:uuid created_at:time reason:code
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json

@@ -81,7 +81,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.quotas import further_usage, is_fable, operator_subscriptions
+from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history
 from agent_hub.subscriptions.shared import Shared, usable_by
@@ -1048,10 +1048,8 @@ def shared_rows(connection: Connection, usable: Sequence[Shared], now: datetime)
                 category=WORKSPACE,
                 verdict=VERIFIED,
                 reading=reading_of(reading),
-                usage=None if windows is None else usage_of(further_usage(windows, now, limit)),
-                fable_usage=None
-                if windows is None
-                else usage_of(further_usage(windows, now, limit, fable=True), fable=True),
+                usage=usage_of(further_state(windows, now, limit)),
+                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True),
                 fable_windows=None,
                 name=None,
                 entry=None,

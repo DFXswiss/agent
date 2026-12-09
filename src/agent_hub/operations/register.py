@@ -52,7 +52,10 @@ registration runs in one transaction:
    `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of `child_profile`, ADR-094
    section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
    named a
-   `child_profile` the child's effective profile (`child_profile`). A `subagent.request` naming
+   `child_profile` the child's effective profile (`child_profile`). The hub decides the model access of the child in
+   the same transaction, for the model the registration names (`child_model`, ADR-818 section 5), and answers the
+   order as `child_access` - only to a device whose runner announced `model.access_order`, because the parser of an
+   older runner refuses unknown fields of this answer (null while the hub made no decision). A `subagent.request` naming
    a `github_identity` passes the feature gate of the org first (`409 peer_outdated`, nothing stored).
 
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
@@ -75,11 +78,13 @@ from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
-from agent_hub.auth.fields import B64u32, Strict, Uuid7
+from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.config import DEFAULT_SUBAGENT_LIMITS, SubagentLimits
+from agent_hub.device.features import MODEL_ACCESS_ORDER, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
+from agent_hub.models import access
 from agent_hub.operations import children, dedupe, limits
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step
@@ -130,6 +135,9 @@ class RegistrationRequest(Strict):
     github_identity: Uuid7 | None = None
     triggered_by: Uuid7 | None = None
     child_profile: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")] | None = None
+    child_model: ModelId | None = None
+    """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
+    for it as a required model."""
     person_request: requests.PersonRequest | None = None
 
     def check_form(self) -> None:
@@ -209,9 +217,11 @@ def _answer(
     child: UUID | None,
     *,
     with_profile: bool = False,
+    with_access: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
-    named one (an older runner never does and would not know the field)."""
+    named one (an older runner never does and would not know the field), `child_access` (the child's access order,
+    null without a decision) only with `with_access`: for a device whose runner obeys the orders."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         body["error_code"] = error_code
@@ -231,6 +241,8 @@ def _answer(
         if with_profile:
             found = profiles.effective(connection, child)
             body["child_profile"] = None if found is None else found.as_json()
+        if with_access:
+            body["child_access"] = access.orders(connection, [child]).get(str(child))
     return body
 
 
@@ -249,7 +261,7 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     row = _one(
         connection,
         "SELECT session_id, task_id, wg_id, type, created_at, dedupe_epoch, dedupe_tag, params_event_id, duplicate_of,"
-        " github_identity, triggered_by FROM hub.operation WHERE id = %s",
+        " github_identity, triggered_by, device_id FROM hub.operation WHERE id = %s",
         (operation,),
     )
     decision = _one(
@@ -293,7 +305,15 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
     child = children.child_of(connection, operation)
-    body = _answer(connection, decision[0], decision[1], row[8], child, with_profile=request.child_profile is not None)
+    body = _answer(
+        connection,
+        decision[0],
+        decision[1],
+        row[8],
+        child,
+        with_profile=request.child_profile is not None,
+        with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
+    )
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
@@ -549,9 +569,16 @@ def register(
                     profile_model.Profile, profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
                 ),
             ),
+            requested_model=request.child_model,
         )
     outcome.body = _answer(
-        connection, state, error_code, duplicate_of, child, with_profile=request.child_profile is not None
+        connection,
+        state,
+        error_code,
+        duplicate_of,
+        child,
+        with_profile=request.child_profile is not None,
+        with_access=announced(connection, device, MODEL_ACCESS_ORDER),
     )
     if state == "accepted" and request.type == PERSON_REQUEST:
         captured = requests.create(

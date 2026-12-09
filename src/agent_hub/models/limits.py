@@ -37,6 +37,13 @@ A limit ends by its `until`, by a new version of its record, or by a newer fact 
 access used up carries the provider's own release, so it replaces a streak mark; a streak mark that a reading does not
 confirm keeps its probe time, because the figures may lag). Nothing is deleted (E-66).
 
+**The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
+`access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
+runner's reason: for `RUNNER_REFUSED_TIME`, on that device only, and for a record only while its version is the
+refused one. It is the state of nobody else: another device may open the same record. An own API key and the platform
+key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>` and
+`platform:<device>`. `refused` answers until when an access is refused on a device.
+
 Readers: `active`, `states` and `of` give the limits that hold now; `state` is the one state of a subscription for
 "My subscriptions", the model picker and the decision alike (`blocked` before `exhausted` before `deferred`:
 `agent_hub.models.quotas.further_usage`, `own_release`, `operator_files`); `marks` the reasons that hold for one
@@ -59,6 +66,8 @@ from agent_hub.crypto.ids import uuid7
 Connection = psycopg.Connection[Any]
 
 OWN, OPERATOR, DFX_KEY = "own:", "operator:", "dfxkey:"
+API_KEY, PLATFORM = "apikey:", "platform:"
+"""The prefixes of the accesses that cannot run out; only a refusal of the runner is kept under them (`refuse`)."""
 EXHAUSTED, BLOCKED, DEFERRED = "exhausted", "blocked", "deferred"
 REFUSED_MODEL, RUNNER_REFUSED = "refused_model", "runner_refused"
 STATE_KINDS = (BLOCKED, EXHAUSTED, DEFERRED)
@@ -76,6 +85,9 @@ GRACE = timedelta(seconds=60)
 ONE_ACT = timedelta(seconds=600)
 DFX_KEY_TIME = timedelta(seconds=120)
 REFUSED_MODEL_TIME = timedelta(hours=6)
+RUNNER_REFUSED_TIME = timedelta(seconds=300)
+"""An access the runner of a device refused is no access on that device for this time (the time after which the
+runner tried an own record that did not open again, `agent_hub.models.access.RECHECK`)."""
 RECORD_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 """An access key that is the ID of a subscription record."""
 
@@ -98,6 +110,27 @@ def operator_key(label: str) -> str:
 
 def dfx_key(device: UUID | str) -> str:
     return f"{DFX_KEY}{device}"
+
+
+def own_api_key(owner: UUID | str) -> str:
+    """The key a refusal of the owner's own API key is kept under (it cannot run out: no other limit names it)."""
+    return f"{API_KEY}{owner}"
+
+
+def platform_key(device: UUID | str) -> str:
+    """The key a refusal of the platform key of a platform device is kept under (as `own_api_key`)."""
+    return f"{PLATFORM}{device}"
+
+
+@dataclass(frozen=True)
+class Refused:
+    """The refusal of an access order by the runner's own check (`access_refused`, ADR-818 section 5)."""
+
+    session: UUID
+    seq: int
+    org: UUID
+    device: UUID
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -381,6 +414,58 @@ _SESSIONS = (
     + ACCESS_KEY.format(key="a.key", order="a")
     + " = ANY(%(keys)s) ORDER BY a.session_id"
 )
+
+
+_REFUSED_ORDER = (
+    "SELECT COALESCE("
+    + ACCESS_KEY.format(key="o.chosen", order="o")
+    + ", CASE o.kind WHEN 'api_key' THEN 'apikey:' || s.owner_id::text"
+    " WHEN 'platform' THEN 'platform:' || s.device_id::text END)"
+    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id JOIN hub.device d ON d.id = s.device_id"
+    " WHERE o.session_id = %s AND o.seq = %s"
+)
+_REFUSED = (
+    "INSERT INTO hub.access_limit (id, access_key, kind, reason, identity, at, until, org_id, session_id, device_id,"
+    " created_at) VALUES (%(id)s, %(key)s, 'runner_refused', %(reason)s,"
+    " (SELECT version::text FROM hub.credential WHERE id = %(record)s), %(now)s, %(until)s, %(org)s, %(session)s,"
+    " %(device)s, %(now)s)"
+)
+
+
+def refuse(connection: Connection, refused: Refused, now: datetime) -> bool:
+    """Keep that the runner of a device refused the order `seq` of a session (module docstring: the runner's own
+    check): the access the order names is no access on that device until `now + RUNNER_REFUSED_TIME`, for a record
+    only while its version is the refused one. False for an order the hub never made; an order without an access
+    (it named none) makes no limit."""
+    row = connection.execute(_REFUSED_ORDER, (refused.session, refused.seq)).fetchone()
+    if row is None:
+        return False
+    key = row[0]
+    if key is not None:
+        values = {
+            "id": uuid7(int(now.timestamp() * 1000)),
+            "key": key,
+            "reason": refused.reason,
+            "record": key if RECORD_RE.fullmatch(key) else None,
+            "now": now,
+            "until": now + RUNNER_REFUSED_TIME,
+            "org": refused.org,
+            "session": refused.session,
+            "device": refused.device,
+        }
+        connection.execute(_REFUSED, values)
+    return True
+
+
+def refused(connection: Connection, key: str, device: UUID, now: datetime) -> datetime | None:
+    """Until when the runner of `device` refused the access `key` (the latest end; a refusal always has one), None
+    while it did not."""
+    ends = [
+        limit.until or now + RUNNER_REFUSED_TIME
+        for limit in active(connection, [key], now).get(key, [])
+        if limit.kind == RUNNER_REFUSED and limit.device == device
+    ]
+    return max(ends, default=None)
 
 
 def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = False) -> list[UUID]:

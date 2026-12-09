@@ -53,7 +53,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.quotas import further_usage, own_usage
+from agent_hub.models.quotas import further_state, own_usage
 from agent_hub.subscriptions import need
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
@@ -170,8 +170,8 @@ def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str
             reading = readings.get(identity.id)
             # the state everybody reads, with the limit the hub keeps centrally (ADR-818 section 6)
             windows, limit = None if reading is None else reading["windows"], held.get(str(identity.id))
-            state = None if windows is None else further_usage(windows, now, limit)
-            fable = None if windows is None else further_usage(windows, now, limit, fable=True)
+            state = further_state(windows, now, limit)
+            fable = further_state(windows, now, limit, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
         found.append({**row, "duplicate": duplicate and identity.primary, "need": needs.get(identity.id)})
     return found

@@ -151,7 +151,7 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
         second,
         None,
         {"trigger": "observation", "reason": None},
-        False,  # recorded, not applied: no runner obeys an order yet
+        True,  # the runner of the session's device obeys the orders: the new one is a placement as well
     )
     moved = _log(keys, session)[1]
     assert moved[:5] == (2, "observation", "subscription", SHARED, second)
@@ -472,7 +472,7 @@ def test_the_limit_of_a_per_device_dfx_key(keys: Keys) -> None:
     on_platform, order = _placed(keys, keys.issuer)
     assert order == Order("platform")
     idle = _session(keys)
-    assert _decide(keys, idle, _now(keys)) == Order("platform")
+    assert _decide(keys, idle, _now(keys), applied=False) == Order("platform")
     _wait(keys, 60)
     assert _observe(keys, on_platform, "402", device=keys.issuer) == ("ok", None)
     assert _observe(keys, idle, "402") == ("ok", None)
@@ -533,18 +533,22 @@ def test_without_a_bound_configuration_nothing_is_decided_again(keys: Keys, capl
     session, _order = _placed(keys)
     settings.unbind()
     with keys.hub.pool.connection() as connection, connection.transaction():
-        assert access.redecide(connection, [record], _now(keys), trigger=access.READING) == []
-        assert access.redecide(connection, [], _now(keys), trigger=access.READING) == []
+        assert access.redecide(connection, [record], _now(keys), trigger=access.READING, effects=None) == []
+        assert access.redecide(connection, [], _now(keys), trigger=access.READING, effects=None) == []
     assert f"access.undecided session={session} trigger=reading reason=unbound" in caplog.text
     settings.bind(keys.hub.config)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        assert access.redecide(connection, [record], _now(keys), trigger=access.READING) == [UUID(session)]
-        assert access.redecide(connection, [record], _now(keys), trigger=access.READING, waiting=True) == []
+        assert access.redecide(connection, [record], _now(keys), trigger=access.READING, effects=None) == [
+            UUID(session)
+        ]
+        assert (
+            access.redecide(connection, [record], _now(keys), trigger=access.READING, effects=None, waiting=True) == []
+        )
         assert limits.active(connection, [], _now(keys)) == {}
     # a session that ended is no longer asked
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        assert access.redecide(connection, [record], _now(keys), trigger=access.READING) == []
+        assert access.redecide(connection, [record], _now(keys), trigger=access.READING, effects=None) == []
 
 
 def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -767,6 +771,41 @@ def test_the_log_line_of_a_decision_made_again(keys: Keys, caplog: pytest.LogCap
     [line] = [record.getMessage() for record in caplog.records if "access.chosen" in record.getMessage()]
     assert line == (
         f"access.chosen session={session} device={keys.device.id} trigger=observation seq=2 kind=subscription"
-        f" source=shared key={second} wait=- reason=- applied=no candidates="
+        f" source=shared key={second} wait=- reason=- applied=yes candidates="
         + ",".join(f"{key}={'blocked' if key == first else '75.0'}" for key in sorted([first, second]))
     )
+
+
+def test_a_limited_subscription_without_a_reading_shows_the_state_the_decision_uses(keys: Keys) -> None:
+    writer, reader = keys.bill.scene.writer, keys.bill.scene.reader
+    never = _further(keys, writer.id)  # released for the organization, never read
+    other = _further(keys, writer.id, 50, fetched=_now(keys))
+
+    def shared(record: str) -> Json:
+        response = reader.browser.get("/v1/me/subscriptions")
+        assert response.status_code == 200, response.text
+        [row] = [item for item in response.json()["shared"] if item["id"] == record]
+        return dict(row)
+
+    # nothing is known of it: no state on the page, no state in the summary, and the decision may still choose it
+    assert (_mine(keys, never)["state"], _mine(keys, never)["fable_state"]) == (None, None)
+    assert (shared(never)["state"], shared(never)["fable_state"]) == (None, None)
+    assert _figure(keys, never)["state"] is None
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, other)
+    assert _candidates(keys, session)[never]["reason"] is None
+    # the provider refused its login before any reading: the decision excludes it, and every page shows that state
+    _limit(keys, never, "blocked", session, at=_now(keys) - timedelta(minutes=1))
+    blocked = {"usable": False, "binding": None, "release": None}
+    assert (_mine(keys, never)["state"], _mine(keys, never)["fable_state"]) == (blocked, blocked)
+    assert (shared(never)["state"], shared(never)["fable_state"]) == (blocked, blocked)
+    assert _figure(keys, never)["state"] == "exhausted"
+    assert _candidates(keys, _placed(keys)[0])[never]["reason"] == "blocked"
+    # a limit with an end names it as the release
+    until = _now(keys) + timedelta(minutes=10)
+    keys.execute("UPDATE hub.access_limit SET kind = 'exhausted', until = %s WHERE access_key = %s", until, never)
+    used_up = {"usable": False, "binding": None, "release": format_time(until)}
+    assert (_mine(keys, never)["state"], shared(never)["state"]) == (used_up, used_up)
+    assert _candidates(keys, _placed(keys)[0])[never]["reason"] == "used_up"
+    assert quotas.further_state(None, _now(keys), None) is None
+    assert quotas.further_state([], _now(keys), None) == {"usable": True, "binding": None, "release": None}

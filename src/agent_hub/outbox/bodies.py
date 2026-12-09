@@ -44,6 +44,7 @@ ITEM_KINDS = (
     "session_release",
     "child_prompt",
     "access_observation",
+    "access_refused",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -142,6 +143,7 @@ ItemKind = Literal[
     "session_release",
     "child_prompt",
     "access_observation",
+    "access_refused",
 ]
 Time = Annotated[
     str,
@@ -608,6 +610,29 @@ class AccessObservationBody(Strict):
         return self
 
 
+class AccessRefusedBody(Strict):
+    """`access_refused` (ADR-818 section 5): the runner's own check refused the access order `seq` of a session, so
+    it provisioned nothing for it. `reason`: `not_released` (the list of the device state does not release the
+    subscription for the session's organization), `sealed_use` (the sealed use of the record does not allow it),
+    `record_invalid` (the record does not verify), `token_expired`, `unreadable` (the record does not open on the
+    device, or the token file is not the runner's own or not readable), `missing` (no such record, file or key),
+    `order_invalid` (the order names nothing the runner can provision) or `model_not_served` (the ordered access does
+    not serve the session's model)."""
+
+    session_id: Uuid7
+    seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
+    reason: Literal[
+        "not_released",
+        "sealed_use",
+        "record_invalid",
+        "token_expired",
+        "unreadable",
+        "missing",
+        "order_invalid",
+        "model_not_served",
+    ]
+
+
 class SessionReleaseBody(Strict):
     """`session_release` (ADR-631 sections 3 and 6): the device's answer to the release request of a main session."""
 
@@ -1029,6 +1054,7 @@ BODIES: dict[str, type[Strict]] = {
     "session_release": SessionReleaseBody,
     "child_prompt": ChildPromptBody,
     "access_observation": AccessObservationBody,
+    "access_refused": AccessRefusedBody,
 }
 
 

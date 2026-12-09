@@ -200,6 +200,18 @@ def further_usage(
     return _usage(windows, release, now, fable)
 
 
+def further_state(
+    windows: list[dict[str, Any]] | None, now: datetime, limit: limits.Limit | None, *, fable: bool = False
+) -> dict[str, Any] | None:
+    """`further_usage` of a further subscription whose reading may be missing (`windows` None): None while nothing is
+    known of it - no reading and no limit -, else its state. A subscription the hub limits before any reading of it
+    (a refused login, a streak of `429` answers) is not usable for the decision of a session's model access, so the
+    page shows that state as well: the page and the decision read one state (ADR-818 section 6)."""
+    if windows is None and limit is None:
+        return None
+    return further_usage(windows or [], now, limit, fable=fable)
+
+
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     """The `own` part: the windows, since when it is not readable and the latest observed limit."""
     unreadable = connection.execute("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", (user,)).fetchone()
