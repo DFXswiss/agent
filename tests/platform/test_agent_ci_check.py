@@ -9,7 +9,6 @@ same change, and `.agent/ci.json` is parsed by the controller's own `definition.
 from __future__ import annotations
 
 import importlib.util
-import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -119,14 +118,19 @@ def test_the_path_filters_are_those_of_the_workflows() -> None:
     assert list(ci.WEB_PATHS) == workflow("platform-web.yml")[True]["pull_request"]["paths"]
 
 
-def test_the_legacy_rule_is_that_of_the_job_scope_of_test_yml() -> None:
-    script = workflow("test.yml")["jobs"]["scope"]["steps"][0]["run"]
-    cases = re.findall(r"^\s+([^\s#()][^)\n]*)\)( legacy=true)? ;;$", script, re.MULTILINE)
-    always = [pattern for joined, legacy in cases if legacy and joined != "*" for pattern in joined.split("|")]
-    never = [pattern for joined, legacy in cases if not legacy for pattern in joined.split("|")]
-    assert always == list(ci.LEGACY_ALWAYS)
-    assert never == list(ci.LEGACY_NEVER)
-    assert cases[-1] == ("*", " legacy=true")  # every other file runs the suite
+def test_the_legacy_rule_names_the_platform_areas() -> None:
+    """The rule the job `scope` of test.yml applied until that suite became manual-only (ADR-863): the files the legacy
+    run loads always count, the platform areas of ADR-001 never, every other file does."""
+    assert ci.LEGACY_ALWAYS == (
+        "scripts/pytest_shard.py",
+        "tests/platform/conftest.py",
+        "tests/platform/threadcheck.py",
+        "src/agent_runner/__init__.py",
+        "src/agent_runner/bulkio.py",
+    )
+    assert "src/agent_hub/*" in ci.LEGACY_NEVER
+    assert "tests/platform/*" in ci.LEGACY_NEVER
+    assert "*" not in ci.LEGACY_NEVER
 
 
 @pytest.mark.parametrize(
