@@ -10,7 +10,7 @@ device is either eligible or not (03-api.md section 4.6.2).
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from agent_hub.scheduler.core import RUNNING, Candidate, Capacity, Load, NoPlacement, Placement, Vm, choose, score
 
@@ -20,7 +20,15 @@ OTHER = "01900000-0000-7000-8000-00000000000c"
 NOW = datetime(2026, 12, 7, 12, 0, 0, tzinfo=UTC)
 
 
-def reported(**changes: Any) -> Capacity:
+class Reported(NamedTuple):
+    """What a device reported in a heartbeat: its capacity and its load measurement (CPU use and RAM use)."""
+
+    capacity: Capacity
+    cpu_use_pct: int
+    memory_use_pct: int
+
+
+def reported(**changes: Any) -> Reported:
     """A small device as it reported itself in the finding of 2026-12-07 (12 cores, 32 GB, the CPU at 95 %, every
     byte above the reserve in use), unless `changes` says otherwise."""
     found: dict[str, Any] = {
@@ -34,11 +42,11 @@ def reported(**changes: Any) -> Capacity:
         "memory_use_pct": 99,
         "memory_free_mib": 0,
         "memory_measured_free_mib": 0,
-    }
-    return Capacity.of(found | changes)
+    } | changes
+    return Reported(Capacity.of(found), found["cpu_use_pct"], found["memory_use_pct"])
 
 
-def roomy(cpu_use_pct: int = 38) -> Capacity:
+def roomy(cpu_use_pct: int = 38) -> Reported:
     """A large device with room: 36 cores at 38 % (or `cpu_use_pct`), RAM free, free slots."""
     return reported(
         vm_memory_budget_mib=516096,
@@ -53,13 +61,13 @@ def roomy(cpu_use_pct: int = 38) -> Capacity:
     )
 
 
-def device(device_id: str, capacity: Capacity, *, vm: bool = False, age: int = 0, **fields: Any) -> Candidate:
+def device(device_id: str, report: Reported, *, vm: bool = False, age: int = 0, **fields: Any) -> Candidate:
     """An online candidate whose stored score is the one the hub computes from its report, measured `age` seconds
     ago; with a running VM of the workgroup (one session there) when `vm`."""
     vms = (Vm(f"vm-{device_id[-8:]}", RUNNING, 1),) if vm else ()
-    value = score(capacity.optional["cpu_use_pct"], capacity.optional["memory_use_pct"])
+    value = score(report.cpu_use_pct, report.memory_use_pct)
     load = Load(score=value, measured_at=NOW - timedelta(seconds=age))
-    return Candidate(device_id=device_id, online=True, capacity=capacity, vms=vms, load=load, **fields)
+    return Candidate(device_id=device_id, online=True, capacity=report.capacity, vms=vms, load=load, **fields)
 
 
 def chosen(*candidates: Candidate, pinned: bool = False) -> Placement:

@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events.paging import encode_cursor
+from agent_hub.scheduler.core import LOAD_KEYS as MEASUREMENT_KEYS
 from agent_hub.workgroups import read
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
@@ -224,10 +225,12 @@ def test_a_candidate_whose_connection_ended_is_offline(world: World, fleet: Flee
     ].index(ended[0].id)
 
 
-M6 = json.loads(
+REPORTED = json.loads(
     (Path(__file__).resolve().parents[4] / "contracts/fixtures/ws/device/heartbeat/valid/memory-queue.json").read_text()
 )["capacity"]
-"""The M6's capacity as its runner reports it (CAPACITY-STATE): RAM really free, two VMs waiting in its queue."""
+M6 = {key: value for key, value in REPORTED.items() if key not in MEASUREMENT_KEYS}
+"""The M6's capacity as its runner reports it (CAPACITY-STATE) and the hub stores it: RAM really free, two VMs waiting
+in its queue. The load measurement of that heartbeat is no part of the stored capacity (ADR-819 section 3)."""
 
 
 def test_candidates_name_what_is_short(world: World, fleet: Fleet) -> None:

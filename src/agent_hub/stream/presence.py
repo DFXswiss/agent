@@ -20,8 +20,12 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   load measurement (`cpu_use_pct` and `memory_use_pct`, ADR-819) adds one row to the append-only history
   `hub.device_load` in the same transaction, stamped with the hub's clock, with the score the hub computes
   (`agent_hub.scheduler.core.score`), and copies the score and its time to `device.load_score` and
-  `device.load_measured_at` (`record_load`). A heartbeat without a measurement adds no row and leaves the two columns
-  as they are: the score then ages and stops being fresh. No row of the history is ever changed or removed (E-66);
+  `device.load_measured_at` (`record_load`). The two figures are not part of the stored `device.capacity`: the
+  history and the two columns hold them. A heartbeat without a measurement - an early heartbeat between two regular
+  ones, a later frame of a split heartbeat, a failed measurement - is valid, adds no row and leaves the two columns
+  and the stored capacity's comparison as they are: the score counts from its last measurement and stops being fresh
+  when none follows. A device measures with its regular heartbeat every 15 s, so one row per device and 15 s is
+  stored. No row of the history is ever changed or removed (E-66);
 - `disconnect`: the row of this connection gets `disconnected_at` and `device.disconnect` is audited (not again when
   the row was taken over or had ended already by `expire`);
 - `expire` (job of this area, every few seconds in every hub process): rows of connections that have not ended and
@@ -56,7 +60,7 @@ from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.features import record_features
 from agent_hub.device.name_hint import record_name
-from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, measurement, score
+from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, LOAD_KEYS, measurement, score
 
 Connection = psycopg.Connection[Any]
 PRESENCE_SIGNAL = "device.presence"
@@ -195,10 +199,13 @@ def heartbeat(
         and record_load(connection, device_id, now, *found)
         and (device[2] is None or device[2] < now - timedelta(seconds=LOAD_FRESH_SECONDS))
     )
-    if device[1] == dict(capacity):
+    # the measurement is stored in its history and on the device's two columns, never in `device.capacity`: a
+    # heartbeat without one (an early one, a later frame of a split one) therefore leaves the capacity as it is
+    kept = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
+    if device[1] == kept:
         return Heartbeat(current=True, capacity_changed=revived)
     connection.execute(
-        "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(dict(capacity)), now, device_id)
+        "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
     )
     return Heartbeat(current=True, capacity_changed=True)
 

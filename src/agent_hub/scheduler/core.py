@@ -115,11 +115,11 @@ OPTIONAL_KEYS = (
     "memory_promise_max_mib",
     "memory_queued_mib",
     "vms_queued",
-    *LOAD_KEYS,
 )
-"""The optional counters the hub reads from a stored capacity. `cpu_load_pct` and `cpu_load_max_pct` (the load average
-and the bound of ADR-626) are not among them: a stored capacity that still holds them gives no figure (ADR-819
-section 3)."""
+"""The optional counters the hub reads from a stored capacity. The load measurement of a heartbeat (`LOAD_KEYS`) is
+not among them: it is stored in `hub.device_load` and on the device's two load columns, never in `device.capacity`
+(`agent_hub.stream.presence.heartbeat`). Neither are `cpu_load_pct` and `cpu_load_max_pct` (the load average and the
+bound of ADR-626): a stored capacity that still holds them gives no figure (ADR-819 section 3)."""
 LOW_DIVISOR = 10
 """A memory figure is short below a tenth of the RAM above the reserve (the runner's `LOW_FRACTION`)."""
 REASON_MEMORY = "memory"

@@ -35,10 +35,6 @@ export interface Capacity {
   readonly memory_promise_max_mib?: number;
   readonly memory_queued_mib?: number;
   readonly vms_queued?: number;
-  /** The load measurement of the device's last heartbeat (contracts/changes/E-69.md): the CPU use and the RAM use of
-   *  the whole device in whole percent, both or neither. The client shows the hub's `load` of the row, not these. */
-  readonly cpu_use_pct?: number;
-  readonly memory_use_pct?: number;
 }
 
 const CAPACITY_FIELDS = ['vm_memory_budget_mib', 'vm_memory_used_mib', 'vm_slots_total', 'vm_slots_free', 'pool_ready'];

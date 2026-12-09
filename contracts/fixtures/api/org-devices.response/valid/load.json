@@ -15,9 +15,7 @@
         "pool_ready": 1,
         "cpus": 36,
         "memory_total_mib": 524288,
-        "memory_free_mib": 265216,
-        "cpu_use_pct": 63,
-        "memory_use_pct": 47
+        "memory_free_mib": 265216
       },
       "capacity_low": false,
       "capacity_reasons": [],
@@ -55,9 +53,7 @@
         "pool_ready": 1,
         "cpus": 36,
         "memory_total_mib": 524288,
-        "memory_free_mib": 265216,
-        "cpu_use_pct": 63,
-        "memory_use_pct": 47
+        "memory_free_mib": 265216
       },
       "capacity_low": false,
       "capacity_reasons": [],

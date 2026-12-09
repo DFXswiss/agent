@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.device.features import LOG_POLICY
 from agent_hub.platform import fleet
+from agent_hub.scheduler.core import LOAD_KEYS
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
@@ -128,10 +129,12 @@ def test_every_device_of_the_platform(watch: Watch) -> None:
     assert "vms_truncated" not in found
 
 
-M6 = json.loads(
+REPORTED = json.loads(
     (Path(__file__).resolve().parents[4] / "contracts/fixtures/ws/device/heartbeat/valid/memory-queue.json").read_text()
 )["capacity"]
-"""The M6's capacity as its runner reports it (CAPACITY-STATE): RAM really free, two VMs waiting in its queue."""
+M6 = {key: value for key, value in REPORTED.items() if key not in LOAD_KEYS}
+"""The M6's capacity as its runner reports it (CAPACITY-STATE) and the hub stores it: RAM really free, two VMs waiting
+in its queue. The load measurement of that heartbeat is no part of the stored capacity (ADR-819 section 3)."""
 
 
 def test_the_fleet_names_what_is_short(watch: Watch) -> None:

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.stream.ws import DROPPED_CAPACITY_KEYS
 from tests.platform.hub.conftest import HubHarness, contracts_registry
 from tests.platform.hub.events.support import Scene
@@ -38,8 +39,9 @@ def _beat(scene: Scene, hub: HubHarness, live: LiveHub, capacity: dict[str, int]
     client = live.device(device_key(hub.keys, scene.device, scene.org))
     assert client.hint()["type"] == "hello"
     client.heartbeat(capacity)
-    # the two counters of a runner before ADR-819 are accepted and dropped: never stored (`DROPPED_CAPACITY_KEYS`)
-    kept = {key: value for key, value in capacity.items() if key not in DROPPED_CAPACITY_KEYS}
+    # the two counters of a runner before ADR-819 are accepted and dropped: never stored (`DROPPED_CAPACITY_KEYS`);
+    # the load measurement is stored in its history and on the device's two columns, not in the capacity
+    kept = {key: value for key, value in capacity.items() if key not in (*DROPPED_CAPACITY_KEYS, *LOAD_KEYS)}
     assert wait_for(lambda: _stored(hub, scene.device.id) == kept)
 
 
@@ -72,7 +74,7 @@ def test_the_m6_waits_for_its_queue_and_is_not_short_of_memory(scene: Scene, hub
     _beat(scene, hub, live, HEARTBEAT["capacity"])
     for name, row in _lists(scene).items():
         assert (row["capacity_low"], row["capacity_reasons"]) == (True, ["queued"]), name
-        assert row["capacity"] == HEARTBEAT["capacity"], name
+        assert row["capacity"] == {key: value for key, value in M6.items() if key not in LOAD_KEYS}, name
     # the warning, its reasons and the figures the web card draws (`Capacity.fields`)
     figures = ("capacity_low", "capacity_reasons", "memory_use", "session_limit")
     served = {key: SERVED[key] for key in figures}

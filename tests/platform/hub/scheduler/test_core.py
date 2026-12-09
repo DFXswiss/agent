@@ -597,7 +597,10 @@ def test_the_reasons_of_the_capacity_warning(reported: dict[str, int], reasons: 
     assert capacity.reasons == tuple(reasons)
     assert capacity.memory_use()["short"] is bool({"memory", "slots"} & set(reasons))
     assert capacity.low is bool(reasons)
-    assert capacity.json() == {"vm_memory_used_mib": 0, "pool_ready": 0, **BUSY_HOST, **reported}
+    # the capacity as it is stored and served: without the load measurement, which the history and the device's two
+    # load columns hold
+    counters = {"vm_memory_used_mib": 0, "pool_ready": 0, **BUSY_HOST, **reported}
+    assert capacity.json() == {key: value for key, value in counters.items() if key not in LOAD_KEYS}
 
 
 def test_a_stored_capacity_with_the_counters_of_adr_626_gives_no_score_and_no_cpu_figure() -> None:
@@ -730,8 +733,9 @@ def test_the_reasons_name_what_is_short(memory: dict[str, int], reasons: list[st
     old = Capacity.of({**M6, "memory_free_mib": max(memory["memory_free_mib"] - memory.get("memory_queued_mib", 0), 0)})
     assert old.low is capacity.low
     assert old.host_free_mib == capacity.host_free_mib
-    # the load measurement of the report is served with the capacity and is no part of the warning
-    assert measurement(capacity.json()) == (17, 59)
+    # the load measurement of the report is no part of the warning and none of the capacity the hub keeps and serves
+    assert measurement(M6) == (17, 59)
+    assert measurement(capacity.json()) is None
 
 
 def test_the_contract_names_the_reasons_and_the_load_figures() -> None:
@@ -789,12 +793,12 @@ def test_optional_counters_and_settings_are_kept() -> None:
         "sessions_per_vm": 16,
         "disk_free_mib": 30000,
         "cpus": 18,
-        "cpu_use_pct": 63,
-        "memory_use_pct": 47,
     }
     capacity = Capacity.of(stored)
     assert (capacity.sessions_per_vm, capacity.disk_free_mib) == (16, 30000)
     assert capacity.json() == stored
+    # the load measurement is no counter of a stored capacity: the history and the device's two columns hold it
+    assert Capacity.of({**stored, "cpu_use_pct": 63, "memory_use_pct": 47}).json() == stored
     assert capacity.room(15) == 1
     assert capacity.room(20) == 0
     assert capacity.disk_ok is True

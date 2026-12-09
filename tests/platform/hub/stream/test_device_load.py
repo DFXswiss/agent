@@ -14,13 +14,17 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, Capacity, score
+from agent_hub.scheduler import signals as scheduler_signals
+from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, LOAD_KEYS, Capacity, score
 from agent_hub.stream import presence
 from agent_hub.stream.ws import DROPPED_CAPACITY_KEYS, OPTIONAL_CAPACITY_KEYS, FrameInvalid, parse_heartbeat
-from agent_runner.sync.ws import HEARTBEAT_S
-from tests.platform.hub.conftest import HubHarness
+from agent_runner.sync import ws as runner_ws
+from agent_runner.sync.ws import HEARTBEAT_S, split_heartbeat
+from tests.platform.hub.conftest import HubHarness, contracts_registry
 from tests.platform.hub.events.support import Scene
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.stream.support import LiveHub, device_key, wait_for
+from tests.platform.hub.tasks.support import Desk
 
 CAPACITY = {
     "vm_memory_budget_mib": 28672,
@@ -54,8 +58,8 @@ def current(hub: HubHarness, device: str) -> tuple[Any, Any, Any]:
 
 
 def test_the_interval_of_the_measurement_is_the_heartbeat_of_15_seconds() -> None:
-    """The runner measures at every heartbeat and sends one every 15 s (`HEARTBEAT_S`): no second interval exists. A
-    score stays fresh for two of them."""
+    """The runner measures with its regular heartbeat, which it sends every 15 s (`HEARTBEAT_S`): no second interval
+    exists. A score stays fresh for two of them."""
     assert HEARTBEAT_S == INTERVAL_S
     assert LOAD_FRESH_SECONDS == 2 * INTERVAL_S
 
@@ -86,7 +90,7 @@ def test_every_heartbeat_with_a_measurement_stores_exactly_one_row(
             assert len(rows(hub, device.id)) == beat + 1
             value, measured_at, kept = current(hub, device.id)
             assert (value, measured_at) == (max(figures), hub.clock())
-            assert kept == capacity
+            assert kept == CAPACITY  # the measurement is in the history and the two columns, not in the capacity
         hub.clock.advance(INTERVAL_S)
     times = [start + timedelta(seconds=INTERVAL_S * beat) for beat in range(len(measured))]
     assert rows(hub, scene.device.id) == [
@@ -231,3 +235,133 @@ def test_the_history_is_append_only_and_a_measurement_is_never_replaced(scene: S
                 " VALUES (%s, now(), %s, %s, %s)",
                 (device, *values),
             )
+
+
+def seen(hub: HubHarness, device: str) -> Any:
+    """The hub's time of the device's last heartbeat (`device_presence`)."""
+    with hub.pool.connection() as connection:
+        ((at,),) = connection.execute(
+            "SELECT last_heartbeat_at FROM hub.device_presence WHERE device_id = %s", (uuid.UUID(device),)
+        ).fetchall()
+    return at
+
+
+def changed(hub: HubHarness, device: str) -> Any:
+    """When the device's row was last written (`device.updated_at`: a stored capacity that changed)."""
+    with hub.pool.connection() as connection:
+        ((at,),) = connection.execute(
+            "SELECT updated_at FROM hub.device WHERE id = %s", (uuid.UUID(device),)
+        ).fetchall()
+    return at
+
+
+def announced(emitted: list[tuple[str, dict[str, Any]]], device: str) -> int:
+    """How often the hub announced `device.capacity` for the device."""
+    return [(name, ids["device_id"]) for name, ids in emitted].count(("device.capacity", uuid.UUID(device)))
+
+
+def test_a_split_heartbeat_stores_exactly_one_measurement(scene: Scene, hub: HubHarness, live: LiveHub) -> None:
+    """A heartbeat with more sessions or VMs than one frame holds comes as several frames (ADR-088 section 3), and
+    the hub takes each on its own. The runner puts the measurement into the first frame only, so the heartbeat stores
+    one row - also when the frames arrive at different times of the hub's clock - and the frames without it leave the
+    score and the stored capacity as they are."""
+    client = live.device(device_key(hub.keys, scene.device, scene.org))
+    assert client.hint()["type"] == "hello"
+    capacity = {**CAPACITY, "cpu_use_pct": 63, "memory_use_pct": 47}
+    sessions = [{"session_id": new_id(), "state": "idle"} for _ in range(runner_ws.MAX_LIST_ITEMS * 2 + 1)]
+    frames = split_heartbeat({"type": "heartbeat", "capacity": capacity, "sessions": sessions, "vms": []})
+    assert len(frames) == 3
+    for text in frames:
+        contracts_registry().validate("ws/device/heartbeat.json", json.loads(text))
+    assert [set(LOAD_KEYS) <= set(json.loads(text)["capacity"]) for text in frames] == [True, False, False]
+    times = []
+    for text in frames:
+        times.append(hub.clock.advance(1))
+        client.send_raw(text)
+        assert wait_for(lambda: seen(hub, scene.device.id) == hub.clock())
+    assert rows(hub, scene.device.id) == [(times[0], 63, 47, 63)]
+    assert current(hub, scene.device.id) == (63, times[0], CAPACITY)
+    # the frames without the measurement did not write the capacity again
+    assert changed(hub, scene.device.id) == times[0]
+
+
+def test_a_score_that_is_fresh_again_places_the_waiting_session(scene: Scene, hub: HubHarness, live: LiveHub) -> None:
+    """ADR-819 section 6, through the real device socket: the device stays online with heartbeats that carry no
+    measurement while its score ages past 30 s, so a new task waits with `load_unknown`. Its next measurement - with
+    the very same capacity - announces `device.capacity`, and the scheduler places the waiting session there."""
+    desk = Desk(scene)
+    client = live.device(device_key(hub.keys, scene.device, scene.org))
+    assert client.hint()["type"] == "hello"
+    client.heartbeat({**CAPACITY, "cpu_use_pct": 63, "memory_use_pct": 47})
+    assert wait_for(lambda: len(rows(hub, scene.device.id)) == 1)
+    for step in (INTERVAL_S, INTERVAL_S + 1):
+        hub.clock.advance(step)
+        client.heartbeat(CAPACITY)
+        assert wait_for(lambda: seen(hub, scene.device.id) == hub.clock())
+    task, session = desk.started()
+    detail = desk.task(task)
+    assert (detail["state"], detail["state_reason"]) == ("scheduling", "load_unknown")
+    assert desk.session(session)["device_id"] is None
+    client.heartbeat({**CAPACITY, "cpu_use_pct": 10, "memory_use_pct": 20})
+    assert wait_for(lambda: desk.session(session)["device_id"] == scene.device.id)
+    scheduler_signals.wait()
+    assert desk.task(task)["state"] == "starting"
+    assert current(hub, scene.device.id) == (20, hub.clock(), CAPACITY)
+
+
+def test_only_a_changed_capacity_or_a_score_fresh_again_is_announced(
+    scene: Scene, hub: HubHarness, live: LiveHub, emitted: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """`device.capacity` re-runs the placement. A heartbeat announces it when the stored capacity changed or when its
+    measurement gives the device a fresh score again - not for a further measurement of a score that is fresh, and
+    not for a heartbeat without a measurement (an early one), which also leaves the stored capacity unwritten."""
+    device = scene.device.id
+    client = live.device(device_key(hub.keys, scene.device, scene.org))
+    assert client.hint()["type"] == "hello"
+    client.heartbeat({**CAPACITY, "cpu_use_pct": 63, "memory_use_pct": 47})
+    assert wait_for(lambda: announced(emitted, device) == 1)  # a new capacity and its first score
+    written = changed(hub, device)
+    # a fresh score and the identical capacity: a further measurement, nothing to announce
+    hub.clock.advance(INTERVAL_S)
+    client.heartbeat({**CAPACITY, "cpu_use_pct": 70, "memory_use_pct": 47})
+    assert wait_for(lambda: len(rows(hub, device)) == 2)
+    # heartbeats without a measurement: no row, the score as it was, the capacity not written, nothing announced
+    for step in (5, INTERVAL_S + 1 + 10):
+        hub.clock.advance(step)
+        client.heartbeat(CAPACITY)
+        assert wait_for(lambda: seen(hub, device) == hub.clock())
+    assert len(rows(hub, device)) == 2
+    assert current(hub, device)[0] == 70
+    assert changed(hub, device) == written
+    assert announced(emitted, device) == 1
+    # the score is 31 s old now: the next measurement makes it fresh again and is announced, the capacity being the same
+    client.heartbeat({**CAPACITY, "cpu_use_pct": 12, "memory_use_pct": 40})
+    assert wait_for(lambda: announced(emitted, device) == 2)
+    assert current(hub, device) == (40, hub.clock(), CAPACITY)
+    assert changed(hub, device) == written
+
+
+def test_a_measurement_that_is_not_stored_announces_nothing(
+    scene: Scene, hub: HubHarness, live: LiveHub, emitted: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """The history already holds a measurement of the device at exactly the hub's time of the heartbeat: that one
+    stays (`record_load`), the device's score is not set by the heartbeat, and nothing is announced for it."""
+    device = scene.device.id
+    client = live.device(device_key(hub.keys, scene.device, scene.org))
+    assert client.hint()["type"] == "hello"
+    client.heartbeat(CAPACITY)
+    assert wait_for(lambda: announced(emitted, device) == 1)  # the new capacity
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
+            " VALUES (%s, %s, 1, 1, 1)",
+            (uuid.UUID(device), hub.clock()),
+        )
+    client.heartbeat({**CAPACITY, "cpu_use_pct": 63, "memory_use_pct": 47})
+    # the next heartbeat, with another capacity, is announced: the one before it was not
+    client.heartbeat({**CAPACITY, "vm_slots_free": 0})
+    assert wait_for(lambda: announced(emitted, device) == 2)
+    assert wait_for(lambda: current(hub, device)[2] == {**CAPACITY, "vm_slots_free": 0})
+    assert announced(emitted, device) == 2
+    assert rows(hub, device) == [(hub.clock(), 1, 1, 1)]
+    assert current(hub, device)[:2] == (None, None)
