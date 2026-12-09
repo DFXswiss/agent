@@ -51,6 +51,9 @@ REMOVED: dict[str, tuple[str, ...]] = {
         "observed",
         "attach",
         "keep_blocks",
+        # the text of a file's identity in a row of `runner.access_limit` (the block of a refused file)
+        "identity_text",
+        "parse_identity",
     ),
     "model/access.py": (
         "plan",

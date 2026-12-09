@@ -115,15 +115,6 @@ class Use:
     version: int
 
 
-def identity_text(identity: Identity) -> str:
-    return ":".join(str(part) for part in identity)
-
-
-def parse_identity(text: str) -> Identity:
-    first, second, third, fourth = (int(part) for part in text.split(":"))
-    return first, second, third, fourth
-
-
 @dataclass(frozen=True)
 class Entry:
     """One `<name>.token` of the last scan: its identity and token, or the reason it is ignored."""
