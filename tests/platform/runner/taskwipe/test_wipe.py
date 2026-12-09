@@ -707,6 +707,7 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         assert line.encode() not in before  # the log line never reached the store in plaintext
         for copy in copies:  # while the task's key exists, each copy opens to the log line
             assert line in copy.opened(), copy.where
+        assert task.result_event in await local_drafts(rig)  # the readers of the local drafts see it
 
         await wiper(rig).note([task.task], [])
         assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "waiting"  # the hub lacks an item
@@ -725,8 +726,15 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         # the workgroup's epoch key - none of them opens to the log line any more
         for copy in copies:
             assert copy.opened() == "", copy.where
+        assert task.result_event not in await local_drafts(rig)  # the acknowledged draft, still kept, is left out
 
     run(store_dsn, tmp_path / "home", body)
+
+
+async def local_drafts(rig: Rig) -> list[str]:
+    """The IDs of the event drafts `outbox.event_drafts` yields (the final text of a subagent, the Telegram mirror)."""
+    async with rig.pool.connection() as conn:
+        return [str(draft["header"]["id"]) async for draft in outbox.event_drafts(conn, KEY, AT - timedelta(days=3650))]
 
 
 WG_KEY = bytes(range(32, 64))
