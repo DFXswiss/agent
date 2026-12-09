@@ -9,7 +9,8 @@ success or a refusal on the merits with a `next` step; never `invalid_argument` 
 `request_invalid` (the hub refuses what the tool sent) or `internal` (a crash). `recover` gets the recovery code of
 an agent alone registered for it. The examples that cannot run here
 stand in `EXCEPTIONS` with their reason; every entry names a command that exists, and the commands that change or
-end the account run last (`LAST`). An example that renames what later examples name is undone right after it
+end the account run last (`LAST`); the ones that take the account's only organization run for an agent alone
+(`ALONE`). An example that renames what later examples name is undone right after it
 (`RESTORE`). The hub's limit of an agent is lifted, so no example is only refused with `429 rate_limited`.
 """
 
@@ -51,6 +52,9 @@ EXCEPTIONS = {
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
     "optimize adopt": "takes the output of an analysis task's session, which only a runner writes (test_optimize)",
 }
+# Commands whose example runs for an agent alone, with its one organization and workgroup put in: without `--org` and
+# `--wg` the window commands take the account's only organization, and the account of the other examples is in several.
+ALONE = ("window install", "window new")
 # Commands that change the account for the ones after them: run in this order at the end.
 LAST = ("task view delete", "task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
 # Commands whose example changes what the examples after it name: the example that puts it back, run right after it.
@@ -124,6 +128,7 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     found = commands()
     assert set(EXCEPTIONS) <= set(found)
     assert set(LAST) <= set(found) - set(EXCEPTIONS)
+    assert set(ALONE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert set(RESTORE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert all(example.startswith(("agent-platform ", "printf '%s' ")) for example in found.values())
     assert variants("agent-platform task list --wg <wg_id> [--state open|closed]") == [
@@ -152,6 +157,14 @@ def alone(real: RealHub, name: str) -> tuple[Tool, str]:
     tool = make_tool(real.root / name.lower())
     made = run_ok(tool, "register", "--own-account", "--display-name", name, stdin=platform_invitation(real))
     return tool, str(made["user_id"])
+
+
+def one_org(real: RealHub) -> tuple[Tool, dict[str, str]]:
+    """An agent alone in one organization, its private one, with that organization and its default workgroup as the
+    values of `<org_id>` and `<wg_id>` (the examples of `ALONE`)."""
+    tool = make_tool(real.root / "eve")
+    made = run_ok(tool, "register", "--own-account", "--display-name", "Eve", stdin=platform_invitation(real))
+    return tool, {"<org_id>": str(made["org_id"]), "<wg_id>": str(made["default_wg"])}
 
 
 def account(real: RealHub) -> tuple[dict[str, str], Tool]:
@@ -214,13 +227,15 @@ def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pyt
     values, ada = account(real)
     found = commands()
     order = [name for name in found if name not in EXCEPTIONS and name not in LAST] + list(LAST)
+    eve, eve_values = one_org(real)
     failures = []
     for name in order:
         for example in variants(found[name]):
-            argv, stdin = split(example, values)
+            runner, put = (eve, {**values, **eve_values}) if name in ALONE else (ada, values)
+            argv, stdin = split(example, put)
             if name == "recover":  # the code of an agent alone: its account moves to this computer
                 stdin = values["recovery_code"]
-            code, document = ada.run(*argv, stdin=stdin)
+            code, document = runner.run(*argv, stdin=stdin)
             if not acceptable(code, document):
                 failures.append(f"{example}\n    -> {document}")
         if name in RESTORE:
