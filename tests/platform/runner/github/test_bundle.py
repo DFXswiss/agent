@@ -216,6 +216,39 @@ def test_without_ref_the_default_branch_is_bundled_alone(store_dsn: str, start_g
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_without_a_base_the_bundle_names_the_head_only(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+    head = sha(github, "feature")
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        op = await r.run(sid, "github.bundle", {"repo": REPO, "ref": "feature"})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert SCHEMAS.errors("ops/github.bundle.result.json", op.result) == []
+        assert (op.result["head_sha"], "base_sha" in op.result) == (head, False)
+        data = (r.guest.work(sid) / op.result["path"]).read_bytes()
+        assert data.startswith(f"# v2 git bundle\n{head} refs/heads/head\n{head} HEAD\n\nPACK".encode())
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_ref_github_cannot_look_up_now_is_no_refusal(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """Only GitHub's `not_found` and `unprocessable` mean the ref does not exist; any other failure of the lookup is
+    GitHub's: the operation is not refused but waits for the next attempt of its pre-check."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        github.faults({"route": "GET /repos/{owner}/{repo}/commits/{ref}", "kind": "error", "status": 502, "times": 8})
+        op = await r.run(sid, "github.bundle", {"repo": REPO, "ref": "feature"})
+        assert (op.state, op.error_code, op.answer) == ("received", None, None)
+        assert r.journal()[-1] == f"GET /repos/{REPO}/commits/feature"
+        assert r.guest.imports == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_a_repository_without_a_valid_default_branch_is_refused(store_dsn: str, tmp_path: Path) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"default_branch": "-bad"})

@@ -346,6 +346,11 @@ counts as "no limit" (the behaviour before this ADR).
 > - **Untouched:** sessions that run there, prompts to them, resumes on their own VM, work VMs, test runs and browsers
 >   of running sessions. A new subagent starts on its parent's device as before (`agent_hub.operations.children`
 >   creates it there without the scheduler), also on a closed device: it belongs to work that already runs.
+  *Changed 2026-12-08 by ADR-631 §7 (implementation step 4, #675): this holds while the hub switch
+  `AGENT_HUB_CAPACITY_MOVE` is off. With it on, `agent_hub.operations.children` asks
+  `agent_hub.operations.placement.device_for`, which takes the scheduler's candidates: a closed parent device counts as
+  offline there and so has no room, and a new subagent goes to another device with room; with none it still starts on
+  its parent's device, also a closed one.*
 > - **The reason travels with the device row.** The backup export of an organization takes whole `hub.device` rows,
 >   so the operator's reason is part of every organization's export of that device; an operator writes no
 >   confidential text into it (04-crypto.md §7 lists it as plaintext the hub sees).

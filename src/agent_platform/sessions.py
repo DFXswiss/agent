@@ -305,9 +305,8 @@ class Dashboard:
 
 
 def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
-    """Per organization the workgroups the user reads (from the verified log; the others are never asked)."""
-    if query.org is not None and query.wg is not None:
-        raise PlatformError("invalid_argument")
+    """Per organization the workgroups the user reads (from the verified log; the others are never asked). `--org`
+    and `--wg` exclude each other in the parser; `task list --org` and `task view apply` name no workgroup."""
     if query.wg is not None:
         return [(find_org(account, uuid_argument(query.wg)), [query.wg])]
     orgs = [uuid_argument(query.org)] if query.org is not None else [str(o["org_id"]) for o in account.me()["orgs"]]
