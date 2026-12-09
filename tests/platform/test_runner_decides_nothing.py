@@ -83,6 +83,10 @@ REMOVED: dict[str, tuple[str, ...]] = {
         "_platform_step",
         "_hosted_step",
         "DFX_STEPS",
+        # ADR-791 on the runner (ADR-818 section 11: the hub binds and decides inside the bound family): the access
+        # kinds of a provider family the walk kept a session in, and the binding the first resolution set
+        "family_kinds",
+        "bound",
     ),
     "model/selection.py": ("order", "AUTO_ORDER"),
     "model/gateways.py": ("operator_target", "_moved", "required_week"),
@@ -113,7 +117,8 @@ REMOVED: dict[str, tuple[str, ...]] = {
     "model/policy.py": ("kin", "preference", "task_model", "settings", "Settings"),
     "model/hosted.py": ("pool_org_of", "pool_org", "org_for"),
     "model/pauses.py": ("report", "ever"),
-    "subagents/controller.py": ("model_refusal",),
+    # `inherited`: the binding a child took from its parent on the runner (ADR-791 section 2) - the hub's now
+    "subagents/controller.py": ("model_refusal", "inherited"),
 }
 REMOVED_MODULES = ("model/exhaustion.py",)
 """The checks after a `429`, the streaks and the marks of an access: the hub keeps the limits (`hub.access_limit`)."""

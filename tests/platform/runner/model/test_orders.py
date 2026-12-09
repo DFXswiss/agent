@@ -817,6 +817,46 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
     case(store_dsn, tmp_path, body)
 
 
+def test_a_renewal_speaks_of_the_order_it_carried_out(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The order is read once per renewal (`gateways.read_order`): while the credential is put to the guest a new
+    device state may arrive with the hub's next order - of another kind. The session's row and the `seq` its
+    observations are reported under follow the order that was provisioned, and the next renewal carries the newer
+    one out. Red before: the row's follow-up read the order again and failed on its assertion of the kind."""
+
+    async def body(found: FKit) -> None:
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        sid = await started(found, 1, on_file("a"))
+        put = gateways.put
+        newer = [0]
+
+        async def arrives(env: Any, session: Any, body: Any) -> bool:
+            done = await put(env, session, body)
+            found.set_desired(obeying(listed(1, order(newer[0], "api_key"))))
+            return done
+
+        async def again(kit: FKit, session: str) -> None:
+            await gateways.reprovision(kit.kit.session_env, session)
+
+        for carry, name, seq, puts in ((renew, "b", 2, 2), (again, "a", 4, 3)):
+            newer[0] = seq + 1
+            monkeypatch.setattr(gateways, "put", arrives)
+            found.set_desired(obeying(listed(1, on_file(name, seq))))
+            await carry(found, sid)
+            assert found.pool.bindings == {sid: name}
+            assert orders.memory(found.context).held == {sid: seq}
+            assert await runs_on(found, sid) == (("operator", limits.operator_key(name)), None)
+            assert (await found.stored(sid)).model_access == "subscription"
+            # the newer order - another kind - is the next renewal's: a main session keeps its gateway until the
+            # step `model_fallback` has suspended it
+            monkeypatch.setattr(gateways, "put", put)
+            await renew(found, sid)
+            assert (len(found.credentials()), orders.memory(found.context).held) == (puts, {sid: seq})
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_a_move_in_place_between_the_own_and_a_further_subscription_names_the_record_that_serves(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

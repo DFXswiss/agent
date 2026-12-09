@@ -153,15 +153,30 @@ def _line(env: SessionEnv, text: str) -> None:
     env.log(f"runner.model {text}")
 
 
-async def target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[str, Any] | None] | str | None:
+Read = tuple[Any, orders.Order | None]
+"""A session as its start needs it (`desired_of`) and its access order, read once for one renewal (`read_order`)."""
+
+
+def read_order(env: SessionEnv, session: LocalSession) -> Read:
+    """The session's entry and its current access order, read **once** per renewal: the target, the row that
+    follows it (`taken`) and the `seq` kept for the observations (`note_order`) all speak of this order - also when
+    a new device state with another order arrives while the credential is put to the guest. That order is carried
+    out by the next renewal."""
+    wanted = desired_of(env, session)
+    return wanted, ordered.current(env, wanted)
+
+
+async def target(
+    env: SessionEnv, session: LocalSession, read: Read
+) -> tuple[Stamp, dict[str, Any] | None] | str | None:
     """The stamp the session's provisioning should have now and the body when it must be built; None when the access
     is gone (the owner's record was deleted); `KEEP` when it cannot be used right now (platform key file unreadable,
     record that does not open on this device yet, fetch failure): the gateway keeps its credential and the next run
     tries again (05 section 2.6 withdraws deleted credentials only). For an owner credential whose version did not
-    change the body is not built (no decryption)."""
+    change the body is not built (no decryption). `read`: the session's entry and order of this renewal
+    (`read_order`)."""
     kind, owner = session.model_access, session.owner_id or ""
-    wanted = desired_of(env, session)
-    order = ordered.current(env, wanted)
+    wanted, order = read
     if order is not None:
         found = await ordered_target(env, session, wanted, order)
         if found is not None:
@@ -271,8 +286,11 @@ async def _other_kind(env: SessionEnv, session: LocalSession, wanted: Any, order
     return found.stamp, found.credential
 
 
-async def taken(env: SessionEnv, session: LocalSession, stamp: Stamp, before: Stamp | None = None) -> LocalSession:
-    """The session after a renewal (`before`: the stamp its gateway held until then). When the renewal provisioned
+async def taken(
+    env: SessionEnv, session: LocalSession, stamp: Stamp, read: Read, before: Stamp | None = None
+) -> LocalSession:
+    """The session after a renewal (`before`: the stamp its gateway held until then; `read`: the entry and order
+    the renewal's target was made for, `read_order` - never read again here). When the renewal provisioned
     the access its order names, the session's row follows: the label and the access key of the ordered access
     (`access.remember`) whenever they differ from the stored ones - an order of the same kind moves a session in
     place between the owner's own subscription and a subscription of the organization, which are both `subscription`
@@ -283,11 +301,11 @@ async def taken(env: SessionEnv, session: LocalSession, stamp: Stamp, before: St
     order - it keeps what it holds, renewed by the rules of its kind -, is returned as it is."""
     if provisions(env.context).stamps.get(session.id) != stamp or before == stamp:
         return session
-    wanted = desired_of(env, session)
-    order = ordered.current(env, wanted)
+    wanted, order = read
     if order is None:
         return session
-    assert order.kind == stamp.access  # with an order only the ordered access is provisioned (`ordered_target`)
+    # with an order only the ordered access is provisioned (`ordered_target`): `stamp` is the target of this order
+    assert order.kind == stamp.access
     label, key = str(order.label), ordered.key_of(env, wanted, order)
     if await access.stored_access(env, session) != (label, key):
         await access.remember(env, session.id, label, key)
@@ -323,12 +341,13 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
     return stamp, provision.owner_credential(kind="subscription", secret=token, upstream=upstream, catalog=env.catalog)
 
 
-def note_order(env: SessionEnv, session: LocalSession, stamp: Stamp) -> None:
+def note_order(env: SessionEnv, session: LocalSession, stamp: Stamp, read: Read) -> None:
     """Keep the `seq` of the order the session's gateway holds after a renewal (`orders.Memory.held`): the
-    observations of its requests are reported under it (`model.orders.observed`)."""
+    observations of its requests are reported under it (`model.orders.observed`). `read`: the order the renewal's
+    target was made for (`read_order`) - not a newer one that arrived meanwhile, which the gateway does not hold."""
     if provisions(env.context).stamps.get(session.id) != stamp:
         return
-    order = ordered.current(env, desired_of(env, session))
+    order = read[1]
     if order is not None and order.kind == session.model_access:
         orders.memory(env.context).held[session.id] = order.seq
 
@@ -538,7 +557,8 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
     async with found.lock(session.id):
         if session.id in found.withdrawn or await _ended_misbound(env, session):
             return
-        wanted = await target(env, session)
+        read = read_order(env, session)
+        wanted = await target(env, session, read)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
             found.withdrawn.add(session.id)
             await _withdraw(env, session, "credential_deleted" if wanted is None else str(wanted))
@@ -547,7 +567,7 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
             assert not isinstance(wanted, str)
             before = found.stamps.get(session.id)
             await _renew(env, session, *wanted)
-            note_order(env, await taken(env, session, wanted[0], before), wanted[0])
+            note_order(env, await taken(env, session, wanted[0], read, before), wanted[0], read)
 
 
 async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dict[str, Any] | None) -> None:
@@ -713,7 +733,8 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         if session.model_access is None:
             return
         found.stamps.pop(session_id, None)
-        wanted = await target(env, session)
+        read = read_order(env, session)
+        wanted = await target(env, session, read)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
             found.withdrawn.add(session_id)
             await _withdraw(env, session, "credential_missing" if wanted is None else str(wanted))
@@ -726,6 +747,6 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         if await put(env, session, body):
             found.stamps[session_id] = stamp
             reprovisions(env.context).done_at[session_id] = env.clock()
-            note_order(env, await taken(env, session, stamp), stamp)
+            note_order(env, await taken(env, session, stamp, read), stamp, read)
             revocation.provisioned(env.context, session_id, env.clock())
             _line(env, f"credential_reprovisioned session_id={session_id} access={stamp.access}")
