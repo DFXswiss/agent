@@ -23,7 +23,7 @@ KEY_BYTES = 64
 KEY_TEXT = 86
 """The length of a key's base64url text (`decode_key`)."""
 KEY_HEADER = "X-Folder-Key"
-"""The header of a context stage that names the session's key (never in a URL)."""
+"""The header of a context stage and of a checkpoint's export that names the session's key (never in a URL)."""
 IDENTIFIER_BYTES = 16
 POLICY_V2 = 2
 MODE_AES_256_XTS = 1

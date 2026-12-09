@@ -612,6 +612,11 @@ class TaskVolumes:
     """VMs whose task volume this process opened since their last start; a resume forgets it, so the first call after
     it opens the volume again whatever the tool (`WorkVms.volume_ready`)."""
 
+    def forget(self, workvm_id: str) -> None:
+        """A deleted VM leaves both sets (`WorkVms._remove`)."""
+        self.plain.discard(workvm_id)
+        self.opened.discard(workvm_id)
+
 
 @dataclass(frozen=True)
 class Identity:
@@ -2358,6 +2363,7 @@ class WorkVms:
             self.requested.pop(vm.id, None)
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
+        self.volumes.forget(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             # not settled (a VM not running, or beyond the slots): it ends with the VM all the same
             self._end(job_id, Ended(vm.id, vm.task_id, "deleted", reason, by))

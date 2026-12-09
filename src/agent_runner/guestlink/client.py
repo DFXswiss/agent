@@ -86,7 +86,8 @@ _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
 FOLDER_KEY_HEADER = "X-Folder-Key"
-"""The header of a context stage that names the session's folder key (`agent_guest.fscrypt.KEY_HEADER`)."""
+"""The header of a context stage and of a context export that names the session's folder key
+(`agent_guest.fscrypt.KEY_HEADER`)."""
 
 
 @dataclass(frozen=True)

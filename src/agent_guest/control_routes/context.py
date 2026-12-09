@@ -52,10 +52,10 @@ def header_key(request: Request) -> bytes | None:
 
 
 def unlock_folder(context: ControlContext, request: Request) -> None:
-    """A reading request's folder key into the file system's keyring (ADR-776 section 4): an ended session's folder
-    whose key left the kernel with a restart of the VM - only a start or resume brings it otherwise - is read again for
-    its checkpoint or a file export. The session's purge removes it again. ``unavailable`` (cause ``folder_key``) when
-    the kernel refuses it."""
+    """The folder key of a checkpoint's export into the file system's keyring (ADR-776 section 4): an ended session's
+    folder whose key left the kernel with a restart of the VM - only a start or resume brings it otherwise - is read
+    again for its checkpoint (a file export serves only a live session). The session's purge removes it again.
+    ``unavailable`` (cause ``folder_key``) when the kernel refuses it."""
     key = header_key(request)
     if key is None:
         return

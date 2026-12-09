@@ -134,6 +134,23 @@ def test_a_resumed_vm_opens_its_volume_again_before_any_tool_reads_it(world: Wor
     world.run(body)
 
 
+def test_a_deleted_vm_leaves_what_the_process_knew_of_its_volume(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {})
+        [opened] = await records.live(vms.deps.db)
+        assert opened.id in vms.volumes.opened
+        assert await vms.delete(opened, reason="released")
+        assert opened.id not in vms.volumes.opened
+        world.helper_fail["crypt"] = ShellResult(jobs.UNKNOWN_COMMAND, b"", False)  # an older image
+        await vms.request(session(), {})
+        [plain] = await records.live(vms.deps.db)
+        assert plain.id in vms.volumes.plain
+        assert await vms.delete(plain, reason="released")
+        assert plain.id not in vms.volumes.plain
+
+    world.run(body)
+
+
 def test_a_vm_of_no_task_opens_no_volume(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         made = await vms.request(session(), {})

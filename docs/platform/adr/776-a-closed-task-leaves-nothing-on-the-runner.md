@@ -267,7 +267,8 @@ its directory went, and the cached chunk left in place, open with no key after t
   fscrypt v2 directory (`agent_guest.fscrypt`: contents AES-256-XTS, names AES-256-CTS) under a key of the session that
   the runner derives from the task key (`taskwipe.folders.session_key`) and sends with every start and resume (`fs_key`)
   and with the stage of a restored context and the export of a checkpoint (header `X-Folder-Key`); the kernel holds it
-  in memory only, the purge and every removal of a staging remove it, and a restart of the VM leaves the folder
+  in memory only, the purge removes it and so does the removal of a staging unless the session's own folder still
+  uses the key (then the session's purge removes it), and a restart of the VM leaves the folder
   ciphertext until the next resume - or, for a session that ended with the restart, its checkpoint's export - brings
   the key again. A file export serves only a live session, whose start or resume brought the key. A session writes
   nowhere else on the disk (its `/tmp` is a tmpfs, its only writable path its folder). A work, browser or test VM opens
