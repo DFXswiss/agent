@@ -135,25 +135,6 @@ def test_a_large_archive_is_split_into_many_chunks(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_a_git_bundle_never_enters_a_checkpoint_also_without_a_base(rig: Rig) -> None:
-    """ADR-111 addendum 2026-12-07: a session that only fetched a bundle has no base; its archive is reduced anyway and
-    `bundles/` is left out, so the checkpoint is the session's own work."""
-
-    async def body(env: Any) -> None:
-        noise = random.Random(7).randbytes(5 * crypto.CHUNK_BYTES)
-        work = {"bundles/example-org/example-repo/git.bundle": noise, "notes.txt": b"mine"}
-        ck, sid = await prepared(env, data=archive(work=work, workspace_bytes=len(noise) + 4))
-        assert await taken(ck, sid) == "taken"
-        [obj] = await objects(ck)
-        assert obj.manifest["chunks"] == 1
-        assert obj.bytes < crypto.CHUNK_BYTES
-        line = next(line for line in ck.lines if "checkpoint_taken" in line)
-        assert f"repos=0 history_files=0 history_bytes=0 bundle_files=1 bundle_bytes={len(noise)}" in line
-        assert "stored_bytes=4 " in line
-
-    run(rig, body)
-
-
 async def due_now(ck: CKit, sid: str) -> store.DueSession:
     async with ck.pk.env.pool.connection() as conn:
         await store.mark_due(

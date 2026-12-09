@@ -84,37 +84,6 @@ def workspace(*dropped: str) -> dict[str, bytes]:
     return {f"{REPO}/{path}": data for path, data in COMMITTED.items() if path not in dropped}
 
 
-@pytest.mark.parametrize("bases", [[], [base()]])
-def test_git_bundles_are_left_out_with_or_without_a_base(tmp_path: Path, bases: list[Base]) -> None:
-    """ADR-111 addendum 2026-12-07: `bundles/` - the packs of `github.bundle` - never enters a checkpoint; an archive
-    without a base gets no `git.json` and expands as it is."""
-    bundle = os.urandom(gitpart.PIECE + 5)
-    work = {"bundles/example-org/example-repo/git.bundle": bundle, "notes.txt": b"mine", "bundles.txt": b"kept"}
-    if bases:
-        work.update(workspace())
-    folder = tarfile.TarInfo(f"{gitpart.BUNDLES}/example-org")
-    folder.type, folder.mode = tarfile.DIRTYPE, 0o755
-
-    def with_folder(member: tarfile.TarInfo) -> list[tuple[tarfile.TarInfo, None]] | None:
-        # a directory member below `bundles/` goes as well, uncounted (real archives carry one)
-        return [(folder, None)] if member.name == "work/notes.txt" else None
-
-    source = rewrite(tmp_path, "full.tar", context_archive(work=work), with_folder)
-    assert f"{gitpart.BUNDLES}/example-org" in members(source)
-    target = tmp_path / "reduced.tar"
-    measured = gitpart.reduce(source, target, bases, blobs(tmp_path), LIMITS)
-    found = members(target)
-    assert not [path for path in found if path == gitpart.BUNDLES or path.startswith(f"{gitpart.BUNDLES}/")]
-    assert files_of(target) == {"work/notes.txt": b"mine", "work/bundles.txt": b"kept"}
-    assert bundle not in target.read_bytes()
-    assert (measured.bundle_files, measured.bundle_bytes) == (1, len(bundle))
-    assert (measured.stored_files, measured.stored_bytes) == (2, 8)
-    assert f"bundle_files=1 bundle_bytes={len(bundle)}" in measured.line()
-    assert ("git.json" in found) == bool(bases)
-    if not bases:
-        assert gitpart.expand(target, tmp_path / "expanded.tar", blobs(tmp_path), LIMITS) is None
-
-
 def test_a_clean_pushed_workspace_leaves_only_transcript_and_reference(tmp_path: Path) -> None:
     """HOT-37 acceptance: the checkpoint of a session whose workspace equals its pushed commit holds the transcript
     and the reference, no file of the repository."""

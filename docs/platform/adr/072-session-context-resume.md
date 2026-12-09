@@ -258,7 +258,7 @@ entries) against a conversation of 21 MB.
 3. A stage still accepts the file history in an older archive, and a restore from such a checkpoint puts it back as
    before. A session restored from a newer checkpoint has no file history of its earlier turns: Claude Code's rewind
    of files reaches back only to the restore; the conversation, its tool results, todos and the workspace are complete,
-   except the workspace's Git bundles (`bundles/`, ADR-111 addendum 2026-12-07), which the session requests again.
+   except the bundles of `github.bundle`, which the restore names to fetch again (ADR-111 addendum 2026-12-08, point C).
 4. Nothing stored is changed or deleted: checkpoints already at the hub keep their file history until a newer
    checkpoint of their task replaces them under the rules of §6 that apply today.
 

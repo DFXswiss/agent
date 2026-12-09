@@ -35,9 +35,8 @@ coalesced:
    runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
    rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
    kept encrypted on the device (`env.blobs`) for a restore here. Every archive passes `reduce`, also one without a
-   base: it never keeps Claude Code's file history (`gitpart.HISTORY`, ADR-072 addendum 2026-12-08) nor the Git
-   bundles of `github.bundle` (`gitpart.BUNDLES`, ADR-111 addendum 2026-12-07). The log line `checkpoint_taken`
-   carries the measurement (`workspace_bytes`, `stored_bytes`, `history_bytes`, `bundle_bytes`, ...);
+   base: it never keeps Claude Code's file history (`gitpart.HISTORY`, ADR-072 addendum 2026-12-08). The log line
+   `checkpoint_taken` carries the measurement (`workspace_bytes`, `stored_bytes`, `history_bytes`, ...);
 5. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
    of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed with the device key and the
    object recorded `sealed` together with the content hash (one transaction); the upload task is woken.
@@ -281,8 +280,7 @@ class Checkpointer:
                 bases = await gittree.bases(conn, sid)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
-            # only what git does not hold (HOT-37), never the file history (ADR-072 addendum) nor the Git bundles
-            # (ADR-111 addendum) - also without a base
+            # only what git does not hold (HOT-37), never the file history - also without a base (ADR-072 addendum)
             sealed_tar = scratch / "reduced.tar"
             reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)

@@ -1,7 +1,7 @@
 # ADR-111: A checkpoint holds only what git does not hold
 
-Status: Accepted (2026-11-30); addendum 2026-12-07 (no Git bundles, data volume alert, autovacuum); addendum
-2026-12-08 (no file history, 32 MiB per checkpoint)
+Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert, autovacuum); addendum 2026-12-08 (no file
+history, 32 MiB per checkpoint, no Git bundles)
 
 - [KONZEPT](../KONZEPT.md): –
 - Deviates from DESIGN.md: no
@@ -185,17 +185,10 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
    checkpoint is not saved at the hub, the device keeps its local copy) and keeps the limit for that session, so its
    later checkpoint above it is not sent at all (`upload_skipped`, `ContextEnv.object_limits`; addendum 2026-12-08 below, point B). The hub
    cannot refuse before the first chunk: it learns the size only at the commit.
-3. **No Git bundles in a checkpoint.** The hub cannot read a checkpoint (ADR-003), so the cause of the jump since
-   3 December is found in the code, not measured: it matches in time the A38 flow in which sessions fetch
-   `github.bundle` (HOT-58; ADR-552 and ADR-655 of 3 and 4 December). The bundle - one pack of a repository's whole
-   history, already compressed, so gzip does not shrink it - lies in
+3. **No Git bundles in a checkpoint.** The cause of the jump since 3 December matches in time the A38 flow in which
+   sessions fetch `github.bundle` (HOT-58; ADR-552 and ADR-655 of 3 and 4 December): the bundle lies in
    `bundles/<owner>/<name>/git.bundle` of the workspace, outside every repository directory, so the reduction of
-   section 1 kept it in every checkpoint; and a session without a base (one that only fetched a bundle, a review)
-   was not reduced at all. `gitpart.reduce` now runs for every archive and leaves out `bundles/` (`gitpart.BUNDLES`);
-   `checkpoint_taken` names `bundle_files` and `bundle_bytes`. Everything below `bundles/` is left out, also a file a
-   session put there itself: the directory belongs to `github.bundle`. The restored session is not told which bundles
-   are missing (its restore note names only the rebuildable directories); it finds a bundle missing when it uses it
-   and requests `github.bundle` again, which the platform does not deduplicate.
+   section 1 kept it in every checkpoint. Point C of the addendum of 2026-12-08 below leaves it out.
 4. **The data volume is watched.** `AGENT_HUB_DATA_VOLUME_DIR` names a directory on the database's file system (a
    read-only mount in the hub's container suffices); the job `storage.textfile` writes its size, free bytes and used
    ratio into `agent_hub.prom`. Rules `agent-hub-data-volume-warning` (above 80 % for 10 minutes) and
