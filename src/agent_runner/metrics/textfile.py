@@ -76,7 +76,11 @@ GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
 `cached`, since ADR-798 `fresh` and `coalesced`, since ADR-809 `batched`),
 `agent_runner_github_session_requests_total{session}` (counted requests) and, per `account` (`account:<GitHub account
 ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
-and `agent_runner_github_rate_reset_timestamp_seconds`.
+and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1
+`agent_runner_github_fallback_reads_total{endpoint}` (reads that asked again only because a fresh window ran out
+while the webhooks were live: the slow fallback poll) and
+`agent_runner_github_webhook_total{what}` (`events` applied from the hub's feed, `woken_event` and `woken_poll`: waits
+for checks that read again after an event or after their fallback time).
 """
 
 from __future__ import annotations
@@ -375,8 +379,22 @@ def _github(snapshot: Snapshot) -> list[Metric]:
     limit = _gauge("agent_runner_github_rate_limit", "Requests per window of a GitHub account's quota.")
     remaining = _gauge("agent_runner_github_rate_remaining", "Requests left in the window of a GitHub account's quota.")
     reset = _gauge("agent_runner_github_rate_reset_timestamp_seconds", "Unix time the quota's window ends.")
+    fallbacks = Metric(
+        "agent_runner_github_fallback_reads_total",
+        "counter",
+        "GitHub reads by endpoint that asked again only because a fresh window ran out while webhooks were live.",
+    )
+    webhooks = Metric(
+        "agent_runner_github_webhook_total",
+        "counter",
+        "GitHub webhook events applied from the hub's feed and waits for checks woken by an event or by their poll.",
+    )
     found = snapshot.github
     if found is not None:
+        for endpoint, value in found.fallbacks:
+            fallbacks.add((("endpoint", endpoint),), value)
+        for what, value in found.webhooks:
+            webhooks.add((("what", what),), value)
         for kind, endpoint, outcome, value in found.calls:
             requests.add((("type", kind), ("endpoint", endpoint), ("outcome", outcome)), value)
         for session, value in found.sessions:
@@ -386,7 +404,7 @@ def _github(snapshot: Snapshot) -> list[Metric]:
             limit.add(labels, most)
             remaining.add(labels, left)
             reset.add(labels, None if until is None else int(until))
-    return [requests, sessions, limit, remaining, reset]
+    return [requests, sessions, limit, remaining, reset, fallbacks, webhooks]
 
 
 def _vms(snapshot: Snapshot) -> list[Metric]:

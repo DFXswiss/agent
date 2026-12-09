@@ -23,6 +23,7 @@ SPEC_HINTS = (
     "hello reconcile session.start session.control session.orchestrator prompt events log wraps credentials request"
     " ping decertified"
     " browser"  # 13-work-vm.md section 13.6 (KOR-44)
+    " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
 )
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
@@ -129,6 +130,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-631",
         "ADR-650",
         "ADR-706",
+        "ADR-798",  # addendum 1: the feed of GitHub's webhook deliveries for the platform devices
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

@@ -337,6 +337,20 @@
       ],
       "additionalProperties": false
     },
+    "hint_github_events": {
+      "type": "object",
+      "description": "GitHub's webhooks delivered something new to the hub: read GET /v1/device/github-events (ADR-798 addendum 1; platform devices only)",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "github_events"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
     "hint": {
       "description": "any hint frame from the hub",
       "oneOf": [
@@ -381,6 +395,9 @@
         },
         {
           "$ref": "#/$defs/hint_browser"
+        },
+        {
+          "$ref": "#/$defs/hint_github_events"
         }
       ]
     },

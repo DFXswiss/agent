@@ -1,0 +1,219 @@
+"""What a GitHub webhook delivery is to the platform (ADR-798 A1.1): its signature and the few fields it is routed
+by. Pure functions, no database.
+
+**Signature** (`signature_valid`): GitHub signs the raw body with the hook's secret, HMAC SHA-256, and sends
+`X-Hub-Signature-256: sha256=<64 hex>`. The comparison is constant-time (`hmac.compare_digest`) against the digest
+of each active secret; a missing, malformed or wrong header verifies against none.
+
+**Fields** (`extract`): of the events in `EVENTS` only what routes the delivery - the action, the repository
+(`owner/name` in lower case, GitHub's names ignore case), the head commit, the pull request number and a state - and
+the time the payload names (`sent_at`, for the lag). Everything else of the payload is dropped.
+
+- `check_run`, `check_suite`, `workflow_run` (the item `<event>`): head commit `<event>.head_sha`, number the first of
+  `<event>.pull_requests`, state its `conclusion`, else its `status`; time `completed_at`, else `started_at` of a check
+  run, `updated_at` of the others.
+- `status`: head commit `sha`, state `state`, time `updated_at`.
+- `pull_request`, `pull_request_review`: head commit `pull_request.head.sha`, number `pull_request.number`, state
+  `pull_request.state`, time `pull_request.updated_at`.
+- `issue_comment`: number `issue.number` of a pull request's issue, time `comment.updated_at`.
+- `push`: head commit `after` (none for a deleted branch), time `head_commit.timestamp`.
+- `ping`: nothing.
+
+**Owner** (`owner_of`): the GitHub owner the delivery speaks for, in lower case - the owner part of
+`repository.full_name` (the name it is stored by) when `repository.owner.login` agrees, nobody when they differ;
+without a repository `organization.login` (an organization hook's `ping`), else `sender.login`. A hook accepts only
+deliveries of its own owner (`routes`), so whoever holds one hook's secret can speak only for that owner's
+repositories.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+EVENTS = frozenset(
+    {
+        "check_run",
+        "check_suite",
+        "workflow_run",
+        "status",
+        "pull_request",
+        "pull_request_review",
+        "issue_comment",
+        "push",
+        "ping",
+    }
+)
+"""The events the platform subscribes to (the owner's checklist, ADR-798 A1.7); any other is acknowledged and
+dropped."""
+PREFIX = "sha256="
+_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+_WORD_RE = re.compile(r"^[a-z_]{1,32}$")
+_OWNER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}$")
+_REPO_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$")
+DELIVERY_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+MAX_NUMBER = 2**31 - 1
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """The routed fields of one delivery (module docstring)."""
+
+    event: str
+    action: str | None = None
+    repo: str | None = None
+    head_sha: str | None = None
+    number: int | None = None
+    state: str | None = None
+    sent_at: datetime | None = None
+
+
+def digest(secret: bytes, body: bytes) -> str:
+    """The `X-Hub-Signature-256` value GitHub sends for `body` signed with `secret`."""
+    return PREFIX + hmac.new(secret, body, hashlib.sha256).hexdigest()
+
+
+def signature_valid(header: str | None, body: bytes, secrets: Iterable[bytes]) -> int | None:
+    """The index in `secrets` of the secret that signed `body` (None when none did, or the header is missing or
+    malformed). Every secret is compared, constant-time, so the time does not tell which one matched."""
+    if header is None or not header.startswith(PREFIX) or _HEX_RE.fullmatch(header[len(PREFIX) :]) is None:
+        return None
+    found: int | None = None
+    for index, secret in enumerate(secrets):
+        if hmac.compare_digest(digest(secret, body).encode("ascii"), header.encode("ascii")) and found is None:
+            found = index
+    return found
+
+
+def _obj(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _word(value: object) -> str | None:
+    return value if isinstance(value, str) and _WORD_RE.fullmatch(value) else None
+
+
+def _sha(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    lowered = value.lower()
+    return lowered if _SHA_RE.fullmatch(lowered) and lowered.strip("0") else None
+
+
+def _number(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MAX_NUMBER else None
+
+
+def _time(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return found.astimezone(UTC) if found.tzinfo is not None else None
+
+
+def _first_number(items: object) -> int | None:
+    for item in items if isinstance(items, list) else []:
+        found = _number(_obj(item).get("number"))
+        if found is not None:
+            return found
+    return None
+
+
+def owner_of(payload: Mapping[str, Any]) -> str | None:
+    """The GitHub owner the delivery speaks for, in lower case (module docstring). A delivery that names a repository
+    speaks for the owner its `full_name` names - the name the delivery is stored and routed by -, and only when
+    `repository.owner.login` names the same owner; a repository without a valid `full_name`, or with an owner login
+    that differs from it, speaks for nobody (None: refused). Without a repository: `organization.login`, else
+    `sender.login`."""
+    repository = payload.get("repository")
+    if repository is not None:
+        name = repo_of(payload)
+        login = _obj(_obj(repository).get("owner")).get("login")
+        owner = None if name is None else name.split("/", 1)[0]
+        return owner if isinstance(login, str) and login.lower() == owner else None
+    for found in (_obj(payload.get("organization")).get("login"), _obj(payload.get("sender")).get("login")):
+        if isinstance(found, str) and _OWNER_RE.fullmatch(found.lower()):
+            return found.lower()
+    return None
+
+
+def repo_of(payload: Mapping[str, Any]) -> str | None:
+    """`owner/name` of the delivery's repository in lower case, None without one."""
+    name = _obj(payload.get("repository")).get("full_name")
+    if not isinstance(name, str) or _REPO_RE.fullmatch(name.lower()) is None:
+        return None
+    return name.lower()
+
+
+def _run(event: str, payload: Mapping[str, Any], time_keys: tuple[str, ...]) -> Delivery:
+    item = _obj(payload.get(event))
+    state = _word(item.get("conclusion")) or _word(item.get("status"))
+    sent = next((found for key in time_keys if (found := _time(item.get(key))) is not None), None)
+    return Delivery(
+        event,
+        _word(payload.get("action")),
+        repo_of(payload),
+        _sha(item.get("head_sha")),
+        _first_number(item.get("pull_requests")),
+        state,
+        sent,
+    )
+
+
+def _status(event: str, payload: Mapping[str, Any]) -> Delivery:
+    sha, state, sent = _sha(payload.get("sha")), _word(payload.get("state")), _time(payload.get("updated_at"))
+    return Delivery(event, None, repo_of(payload), sha, None, state, sent)
+
+
+def _pull(event: str, payload: Mapping[str, Any]) -> Delivery:
+    pull = _obj(payload.get("pull_request"))
+    return Delivery(
+        event,
+        _word(payload.get("action")),
+        repo_of(payload),
+        _sha(_obj(pull.get("head")).get("sha")),
+        _number(pull.get("number")),
+        _word(pull.get("state")),
+        _time(pull.get("updated_at")),
+    )
+
+
+def _comment(event: str, payload: Mapping[str, Any]) -> Delivery:
+    issue = _obj(payload.get("issue"))
+    number = _number(issue.get("number")) if issue.get("pull_request") is not None else None
+    sent = _time(_obj(payload.get("comment")).get("updated_at"))
+    return Delivery(event, _word(payload.get("action")), repo_of(payload), None, number, None, sent)
+
+
+def _push(event: str, payload: Mapping[str, Any]) -> Delivery:
+    sent = _time(_obj(payload.get("head_commit")).get("timestamp"))
+    return Delivery(event, None, repo_of(payload), _sha(payload.get("after")), None, None, sent)
+
+
+_EXTRACT: dict[str, Callable[[str, Mapping[str, Any]], Delivery]] = {
+    "check_run": lambda event, payload: _run(event, payload, ("completed_at", "started_at")),
+    "check_suite": lambda event, payload: _run(event, payload, ("updated_at",)),
+    "workflow_run": lambda event, payload: _run(event, payload, ("updated_at",)),
+    "status": _status,
+    "pull_request": _pull,
+    "pull_request_review": _pull,
+    "issue_comment": _comment,
+    "push": _push,
+}
+
+
+def extract(event: str, payload: Mapping[str, Any]) -> Delivery:
+    """The routed fields of a delivery of `event` (module docstring); any other event keeps its name and action."""
+    found = _EXTRACT.get(event)
+    if found is not None:
+        return found(event, payload)
+    return Delivery(event if _WORD_RE.fullmatch(event) else "other", _word(payload.get("action")), repo_of(payload))

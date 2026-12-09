@@ -38,7 +38,7 @@ from agent_platform import customfields, labels, whiteboards
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
-from agent_platform.hub import segment
+from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.modelaccess import model_choice, set_task_model
 from agent_platform.orgs import find_org
 from agent_platform.reader import scope_events
@@ -169,13 +169,21 @@ def topic_list(account: Account, org: str) -> dict[str, Any]:
 
 
 def topic_create(account: Account, org: str, name: str, topic: str | None = None) -> dict[str, Any]:
-    """`topic create` (and `--new-topic`): a new topic, or a new name of `topic`."""
+    """`topic create` (and `--new-topic`): a new topic, or a new name of `topic`. A failure of its write after which
+    the topic may exist all the same (`hub.may_have_taken_effect`) names it (`topic_id`): `topic create --topic` with
+    it writes it again under that ID instead of a second topic."""
     text = name.strip()
     if TOPIC_RE.fullmatch(text) is None:
         raise _invalid("topic_invalid")
     ref = uuid7() if topic is None else uuid_argument(topic)
     uuid_argument(org)
-    post_event(account, seal(account, org, (ORG, org), TOPIC_KIND, {"name": text}, ref=ref))
+    event = seal(account, org, (ORG, org), TOPIC_KIND, {"name": text}, ref=ref)
+    try:
+        post_event(account, event)
+    except PlatformError as error:
+        if may_have_taken_effect(error):
+            error.fields.setdefault("topic_id", ref)
+        raise
     return {"org_id": org, "topic_id": ref, "name": text}
 
 
@@ -548,8 +556,13 @@ def capture_request(
     return answered_task(answer, task)
 
 
-def task_capture(account: Account, wg: str, ticket: Ticket) -> dict[str, Any]:
-    """`task capture`: a task without an agent (module docstring), with its custom field values and labels."""
+def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None = None) -> dict[str, Any]:
+    """`task capture`: a task without an agent (module docstring), with its custom field values and labels; `task_id`
+    the ID to use (`--id`, checked before anything is written), else a new one. A failure after which the task may
+    exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with `--id`, and
+    so does every failure after the task was captured (it exists); a failure after `--new-topic` wrote its topic, or may
+    have, names it (`topic_id`), so the repetition takes `--topic` instead."""
+    task = uuid7() if task_id is None else uuid_argument(task_id)
     meta = captured_meta(ticket)
     plain: dict[str, Any] = {}
     if ticket.urgency is not None:
@@ -558,29 +571,40 @@ def task_capture(account: Account, wg: str, ticket: Ticket) -> dict[str, Any]:
     person = assignee_id(account, org, ticket.assignee)
     if person is not None:
         plain["assignee_id"] = person
-    topic = _topic_choice(account, org, ticket.topic, ticket.new_topic)
+    topic = _topic_choice(account, org, ticket.topic, ticket.new_topic)  # a lost write of it names it (`topic_create`)
     if topic is not None:
         plain["topic_id"] = topic
-    task = uuid7()
-    custom = custom_changes(account, org, topic, customfields.EMPTY, ticket)
-    _check_unique(account, org, topic, task, custom)
-    row = capture_request(account, (org, wg, task), meta, plain, False)
-    if custom is not None:
+    captured = False
+    try:
+        custom = custom_changes(account, org, topic, customfields.EMPTY, ticket)
+        _check_unique(account, org, topic, task, custom)
         try:
-            customfields.write(account, (org, wg, task), custom.values, custom.labels)
+            row = capture_request(account, (org, wg, task), meta, plain, False)
         except PlatformError as error:
-            # the task exists without its values: the refusal names it, so they can be set with `task edit`
-            error.fields["task_id"] = task
+            if may_have_taken_effect(error):
+                error.fields.setdefault("task_id", task)  # its answer may be lost: `--id` with it creates no second
             raise
-    return {
-        "org_id": org,
-        "wg_id": wg,
-        "task_id": task,
-        "number": row.get("number"),
-        **{name: meta.get(name) for name in META_FIELDS},
-        **row_fields(row, topics(account, org) if topic is not None else {}),
-        **(custom_view(account, org, wg, task, topic) if custom is not None else {}),
-    }
+        captured = True
+        if custom is not None:
+            customfields.write(account, (org, wg, task), custom.values, custom.labels)
+        return {
+            "org_id": org,
+            "wg_id": wg,
+            "task_id": task,
+            "number": row.get("number"),
+            **{name: meta.get(name) for name in META_FIELDS},
+            **row_fields(row, topics(account, org) if topic is not None else {}),
+            **(custom_view(account, org, wg, task, topic) if custom is not None else {}),
+        }
+    except PlatformError as error:
+        if captured:
+            # the task exists (maybe without its values, which `task edit` sets): the refusal names it, and a
+            # repetition with `--id` answers it instead of capturing a second one
+            error.fields["task_id"] = task
+        if ticket.new_topic is not None:
+            # the topic of `--new-topic` is written: the failure names it, and a repetition takes `--topic` with it
+            error.fields.setdefault("topic_id", topic)
+        raise
 
 
 def _task_row(account: Account, task: str) -> dict[str, Any]:
