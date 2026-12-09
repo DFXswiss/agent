@@ -2,20 +2,19 @@
 session (`releasing`, `cutting` or `busy`).
 
 `device:session`: the session must run on the pushing device, else `404 not_found` / `403 forbidden` (as for
-`session_wait`); an impossible device time `at` is `request_invalid`. A hub of this release lists no release request
-(its device state sends no `capacity_move`), so a runner sends no such item to it; an answer that still arrives finds
-no request to settle and changes nothing, as an answer the hub of ADR-631 receives after its request was over (section
-3 step 5). The settlement of a request - the mark `release_requested`, the held-back prompts and operations - comes
-with that hub (ADR-631 implementation step 3).
+`session_wait`); an impossible device time `at` is `request_invalid`. The answer settles the session's mark
+`release_requested` (`agent_hub.capacity.marks.settle`): the first answer of a request is recorded; `busy` clears an
+open mark, so the held-back prompts go to the session and the task's operations are accepted again; `releasing` and
+`cutting` keep the mark until the session ends. An answer without a request, or a second one, changes nothing.
 """
 
 from __future__ import annotations
 
-from agent_hub.outbox.base import ItemContext, moment, session_on_device
+from agent_hub.capacity import marks
+from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import SessionReleaseBody
 
 
 def handle(item: ItemContext, body: SessionReleaseBody) -> None:
-    """Check the answer's device time and that the session runs on the pushing device (module docstring)."""
-    moment(body.at)
-    session_on_device(item, body.session_id)
+    """Settle the mark of the session (module docstring)."""
+    marks.settle(item, body)

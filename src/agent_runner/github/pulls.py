@@ -1,13 +1,13 @@
 """Executors `github.get_pull_request` and `github.create_pull_request` (05-runner.md section 12.1, 03-api.md
 section 9).
 
-`get_pull_request`: `GET /repos/{r}/pulls/{n}`, `GET /repos/{r}/pulls/{n}/files` and
-`GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included while their total stays within 1 MiB
-**and** the whole result within `RESULT_BUDGET` bytes of body JSON (the result travels in one encrypted event of at
-most 256 KiB, 04-crypto.md section 4.3); every patch left out sets `truncated`. Titles, bodies and comments are cut to
-the contract's lengths (also `truncated`); file and comment entries that do not fit the contract are left out
-(`truncated`). Before patches are added the rest is fitted into the budget as well (`fit`: newest comments, then the
-body, then the last files, then the title).
+`get_pull_request` answers brief unless `brief` is false (`_brief`). The full answer: `GET /repos/{r}/pulls/{n}`,
+`GET /repos/{r}/pulls/{n}/files` and `GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included
+while their total stays within 1 MiB **and** the whole result within `RESULT_BUDGET` bytes of body JSON (the result
+travels in one encrypted event of at most 256 KiB, 04-crypto.md section 4.3); every patch left out sets `truncated`.
+Titles, bodies and comments are cut to the contract's lengths (also `truncated`); file and comment entries that do not
+fit the contract are left out (`truncated`). Before patches are added the rest is fitted into the budget as well
+(`fit`: newest comments, then the body, then the last files, then the title).
 
 `mergeable` and `mergeable_state` (KOR-48, ADR-084 section 2) are passed on as GitHub answers them (`mergeability`;
 `mergeable` true, false or null, `mergeable_state` GitHub's word, e.g. `clean`, `dirty`, `draft`, `unknown`). GitHub
@@ -170,7 +170,7 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     pull = await read_pull(client, repo, number)
     result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
-    if ctx.params.get("brief") is True:
+    if ctx.params.get("brief") is not False:
         return await _brief(client, repo, result, cut_title)
     truncated = cut_title or cut_body
     files: list[tuple[dict[str, Any], str | None]] = []
@@ -334,10 +334,10 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
 
 
 async def _brief(client: GitHubClient, repo: str, result: dict[str, Any], cut_title: bool) -> dict[str, Any]:
-    """`brief: true` (HOT-52): the header without body, files and comments, and the state of the head's checks (a
-    request per hundred check runs and one for the statuses, as `github.get_checks`) - small enough to read for any pull
-    request. `truncated` names only a cut title
-    (there is no body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that
+    """`brief` true or absent (HOT-52; the default since 2026-12-09): the header without body, files and comments,
+    and the state of the head's checks (a request per hundred check runs and one for the statuses, as
+    `github.get_checks`) - small enough to read for any pull request. `truncated` names only a cut title (there is no
+    body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that
     cannot be read) the answer goes without `checks` - their state is unknown - instead of losing the head and
     `mergeable` the agent asked for; a rate limit or a failure a retry may mend fails the read as any other, so the
     operation waits for GitHub, and so does a refused token or an SSO requirement, whose answer names the person's

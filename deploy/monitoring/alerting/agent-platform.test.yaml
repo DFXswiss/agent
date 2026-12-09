@@ -516,6 +516,32 @@ tests:
         alertname: agent-runner-github-quota-low
         exp_alerts: []
 
+  # Hub unreachable for a lane of the hub client (c92f3ca0): no `for`, the runner counts the seconds itself. The
+  # control lane of test-device fails from minute 1.25 (its age grows by 15 s per sample), is at 585 s at minute 11
+  # and at 645 s at minute 12 (a rebuild that does not help leaves the age running); its bulk lane never fails, and
+  # healed-device's control lane fails for 5 minutes and then gets answers again (its age goes back to 0): neither
+  # fires, also at minute 20.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_hub_unreachable_seconds{server="test-device", lane="control"}'
+        values: '0x4 0+15x80'
+      - series: 'agent_runner_hub_unreachable_seconds{server="test-device", lane="bulk"}'
+        values: '0x84'
+      - series: 'agent_runner_hub_unreachable_seconds{server="healed-device", lane="control"}'
+        values: '0+15x20 0x64'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: agent-runner-hub-unreachable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: agent-runner-hub-unreachable
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device, lane: control }
+      - eval_time: 20m
+        alertname: agent-runner-hub-unreachable
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device, lane: control }
+
   # Hub disconnected: closed from the start fires at minute 10; a 5-minute outage never fires, checked after its
   # window.
   - interval: 15s

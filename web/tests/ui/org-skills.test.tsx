@@ -7,6 +7,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
 import { ensureOrg, orgEntry } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
+import { routes as skillsRoutes } from '../../src/ui/screens/org-skills/routes';
 import { OrgSkillsSection, section } from '../../src/ui/settings/sections/org-skills';
 import { skillsText } from '../../src/ui/chat-items/session.status';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -46,6 +47,18 @@ const page = (t: TaskWorld) => mount(t, [{ path: '/settings', element: <OrgSkill
 describe('registration', () => {
   it('registers the section after the personal rules', () => {
     expect(section).toMatchObject({ id: 'org-skills', order: 32, titleKey: 'settings.skills.title' });
+  });
+
+  it('shows the section on the page "Organization skills" of the organization (/o/:org/skills)', async () => {
+    const t = await world();
+    mount(
+      t,
+      skillsRoutes.map((route) => ({ path: route.path!, element: route.element })),
+      `/o/${t.org}/skills`,
+    );
+    expect(await screen.findByTestId('settings.page')).toHaveAttribute('data-page', 'skills');
+    expect(await screen.findByTestId('skills.org-source')).toHaveTextContent('No source');
+    expect(screen.queryByTestId('settings.sign-out')).toBeNull();
   });
 });
 

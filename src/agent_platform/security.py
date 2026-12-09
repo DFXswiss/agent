@@ -446,7 +446,7 @@ def register(tree: Tree) -> None:
         "revoke",
         _platform_revoke,
         "revoke an open platform invitation",
-        example="agent-platform platform revoke --id <invite_id>",
+        example="agent-platform platform revoke --id=<invite_id>",
         words="plattformeinladung widerrufen zurückziehen cancel invitation withdraw",
     )
     sub.add_argument("--id", required=True)
