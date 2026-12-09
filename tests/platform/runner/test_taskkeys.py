@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_runner import bulkio, identity, taskkeys
+from agent_runner.contexts import involvement
 from agent_runner.crypto import storage
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
@@ -194,3 +195,22 @@ def test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext() -> None
     }
     assert read  # the scan sees the readers (`reviews.store`, `github.keeper`, ...)
     assert sorted((path, key) for path, key in read if key not in kept) == []
+
+
+def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
+    """`contexts.involvement` reads the plain `result` column of its operations (`contexts.store.involvement_work`):
+    each key it reads is kept for its type, so an up-to-date `github.merge_base` stays no involvement (Review 2 of
+    16fe066e)."""
+    read = {
+        ("github.create_pull_request", "number"),
+        ("github.create_pull_request", "existing"),
+        ("github.rebase", "upstream"),
+        *((kind, "up_to_date") for kind in involvement.UNMOVED),
+    }
+    source = Path(involvement.__file__).read_text(encoding="utf-8")
+    assert set(re.findall(r'result\.get\("([a-z_]+)"\)', source)) == {key for _kind, key in read}
+    assert sorted(pair for pair in read if pair[1] not in records.REFERENCES.get(pair[0], ())) == []
+    assert records.references("github.merge_base", {"branch": "b", "up_to_date": True, "conflicts": []}) == {
+        "branch": "b",
+        "up_to_date": True,
+    }

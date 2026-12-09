@@ -336,15 +336,17 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "github.checkout": ("commit_sha", "repo"),
     "github.comment": ("a38",),
     "github.get_pull_request": ("head",),
-    "github.merge_base": ("branch",),
+    "github.merge_base": ("branch", "up_to_date"),  # `contexts.involvement.UNMOVED`
     "test.run": ("run_id",),
     "review.verdict": ("profile",),
 }
 """The keys of a result kept in plaintext in `result` because rows are found by them in SQL (`reviews.store`,
-`workvm.full_suite`, `contexts.store`, `github.keeper` with `MOVED`, `github.watch`, `ci.area`, ...): numbers, SHAs,
-branch and repository names, run IDs, the A38 check's `{run, head}` - references, never content. Of `head` only `ref`
-and `sha` (`references`). Every other type keeps `{}`. A key read in SQL that is not listed here fails
-`test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`."""
+`workvm.full_suite`, `contexts.store`, `github.keeper` with `MOVED`, `github.watch`, `ci.area`, ...) or read from the
+plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
+flags such as `up_to_date`, the A38 check's `{run, head}` - references, never content. Of `head` only `ref` and `sha`
+(`references`). Every other type keeps `{}`. A key read in SQL that is not listed here fails
+`test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`, one `contexts.involvement` reads
+`test_every_result_key_the_involvement_reads_is_kept_in_plaintext`."""
 
 TASK_COMMIT_TYPES = ("github.commit", "github.rebase")
 """The types whose succeeded results name a commit the task created (`task_commits`)."""

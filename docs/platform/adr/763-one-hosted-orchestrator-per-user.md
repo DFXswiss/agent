@@ -57,7 +57,7 @@ environment that ran the hub of ADR-432 §7 before this decision can hold a user
 Migration `0097_hosted_orchestrator_one_per_user` first counts the users with more than one row and raises its own
 `unique_violation` with that number when there is one (the message reaches only the PostgreSQL server log: `agent-hub
 migrate` prints no database text). The run then ends with `failed migrate` and exit code 1, its transaction applies
-nothing and the deploy stops, instead of skipping the index or choosing rows itself (KONZEPT E-66; §4 leaves such rows
+nothing and the deploy stops, instead of skipping the index or choosing rows itself ([KONZEPT E-66](../KONZEPT.md#e-66); §4 leaves such rows
 to the owner). Only without such a user it creates `hosted_orchestrator_task_one_per_user`. The index of 0088 on
 `(user_id, created_at DESC)` stays.
 

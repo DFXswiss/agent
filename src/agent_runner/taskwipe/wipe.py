@@ -5,7 +5,9 @@ delete the task's work VMs), the device removes everything the task left here, o
 nothing of it is still owed to the hub. The encrypted history on the hub (events, checkpoints, logs) is not touched.
 
 **Record.** `note` keeps one row per closed task in `runner.task_wipe` (store migration `0081_task_wipe`) and drops the
-row of a task the desired state lists again as open (reopened: its next session runs as usual). The desired state
+row of a task the desired state lists again as open (reopened: its next session runs as usual); of a reopened task
+whose wipe made an attempt it also deletes the copies the task's key no longer opens (`drop_unreadable`: an attempt
+destroyed the key and its commit failed). The desired state
 lists only sessions that have not ended, in workgroups the device serves; so `sweep` also learns the closed tasks
 without a listed session: at most every `SWEEP_S` it asks the hub (`GET /v1/device/tasks/{task}`, `taskwipe.hubstate`)
 for the state of up to `SWEEP_BATCH` tasks the device still holds rows of (`HELD`: sessions, checkpoints and logs, and
@@ -424,6 +426,46 @@ UP_TO_MARK = {
 }
 
 
+KEPT_EVENTS = ("read_event", "operation_result", "remote_child_event", "child_params")
+"""The tables that keep a task's events sealed with its key as well (`taskseal.wrap_event`)."""
+
+
+async def drop_unreadable(conn: AsyncConnection[Any], task_id: str) -> int:
+    """The copies of a reopened task that its key no longer opens (ADR-776 section 4): an attempt destroyed the key in
+    step 4 and its commit failed, so the rows came back while the key did not. Under the task's lock (the inbox keeps
+    none of its events meanwhile): when one of its kept read events does not open, its scopes are marked and its read
+    events up to the mark deleted as a wipe deletes them (a read asks the hub for them again, `refetch`); then every
+    kept event of the task that does not open is deleted. The rows deleted; none while the key opens them all. Runs in
+    the caller's transaction; the key must be in memory already (`TaskKeys.key` before it)."""
+    await taskseal.lock(conn, task_id)
+    removed = 0
+    cursor = await conn.execute("SELECT sealed FROM runner.read_event WHERE task_id = %s", (task_id,))
+    if any(taskseal.unwrap_event(row[0]) is None for row in await cursor.fetchall()):
+        await refetch.mark(conn, task_id)
+        cursor = await conn.execute(
+            sql.SQL("DELETE FROM runner.read_event WHERE task_id = %(task)s AND scope = 'wg' AND {}").format(
+                _up_to_mark("read_event")
+            ),
+            {"task": task_id, "tag": refetch.tag(task_id)},
+        )
+        removed += cursor.rowcount
+    for table in KEPT_EVENTS:
+        cursor = await conn.execute(
+            sql.SQL("SELECT event_id::text, sealed FROM runner.{} WHERE sealed->'header'->>'task' = %s").format(
+                sql.Identifier(table)
+            ),
+            (task_id,),
+        )
+        gone = [event_id for event_id, sealed in await cursor.fetchall() if taskseal.unwrap_event(sealed) is None]
+        if gone:
+            cursor = await conn.execute(
+                sql.SQL("DELETE FROM runner.{} WHERE event_id = ANY(%s::uuid[])").format(sql.Identifier(table)),
+                (gone,),
+            )
+            removed += cursor.rowcount
+    return removed
+
+
 async def referencing_first(conn: AsyncConnection[Any], tables: Iterable[str]) -> list[str]:
     """`tables` ordered so that a table comes before every table it references (foreign keys of the schema
     `runner`): a cascade then never deletes rows the count of their own table's statement would miss."""
@@ -650,8 +692,17 @@ class Wiper:
 
     async def note(self, closed: Sequence[str], reopened: Iterable[str], *, learned: str = "closed") -> None:
         """Record the closed (or, with `learned="gone"`, unreadable) tasks; forget the wipe of a task listed open
-        again."""
+        again - and, of one whose wipe made an attempt, the copies its key no longer opens (`drop_unreadable`)."""
         now = self.now()
+        reopened = sorted(reopened)
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT task_id::text FROM runner.task_wipe WHERE task_id = ANY(%s::uuid[]) AND attempts > 0",
+                (reopened,),
+            )
+            attempted = [str(row[0]) for row in await cursor.fetchall()]
+        for task_id in attempted:  # file work before the transaction (`taskkeys`): the key, if the task still has one
+            await bulkio.run(self.keys.key, task_id, create=False)
         async with self.pool.connection() as conn, conn.transaction():
             for task_id in closed:
                 cursor = await conn.execute(
@@ -662,11 +713,15 @@ class Wiper:
                 if cursor.rowcount:
                     self.line(f"runner.task_wipe noted task_id={task_id}")
             cursor = await conn.execute(
-                "DELETE FROM runner.task_wipe WHERE task_id = ANY(%s::uuid[]) RETURNING task_id::text",
-                (sorted(reopened),),
+                "DELETE FROM runner.task_wipe WHERE task_id = ANY(%s::uuid[]) RETURNING task_id::text, attempts",
+                (reopened,),
             )
-            for (task_id,) in await cursor.fetchall():
+            for task_id, attempts in await cursor.fetchall():
                 self.line(f"runner.task_wipe reopened task_id={task_id}")
+                if attempts and str(task_id) in attempted:
+                    dropped = await drop_unreadable(conn, str(task_id))
+                    if dropped:
+                        self.line(f"runner.task_wipe unreadable_dropped task_id={task_id} rows={dropped}")
 
     async def due(self, limit: int) -> list[Row]:
         async with self.pool.connection() as conn:

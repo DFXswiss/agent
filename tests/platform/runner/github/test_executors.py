@@ -648,10 +648,12 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
             found = await PRECHECKS[op_type](precheck_request(env, op_type, params))
             assert (found.dedupe, found.data) == ({}, await own(env))
         rule = [f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING]
-        assert github.paths() == ["GET /user"] + [f"GET /repos/{REPO}"] * 3 + rule + [f"GET /repos/{REPO}"]
+        # the repository's answer is fresh for `quota.FRESH_REPO_S` (ADR-798): asked once, then given again
+        assert github.paths() == ["GET /user", f"GET /repos/{REPO}", *rule]
         assert await refused(env, "github.comment", {"repo": "octo-org/hidden"}) == "repo_not_accessible"
         assert await refused(env, "github.comment", {"repo": REPO}, owner=None) == "github_not_connected"
         assert await refused(env, "github.list_repositories", {}, owner=None) == "github_not_connected"
+        github.clock.now += quota.FRESH_REPO_S  # the fresh answer ended: the repository is asked again
         github.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 503, "times": 1})
         assert await refused(env, "github.comment", {"repo": REPO}) == "upstream_error"
         env.hub.records[(ALICE, "github")] = make_record(github_body(token=OTHER_TOKEN + "-revoked"), version=2)

@@ -4,7 +4,7 @@ Status: Accepted (2026-12-07)
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [Idee 39](../KONZEPT.md#k-idee-39), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
-- Summary: When a task is closed, the runner removes everything the task left on its device - store rows, scratch and cache files, the session directories in the guests of its workgroup VMs - once nothing of it runs and nothing of it is owed to the hub, reports it with the audit `runner.task_wiped`, and retries a failed wipe until it succeeds, loudly (log alert, counter and Grafana rule, audit `failed`). Every local copy of an operation's result or answer - its row, the outbox drafts and their sealed events, the kept `operation.result` events (`operation_result`) and the kept chat (`read_event`) - is sealed with a key of its task, which the wipe destroys, so no copy PostgreSQL keeps of them (dead row versions, WAL, a clone) opens afterwards with any key the device still holds (§2a, §4). The encrypted history on the hub stays.
+- Summary: When a task is closed, the runner removes everything the task left on its device - store rows, scratch and cache files, the session directories in the guests of its workgroup VMs - once nothing of it runs and nothing of it is owed to the hub, reports it with the audit `runner.task_wiped`, and retries a failed wipe until it succeeds, loudly (log alert, counter and Grafana rule, audit `failed`). Every local copy of an operation's result or answer - its row, the outbox drafts and their sealed events, the kept `operation.result` events (`operation_result`) and the kept chat (`read_event`) - is sealed with a key of its task, which the wipe destroys, so no copy PostgreSQL keeps of them (dead row versions, WAL, a clone) opens afterwards with any key the device still holds (§2a, §4); of a merge's result only the paths, SHAs and marker lines the merge commit is checked against stay in plaintext (§4). Every file the runner writes of a task is sealed under a key the task key wraps (§2b). The encrypted history on the hub stays.
 
 ## Context
 
@@ -156,7 +156,8 @@ the mails of a `mail.find`, a test run's output - never reaches the store (crypt
   descriptor and synced - under the lock a reader of a key file takes, so no reader caches a half-destroyed key, and
   a file of zeros is never taken for a key. From then on every copy of the ciphertext - live row, dead row
   version, WAL record, clone - is unreadable; a store restored from before the wipe reads those rows with their
-  reference keys only. A failed commit leaves rows no key opens, which the next attempt deletes.
+  reference keys only. A failed commit leaves rows no key opens, which the next attempt deletes - or, when the task
+  is listed open again before, `note` (§4).
 
 Tested on a real cluster (`test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal`): every file of the
 database and every WAL segment, read after a checkpoint, holds the query text of the parameters (the scan finds what a
@@ -245,8 +246,13 @@ its directory went, and the cached chunk left in place, open with no key after t
   `operation_result` and `read_event` copies only their headers and the ciphertext under that key - no key the
   device still holds opens them. What else they hold is the operation's parameters (the session's request, for
   example a query text) and IDs, codes and times, and the copies of the task's prompts (`prompt_event`) and title
-  and agent name (`profile_event`) under the workgroup's epoch keys - never an operation's result or answer. The guest journal (SQLite) zeroes them
-  instead (`secure_delete`, the WAL emptied after a purge).
+  and agent name (`profile_event`) under the workgroup's epoch keys. Of the merges of the task's pull requests they
+  hold, in plaintext, what the runner keeps to check a merge commit: the prepared merge of a `github.merge_base`
+  (`merge_prep`: the changed paths with their blob SHAs, the conflicts - paths and kinds, the list its result names as
+  `conflicts` - the blob SHAs of both sides and the lines that look like conflict markers in the file versions of
+  both sides) and the paths the branch keeper's merge found in conflict (`branch_keeper.conflicts`): paths, SHAs and
+  lines of the repository's files as GitHub serves them, never a session's transcript or another operation's result
+  or answer. The guest journal (SQLite) zeroes them instead (`secure_delete`, the WAL emptied after a purge).
 - The 32 bytes of a destroyed task key on a copy-on-write file system (APFS): the overwrite may go to new blocks, so
   the old bytes can remain in the disk's free space until reused - random bytes, not the results. The disk's own
   encryption (FileVault) covers them.
@@ -272,6 +278,10 @@ its directory went, and the cached chunk left in place, open with no key after t
   removes it a day later (`subagents.remote.KEEP_PARAMS`). Like the kept outputs of a remote child
   (`remote_child_event`, which the wipe deletes), it is kept with only its header in the clear and the event sealed
   with the task's key (`taskseal.wrap_event`), so it opens no more after the wipe.
+- A reopened task whose wipe attempt destroyed its key and then failed to commit (step 4): its rows came back while
+  the key did not. When the desired state lists the task open again, the copies that key no longer opens go
+  (`wipe.drop_unreadable`, under the task's lock): its kept read events as a wipe deletes them, marked first so a read
+  asks the hub for them again, and every kept event of the task that does not open.
 - The daemon log: IDs and codes, never content (its own rotation bounds it).
 - Nothing in the guests: a session a guest still holds keeps the wipe open (§2) until it is purged or its VM deleted.
 - Nothing the hub does not hold: a checkpoint or log the hub refused holds the wipe (§1) instead of being deleted.

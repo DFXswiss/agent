@@ -925,6 +925,34 @@ async def local_copies(rig: Rig, task: TaskIds, result: dict[str, Any]) -> list[
     ]
 
 
+def test_a_reopened_task_whose_failed_attempt_destroyed_its_key_drops_the_copies_that_no_longer_open(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """An attempt destroys the task's key in step 4 and its commit fails - the rows come back, the key does not - and
+    the task is listed open again (Review 2 of 16fe066e): the copies its key no longer opens go, the kept chat marked
+    first, so a read asks the hub for it again; a reopened task whose key still opens its copies keeps them all."""
+    task, kept = TaskIds(), TaskIds(suffix="02")
+
+    async def body(rig: Rig) -> None:
+        for ids in (task, kept):
+            await local_copies(rig, ids, {"rows": 1})
+            await wiper(rig).note([ids.task], [])
+            await rig.execute("UPDATE runner.task_wipe SET attempts = 1 WHERE task_id = %s", ids.task)
+        assert taskkeys.current().destroy(task.task)  # the failed attempt's step 4
+        await wiper(rig).note([], [task.task, kept.task])
+        assert await rig.rows("SELECT task_id::text FROM runner.task_wipe") == []
+        by_task = "SELECT count(*) FROM runner.{} WHERE sealed->'header'->>'task' = %s"
+        for table in ("read_event", "operation_result"):
+            assert await rig.rows(by_task.format(table), task.task) == [(0,)], table
+            assert await rig.rows(by_task.format(table), kept.task) == [(1,)], table
+        async with rig.pool.connection() as conn:
+            assert await refetch.marked(conn, task.wg, task.task) is not None
+            assert await refetch.marked(conn, kept.wg, kept.task) is None
+        assert f"runner.task_wipe unreadable_dropped task_id={task.task} rows=2" in rig.log.getvalue()
+
+    run(store_dsn, tmp_path / "home", body)
+
+
 def test_a_row_whose_key_is_gone_reads_its_references_only(store_dsn: str, tmp_path: Path) -> None:
     """A store restored from before a wipe (the clone of an update rolled back) holds rows whose key is gone: they read
     with the reference keys of their type and the short answer; a row from before the sealing reads as stored."""
