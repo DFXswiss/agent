@@ -5,7 +5,7 @@ The gate and the release decide with the guard's own `first_review_on_head_at` t
 (`agent_cli.a38_guard.GitHubApi`) against a mocked GitHub: besides the label and ready for review, only the accepted
 first-run comment of the pull request's author that names exactly the current head releases a run, and it sets the
 label. The workflows are read as they are committed and their jobs are played through GitHub's `needs`/`if` rules for
-a held, a released, an undecided and a push run; the held state is then fed to the guard's real lifecycle check
+a held, a released, an undecided and a manual run; the held state is then fed to the guard's real lifecycle check
 (`agent_cli.pr_lifecycle.ci_state`) with this repository's `.github/pr-guard.json`.
 """
 
@@ -180,6 +180,12 @@ class GitHub:
             f"/repos/{REPO}/commits/{head}/pulls?per_page=100",
             200,
             [{"number": NUMBER, "state": "open", "head": {"sha": head}, "base": {"ref": "develop"}}],
+        )
+        # ADR-854: the sweep still reads the completed runs of `platform-web`, held until then (`former_workflows`)
+        self.set(
+            f"/repos/{REPO}/actions/workflows/platform-web.yml/runs?event=pull_request&status=completed&per_page=100",
+            200,
+            {"workflow_runs": []},
         )
 
     def set(self, path: str, status: int, data: Any) -> None:
@@ -362,13 +368,21 @@ def test_a_head_the_pull_request_moved_past_waits_for_its_own_comment() -> None:
     assert decide(github, head=OLD) == (False, hold.HELD)
 
 
-def test_the_release_pull_requests_of_this_repository_are_not_held() -> None:
-    """ADR-758: `develop` -> `staging` and `staging` -> `main` are the release pull requests."""
+def test_a_release_pull_request_starts_its_suites_only_with_the_label_ci() -> None:
+    """ADR-758: `develop` -> `staging` and `staging` -> `main` are the release pull requests. ADR-854: their heavy
+    suites run only on request - the label `CI` -, never because of a comment, which is not even read, and never
+    because they are ready for review: a release pull request must be ready to be merged and stays open across every
+    merge into its head branch (Review 2 of #854: #826 was ready)."""
     assert hold.CONFIG.release_pairs == (("staging", "develop"), ("main", "staging"))
+    for base_ref, head_ref in hold.CONFIG.release_pairs:
+        github = GitHub(comments=[comment(review_body())])
+        assert decide(github, base_ref=base_ref, head_ref=head_ref) == (False, hold.RELEASE_HELD)
+        assert not any("/comments" in call for call in github.calls)
+        github.pull["labels"] = [{"name": "CI"}]
+        assert decide(github, base_ref=base_ref, head_ref=head_ref) == (True, hold.LABELLED)
+        ready = GitHub(draft=False)
+        assert decide(ready, base_ref=base_ref, head_ref=head_ref) == (False, hold.RELEASE_HELD)
     github = GitHub()
-    assert decide(github, base_ref="staging", head_ref="develop") == (True, hold.RELEASE_PULL)
-    assert decide(github, base_ref="main", head_ref="staging") == (True, hold.RELEASE_PULL)
-    assert github.calls == []
     # The same branch names from a fork, or another pair of branches, wait: `develop` -> `main` skips an environment.
     assert decide(github, base_ref="staging", head_ref="develop", head_repo=FORK) == (False, hold.HELD)
     assert decide(github, base_ref="main", head_ref="staging", head_repo=FORK) == (False, hold.HELD)
@@ -571,15 +585,17 @@ def test_without_an_app_nothing_is_delegated_and_no_status_is_read() -> None:
     assert f"GET {STATUSES}" not in github.calls
 
 
-def test_a_release_pull_request_is_neither_held_nor_delegated() -> None:
-    """ADR-817: the release pull request runs its suites here as before, also when the controller checks it under its
-    release rule and its agent/ci is not success yet; its statuses are not even read."""
+def test_a_release_pull_request_is_never_delegated() -> None:
+    """ADR-817: the release pull request runs its suites here, also when the controller checks it under its release
+    rule; its statuses are not even read. ADR-854: only the label `CI` or ready for review starts them."""
     for state in ("pending", "failure", "success"):
         github = GitHub()
         github.set(STATUSES, 200, [status(state=state)])
-        decision = hold.gate(github.api, DELEGATING, event(base_ref="staging", head_ref="develop"))
-        assert decision == (True, hold.RELEASE_PULL)
-        assert github.calls == []
+        release = event(base_ref="staging", head_ref="develop")
+        assert hold.gate(github.api, DELEGATING, release) == (False, hold.RELEASE_HELD)
+        github.pull["labels"] = [{"name": "CI"}]
+        assert hold.gate(github.api, DELEGATING, release) == (True, hold.LABELLED)
+        assert f"GET {STATUSES}" not in github.calls
 
 
 def test_a_delegating_gate_holds_the_reviewed_head_it_does_not_delegate_until_review_1() -> None:
@@ -614,9 +630,12 @@ def test_unreadable_statuses_hold_the_run(status_code: int, data: Any) -> None:
 
 # --- the release ----------------------------------------------------------------------------------------------------
 
-TEST, WEB, RUNNER = hold.CONFIG.workflows
+TEST, RUNNER = hold.CONFIG.workflows
 STATIC = ".github/workflows/platform-static.yml"
 """Lint, format and types: a light check that runs on every push and is never held (ADR-823)."""
+WEB = ".github/workflows/platform-web.yml"
+"""Lint, types, Vitest and build of the web client: a light check that runs on every push and is never held
+(ADR-854)."""
 RUNS = f"/repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&per_page=100"
 LABELS = f"/repos/{REPO}/issues/{NUMBER}/labels"
 
@@ -634,9 +653,24 @@ def held_jobs(github: GitHub, run_id: int, step: str | None = "skipped") -> None
     github.set(f"/repos/{REPO}/actions/runs/{run_id}", 200, run(run_id, TEST))
 
 
-def test_platform_static_is_a_light_check_that_is_never_held() -> None:
+def test_the_light_checks_are_never_held() -> None:
     assert STATIC not in hold.CONFIG.workflows
-    assert hold.CONFIG.workflows == (TEST, WEB, RUNNER)
+    assert WEB not in hold.CONFIG.workflows
+    assert hold.CONFIG.workflows == (TEST, RUNNER)
+    assert hold.CONFIG.former_workflows == (WEB,)
+
+
+def test_a_held_run_of_platform_web_from_before_adr_854_is_still_re_run() -> None:
+    """Review 2 of #854: a head pushed before ADR-854 has a held `platform-web` run; once the trigger is met it is
+    re-run with the others, so `web` does not stay skipped on that head until a new push."""
+    github = released([run(2, TEST), run(5, WEB)], labels=CI_LABEL, comments=[])
+    held_jobs(github, 2)
+    held_jobs(github, 5)
+    for run_id in (2, 5):
+        github.set(f"/repos/{REPO}/actions/runs/{run_id}/rerun", 201, {})
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2", "rerun:5"]
+    sweep = sweep_github({TEST: [], WEB: [run(5, WEB, sha=LABELLED_HEAD, conclusion="success")]}, held={5})
+    assert hold.sweep_numbers(sweep.api(), hold.CONFIG, REPO) == [13]
 
 
 def test_the_release_sets_the_label_and_re_runs_the_held_runs_of_the_reviewed_head() -> None:
@@ -644,13 +678,14 @@ def test_the_release_sets_the_label_and_re_runs_the_held_runs_of_the_reviewed_he
         run(1, TEST, at=BEFORE),  # an older attempt of the same workflow and head: the newest decides
         run(2, TEST, conclusion="success"),  # held under ADR-823: its heavy jobs were skipped, the run succeeded
         run(3, RUNNER),
-        run(4, WEB, status="in_progress"),  # still running: left to the next sweep
         run(6, ".github/workflows/other.yml"),  # not held by this rule
         run(7, RUNNER, sha=OLD),  # another head
-        run(8, WEB, repo=FORK),  # another head repository
+        run(8, RUNNER, repo=FORK),  # another head repository
+        run(5, WEB),  # held until ADR-854, but its gate passed
         run(9, STATIC),  # a light check: never held
     ]
     github = released(runs)
+    held_jobs(github, 5, "success")
     held_jobs(github, 2)
     held_jobs(github, 3, "failure")  # held by the gate before ADR-823
     github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
@@ -680,7 +715,7 @@ def test_a_run_held_by_the_gate_before_adr_823_is_held_too(step: str) -> None:
 
 
 def test_the_release_leaves_a_run_whose_gate_passed() -> None:
-    github = released([run(2, TEST), run(3, WEB)])
+    github = released([run(2, TEST), run(3, RUNNER)])
     held_jobs(github, 2, "success")
     held_jobs(github, 3, None)
     assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
@@ -831,6 +866,232 @@ def test_a_pull_request_whose_fork_was_deleted_is_no_error() -> None:
     assert github.posts == []
 
 
+# --- release pull requests (ADR-854) --------------------------------------------------------------------------------
+
+ALL_RUNS = f"/repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100"
+DEVELOP_TIP = f"/repos/{REPO}/git/ref/heads/develop"
+CI_LABEL = [{"name": "CI"}]
+
+
+def dispatches(path: str) -> str:
+    return f"/repos/{REPO}/actions/workflows/{path.rsplit('/', 1)[-1]}/dispatches"
+
+
+def run_count(path: str) -> str:
+    """GitHub's count of one workflow's runs, of any event, for the head."""
+    return f"/repos/{REPO}/actions/workflows/{path.rsplit('/', 1)[-1]}/runs?head_sha={HEAD}&per_page=1"
+
+
+def release_github(*, runs: list[dict[str, Any]] | None = None, tip: str = HEAD, **kwargs: Any) -> GitHub:
+    """The release pull request `develop` -> `staging` (number NUMBER, head HEAD) with `runs` of any event; `tip` is
+    the tip of `develop`. The list of all runs of the head is full of the default branch's other runs (every comment,
+    schedule and status run carries its tip), so a run of a held workflow is found only by its own count."""
+    github = GitHub(**kwargs)
+    github.pull["base"] = {"sha": BASE, "ref": "staging"}
+    github.pull["head"] = {"sha": HEAD, "ref": "develop", "repo": {"full_name": REPO}}
+    listed = runs or []
+    pulls = [item for item in listed if item["event"] == "pull_request"]
+    github.set(RUNS, 200, {"total_count": len(pulls), "workflow_runs": pulls})
+    others = [run(100 + index, ".github/workflows/a38-guard.yml") for index in range(100)]
+    github.set(ALL_RUNS, 200, {"total_count": 100 + len(listed), "workflow_runs": others})
+    for path in hold.CONFIG.workflows:
+        mine = [item for item in listed if item["path"] == path and item["head_sha"] == HEAD]
+        github.set(run_count(path), 200, {"total_count": len(mine), "workflow_runs": mine[:1]})
+        github.set(dispatches(path), 204, None)
+    github.set(DEVELOP_TIP, 200, {"ref": "refs/heads/develop", "object": {"sha": tip}})
+    return github
+
+
+@pytest.mark.parametrize("changes", [{}, {"draft": False}])
+def test_a_release_pull_request_without_the_label_is_left_as_it_is(changes: dict[str, Any]) -> None:
+    """No Review 1 releases a release pull request, so its comments are not even read, and ready for review is no
+    request for it either: nothing starts."""
+    github = release_github(comments=[comment(review_body())], **changes)
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER, review=True) == []
+    assert github.posts == []
+    assert not any("/comments" in call or "/actions/runs" in call for call in github.calls)
+
+
+@pytest.mark.parametrize("changes", [{"labels": CI_LABEL}, {"labels": CI_LABEL, "draft": False}])
+def test_a_release_pull_request_without_any_run_is_started_by_hand_on_its_branch(changes: dict[str, Any]) -> None:
+    """The release automation opens it with the workflow token, which starts no run: the label `CI` starts every held
+    workflow by hand on `develop`, whose tip is the head; a run of another head does not count."""
+    github = release_github(runs=[run(9, TEST, sha=OLD) | {"event": "workflow_dispatch"}], **changes)
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == [
+        "dispatch:test.yml",
+        "dispatch:platform-runner.yml",
+    ]
+    assert github.posts == [dispatches(TEST), dispatches(RUNNER)]
+    assert github.bodies == [{"ref": "develop"}, {"ref": "develop"}]
+    assert not any("/comments" in call for call in github.calls)
+
+
+def test_a_release_pull_request_re_runs_its_held_runs_and_starts_only_what_never_ran() -> None:
+    manual = run(5, RUNNER, conclusion="success") | {"event": "workflow_dispatch"}
+    github = release_github(runs=[run(2, TEST, conclusion="success"), manual], labels=CI_LABEL)
+    held_jobs(github, 2)
+    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2"]
+    assert f"GET {DEVELOP_TIP}" not in github.calls
+    github = release_github(runs=[run(2, TEST, conclusion="success")], labels=CI_LABEL)
+    held_jobs(github, 2)
+    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == [
+        "rerun:2",
+        "dispatch:platform-runner.yml",
+    ]
+
+
+def test_a_held_run_hidden_among_the_default_branchs_other_runs_is_re_run_and_never_started_twice() -> None:
+    """Review 1 of #854: the head of the release pull request is the default branch's tip, whose list of runs fills
+    with the guard's and the release's runs; the held runs are found by each workflow's own count, never by that list,
+    so no workflow runs twice."""
+    github = release_github(
+        runs=[run(2, TEST, conclusion="success"), run(3, RUNNER, conclusion="success")], labels=CI_LABEL
+    )
+    held_jobs(github, 2)
+    held_jobs(github, 3)
+    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
+    github.set(f"/repos/{REPO}/actions/runs/3/rerun", 201, {})
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2", "rerun:3"]
+    assert not any("/dispatches" in post for post in github.posts)
+    assert f"GET {ALL_RUNS}" not in github.calls
+
+
+@pytest.mark.parametrize("data", [{"total_count": None}, {"total_count": "1"}, {}])
+def test_an_unreadable_run_count_starts_nothing(data: dict[str, Any]) -> None:
+    github = release_github(labels=CI_LABEL)
+    github.set(run_count(TEST), 200, data)
+    with pytest.raises(hold.HoldError, match=r"the run count of test\.yml is unreadable"):
+        hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER)
+    assert github.posts == []
+
+
+def test_a_release_branch_that_moved_on_is_not_started_by_hand() -> None:
+    """A manual run tests the branch's tip: once `develop` moved past the head, the new head's own pull request event
+    starts its runs, and the old head gets none."""
+    github = release_github(tip=OLD, labels=CI_LABEL)
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
+    assert github.posts == []
+
+
+def test_the_dry_run_names_the_manual_runs_and_starts_none() -> None:
+    github = release_github(labels=CI_LABEL)
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER, dry_run=True) == [
+        "dry-run:dispatch:test.yml",
+        "dry-run:dispatch:platform-runner.yml",
+    ]
+    assert github.posts == []
+
+
+def test_a_manual_run_github_refuses_is_an_error() -> None:
+    """For example a branch whose workflow has no `workflow_dispatch` yet."""
+    github = release_github(labels=CI_LABEL)
+    github.set(dispatches(TEST), 422, {"message": "Workflow does not have 'workflow_dispatch' trigger"})
+    with pytest.raises(hold.HoldError, match=r"manual run of test\.yml on develop answered HTTP 422"):
+        hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER)
+
+
+def test_the_release_of_a_release_pull_request_never_reads_the_platforms_status() -> None:
+    """ADR-817: a release pull request is never delegated, also when the controller posts `agent/ci` on its head."""
+    github = release_github(runs=[run(2, TEST, conclusion="success")], labels=CI_LABEL)
+    github.set(STATUSES, 200, [status(state="pending")])
+    held_jobs(github, 2)
+    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
+    assert hold.release_pull(github.api(), DELEGATING, repo=REPO, number=NUMBER) == [
+        "rerun:2",
+        "dispatch:platform-runner.yml",
+    ]
+    assert f"GET {STATUSES}" not in github.calls
+
+
+RELEASE_HEAD = "2" * 40
+
+
+def release_sweep(labels: list[Any], *, draft: bool = True) -> GitHub:
+    """One open pull request: the release pull request 20 (`develop` -> `staging`, opened by the release automation)
+    with a held run of `test` and the platform's `agent/ci` success on its head."""
+    github = GitHub()
+    github.set(
+        f"/repos/{REPO}/pulls?state=open&per_page=100",
+        200,
+        [
+            {
+                "number": 20,
+                "head": {"sha": RELEASE_HEAD, "ref": "develop", "repo": {"full_name": REPO}},
+                "base": {"ref": "staging"},
+                "user": {"id": GITHUB_ACTIONS_BOT_ID},
+                "draft": draft,
+                "labels": labels,
+            }
+        ],
+    )
+    github.set(completed_route(TEST), 200, {"workflow_runs": [run(1, TEST, sha=RELEASE_HEAD, conclusion="success")]})
+    github.set(completed_route(RUNNER), 200, {"workflow_runs": []})
+    github.set(jobs_route(1), 200, jobs("skipped"))
+    github.set(f"/repos/{REPO}/commits/{RELEASE_HEAD}/statuses?per_page=100", 200, [status(state="success")])
+    for path, count in ((TEST, 1), (RUNNER, 1)):
+        github.set(release_count(path), 200, {"total_count": count, "workflow_runs": []})
+    return github
+
+
+def release_count(path: str) -> str:
+    """GitHub's count of one workflow's runs for the head of the release pull request 20."""
+    return f"/repos/{REPO}/actions/workflows/{path.rsplit('/', 1)[-1]}/runs?head_sha={RELEASE_HEAD}&per_page=1"
+
+
+@pytest.mark.parametrize("config", [hold.CONFIG, DELEGATING])
+def test_the_sweep_names_a_held_release_pull_request_only_with_its_trigger(config: Any) -> None:
+    """Neither a comment nor the platform's status releases it (ADR-854, ADR-817): neither is read; nor does ready for
+    review."""
+    for labels, draft, numbers in (([], True, []), ([], False, []), (CI_LABEL, True, [20])):
+        github = release_sweep(labels, draft=draft)
+        assert hold.sweep_numbers(github.api(), config, REPO) == numbers
+        assert not any("/statuses" in call or "/comments" in call for call in github.calls)
+
+
+def test_the_sweep_tries_a_triggered_release_pull_request_again_whose_suite_never_started() -> None:
+    """Review 2 of #854: a start by hand that failed (or a lost signal) leaves a labelled release pull request without
+    any run of a held workflow; the sweep names it, so its release starts the suite again. One whose workflows all ran
+    is not named, nor one without its trigger; a count it cannot read names it, so its release names the error."""
+    github = release_sweep(CI_LABEL)
+    github.set(completed_route(TEST), 200, {"workflow_runs": []})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
+    github.set(release_count(RUNNER), 200, {"total_count": 0, "workflow_runs": []})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [20]
+    github.set(release_count(TEST), 500, {"message": "boom"})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [20]
+    untriggered = release_sweep([])
+    untriggered.set(release_count(TEST), 200, {"total_count": 0, "workflow_runs": []})
+    assert hold.sweep_numbers(untriggered.api(), hold.CONFIG, REPO) == []
+    assert not any("/runs?head_sha=" in call for call in untriggered.calls)
+
+
+def test_the_sweep_checks_the_release_pull_requests_within_its_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    github = release_sweep(CI_LABEL)
+    github.set(completed_route(TEST), 200, {"workflow_runs": []})
+    github.set(release_count(RUNNER), 200, {"total_count": 0, "workflow_runs": []})
+    monkeypatch.setattr(hold, "SWEEP_READS", 1)
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
+    assert f"GET {release_count(RUNNER)}" not in github.calls
+    # Review 2 of #854: the release pull requests are checked before the held drafts spend the reads
+    drafts = release_sweep(CI_LABEL)
+    drafts.set(release_count(RUNNER), 200, {"total_count": 0, "workflow_runs": []})
+    route = drafts.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"]
+    assert isinstance(route, tuple)
+    pulls = route[1]
+    pulls.append({"number": 30, "head": {"sha": OLD}, "user": {"id": AUTHOR}, "draft": True, "labels": []})
+    newer = run(31, TEST, sha=OLD, conclusion="success", at="2026-12-07T12:00:00Z")
+    drafts.set(completed_route(TEST), 200, {"workflow_runs": [newer]})
+    drafts.set(jobs_route(31), 200, jobs("skipped"))
+    monkeypatch.setattr(hold, "SWEEP_READS", 2)
+    assert hold.sweep_numbers(drafts.api(), hold.CONFIG, REPO) == [20]
+    assert jobs_route(31) not in " ".join(drafts.calls)
+    monkeypatch.setattr(hold, "SWEEP_PULLS", 0)
+    monkeypatch.setattr(hold, "SWEEP_READS", 10)
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
+
+
 LABELLED_HEAD = "f" * 40
 READY_HEAD = "1" * 40
 SIGNAL = hold.CONFIG.signal_workflow
@@ -898,7 +1159,7 @@ def sweep_github(runs: dict[str, list[dict[str, Any]]], held: set[int]) -> GitHu
     github.set(f"/repos/{REPO}/issues/7/comments?per_page=100", 200, [comment(review_body())])
     github.set(f"/repos/{REPO}/issues/8/comments?per_page=100", 200, [comment(review_body(head=OLD))])
     github.set(f"/repos/{REPO}/issues/11/comments?per_page=100", 200, [comment("LGTM")])
-    for path in hold.CONFIG.workflows:
+    for path in (*hold.CONFIG.workflows, *hold.CONFIG.former_workflows):
         mine = runs.get(path, [])
         github.set(completed_route(path), 200, {"workflow_runs": mine})
         for item in mine:
@@ -1102,11 +1363,9 @@ def test_the_sweep_names_open_pull_requests_with_a_held_run_and_a_trigger_that_m
                 run(8, TEST, sha="e" * 39 + "f"),  # no open pull request has this head
                 run(9, TEST, sha=LABELLED_HEAD, conclusion="success"),  # pull request 13: labelled, held
             ],
-            WEB: [
-                run(4, WEB, sha="c" * 40),  # pull request 11: held, but no Review 1 comment
-                run(10, WEB, sha=READY_HEAD, conclusion="success"),  # pull request 14: ready, held
-            ],
             RUNNER: [
+                run(4, RUNNER, sha="c" * 40),  # pull request 11: held, but no Review 1 comment
+                run(10, RUNNER, sha=READY_HEAD, conclusion="success"),  # pull request 14: ready, held
                 run(5, RUNNER, sha=OLD, conclusion="cancelled"),  # pull request 8: held, its Review 1 posted
                 run(6, RUNNER),  # a second held run of the head of pull request 7 names it once
             ],
@@ -1169,8 +1428,7 @@ def many_held(
         is_held = held is None or number in held
         github.set(jobs_route(index), 200, jobs("skipped" if is_held else "success"))
     github.set(completed_route(TEST), 200, {"workflow_runs": runs})
-    for path in (WEB, RUNNER):
-        github.set(completed_route(path), 200, {"workflow_runs": []})
+    github.set(completed_route(RUNNER), 200, {"workflow_runs": []})
     return github
 
 
@@ -1217,7 +1475,7 @@ def test_the_sweep_stops_between_the_jobs_and_the_comments_when_the_budget_is_sp
 def test_the_sweep_stops_between_two_runs_of_a_head_when_the_budget_is_spent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hold, "SWEEP_READS", 1)
     github = sweep_github(
-        {TEST: [run(1, TEST, sha=LABELLED_HEAD)], WEB: [run(2, WEB, sha=LABELLED_HEAD, at=BEFORE)]}, held={2}
+        {TEST: [run(1, TEST, sha=LABELLED_HEAD)], RUNNER: [run(2, RUNNER, sha=LABELLED_HEAD, at=BEFORE)]}, held={2}
     )
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
     assert jobs_route(2) not in " ".join(github.calls)
@@ -1227,7 +1485,7 @@ def test_the_sweep_skips_runs_it_cannot_identify_and_names_a_pull_request_whose_
     github = sweep_github(
         {
             TEST: [run(1, TEST) | {"id": "1"}, run(2, TEST, sha=LABELLED_HEAD) | {"run_attempt": None}],
-            WEB: [run(3, WEB, sha=READY_HEAD)],
+            RUNNER: [run(3, RUNNER, sha=READY_HEAD)],
         },
         held=set(),
     )
@@ -1237,10 +1495,10 @@ def test_the_sweep_skips_runs_it_cannot_identify_and_names_a_pull_request_whose_
 
 def test_a_sweep_whose_run_list_is_malformed_names_nothing() -> None:
     github = sweep_github({}, held=set())
-    github.set(completed_route(WEB), 200, {"workflow_runs": None})
+    github.set(completed_route(RUNNER), 200, {"workflow_runs": None})
     with pytest.raises(hold.HoldError, match="workflow runs is not a list"):
         hold.sweep_numbers(github.api(), hold.CONFIG, REPO)
-    github.set(completed_route(WEB), 200, {"workflow_runs": [{"head_sha": None}]})
+    github.set(completed_route(RUNNER), 200, {"workflow_runs": [{"head_sha": None}]})
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
 
 
@@ -1442,6 +1700,23 @@ def test_the_gate_command_names_a_delegated_head_in_its_output(
     assert output.read_text(encoding="utf-8") == "released=true\ndelegated=true\n"
 
 
+def test_the_gate_command_tells_how_a_held_release_pull_request_starts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review 2 of #854: a held release pull request is never delegated; its step summary names the label `CI`, the one
+    request that starts it (ADR-854), not the platform CI."""
+    github = GitHub(draft=False)
+    factory = lambda token: GitHubApi(token, request_fn=github.request)  # noqa: E731
+    output = tmp_path / "output"
+    env = gate_env(tmp_path, HOLD_BASE_REF="staging", HOLD_HEAD_REF="develop")
+    assert hold.main(["gate", "--output", str(output)], env=env, api_factory=factory) == 0
+    assert output.read_text(encoding="utf-8") == "released=false\n"
+    assert f"CI trigger: {hold.RELEASE_HELD} ({HEAD[:12]}): heavy CI held" in capsys.readouterr().out
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert f"{hold.RELEASE_HELD} (`{HEAD}`): the heavy jobs are skipped. Set the label `CI`;" in summary
+    assert "platform CI" not in summary
+
+
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
@@ -1613,13 +1888,36 @@ def test_a_new_head_still_cancels_the_runs_of_the_old_head(path: str) -> None:
     assert "github.event.pull_request.number" in concurrency["group"]
 
 
-def test_platform_static_runs_on_every_push_without_a_gate() -> None:
-    data = workflow(STATIC)
+@pytest.mark.parametrize("path", [STATIC, WEB])
+def test_the_light_checks_run_on_every_push_without_a_gate(path: str) -> None:
+    """ADR-823 and ADR-854: lint, format, types and the web client's unit tests and build run on every push of a pull
+    request and of develop, staging and main, in one job of at most nine minutes."""
+    data = workflow(path)
     assert data["permissions"] == {"contents": "read"}
+    assert set(data[True]) == {"pull_request", "push"}
+    assert data[True]["push"] == {"branches": ["develop", "staging", "main"]}
     (job,) = data["jobs"].values()
     assert "needs" not in job
     assert "if" not in job
+    assert job["timeout-minutes"] <= 9
     assert not any("review_hold" in str(step) or step.get("name") == hold.STEP for step in job["steps"])
+    assert not any("if" in step for step in job["steps"])
+
+
+HEAVY = (TEST, RUNNER, ".github/workflows/platform-guest-linux.yml", ".github/workflows/platform-web-e2e.yml")
+"""The heavy suites (ADR-854): they run only on request - the label `CI` (or ready for review, or Review 1, which sets
+the label) on a pull request, or a manual run -, never on a push to a branch or on a schedule."""
+
+
+@pytest.mark.parametrize("path", HEAVY)
+def test_a_heavy_suite_never_starts_on_a_push_or_a_schedule(path: str) -> None:
+    triggers = set(workflow(path)[True])
+    assert "workflow_dispatch" in triggers, path
+    assert not {"push", "schedule", "workflow_run", "merge_group"} & triggers, path
+    assert triggers <= {"pull_request", "workflow_dispatch", "workflow_call"}, path
+    # a pull request run waits for its trigger in the job `review 1`; only the reusable guest tests and the end-to-end
+    # suite have no pull request event at all
+    assert ("pull_request" in triggers) is (path in hold.CONFIG.workflows), path
 
 
 def test_the_release_workflow_starts_on_comments_the_signal_and_its_schedule_from_the_default_branch() -> None:
@@ -1737,9 +2035,9 @@ _OUTPUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
 _STEP_OUTPUT = re.compile(r"steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
 _STATUS = ("always()", "cancelled()", "success()", "failure()")
 # The outputs of the `scope` jobs of test.yml and platform-runner.yml and of the job `plan` of platform-runner.yml: a
-# change that needs every test (also every push), one of Markdown files alone in the platform areas (no legacy suite;
-# the docs job instead of the shards and the guest tests), and a code change whose selection leaves the Linux guest
-# tests out (#621).
+# change that needs every test (also every manual run), one of Markdown files alone in the platform areas (no legacy
+# suite; the docs job instead of the shards and the guest tests), and a code change whose selection leaves the Linux
+# guest tests out (#621).
 FULL = {
     ("scope", "code"): "true",
     ("scope", "legacy"): "true",
@@ -1755,8 +2053,9 @@ GATES = {
     "undecided": ("failure", ""),
     "delegated": ("success", "true"),
 }
-"""How the step `CI trigger` ends and what it answers as `released`: the trigger met (also every push), not met, a gate
-that could not decide (a fact it cannot read), and a head the platform CI passed (ADR-817: also `delegated=true`)."""
+"""How the step `CI trigger` ends and what it answers as `released`: the trigger met (also every manual run), not met, a
+gate that could not decide (a fact it cannot read), and a head the platform CI passed (ADR-817: also
+`delegated=true`)."""
 
 
 def _status_free(expression: object) -> bool:
@@ -1864,7 +2163,7 @@ def _needs(job: Mapping[str, Any]) -> list[str]:
 
 
 # The jobs that decide each held workflow (ADR-552 names them for Ready).
-DECIDING = {TEST: "pytest", WEB: "web", RUNNER: "combine"}
+DECIDING = {TEST: "pytest", RUNNER: "combine"}
 
 
 @pytest.mark.parametrize("scope", sorted(SCOPES))
@@ -1928,7 +2227,6 @@ def first_step_that_runs(path: str, job: str, *, review_1_result: str) -> str:
         (TEST, "pytest"),
         (RUNNER, "combine"),
         (RUNNER, "docs"),
-        (WEB, "web"),
         (".github/workflows/platform-guest-linux.yml", "guest-linux"),
     ],
 )
@@ -1937,8 +2235,8 @@ def test_an_undecided_job_fails_before_it_checks_out_or_installs_anything(path: 
 
 
 @pytest.mark.parametrize("path", hold.CONFIG.workflows)
-def test_a_released_run_and_a_push_run_every_job(path: str) -> None:
-    for event_name in ("pull_request", "push"):
+def test_a_released_run_and_a_manual_run_every_job(path: str) -> None:
+    for event_name in ("pull_request", "workflow_dispatch"):
         ran = play(path, event_name=event_name, gate="released", outputs=FULL)
         # every job runs and passes; only the docs job, which runs for documentation alone, is ruled out
         others = {name: result for name, result in ran.items() if result != "success"}
@@ -2060,7 +2358,7 @@ def test_the_guard_lifecycle_refuses_a_held_head_and_accepts_the_released_one() 
     assert not any("(failure)" in reason or "(cancelled)" in reason for reason in held)
     undecided = state("undecided")
     assert "CI not green: .github/workflows/test.yml (failure)" in undecided
-    for name in ("review 1", "web", "combine", "pytest"):
+    for name in ("review 1", "combine", "pytest"):
         assert f"CI check not green: {name} (failure)" in undecided
     assert state("released") == []
     # the release workflow is ignored by the lifecycle like the guard itself: a failed or cancelled release run on the

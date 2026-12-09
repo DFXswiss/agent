@@ -75,7 +75,7 @@ class ChunkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     session_id: Uuid7
     ct: str
-    kind: Literal["context", "log"] = "context"
+    kind: Literal["context", "log", "workspace"] = "context"
     size: int | None = Field(default=None, ge=1, le=MAX_SAFE)
     """The sealed bytes of the whole object (its manifest's `size`): an object declared above its limit is refused at
     its first chunk (`store.put_chunk`)."""
@@ -267,7 +267,10 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
 async def get_object(context: Context, principal: ActiveDevice, object: str) -> dict[str, Any]:
     object_id = path_id(object)
     return await _device_work(
-        context, principal, lambda connection, view, _device: store.get_object(connection, view, object_id), read=True
+        context,
+        principal,
+        lambda connection, view, device: store.get_object(connection, view, object_id, device),
+        read=True,
     )
 
 
@@ -282,7 +285,7 @@ async def get_chunk(context: Context, principal: ActiveDevice, object: str, inde
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: store.get_chunk(connection, view, object_id, number),
+        lambda connection, view, device: store.get_chunk(connection, view, object_id, number, device),
         read=True,
     )
 

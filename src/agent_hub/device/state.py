@@ -63,6 +63,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "failovers": list,
     "limits": lambda: OMIT,
     "orchestrators": list,
+    "remote_children": list,  # ADR-631 section 7: the children of the device's sessions on other devices
     "subscriptions": lambda: OMIT,
     "vm_switch": list,
     "vm_switch_at": dict,  # HOT-24: the hub's time of each request of `vm_switch`
@@ -73,6 +74,11 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
     "contexts": lambda: OMIT,  # ADR-111: the object limits; `size` of a chunk upload is accepted
     "capacity_move": lambda: OMIT,  # ADR-631: only behind the gate `AGENT_HUB_CAPACITY_MOVE` (`agent_hub.capacity`)
+    "handed_runs": lambda: OMIT,  # ADR-631 section 8: only while runs are handed to the device (`agent_hub.handover`)
+    "ci_handovers": lambda: OMIT,  # ADR-631 section 8: only while CI checks are handed to the device
+    "ci_handovers_out": lambda: OMIT,  # ADR-631 section 8: only while the device handed CI checks away
+    "handed_runs_out": lambda: OMIT,  # ADR-631 section 8: only while runs the device handed away ended lately
+    "handover_room": lambda: OMIT,  # ADR-631 section 8: only while a short device may hand a CI check over
 }
 """The fields sections provide, with the value of a field no area provides."""
 

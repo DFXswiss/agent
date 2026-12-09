@@ -168,6 +168,7 @@ async def run_ci(context: Any) -> None:
         emit=emit,
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
+    # the reconcile step `handover` gives the area its handover and runs the checks handed to this device (ADR-631)
     setattr(context, AREA_ATTRIBUTE, area)
     _line(context, "runner.ci listening")
     try:

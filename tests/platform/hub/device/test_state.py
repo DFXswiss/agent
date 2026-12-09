@@ -42,6 +42,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "subagent_max_runtime_seconds": 0,
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
+    "remote_children": [],  # ADR-631 section 7
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
     "subscriptions": {"api": 5, "shared": [], "duplicates": []},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
