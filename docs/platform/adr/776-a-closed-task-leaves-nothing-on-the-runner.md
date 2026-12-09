@@ -268,7 +268,7 @@ its directory went, and the cached chunk left in place, open with no key after t
   deleted with the VMs (KOR-43), and their blocks stay in the host's free space until reused. Neither is reached by
   the runner's own file sealing: the session folders are written by the guest, and the work VM disks are cloned into
   the warm pool before a task is assigned and live in the slot accounts' Lima homes. They are covered by the follow-up
-  pull request of this task, which needs a new base image: the guest keeps each session folder in an fscrypt directory
+  pull request of this task, #866, which needs a new base image: the guest keeps each session folder in an fscrypt directory
   whose key is derived from a key the runner holds for the task and destroys with it, and a work VM formats its
   workspace disk with LUKS at assignment under a key derived from the task key and held only in the VM's memory - so
   the destroyed task key ends both. The golden-image rollout stays gated on the owner. Until #776 and that follow-up
