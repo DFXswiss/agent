@@ -114,8 +114,8 @@ TELEGRAM_VOICE_ANSWER = "guest/orchestrator-telegram-voice.response.json"
 """The contracts of the answer of a Telegram text and of a voice message (ADR-835): the same fields."""
 TRANSCRIPTS_MAX = 8
 """The most transcripts the control process keeps for a repeat of their voice message (``telegram_voice``): the runner
-hands over one update at a time per owner, so a few cover every voice message still waiting; each is at most a prompt's
-text (64 Ki characters)."""
+hands over one update at a time per owner, so a few cover every voice message still waiting; each is kept as the
+prompt's text, already cut to ``transcribe.PROMPT_MAX`` (64 Ki characters), so at most that many characters each."""
 SETTLING_REFUSALS = frozenset({"id_conflict", "request_invalid"})
 """Refusals after which the voice message never comes again (the hub holds its prompt, or its text is refused): its
 transcript is dropped. Every other refusal may be followed by a repeat, which reuses it."""
@@ -385,7 +385,8 @@ class Orchestrator:
     """The transcription of a voice message (None: ``transcribe.LinuxTranscriber``; the tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _transcripts: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
-    """The kept transcripts by ``prompt_id``: the SHA-256 of their audio and the transcript (``telegram_voice``)."""
+    """The kept transcripts by ``prompt_id``: the SHA-256 of their audio and the prompt's text made of the transcript
+    (``transcribe.prompt_text``, at most ``transcribe.PROMPT_MAX`` characters; ``telegram_voice``)."""
     _reloading: set[str] = field(default_factory=set, init=False)
 
     # -- record -----------------------------------------------------------------------------------------------
@@ -572,15 +573,16 @@ class Orchestrator:
         with self._lock:
             kept = self._transcripts.get(prompt_id)
         if kept is not None and kept[0] == digest:
-            transcript = kept[1]
+            text = kept[1]
         else:
             transcriber = self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
             try:
                 transcript = transcriber.transcribe(audio)
             except transcribe.TranscribeFailed as failed:
                 raise OrchestratorError("request_invalid", failed.code) from None
-            self._keep_transcript(prompt_id, digest, transcript)
-        text = transcribe.prompt_text(transcript)
+            # kept as the prompt's text, cut to the prompt's bound, so a kept entry is never larger than a prompt
+            text = transcribe.prompt_text(transcript)
+            self._keep_transcript(prompt_id, digest, text)
         task_id = self._telegram_task(session_id)
         try:
             answer = self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)

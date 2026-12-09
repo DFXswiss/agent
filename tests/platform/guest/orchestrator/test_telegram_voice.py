@@ -7,6 +7,7 @@ command line) and hands the transcript after the fixed first line to the tool ex
 from __future__ import annotations
 
 import base64
+import hashlib
 from collections.abc import Callable
 from functools import partial
 
@@ -156,6 +157,24 @@ def test_a_repeat_after_an_open_outcome_reuses_the_transcript(
     assert ready._transcripts == {}
     assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
     assert engine.audio == [AUDIO, AUDIO]
+
+
+def test_a_kept_transcript_is_cut_to_the_prompts_bound(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    """A transcript longer than a prompt is kept as the prompt's text, already cut: no kept entry is larger than a
+    prompt, and the repeat sends exactly that text."""
+    engine.transcript = "x" * (transcribe.PROMPT_MAX * 2)
+    tool.fail[COMMAND] = "hub_unreachable"
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    digest, kept = ready._transcripts[PROMPT_ID]
+    assert len(kept) == transcribe.PROMPT_MAX
+    assert kept == transcribe.prompt_text(engine.transcript)
+    assert digest == hashlib.sha256(AUDIO).hexdigest()
+    del tool.fail[COMMAND]
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert tool.inputs[-1]["text"] == kept
+    assert len(engine.audio) == 1
 
 
 def test_a_kept_transcript_serves_only_the_same_audio(

@@ -14,8 +14,11 @@ from typing import Any
 
 import pytest
 
+from agent_guest import ogg as ogg_module
 from agent_guest import transcribe
 from agent_guest.transcribe import LinuxTranscriber, TranscribeFailed
+
+from .test_ogg import page
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "images/files/usr/local/lib/agent-transcribe/transcribe.sh"
@@ -68,6 +71,7 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--setenv=MAX_SECONDS=600",
         f"--setenv=THREADS={transcribe.THREADS}",
         f"--setenv=ENGINE_DIR={transcribe.ENGINE_DIR}",
+        f"--setenv=OGG_READER={transcribe.OGG_READER}",
     ):
         assert setting in argv
     assert not any("agent-orch" in word for word in argv)  # never the account that holds the agent's keys
@@ -151,14 +155,14 @@ def _stubs(tmp_path: Path, seconds: int, *, decoder_fails: bool = False) -> dict
         "MAX_SECONDS": "600",
         "THREADS": "2",
         "ENGINE_DIR": str(engine),
+        "OGG_READER": ogg_module.__file__,
         "TMPDIR": str(tmp_path),
     }
 
 
 def ogg(seconds: int, *, granule: int | None = None) -> bytes:
-    """Ogg data whose last page names `seconds` of audio at 48 kHz (its granule position), after a first page."""
-    page = b"OggS\x00\x00" + struct.pack("<q", seconds * 48000 if granule is None else granule) + b"\x00" * 13
-    return b"OggS\x00\x02" + b"\x00" * 21 + page
+    """Ogg data whose valid last page names `seconds` of audio at 48 kHz (its granule position), after a first page."""
+    return page(0, flags=0x02) + page(seconds * 48000 if granule is None else granule)
 
 
 def _script(env: dict[str, str], audio: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
@@ -188,6 +192,14 @@ def test_the_script_checks_the_decoded_length_again(tmp_path: Path) -> None:
     (and its WAV is bounded by the unit's `LimitFSIZE` meanwhile)."""
     done = _script(_stubs(tmp_path, 601), ogg(10))
     assert (done.returncode, done.stdout) == (transcribe.EXIT_TOO_LONG, b"")
+    assert (tmp_path / "decoded").exists()
+
+
+def test_an_oggs_inside_the_audio_does_not_name_the_length(tmp_path: Path) -> None:
+    """The last page's payload ends with `OggS` and a header naming an hour: only the valid page counts (`ogg`)."""
+    crafted = b"OggS\x00\x00" + struct.pack("<q", 48000 * 3600) + b"\x00" * 13
+    done = _script(_stubs(tmp_path, 12), page(0, flags=0x02) + page(48000 * 12, crafted))
+    assert done.returncode == 0
     assert (tmp_path / "decoded").exists()
 
 

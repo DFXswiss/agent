@@ -192,6 +192,11 @@ def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:
     assert f"{transcribe.ENGINE_DIR}/ggml-small.bin" in text
     script = (IMAGES / "files" / transcribe.SCRIPT.lstrip("/")).read_text(encoding="utf-8")
     assert '"$ENGINE_DIR/whisper-cli" -m "$ENGINE_DIR/ggml-small.bin"' in script
+    # the Ogg reader is the guest package's file, installed readable by every account
+    assert 'python3 -I "$OGG_READER"' in script
+    assert transcribe.OGG_READER == "/opt/agent-guest/agent_guest/ogg.py"
+    assert 'cp -R "$BUNDLE/src/agent_guest" /opt/agent-guest/agent_guest' in text
+    assert "find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +" in text
     # the build tools are removed in the same step that installed them
     assert text.index("build-essential cmake\n") < text.index("purge -y -q --autoremove build-essential cmake")
 

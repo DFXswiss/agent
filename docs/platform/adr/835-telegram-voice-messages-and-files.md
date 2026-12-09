@@ -10,7 +10,7 @@ decides D-835-2; until then files get a fixed text. Step 1, ADR-706, is unchange
 
 ## Context
 
-The owner's concept (E-69, quoted in KONZEPT): „Schritt 2 ergänzt Sprachnachrichten (transkribiert) und Dateiuploads",
+The owner's concept (E-69, quoted in [KONZEPT](../KONZEPT.md#e-69)): „Schritt 2 ergänzt Sprachnachrichten (transkribiert) und Dateiuploads",
 „Nach Umsetzung von Schritt 2 können Sprachnachrichten und Dateien verarbeitet werden; sämtliche Antworten bleiben Text",
 and „Die Telegram-Integration darf ihm keine zusätzlichen Arbeitsberechtigungen geben."
 
@@ -90,14 +90,16 @@ against ADR-538 §4a / P7). The options before the owner:
   unit-file form `none` is refused by systemd-run 255), a private `/tmp`, no devices, a read-only system, the system
   call set `@system-service`, at most 64 tasks, files of at most 32 MiB (`LimitFSIZE`), 2 threads, `CPUQuota=200%`,
   `MemoryMax=1536M`, ended after 420 s - measured with the real engine on aarch64. The script reads the length from the
-  Ogg data (the last page's granule position at 48 kHz) and refuses a voice message over 10 minutes before anything is
-  decoded; it checks the decoded length again, since the granule position is the sender's word, and `LimitFSIZE`
+  Ogg data (`agent_guest.ogg`, run by the unit as a standard-library script: the granule position at 48 kHz of the
+  valid page that ends the data - searched from the end within the largest page size, its header fields, its length
+  from the segment table and its CRC checked, so an `OggS` inside the audio is passed over) and refuses a voice
+  message over 10 minutes, or one without such a page, before anything is decoded; it checks the decoded length again, since the granule position is the sender's word, and `LimitFSIZE`
   bounds the WAV meanwhile. The audio goes in on stdin, the transcript comes back on stdout; neither reaches a log, the
   journal or a command line. The guest checks the session before and again after the transcription, then hands the
   text to the tool exactly as a text of step 1.
 - A repeat is not transcribed again: the runner hands a voice message over again with the same event ID after an
-  outcome it cannot know or a hold. The guest keeps the transcript in the control process's memory for that event ID
-  and the same audio (SHA-256), at most 8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and drops it once
+  outcome it cannot know or a hold. The guest keeps the prompt's text made of the transcript (already cut to the
+  prompt's 65,536 characters) in the control process's memory for that event ID and the same audio (SHA-256), at most 8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and drops it once
   the prompt went out or never will (`id_conflict`, `request_invalid`); a restart of the control process forgets it.
   It is not kept in the runner store: the runner tables hold IDs, offsets, states and counters only, never a text
   (ADR-706 §5, §9), and keeping transcripts at rest on the runner device would widen the E-62 deviation.

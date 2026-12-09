@@ -142,11 +142,14 @@
    "MAX_COUNT": "integer",
    "_DIGITS_MAX": "integer"
   },
+  "src/agent_guest/ogg.py": {
+   "MAX_PAGE_BYTES": "external"
+  },
   "src/agent_guest/orchestrator.py": {
    "RELOAD_MAX_SECONDS": "time",
    "STATE_MAX_BYTES": "size",
    "STATE_MAX_FILES": "answer",
-   "TRANSCRIPTS_MAX": "rate"
+   "TRANSCRIPTS_MAX": "size"
   },
   "src/agent_guest/pings.py": {
    "MAX_LIST": "page"

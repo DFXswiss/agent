@@ -3,9 +3,9 @@ offline open-source engine in the golden image, run by the guest).
 
 The engine is whisper.cpp (MIT) with the multilingual Whisper model `small` (MIT), installed by
 `images/provision/install.sh` into `ENGINE_DIR`; `images/files/usr/local/lib/agent-transcribe/transcribe.sh` reads the
-length from the Ogg data and refuses audio longer than `MAX_SECONDS` before anything is decoded (exit
-`EXIT_TOO_LONG`), decodes it with `opusdec` (opus-tools, BSD) to 16 kHz WAV, checks the decoded length again and prints
-the transcript. Nothing of it reaches a network, a third party or a log.
+length from the Ogg data (`agent_guest.ogg`, `OGG_READER`: the valid last page) and refuses audio longer than
+`MAX_SECONDS` before anything is decoded (exit `EXIT_TOO_LONG`), decodes it with `opusdec` (opus-tools, BSD) to 16 kHz
+WAV, checks the decoded length again and prints the transcript. Nothing of it reaches a network, a third party or a log.
 
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
 root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
@@ -34,6 +34,8 @@ from typing import Protocol
 ENGINE_DIR = "/opt/agent-transcribe"
 """The engine and its model (`whisper-cli`, `ggml-small.bin`), readable by every account."""
 SCRIPT = "/usr/local/lib/agent-transcribe/transcribe.sh"
+OGG_READER = "/opt/agent-guest/agent_guest/ogg.py"
+"""`agent_guest.ogg` where the image installs it (readable by every account): the script runs it for the length."""
 MAX_SECONDS = 600
 """The longest voice message that is transcribed (10 minutes; ADR-835 section 5, decision D-835-3; the runner checks
 Telegram's `duration` against `agent_runner.telegram.media.VOICE_MAX_SECONDS`, a test keeps the two equal)."""
@@ -126,7 +128,12 @@ class LinuxTranscriber:
             f"MemoryMax={MEMORY_MAX}",
             f"RuntimeMaxSec={int(TIMEOUT_SECONDS)}",
         )
-        environment = (f"MAX_SECONDS={MAX_SECONDS}", f"THREADS={THREADS}", f"ENGINE_DIR={ENGINE_DIR}")
+        environment = (
+            f"MAX_SECONDS={MAX_SECONDS}",
+            f"THREADS={THREADS}",
+            f"ENGINE_DIR={ENGINE_DIR}",
+            f"OGG_READER={OGG_READER}",
+        )
         return [
             "systemd-run",
             "--quiet",
