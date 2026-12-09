@@ -61,6 +61,15 @@ free access:
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`): never an own access and never DFX access.
 
+**One model and provider family per session** (ADR-791; ADR-818 section 11). A session is bound to one provider
+family - `claude` (the owner's subscription and API key, the organization's subscriptions) or `openrouter` (DFX
+access) - and to one model for its whole lifetime (`hub.session.bound_family`, `bound_model_id`). The decision
+respects the binding (`Facts.family`, `BOUND_FAMILY`): only the steps of the bound family are walked (`plan`,
+`Reader.serves`), on the bound model as a required model (`DECIDED_MODEL`), so a session whose family has nothing
+free waits for a release there and never crosses to the other family, and a child session nobody chose a model for
+takes its parent's binding. The hub sets the binding with its decision (`bind`): the first order with an access for a
+runner that carries it out; the device gets it as `sessions[].binding`.
+
 Nothing free is left (`order_of`): with a release time among the skipped accesses the session **waits**
 (`wait_until` = the earliest release, `dfx_choice` = a DFX access is barred only by the crossing rule, never while the
 organization's credit is used up) - a main session on the skipped access with the earliest release, a child session
@@ -113,6 +122,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, moves, quotas
+from agent_hub.models.families import FAMILIES
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
@@ -211,14 +221,21 @@ class Settings:
         return self.own_to_dfx or self.consent
 
 
-def plan(preference: str) -> tuple[str, ...]:
-    """The steps an access preference walks, in their order (module docstring); none for an unknown preference."""
+def plan(preference: str, family: str | None = None) -> tuple[str, ...]:
+    """The steps an access preference walks, in their order (module docstring); none for an unknown preference.
+    `family`: the provider family the session is bound to (ADR-791, ADR-818 section 11) - only the steps of that
+    family are walked, those of the preference, else (the preference names only the other family: it changed after
+    the session was bound) every step of the family in the order of `auto`. The steps of the other family are never
+    walked: they neither serve the session nor put its owner into the cost class `own` for it."""
     if preference not in PREFERENCES:
         return ()
     steps = list(KINDS if preference == "auto" else (preference,))
     if "subscription" in steps:
         steps.insert(steps.index("platform") if "platform" in steps else len(steps), OPERATOR)
-    return tuple(steps)
+    if family is None:
+        return tuple(steps)
+    kept = tuple(step for step in steps if FAMILIES[KIND_OF[step]] == family)
+    return kept or plan("auto", family)
 
 
 def barred(settings: Settings, *, own: bool, pool_used_up: bool) -> frozenset[str]:
@@ -290,15 +307,18 @@ def walk(
     *,
     duplicate: bool = False,
     on: str | None = None,
+    family: str | None = None,
 ) -> Outcome:
     """The steps of the preference in order until one has a free access (module docstring). `serves(step)`: the
     step's catalog allows the session's model; `look(step)`: its access; `duplicate`: the owner's own subscription
     is already a subscription of one of the owner's organizations; `on`: the own step whose access the session runs
     on (None for a start and for a session on any other access) - only for that session an own subscription its
-    provider refused is no access (`_unblocked`)."""
+    provider refused is no access (`_unblocked`); `family`: the provider family the session is bound to - only its
+    steps are walked (`plan`), so a session whose family has nothing free waits for a release there and never
+    crosses to the other family."""
     out = Outcome()
     own = pool_used_up = False
-    for step in plan(preference):
+    for step in plan(preference, family):
         if step in OWN_STEPS:
             if step == "subscription" and duplicate:
                 continue  # it serves from the organization's subscriptions (HOT-39)
@@ -675,24 +695,47 @@ class Facts:
     task: UUID | None = None
     running: str | None = None
     """The model the session runs, as its runner reported it (`hub.session.model_id`; None before its start)."""
+    family: str | None = None
+    """The provider family the session is bound to (`BOUND_FAMILY`; ADR-791, ADR-818 section 11), None while it is
+    not bound: its first order with an access binds it (`bind`)."""
+    bound: bool = False
+    """The session's own row carries the binding (`hub.session.bound_family`): nothing is left to bind."""
 
 
-DECIDED_MODEL = (
-    "COALESCE(s.requested_model, t.model_id, u.model_id), s.requested_model IS NOT NULL OR t.model_id IS NOT NULL"
+CHOSEN_MODEL = "s.requested_model IS NOT NULL OR t.model_id IS NOT NULL"
+"""A person chose the session's model: its `subagent.request` asked for one, or the task has one."""
+BOUND_FAMILY = "COALESCE(s.bound_family, f.bound_family, CASE WHEN NOT (" + CHOSEN_MODEL + ") THEN p.bound_family END)"
+"""The provider family a session is bound to (ADR-791; `f` the session it continues, `p` its parent): its own binding,
+else the binding of the session it continues after a device failure or a failed attempt (`failover_of`), else - for a
+child session nobody chose a model for - the binding of its parent, so a task never mixes provider families without a
+model someone chose (ADR-791 section 2). Null while none of them is bound."""
+BOUND_MODEL = (
+    "CASE WHEN s.bound_family IS NOT NULL THEN s.bound_model_id WHEN f.bound_family IS NOT NULL THEN f.bound_model_id"
+    " WHEN NOT (" + CHOSEN_MODEL + ") THEN p.bound_model_id END"
 )
-"""The model the hub decides a session's access for, and whether it is required (ADR-641 section 2): the model its
-`subagent.request` asked for, else the task's - both required -, else the owner's default, a preference. (Not
-`MODEL`: that is the trigger of a decision made again for a task's model.)"""
+"""The model of that binding (null: the family's default model), from the same session as `BOUND_FAMILY`."""
+DECIDED_MODEL = (
+    "CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + ""
+    " ELSE COALESCE(s.requested_model, t.model_id, u.model_id) END,"
+    " CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + " IS NOT NULL ELSE " + CHOSEN_MODEL + " END"
+)
+"""The model the hub decides a session's access for, and whether it is required. A bound session runs the model it
+is bound to, as a required model - the family's default, no model and not required, when it is bound to none -,
+whatever the task and the owner name now (ADR-791: a session never changes its model). An unbound one (ADR-641
+section 2): the model its `subagent.request` asked for, else the task's - both required -, else the owner's default,
+a preference. (Not `MODEL`: that is the trigger of a decision made again for a task's model.)"""
+BINDING_JOINS = " LEFT JOIN hub.session f ON f.id = s.failover_of LEFT JOIN hub.session p ON p.id = s.parent_session_id"
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
-    " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id"
+    " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
+    " s.bound_family IS NOT NULL"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
-    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id WHERE s.id = %s"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + " WHERE s.id = %s"
 )
 MODEL_OF = (
     "SELECT " + DECIDED_MODEL + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id WHERE s.id = %s"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + " WHERE s.id = %s"
 )
 
 
@@ -752,6 +795,8 @@ def facts_of(
         obeys=bool(row[11]),
         task=row[12],
         running=row[13],
+        family=row[14],
+        bound=bool(row[15]),
     )
 
 
@@ -887,9 +932,12 @@ class Reader:
     (`order_of`), and fails only without any."""
 
     def serves(self, step: str) -> bool:
-        """The step can serve the session: its access kind is of the upstream a running child's gateway holds
-        (`gateway`), and the catalog allows the session's model for it - always, unless the model is required."""
+        """The step can serve the session: its access kind is of the provider family the session is bound to
+        (`Facts.family`, ADR-791) and of the upstream a running child's gateway holds (`gateway`), and the catalog
+        allows the session's model for it - always, unless the model is required."""
         kind = KIND_OF[step]
+        if self.facts.family is not None and FAMILIES[kind] != self.facts.family:
+            return False
         if self.gateway is not None and GATEWAY[kind] != self.gateway:
             return False
         return not self.facts.required or self.facts.model in self.catalog.allowed[kind]
@@ -1041,6 +1089,33 @@ def record(
     return seq
 
 
+BIND = "UPDATE hub.session SET bound_family = %s, bound_model_id = %s WHERE id = %s AND bound_family IS NULL"
+
+
+def bound_model(facts: Facts, kind: str, catalog: ModelCatalog) -> str | None:
+    """The model a session is bound to with its first order of the access kind `kind`: the model of the binding it
+    takes over (`Facts.family`: the session it continues, or its parent - `Facts.model` is that binding's model);
+    else the model it runs there - the model the decision was made for when the catalog allows it for the kind, else
+    the default of the kind (the platform default for DFX access; none for a subscription or an API key, where the
+    agent's own default runs)."""
+    if facts.family is not None or (facts.model is not None and facts.model in catalog.allowed[kind]):
+        return facts.model
+    return catalog.platform_default if kind == "platform" else None
+
+
+def bind(connection: Connection, facts: Facts, order: Order, catalog: ModelCatalog) -> None:
+    """Bind the session with its order (ADR-791; ADR-818 section 11: the hub sets the binding with its decision,
+    where the runner set it at its first resolution before): the first order with an access that the runner of the
+    device carries out (`applies`) binds the session to the provider family of that access - the family of the
+    binding it takes over, which the walk kept it in - and to its model (`bound_model`), for its whole lifetime. A
+    bound session, an order without an access and an order for a runner that chooses itself bind nothing: such a
+    runner's first transition that reports a model access does (`agent_hub.sessions.transitions.record`)."""
+    if facts.bound or not applies(facts, order):
+        return
+    assert order.kind is not None  # an order that applies names an access
+    connection.execute(BIND, (FAMILIES[order.kind], bound_model(facts, order.kind, catalog), facts.session))
+
+
 def decide(
     connection: Connection,
     session_id: UUID | str,
@@ -1080,6 +1155,7 @@ def decide(
     if judged.changed:
         former = reader.former(current)
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
+        bind(connection, facts, order, catalog)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
         if notices is not None:
             notices.extend(found)
@@ -1132,7 +1208,13 @@ def _judge(
     else:
         duplicate = facts.owner in duplicate_owners(connection, [facts.owner])
         out = _staying(reader, runs, duplicate) or walk(
-            facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate, on=_on(runs)
+            facts.preference,
+            facts.settings,
+            reader.serves,
+            reader.look,
+            duplicate=duplicate,
+            on=_on(runs),
+            family=facts.family,
         )
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted)
@@ -1257,7 +1339,9 @@ def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> 
         return Step(USED_UP) if found.state == FREE else found
 
     facts = reader.facts
-    out = walk(facts.preference, facts.settings, reader.serves, look, duplicate=duplicate, on=_on(current))
+    out = walk(
+        facts.preference, facts.settings, reader.serves, look, duplicate=duplicate, on=_on(current), family=facts.family
+    )
     return out if out.found is not None and out.found[0] == step else None
 
 

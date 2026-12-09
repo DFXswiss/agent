@@ -238,6 +238,10 @@ async def attempt(env: Any, desired: Desired) -> Resolved:
         raise AccessRefused(orders.MISSING)
     if order.kind is None:
         raise AccessRefused(order.reason if order.reason in REASONS else access.UNAVAILABLE)
+    if desired.bound_family is not None and access.foreign(env.catalog, desired.bound_family, desired.bound_model_id):
+        # bound to a model of the other provider family (served across families before the binding, ADR-791
+        # section 5): no access of its family can run it - the session ends visibly instead of being tried
+        raise AccessRefused(access.NOT_ALLOWED)
     kept = _refusals(env)
     waited = kept.get(sid)
     if waited is not None and order.seq <= waited.seq:
@@ -291,7 +295,9 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     orders.memory(context).held[desired.session_id] = order.seq
     if found.stamp.operator is None:
         await operator.unbind(context, desired.session_id)
-    await access.remember(env, desired.session_id, found.label, found.key)
+    await access.remember(
+        env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id)
+    )
     if found.wait is not None:
         await _waits(env, desired, found, found.wait)
     return found

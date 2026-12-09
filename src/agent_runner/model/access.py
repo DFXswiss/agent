@@ -294,12 +294,21 @@ def serves(env: Any, desired: Desired, step: str) -> bool:
 LABEL_SQL = "SELECT model_label, model_key FROM runner.session WHERE id = %s"
 
 
-async def remember(env: Any, session_id: str, label: str, key: str | None) -> None:
+async def remember(
+    env: Any, session_id: str, label: str, key: str | None, bound: tuple[str | None, str | None] = (None, None)
+) -> None:
     """Keep the label and the access key of the access the session was provisioned with (`runner.session.model_label`,
-    `model_key`): they survive a pause, a restart of the daemon and a binding the renewal dropped."""
+    `model_key`): they survive a pause, a restart of the daemon and a binding the renewal dropped. `bound`: the
+    provider family and model the hub bound the session to (`Desired.bound_family`, `bound_model_id`; ADR-791,
+    ADR-818 section 11) - kept with the session once (`bound_family`, `bound_model_id`), so the check of what this
+    device serves (`binding`, `model.gateways.misbound`) knows it without the session's entry; this device binds
+    nothing itself."""
+    family, model = bound
     async with store_session(env.context.pool) as conn:
         await conn.execute(
-            "UPDATE runner.session SET model_label = %s, model_key = %s WHERE id = %s", (label, key, session_id)
+            "UPDATE runner.session SET model_label = %s, model_key = %s, bound_family = COALESCE(bound_family, %s),"
+            " bound_model_id = CASE WHEN bound_family IS NULL THEN %s ELSE bound_model_id END WHERE id = %s",
+            (label, key, family, model, session_id),
         )
 
 

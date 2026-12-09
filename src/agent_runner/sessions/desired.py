@@ -9,8 +9,10 @@ fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (A
 a session of a test workgroup: its task gets a fresh VM of its own (`VmManager.ensure_vm(dedicated=task)`,
 `vm_choice`). `access` (ADR-818 section 5, optional) is the access order of the session: the model access the hub
 decided for it, parsed by `model.orders.parse`; a malformed order fails the list like any other malformed field.
-`binding` (ADR-791, optional) is the provider family and model the hub bound the session to; a malformed one fails the
-step like any other malformed field.
+`binding` (ADR-791, optional) is the provider family and model the hub bound the session to (with its decision,
+ADR-818 section 11); a malformed one fails the step like any other malformed field. A bound session is read with the
+model of its binding as its required model (`model_id_pref`, `model_required`), whatever the entry's own fields say:
+the runner executes the binding and decides nothing about it.
 """
 
 from __future__ import annotations
@@ -114,6 +116,10 @@ def parse(item: object) -> Desired:
     except ValueError:
         raise wire.ResponseInvalid("sessions") from None
     family, bound = _binding(data.get("binding"))
+    if family is not None:
+        # a bound session runs the model it is bound to, as a required model - the family's default for none -,
+        # whatever the task and the owner name now (ADR-791; the hub decided its access for that model, ADR-818)
+        model, required = bound, bound is not None
     return Desired(
         session_id=wire.uuid_text(data.get("session_id"), "sessions"),
         task_id=wire.uuid_text(data.get("task_id"), "sessions"),
