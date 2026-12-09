@@ -4,7 +4,9 @@ The gate is no operation: no session, workflow or label can ask it to approve. I
 repository the policy serves (`approval_policy`) by the same facts each time and publishes the verdict as the check
 run `agent/approval` (the policy's `check_name`) on the pull request's head commit, created by the organization's
 GitHub App. The repositories' rulesets require that check from that App alone (`integration_id`), so it is the merge
-gate; a GitHub review approval counts for nothing there (ADR-871 section 2).
+gate next to the review rules a person's approval keeps; the agent never submits an approving review (ADR-871
+section 2). With `a38.inline` the gate also makes the A38 guard's own assessment (`assess_sync`), so the guard
+workflows can go (ADR-871 section 7).
 
 **Where it runs** (`run`): only on a platform device whose operator switched it on (`APPROVAL_GATE=on`, the one
 central executor of an environment; refused on an organization's device), and only while the policy's switch is on
@@ -65,8 +67,8 @@ import base64
 import hashlib
 import json
 import time
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_cli.a38_errors import GuardError
@@ -130,6 +132,8 @@ class Facts:
     """Whether the pull request changes CI workflows (`changes_ci`, read for reviewed bases only); None: unread."""
     review_reasons: tuple[str, ...] = ()
     waiver: bool = False
+    a38_reasons: tuple[str, ...] = ()
+    """Why the A38 guard's own assessment, made by the gate (`assess_sync`, `a38.inline`), does not pass."""
 
 
 class HeadMoved(Exception):
@@ -188,6 +192,7 @@ def evaluate(rule: approval_policy.Rule, facts: Facts) -> Decision:
     elif facts.mergeable is None:
         reasons.append(UNSETTLED)
     reasons.extend(_checks_reasons(facts))
+    reasons.extend(f"A38: {reason}" for reason in facts.a38_reasons)
     review1 = True
     if base is not None and base.reviews == "a38":
         left = [reason for reason in facts.review_reasons if not (facts.waiver and reason == SECOND_REVIEW_MISSING)]
@@ -253,6 +258,10 @@ class GateApi(GuardApi):
     def paginate(self, path: str, *, hard_limit: int = 3000) -> list[Any]:
         return super().paginate(path, hard_limit=hard_limit)
 
+    def iter_pages_newest_first(self, path: str, *, hard_limit: int = 3000) -> Iterator[Any]:
+        """The items of `path`, newest (last) first: every page is read, then walked backwards."""
+        return iter(reversed(self.paginate(path, hard_limit=hard_limit)))
+
     def resolve_own_user(self) -> tuple[int, str]:
         bot, slug = self.client.bot_id, self.client.company_app
         if bot is None or not slug:
@@ -317,6 +326,28 @@ def reviews_sync(
     return tuple(str(reason) for reason in reasons), waived(rule, comments, snap.head_sha), snap.head_sha
 
 
+def assess_sync(api: GateApi, repo: str, number: int) -> tuple[tuple[str, ...], str | None]:
+    """The A38 guard's own assessment of the pull request (`agent_cli.a38_guard.assess_pull`, read only: `dry_run`,
+    nothing written) as the guard would publish it - the author's report, the workflows and policy migrations, the
+    reviews - and the head it judged (ADR-871 section 8: the gate takes over the guard's judgment before the guard
+    workflows go). Its reasons, none when it passes; any failure of the guard's code is a reason, never a pass; only a
+    transient GitHub failure is raised."""
+    from agent_cli.a38_guard import assess_pull  # noqa: PLC0415
+
+    guard: Any = api
+    try:
+        found = assess_pull(guard, repo, number, dry_run=True)
+    except Transient:
+        raise
+    except Exception as error:  # fail closed, as `reviews_sync`
+        return (f"assessment unreadable: {type(error).__name__}: {str(error)[:200]}",), None
+    head = found.head_sha or None
+    if found.ok:
+        return (), head
+    reasons = tuple(str(reason)[:300] for reason in found.reasons) or (f"status {found.status}",)
+    return reasons, head
+
+
 async def required_of(client: GitHubClient, repo: str, base_ref: str, check_name: str) -> tuple[str, ...]:
     """The status checks the rulesets of `base_ref` require (`GET /repos/{r}/rules/branches/{b}`), the gate's own
     left out."""
@@ -360,7 +391,14 @@ async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
 
 
 async def read_facts(
-    client: GitHubClient, rule: approval_policy.Rule, repo: str, number: int, check_name: str
+    client: GitHubClient,
+    rule: approval_policy.Rule,
+    repo: str,
+    number: int,
+    check_name: str,
+    *,
+    inline: bool = False,
+    guard_removed: bool = False,
 ) -> Facts:
     """The facts of pull request `number` (module docstring, "What it judges")."""
     data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
@@ -382,10 +420,13 @@ async def read_facts(
     contexts = {status["context"] for status in statuses}
     present = {run["name"] for run in runs} | contexts
     ruleset = await required_of(client, repo, base_ref, check_name)
+    kept = rule if not guard_removed else replace(
+        rule, required_checks=tuple(name for name in rule.required_checks if name != approval_policy.GUARD_CHECK)
+    )
     missing = tuple(
         dict.fromkeys(
             [name for name in ruleset if name not in present]
-            + [name for name in rule.checks_for(base_ref) if name not in contexts]
+            + [name for name in kept.checks_for(base_ref) if name not in contexts]
         )
     )
     sharing = await _open_numbers(client, f"/repos/{repo}/commits/{head_sha}/pulls")
@@ -401,6 +442,15 @@ async def read_facts(
         except Transient as transient:
             raise transient.error from None
         if judged is not None and judged != head_sha:
+            raise HeadMoved
+    a38: tuple[str, ...] = ()
+    if inline:
+        api = GateApi(client, asyncio.get_running_loop())
+        try:
+            a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number)
+        except Transient as transient:
+            raise transient.error from None
+        if assessed is not None and assessed != head_sha:
             raise HeadMoved
     # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
     # while it is still the head after all of them
@@ -426,6 +476,7 @@ async def read_facts(
         shared=any(other != number and sha == head_sha for other, sha in sharing.items()),
         review_reasons=reasons,
         waiver=waiver,
+        a38_reasons=a38,
     )
 
 
@@ -595,7 +646,8 @@ async def judge(
     number: int,
 ) -> Decision:
     """Read, judge, release held runs and publish for one pull request."""
-    facts = await read_facts(client, rule, repo, number, policy.check_name)
+    inline, removed = policy.a38_for(repo)
+    facts = await read_facts(client, rule, repo, number, policy.check_name, inline=inline, guard_removed=removed)
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
     _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock()))
     decision = evaluate(rule, facts)

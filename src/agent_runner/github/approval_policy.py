@@ -34,7 +34,10 @@ PATH = Path(__file__).with_name("approval-policy.json")
 OVERRIDE_PATH = ".github/agent-approval.json"
 ENVIRONMENTS = ("dev", "stg", "prd")
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
-TOP_KEYS = frozenset({"schema", "check_name", "environments", "repositories"}) | RULE_KEYS
+TOP_KEYS = frozenset({"schema", "check_name", "environments", "repositories", "a38"}) | RULE_KEYS
+A38_KEYS = frozenset({"inline", "guard_removed"})
+GUARD_CHECK = "A38 / report ({base})"
+"""The guard's status in `required_checks`: not required of a repository whose guard is removed (`Policy.a38_for`)."""
 OVERRIDE_KEYS = frozenset({"schema"}) | RULE_KEYS
 BASE_KEYS = frozenset({"heads", "reviews", "merge"})
 HELD_KEYS = frozenset({"enabled", "never"})
@@ -101,6 +104,19 @@ class Policy:
     environments: Mapping[str, bool]
     repositories: tuple[str, ...]
     rule: Rule
+    a38_inline: tuple[str, ...] = ()
+    """Repositories (patterns) whose A38 assessment the gate makes itself (`a38.inline`, ADR-871 section 8)."""
+    a38_guard_removed: tuple[str, ...] = ()
+    """Repositories (patterns) whose guard workflows are removed: their guard status is not required any more; each is
+    one of `a38_inline` (`parse` refuses another), so no repository is ever left without the A38 judgment."""
+
+    def a38_for(self, repo: str) -> tuple[bool, bool]:
+        """`(inline, guard_removed)` of `owner/name`."""
+
+        def named(patterns: tuple[str, ...]) -> bool:
+            return any(fnmatch.fnmatchcase(repo.lower(), pattern.lower()) for pattern in patterns)
+
+        return named(self.a38_inline), named(self.a38_guard_removed)
 
     def enabled(self, environment: str | None) -> bool:
         """The feature switch: on only for a known environment whose switch is true."""
@@ -196,7 +212,12 @@ def parse(data: Any) -> Policy:
     switches = _object(entry["environments"], frozenset(ENVIRONMENTS), "environments")
     environments = {name: _bool(switches[name], f"environments.{name}") for name in ENVIRONMENTS}
     repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
-    return Policy(check, environments, repositories, _rule(entry))
+    a38 = _object(entry["a38"], A38_KEYS, "a38")
+    inline = _strings(a38["inline"], PATTERN_RE, "a38.inline", empty=True)
+    removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)
+    if not set(removed) <= set(inline):
+        raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
+    return Policy(check, environments, repositories, _rule(entry), inline, removed)
 
 
 def load(path: Path = PATH) -> Policy:

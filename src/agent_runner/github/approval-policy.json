@@ -7,6 +7,10 @@
     "prd": false
   },
   "repositories": ["DFXswiss/*"],
+  "a38": {
+    "inline": [],
+    "guard_removed": []
+  },
   "bases": {
     "develop": {"heads": "feature", "reviews": "a38", "merge": "agent"},
     "staging": {"heads": ["develop"], "reviews": "none", "merge": "agent"},

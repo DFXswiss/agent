@@ -469,6 +469,84 @@ def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monke
     assert found.review_reasons == ("unreadable",)
 
 
+def test_the_guards_own_assessment_is_made_read_only_and_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[Any] = []
+
+    def assessed(result: Any) -> Any:
+        def assess(api: Any, repo: str, number: int, *, dry_run: bool) -> Any:
+            calls.append(dry_run)
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+        return assess
+
+    api: Any = object()
+    passing = SimpleNamespace(ok=True, status="pass", reasons=[], head_sha=HEAD)
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(passing))
+    assert approval_gate.assess_sync(api, REPO, 5) == ((), HEAD)
+    failing = SimpleNamespace(ok=False, status="fail", reasons=["author report missing"], head_sha=HEAD)
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(failing))
+    assert approval_gate.assess_sync(api, REPO, 5) == (("author report missing",), HEAD)
+    silent = SimpleNamespace(ok=False, status="error", reasons=[], head_sha="")
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(silent))
+    assert approval_gate.assess_sync(api, REPO, 5) == (("status error",), None)
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(GuardError("policy unreadable")))
+    assert approval_gate.assess_sync(api, REPO, 5) == (
+        ("assessment unreadable: GuardError: policy unreadable",),
+        None,
+    )
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(Transient(GitHubError("rate_limited", retryable=True))))
+    with pytest.raises(Transient):
+        approval_gate.assess_sync(api, REPO, 5)
+    assert set(calls) == {True}  # never a write
+
+
+def test_facts_of_an_inline_repository_carry_the_assessment_and_a_removed_guard_is_not_required(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, "assess_sync", lambda api, repo, number: (("author report missing",), HEAD))
+    client: Any = FakeClient(routes_of(pull(), [run("build")]))  # no guard status any more
+    found = asyncio.run(
+        approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", inline=True, guard_removed=True)
+    )
+    assert found.missing == ()
+    assert found.a38_reasons == ("author report missing",)
+    assert approval_gate.evaluate(RULE, found).reasons == ("A38: author report missing",)
+    client = FakeClient(routes_of(pull(), [run("build")]))
+    found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", inline=True))
+    assert found.missing == (A38,)  # inline alone keeps the guard's status required: both judge until the removal
+    monkeypatch.setattr(approval_gate, "assess_sync", lambda api, repo, number: ((), OTHER))
+    client = FakeClient(routes_of(pull(), [run("build")]))
+    with pytest.raises(approval_gate.HeadMoved):
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", inline=True))
+    monkeypatch.setattr(approval_gate, "assess_sync", lambda api, repo, number: (("unreadable",), None))
+    client = FakeClient(routes_of(pull(), [run("build")]))
+    found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", inline=True))
+    assert found.a38_reasons == ("unreadable",)
+    error = GitHubError("rate_limited", status=403, retryable=True)
+
+    def transient(*_args: Any) -> Any:
+        raise Transient(error)
+
+    monkeypatch.setattr(approval_gate, "assess_sync", transient)
+    client = FakeClient(routes_of(pull(), [run("build")]))
+    with pytest.raises(GitHubError) as raised:
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", inline=True))
+    assert raised.value is error
+
+
+def test_the_guard_interface_walks_a_list_newest_first() -> None:
+    async def main() -> None:
+        client = FakeClient({("ITEMS", "/repos/x/y/issues/1/comments"): [{"id": 1}, {"id": 2}]})
+        api = approval_gate.GateApi(client, asyncio.get_running_loop())  # type: ignore[arg-type]
+        found = await asyncio.to_thread(lambda: list(api.iter_pages_newest_first("/repos/x/y/issues/1/comments")))
+        assert found == [{"id": 2}, {"id": 1}]
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize(
     ("files", "expected"),
     [
@@ -602,7 +680,8 @@ def test_only_initial_held_pull_request_runs_of_the_head_are_released() -> None:
 def test_judge_reads_releases_and_publishes_and_a_closed_pull_request_gets_no_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def read(client: Any, rule: Any, repo: str, number: int, check: str) -> approval_gate.Facts:
+    async def read(client: Any, rule: Any, repo: str, number: int, check: str, **flags: bool) -> approval_gate.Facts:
+        assert flags == {"inline": False, "guard_removed": False}  # the shipped policy: the guards still judge
         return current
 
     released: list[int] = []

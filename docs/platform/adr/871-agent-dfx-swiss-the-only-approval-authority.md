@@ -4,7 +4,7 @@ Status: Accepted (2026-12-09)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: A pull request may be merged only when the check run `agent/approval` of the organization's GitHub App is green on its current head; the rulesets require that check from that App alone, so no review approval of a person, a session, a workflow or a label decides a merge any more. The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and, once the guards stop doing it, also releases the held CI runs of a fork's pull request; a new head has no approval until it is judged. The gate and every other GitHub request of the organization act through the App's installation token, never through a person's token. Behind a feature switch: on in DEV, off in STG and production. Carries out ADR-798 follow-up 2 for approvals.
+- Summary: A pull request may be merged only when the check run `agent/approval` of the GitHub App "DFX agent CI" is green on its current head; the rulesets require that check from that App alone. The agent never submits an approving review; a person's approval keeps the meaning the rulesets give it. The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and, once the guards stop doing it, also releases the held CI runs of a fork's pull request; a new head has no approval until it is judged. The gate and every other GitHub request of the organization act through the App's installation token, never through a person's token. Behind a feature switch: on in DEV, off in STG and production. Carries out ADR-798 follow-up 2 for approvals.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -18,6 +18,16 @@ requires it, or the documented owner line "ohne review 2: ...") on the current h
 green (none failed, cancelled or pending), no merge conflict, a base the release rule allows (`develop` -> `staging` ->
 `main`; merges into `main` stay human-only), and the repository's CONTRIBUTING/A38 policy met; a new head voids the
 approval. (3) agent.dfx.swiss must not use the owner's GitHub quota.
+
+The owner's binding decision on the design, 2026-12-09, in short: (1) no approving review by the agent; agent.dfx.swiss
+posts the required check run `agent/approval` through the existing App "DFX agent CI", green only under the conditions
+above, reset by a new head; human approvals keep their meaning; merges into `main` stay human-only. (2) The rulesets
+of `app`, the API repository (where possible), `wallet-api`, `front-api` and `agent` require `agent/approval`. (3) The
+A38 guard workflows (`dfx pr guard`, `a38 pr event`, `platform-review-hold` and their `workflow_run` and `schedule`
+triggers) are dismantled once `agent/approval` is live, so no repository spends GitHub runners or API quota on gating;
+nothing may be ungated in between (feature switch, switch-over, removal). (4) All agent GitHub traffic through the
+App's installation token; CI results as check runs. (5) Self-hosted runners through agent.dfx.swiss for the lean
+GitHub workflows, as a proposal only (section 11).
 
 ### Measured on 2026-12-09
 
@@ -79,6 +89,19 @@ the hour 13:00 - 14:00 alone is about 4 500 - 5 000 counted requests: the budget
 So today approvals come from people (GitHub reviews on `staging` and `main`, policy migrations), from five guard
 workflows (held runs) and from a workflow of this repository (the review hold).
 
+**What gating costs in GitHub Actions.** Workflow runs created on 2026-12-09 (GitHub's Actions pages, filter
+`created:2026-12-09`; the API repository is private and not counted):
+
+| Repository | `dfx pr guard` | `a38 pr event` | for comparison: the lean product CI |
+|---|---:|---:|---|
+| `agent` | 2 500+ (GitHub's counter stops there) | 934 | `platform-static` 556, `platform-web` 446 |
+| `app` | 1 516 | 652 | `pr.yml` 424 |
+| `wallet-api` | 425 | 205 | `wallet-api-ci` 150 |
+| `front-api` | 221 | 35 | `test.yml` 82 |
+
+At least 6 500 gating runs in one day in four repositories - more than their product CI - each a job on a runner and
+a series of API reads (the guard's `schedule` sweeps every open pull request twice an hour).
+
 **Does a GitHub App's approval count?** GitHub's documentation ("About protected branches", "Approving a pull request
 with required reviews") counts approving reviews "from people with write or admin permissions" and says nothing about
 Apps. Public reports of projects that tried it (for example a merge bot that refuses to approve without `contents:
@@ -116,16 +139,17 @@ the repository's owner it does nothing (`no_app`).
   executor (ADR-538 P6); since that copy now signs for an App with more rights, rotating the key (GitHub keeps two
   active keys) and moving that copy are the first follow-up of the strip.
 
-### 2. Who may approve: nobody, the gate decides
+### 2. The agent's approval is a required check, not a review
 
 A GitHub review approval cannot be reserved for one account: every account with write access can give one, and GitHub
-counts an App's approval like any other. So the merge gate is not a review but a **required check from one App**:
+counts an App's approval like any other. So the agent never submits an approving review (owner decision); its approval
+is a **required check from one App**:
 
-- every ruleset of a branch that the policy names requires the status check `agent/approval` with `integration_id` the
-  App's ID - GitHub counts only check runs that App created, so no other App, workflow (`github-actions` is App 15368),
-  person or token can satisfy it;
-- `required_approving_review_count` 0 in those rulesets: review approvals no longer gate anything, so nobody else's
-  approval matters;
+- every ruleset of a branch that the policy names requires the status check `agent/approval` with `integration_id`
+  6 080 269, the ID of "DFX agent CI" (`GET /apps/dfx-agent-ci`) - GitHub counts only check runs that App created, so no
+  other App, workflow (`github-actions` is App 15 368), person or token can satisfy it;
+- the review requirements stay as they are (`required_approving_review_count` unchanged): a person's approval keeps
+  its meaning, and where a ruleset asks for one, a merge needs both the person's approval and `agent/approval`;
 - one bypass actor in those rulesets, the organization's admin role in "pull requests only" mode: what the gate leaves
   to a person by design (a change of CI workflows, every merge into `main`) is merged by a person who holds that role,
   on GitHub's page, and GitHub records the bypass; no App, workflow or other account bypasses;
@@ -139,6 +163,29 @@ counts an App's approval like any other. So the merge gate is not a review but a
   from the default branch and none checks out or runs the pull request's code;
 - `main` stays human-only: its ruleset also restricts updates (the rule "Restrict updates"), so only that bypass
   actor merges into it, and the workgroup keeps `main` as a protected branch, so `github.merge` refuses it as well.
+
+**Ruleset changes** (Settings → Rules → Rulesets of each repository, the owner's admin account; read on 2026-12-09
+from the public rulesets pages; the API repository's rulesets were not readable and get the same change on its
+`develop`, `staging` and `main` rulesets):
+
+| Repository | Ruleset (ID) | Branch | Change | Unchanged |
+|---|---|---|---|---|
+| `agent` | `develop` (21100948) | develop | add rule "Require status checks to pass": `agent/approval`, source "DFX agent CI" (`integration_id` 6080269); add bypass: Organization admin, "For pull requests only" | 0 approvals, squash only, no force push, no deletion |
+| `agent` | `staging` (29046077) | staging | the same check and bypass | 1 approval, merge commits |
+| `agent` | `main` (21100936) | main | the same check and bypass; add rule "Restrict updates" | 1 approval, merge commits |
+| `app` | `develop` (12266556) | develop | check and bypass as above | 0 approvals |
+| `app` | `staging` (29132565) | staging | check and bypass | 1 approval |
+| `app` | `main` (12266401) | main | check (next to `Release source branch`) and bypass; "Restrict updates" | 1 approval, `Release source branch` |
+| `wallet-api` | `develop` (26959307) | develop | check and bypass | 0 approvals |
+| `wallet-api` | `staging` (29132626) | staging | check and bypass | 1 approval |
+| `wallet-api` | `main` (26959341) | main | check and bypass; "Restrict updates" | 1 approval |
+| `front-api` | `develop` (21211984) | develop | check and bypass (the second ruleset `approve_develop`, 21212021, needs no change) | 1 approval |
+| `front-api` | `staging` (29124349) | staging | check and bypass | 1 approval |
+| `front-api` | `main` (21211974) | main | check and bypass; "Restrict updates" (`approve_main`, 21212005, unchanged) | 2 approvals |
+| API repository | `develop`, `staging`, `main` | each | check and bypass; `main` "Restrict updates" | its review counts |
+
+The check goes in only after the gate posts `agent/approval` on every open pull request of the repository (section 8
+step 3); before, the ruleset would block every merge.
 
 ### 3. The approval policy as code
 
@@ -249,26 +296,41 @@ production; a test hub on an address or `localhost` runs no gate). So the releas
 `main` ships the code switched off there; switching STG and then production on is a one-line change of this file in a
 pull request of its own, after DEV has run (section 8).
 
-### 7. What changes elsewhere
+### 7. The A38 guard workflows go: the gate takes over their judgment first
 
-- Until section 8 step 5 nothing changes for held runs: the guards approve them as `docs/a38-guard.md` describes and
-  the gate releases none (`release_held_runs.enabled` false). In step 5 the A38 guard stops approving held runs -
-  `workflow_approval.enabled` false in each repository's `pr-guard.json`, and its workflow drops `actions: write` -
-  and the same pull request of this repository switches `release_held_runs.enabled` on, so there is never a moment
-  with two approvers. That change of `pr-guard.json` and of a workflow is a policy migration of the guard: the guard
-  itself asks a maintainer's review for it, which stays a person's act until the guard reads `agent/approval` instead
-  (follow-up 3); the texts of `docs/a38-guard.md`, `docs/a38.md` and CONTRIBUTING change with it.
-- `platform-review-hold` (ADR-692) stays as long as heavy suites wait for Review 1; once the gate's verdict is the
-  merge gate, its re-run is replaced by the gate's release of held runs (follow-up).
-- The release pull requests stay `agent CI`'s and the release workflows' (opening is no approval).
+The guards today do four things in GitHub Actions: they judge the author's local CI report, the workflow and policy
+migrations and the reviews, and publish `A38 / report (<base>)`; they approve held fork runs; they move a pull request
+between Draft and Ready; they comment. Only the first two gate a merge. The gate takes them over repository by
+repository, in three phases the versioned policy names (`a38` in `approval-policy.json`), so no repository is ever
+without the A38 judgment:
+
+1. **Feature switch** (today): the gate posts `agent/approval` and, through `required_checks`, demands the guard's
+   status `A38 / report ({base})` present and green. The guard still judges; the gate adds its own conditions.
+2. **Switch-over** (`a38.inline` names the repository): the gate also makes the guard's own assessment itself -
+   `agent_cli.a38_guard.assess_pull` in `dry_run`, through the App's token, nothing written (`approval_gate.
+   assess_sync`) - and demands it passes; the guard's status stays required as well, so both judge and any
+   disagreement shows as a red `agent/approval` with the gate's reasons. In the same window `release_held_runs.enabled`
+   turns on and the repository's `pr-guard.json` sets `workflow_approval.enabled` false, so held runs have exactly one
+   approver.
+3. **Removal** (`a38.guard_removed` names the repository, which the policy refuses unless `a38.inline` names it too):
+   the gate no longer demands the guard's status, and the repository's pull request deletes `a38-guard.yml` ("dfx pr
+   guard", with its `schedule` and `workflow_run` triggers), `a38-pr-event.yml` ("a38 pr event") and, in this
+   repository, the review hold of ADR-692 (`platform-review-hold`, `scripts/review_hold.py` and the `review 1` jobs of
+   its workflows). Draft and Ready stay the author's (the lifecycle of `docs/pull-request-lifecycle.md` without
+   auto-ready); the guard's comments end. CONTRIBUTING, `docs/a38.md` and `docs/a38-guard.md` say that the gate judges.
+
+A deletion of workflow files is a change below `.github/workflows/`: the gate never approves it (section 4), and a
+person merges it with the admin bypass of section 2 - the last act of the guard is a person's.
+
+The release pull requests stay `agent CI`'s and the release workflows' (opening is no approval).
 
 ### 8. Migration
 
-1. **Test (owner, once).** With the new App on a test repository whose ruleset requires 1 approving review and the
-   check `agent/approval` from the App's `integration_id`: (a) an approving review of the App without `contents: write`
-   and with it - read `reviewDecision` of the pull request (GraphQL) after each; (b) a check run `agent/approval` with
-   `success` from another App and from `GITHUB_TOKEN` - the merge stays blocked; (c) the same from the App - the merge
-   is allowed; (d) a push - the merge is blocked again. Record the results in this ADR.
+1. **Test (owner, once).** On a test repository whose ruleset requires the check `agent/approval` from `integration_id`
+   6080269: (a) a check run `agent/approval` with `success` from another App and a commit status of that name from
+   `GITHUB_TOKEN` - the merge stays blocked; (b) the same check run from "DFX agent CI" - the merge is allowed; (c) a
+   push - the merge is blocked again. Record the results in this ADR. (No approving review of the App is tested: the
+   agent submits none.)
 2. **App.** Raise the existing App `dfx-agent-ci` to the permissions and events of section 10 and accept them for its
    installation (all repositories of DFXswiss); generate a new private key in its settings and store it on the
    platform: `agent-platform github connect --org <DFX> --app-id <id of dfx-agent-ci> --private-key <file>`, then
@@ -277,21 +339,28 @@ pull request of its own, after DEV has run (section 8).
 3. **DEV.** The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
    DEV only; its check runs appear on the pull requests of DFXswiss but nothing requires them yet. Compare its
    verdicts with the guard's Ready for a week.
-4. **Rulesets** (owner's admin account, per repository, in this order): add the required check `agent/approval` with
-   the App's `integration_id` to `develop`, `staging`, `main`; then set `required_approving_review_count` 0; then the
-   `main` update restriction; then the organization setting of section 2.
-5. **Held runs.** `workflow_approval.enabled` false and `actions: write` removed in the five repositories, and
-   `release_held_runs.enabled` true here, in the same window (section 7).
-6. **STG, production.** `environments.stg`, then `environments.prd` true, each in its own pull request, and
-   `APPROVAL_GATE=on` on that environment's central executor.
+4. **Rulesets** (owner's admin account, per repository, the table of section 2): add the required check
+   `agent/approval` from `integration_id` 6080269 and the admin bypass to `develop`, `staging`, `main`; then the `main`
+   update restriction; then the organization settings of section 2 (Actions may not approve pull requests; default
+   workflow token read-only). The review counts stay.
+5. **STG, production.** `environments.stg`, then `environments.prd` true, each in its own pull request, and
+   `APPROVAL_GATE=on` on that environment's central executor (the gate of DEV then goes off: one executor judges).
+6. **Switch-over, per repository** (section 7 phase 2): `a38.inline` names it and `release_held_runs.enabled` turns on
+   in one pull request here; `workflow_approval.enabled` false in that repository's `pr-guard.json`. A week of both
+   judging without disagreement before the next step.
+7. **Removal, per repository** (section 7 phase 3): `a38.guard_removed` names it here; then that repository's pull
+   request deletes its guard workflows, merged by a person.
 
 ### 9. Rollback
 
-Each step is undone alone: `AGENT_RUNNER_APPROVAL_GATE=off` or `environments.<env>` false stops the gate at the next
-start of the daemon; removing the
-required check `agent/approval` from a ruleset and restoring `required_approving_review_count` gives the merge back to
-review approvals; `workflow_approval.enabled` true gives the held runs back to the guard; `github default unset` gives
-the operations back to the person's account. No data is migrated, so nothing has to be restored.
+Each step is undone alone, the last one first: reverting a repository's removal pull request brings its guard
+workflows back, and taking it out of `a38.guard_removed` makes the gate demand the guard's status again; taking it out
+of `a38.inline`, `release_held_runs.enabled` false and `workflow_approval.enabled` true give the held runs back to the
+guard; removing the required check `agent/approval` from a ruleset gives the merge back to the review rules, which
+never changed; `AGENT_RUNNER_APPROVAL_GATE=off` or `environments.<env>` false stops the gate at the next start of the
+daemon - while a ruleset still requires `agent/approval`, that blocks merges, so the ruleset goes first;
+`github default unset` gives the operations back to the person's account. No data is migrated, so nothing has to be
+restored.
 
 ### 10. agent CI reports as check runs (owner requirement of 2026-12-09)
 
@@ -333,10 +402,34 @@ Quota: an installation token has the installation's own budget (5 000 per hour, 
 the organization, at most 12 500), apart from the owner's account; a check run costs one write per phase change (at
 most three per check and head), the same count as the statuses it replaces.
 
+### 11. Proposal (not decided): the lean GitHub workflows on runners of agent.dfx.swiss
+
+The owner's fifth point, recorded as a proposal for a decision of its own. GitHub's hosted runners give the
+organization 20 concurrent jobs on the Free plan; the lean checks of five busy repositories (section "What gating costs"
+above, about 1 700 runs a day besides the guards) queue behind each other. Self-hosted runners cost nothing at GitHub
+(no per-minute charge for self-hosted runners in public or private repositories) and would run on the platform's own
+hardware.
+
+- **What exists**: the CI controller of spec 16 already registers just-in-time runners for agent CI with the same App
+  (scale sets per repository, runner groups of the Free plan, one VM per job, torn down after it; decisions D-2, D-4,
+  D-9). It would serve the workflows' `runs-on: [self-hosted, dfxci]` labels the repositories already name for some
+  jobs.
+- **What it needs**: the App's organization permission "Self-hosted runners: Read and write" (spec 16 section 4.1;
+  the minimum for organization runners); a runner group limited to the DFXswiss repositories and their lean workflows;
+  ephemeral VMs (one job each) from the platform's golden, never the work VM of a session; no secrets beyond what the
+  workflow is given; fork pull requests only after the gate's release (section 4), never automatically.
+- **Risks to decide**: a public repository's workflow runs code of a pull request on our hardware - only ephemeral,
+  isolated VMs without network access to the platform; capacity is shared with the sessions' work VMs (a pool of its
+  own, ADR-817's queue rule); GitHub cannot start a job when the controller is down (a fallback label to hosted
+  runners per workflow).
+- **Not part of this decision**: no permission is requested and nothing is built for it here.
+
 ## Consequences
 
-- A merge of DFXswiss needs the App's green `agent/approval` on its current head; reviews, labels and workflows no
-  longer approve anything. A push takes the approval away by itself.
+- A merge of DFXswiss needs the App's green `agent/approval` on its current head, next to the review approvals the
+  rulesets already ask of people; labels and workflows approve nothing. A push takes the approval away by itself.
+- Once every repository went through section 7, no GitHub runner and no Actions token is spent on gating (at least
+  6 500 runs a day on 2026-12-09); the judgment runs once per event on the platform, on the App's own quota.
 - The conditions are one versioned file and one pure function, tested on every branch (`test_approval_policy.py`,
   `test_approval_gate.py`); the review rule is the A38 guard's own code, so the gate and the guard cannot disagree on
   reviews.
@@ -349,8 +442,9 @@ most three per check and head), the same count as the statuses it replaces.
 
 1. The result of the real test (section 8 step 1) in this ADR.
 2. The account IDs of the owner's Review 2 waiver line (`review2_waiver.accounts`).
-3. The A38 guard takes `agent/approval` as the authorization of a policy migration instead of a maintainer's review.
-4. `platform-review-hold` replaced by the gate's release of held runs.
+3. Changes of CI workflows stay a person's merge with the admin bypass (section 4); whether the gate may judge them
+   once the guards are gone (for example with a maintainer's comment line as for Review 2) is a decision of its own.
+4. The switch-over and removal of section 7, one pull request per repository and phase.
 5. The gate counts in the meter per quota owner (`agent_runner_github_requests_total`, type of work `approval_gate`).
 6. A brief `github.get_pull_request` answered from what the webhooks keep, so repeated reads of an unchanged pull
    request cost no request.
