@@ -54,7 +54,9 @@ PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, UNSUPPORTED_VERSION = -
 USERS_OWN = (["telegram", "connect"],)
 """Commands only the user runs, in their own terminal or as the web's step: `telegram connect` takes the bot token,
 which never enters a conversation (E-69, ADR-706 sections 2, 7 and 8), so a token pasted into the chat never reaches the
-tool through the model; refused with the reason `users_own_command`."""
+tool through the model; refused with the reason `users_own_command`. An agent never runs `telegram connect` through the
+connector; the only exception is an account that is only an agent, whose agent runs `agent-platform telegram connect`
+on its own command line with the token on stdin, never in a conversation."""
 REFUSED = (["mcp"], ["install-connector"], ["claude", "watch"], ["telegram-prompt"], *USERS_OWN)
 INSTRUCTIONS = (
     "The agent tool of agent.dfx.swiss: tasks, organizations, workgroups and devices of the user's account. Start "

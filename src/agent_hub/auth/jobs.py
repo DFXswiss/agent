@@ -91,8 +91,9 @@ def _release(connection: Any, invite_id: str, user_id: Any, kind: str, audit: Au
 
 
 def abandon_registration(context: Any, user_id: Any) -> dict[str, Any]:
-    """Withdraw the signed-in user's unfinished registration: everything the user stored is deleted and the invitation
-    is usable again. `403 forbidden` when there is none (a finished account, or a user without an invitation)."""
+    """Withdraw the signed-in user's unfinished registration: everything the user stored is deleted (the plaintext
+    mirror row of a `telegram_bot` record stays, marked removed, `telegram.store.remove_owner`) and the invitation is
+    usable again. `403 forbidden` when there is none (a finished account, or a user without an invitation)."""
     now = context.clock()
     with transaction(context.pool) as connection:
         found = connection.execute(OWN, {"user": user_id}).fetchone()

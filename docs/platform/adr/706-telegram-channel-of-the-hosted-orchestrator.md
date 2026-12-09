@@ -323,15 +323,19 @@ it came through Telegram. Runner and web apply the same rule: the runner names T
 reports as `via_agent`, the web only for a prompt whose verified author kind is `agent`. The agent tool has the same steps as the commands
 `agent-platform telegram status|connect|link|unlink|disconnect` (parity, `11-agent-access.md` §8.4); the user's agent (not the hosted orchestrator) runs
 `status`, `link`, `unlink` and `disconnect`, while `connect` takes the token and is the user's own command, in the web or in their own terminal (the
-guide: the agent never asks for the token in the chat; the MCP server's `run` refuses `telegram connect` with the reason
-`users_own_command`, `connector.USERS_OWN`, so a token pasted into the chat never reaches the tool through the model).
+guide: the agent never asks for the token in the chat). An agent never runs `telegram connect` through the connector (the
+`USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is only an agent, whose agent
+runs `agent-platform telegram connect` on its own command line with the token on stdin, never in a conversation. So a
+token pasted into the chat never reaches the tool through the model.
 
 ### 8. No added working permission
 The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
 guest withholds and `relay.SESSION_ALLOWED` are unchanged. `telegram-prompt --session` is a command line of the guest
 like `pair --session`, never a command the model can run through the MCP server. The orchestrator has no tool to send
 to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot is the user's step in the
-web or in their own terminal - no agent runs it, the MCP server refuses it (§7) -, linking or removing an account and
+web or in their own terminal; an agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal,
+reason `users_own_command`); the only exception is an account that is only an agent, whose agent runs `agent-platform
+telegram connect` on its own command line with the token on stdin, never in a conversation (§7). Linking or removing an account and
 disconnecting the bot the user's steps in the web or with the user's own agent (§7); the orchestrator can do none of
 them.
 

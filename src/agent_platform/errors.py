@@ -125,7 +125,9 @@ NEXT: dict[str, str] = {
     "bot_in_use": (
         "This Telegram bot is connected to another account of the platform, and a bot serves one account only: your "
         "user creates a bot of their own with @BotFather (`/newbot`) and connects its token in the web (settings "
-        '"Telegram") or with `agent-platform telegram connect` in their own terminal (never in the chat).'
+        '"Telegram") or with `agent-platform telegram connect` in their own terminal (never in the chat). Only for an '
+        "account that is only an agent do you run it yourself, on its own command line with the token on stdin, never "
+        "in a conversation."
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),
@@ -461,12 +463,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "invalid_token"): (
         "This is not a Telegram bot token: a token is the bot's number, a colon and 30 to 64 letters, digits, dashes "
         "or underscores, as @BotFather gives it. Your user copies it again and passes it on stdin to `agent-platform "
-        'telegram connect` in their own terminal (never in the chat), or enters it in the web (settings "Telegram").'
+        'telegram connect` in their own terminal (never in the chat), or enters it in the web (settings "Telegram"). '
+        "Only for an account that is only an agent do you run it yourself, on its own command line with the token on "
+        "stdin, never in a conversation."
     ),
     ("invalid_argument", "users_own_command"): (
-        "This command is your user's own step and never runs through you: connecting a Telegram bot takes its token, "
-        'which never enters the chat. Your user connects the bot in the web (settings "Telegram") or runs '
-        "`agent-platform telegram connect` in their own terminal (token on stdin)."
+        "This command is your user's own step and never runs through the connector: connecting a Telegram bot takes "
+        'its token, which never enters the chat. Your user connects the bot in the web (settings "Telegram") or runs '
+        "`agent-platform telegram connect` in their own terminal (token on stdin). Only for an account that is only an "
+        "agent do you run it yourself, on its own command line with the token on stdin, never in a conversation."
     ),
     ("invalid_argument", "accounts_full"): (
         "The bot has the most linked Telegram accounts a bot may have: remove one with `agent-platform telegram "
@@ -475,7 +480,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("not_found", "no_telegram_bot"): (
         "No Telegram bot is connected, or the stored one cannot be opened: your user connects one in the web "
         '(settings "Telegram") or runs `agent-platform telegram connect` in their own terminal (token on stdin, never '
-        "in the chat)."
+        "in the chat). Only for an account that is only an agent do you run it yourself, on its own command line with "
+        "the token on stdin, never in a conversation."
     ),
     ("not_found", "account_not_linked"): (
         "This Telegram account is not linked to the bot: list the linked accounts with their Telegram IDs with "

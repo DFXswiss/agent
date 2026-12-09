@@ -840,6 +840,104 @@ def test_a_lower_version_under_another_id_replaces_the_cached_record(
     run(store_dsn, monkeypatch, body)
 
 
+def _answers_of_credential_gets(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, answers: dict[int, tuple[int, dict[str, Any]]]
+) -> None:
+    """The hub double answers the n-th `GET` of the owner's `telegram_bot` record from now on (1: the fetch after the
+    refused status, 2: `_replaced`'s read, 3: its fetch after the purge) with `answers[n]` when given."""
+    real = rig.hub.route
+    count = 0
+
+    def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+        nonlocal count
+        if method == "GET" and target.endswith(f"/v1/device/credentials/{ALICE}/{bot.KIND}"):
+            count += 1
+            if count in answers:
+                return answers[count]
+        return real(method, target, body)
+
+    monkeypatch.setattr(rig.hub, "route", route)
+
+
+async def _served_then_connected_again(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, Any]]:
+    """The owner served at version 3, then a new connection at the hub (version 1 under another ID): the cached
+    record before and the hub's new one."""
+    await rig.record(version=3)
+    await rig.session()
+    await bridge.targets(rig.context)
+    guest(rig, monkeypatch)
+    assert await poll(rig) == 0.0
+    former = await bot.cached(rig.context, ALICE)
+    assert former is not None
+    connected = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=1)
+    rig.hub.records[(ALICE, bot.KIND)] = connected
+    return former, connected
+
+
+@pytest.mark.parametrize("answer", [(503, {"error": "unavailable"}), (404, {"error": "not_found"})])
+def test_a_replacement_that_fails_for_now_is_tried_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, answer: tuple[int, dict[str, Any]]
+) -> None:
+    """A replacement whose read the hub refuses (`503`, or `404`: the record gone meanwhile) is `LATER`: logged, not
+    remembered as refused, and the cached record untouched, so the owner stays served (`targets`) and the next refused
+    status tries again and takes the hub's record once it can."""
+
+    async def body(rig: Rig) -> None:
+        former, connected = await _served_then_connected_again(rig, monkeypatch)
+        _answers_of_credential_gets(rig, monkeypatch, {2: answer})
+        assert await poll(rig) == bridge.IDLE_S
+        assert "record_replace_later owner=" in rig.env.log()
+        assert "record_replaced owner=" not in rig.env.log()
+        assert ALICE not in bridge._refused_fetches(rig.context)
+        assert await bot.cached(rig.context, ALICE) == former
+        assert ALICE in await bridge.targets(rig.context)
+        _answers_of_credential_gets(rig, monkeypatch, {})
+        assert await poll(rig) == bridge.IDLE_S  # refused again: the replacement goes through this time
+        assert await bot.cached(rig.context, ALICE) == (1, connected["header"]["id"])
+        assert rig.env.log().count("record_replaced owner=") == 1
+        assert "runner.credentials replaced owner=" in rig.env.log()
+        assert await poll(rig) == 0.0
+        assert rig.hub.checked_records[-1:] == [(connected["header"]["id"], 1)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_replacement_the_cache_refuses_is_not_tried_again(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's record of another ID does not verify (an author the reader's rule does not admit): `KEPT`, the cached
+    record stays and the row is remembered as refused, so the refusal is not repeated every pass."""
+
+    async def body(rig: Rig) -> None:
+        former, _connected = await _served_then_connected_again(rig, monkeypatch)
+        foreign = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=1, author="bob")
+        _answers_of_credential_gets(rig, monkeypatch, {2: (200, {"record": foreign})})
+        assert await poll(rig) == bridge.IDLE_S
+        assert "record_replace_refused owner=" in rig.env.log()
+        assert await bot.cached(rig.context, ALICE) == former
+        assert ALICE in bridge._refused_fetches(rig.context)
+        assert rig.env.log().count("record_fetch_failed owner=") == 1
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_nothing_to_replace_without_a_runtime_or_a_cached_record(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the sync runtime or without a cached record there is nothing to replace now: `LATER`, logged."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        with monkeypatch.context() as patched:
+            patched.setattr(bridge, "runtime", lambda _context: None)
+            assert await bridge._replaced(rig.context, ALICE) == bridge.LATER
+        await cache.purge(rig.context, ALICE, bot.KIND)
+        assert await bridge._replaced(rig.context, ALICE) == bridge.LATER
+        assert "record_replace_later owner=" + ALICE + " reason=no_runtime" in rig.env.log()
+        assert "record_replace_later owner=" + ALICE + " reason=nothing_cached" in rig.env.log()
+        assert await bot.cached(rig.context, ALICE) is None
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_without_the_hubs_word_nothing_is_polled(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Nobody serves (`404`: no open hosted orchestrator, or its newest session has no device yet) or the hub cannot be
     reached: the poll is skipped (the wait, or the backoff), nothing is retired, and the next pass asks again."""

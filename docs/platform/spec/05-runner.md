@@ -3639,7 +3639,7 @@ the chat texts it handles are session content under ADR-538 §4a / P7
 
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
 no inbound port; it asks only for the update kinds `message`, `edited_message` and `channel_post`) and `sendMessage`
-(plain text, no parse mode, no link preview). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
+(plain text, no parse mode, no link preview: `link_preview_options` `{"is_disabled": true}`). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
 units, preferably after a blank line, a line break or a space, never inside a character, and leaves out a part of only
 whitespace (Telegram refuses an empty text with `400`). Telegram's answers are a
 closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409,

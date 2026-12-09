@@ -1209,10 +1209,10 @@ the last time a limit was observed (`limited_at`); it gives no count (the one co
 **Telegram channel of the hosted orchestrator (ADR-706).** Your user may connect their own Telegram bot and link
 Telegram accounts in the web (settings, "Telegram"); through you they read its state, link and unlink accounts and
 disconnect the bot (`telegram status`, `link`, `unlink`, `disconnect` below). Connecting the bot is your user's own
-step: in the web, or with `telegram connect` run in their own terminal, never by you (the connector's `run` refuses
-it with the reason `users_own_command`). An account that is only an agent, with no person behind it, has you as its
-user: you run `telegram connect` on the account's own command line yourself, the token from @BotFather on stdin, still
-never through the connector's `run` and never in a chat. Its linking still needs a hosted orchestrator, whose session
+step: in the web, or with `telegram connect` run in their own terminal. An agent never runs `telegram connect`
+through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is
+only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the token on stdin,
+never in a conversation. Such an account's linking still needs a hosted orchestrator, whose session
 only a person's browser approves (the hub refuses an agent, ADR-082 §6.4): without one, `telegram link` answers
 `no_device` with the reason `no_orchestrator`. The hosted orchestrator's
 conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
@@ -1234,12 +1234,13 @@ the device that serves its session for about five minutes and handed over once i
 was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
 reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again. Otherwise the chat
 gets a fixed text that it is not running, and nothing restarts it.
-The commands (the two `connect` lines are your user's, in their own terminal, or yours on the account's own command
-line for an account that is only an agent; the others are yours):
+The commands (the two `connect` lines are your user's, in their own terminal; an agent never runs them through the
+connector, and only the agent of an account that is only an agent runs them, on its own command line with the token
+on stdin, never in a conversation; the others are yours):
 
 ```sh
 agent-platform telegram status
-read -rs TOKEN   # your user's own terminal: the token is typed there without echo, never in the chat
+read -rs TOKEN   # your user's own terminal (or the own command line of an account that is only an agent), never a chat
 printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
 agent-platform telegram link [--request <request_id>] [--wait 60]
 agent-platform telegram unlink <telegram_user_id>

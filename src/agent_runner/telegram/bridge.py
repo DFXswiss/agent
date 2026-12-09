@@ -127,6 +127,8 @@ REFUSED_FETCHES = "telegram_refused_fetches"
 refused (`_fetch_newer`)."""
 SENT, REFUSED, UNREACHABLE = "sent", "refused", "unreachable"
 """The outcomes of one status report to the hub (`_send_status`)."""
+REPLACED, KEPT, LATER = "replaced", "kept", "later"
+"""The outcomes of replacing the cached record with the hub's one of another ID (`_replaced`)."""
 
 
 async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession) -> bool:
@@ -543,9 +545,10 @@ async def _fetch_newer(context: Any, poll: store.Poll) -> None:
     device one version behind for good. A fetch the hub or the network let fail is logged and tried again at the next
     refused status. A lower version under another ID, which the cache's rollback guard refuses (it compares versions
     only), is another record - a disconnect and a new connection whose `404` this device missed - and replaces the
-    cached one (`_replaced`). Any other record the cache refuses (`RecordRefused`: a lower version of the same record,
-    or a record it cannot verify; audited once by the cache) is not tried again while the row names the same record
-    and version, so a refusal that persists never audits every pass."""
+    cached one (`_replaced`); a replacement the hub or the network let fail is tried again at the next refused status
+    as well. Any other record the cache refuses (`RecordRefused`: a lower version of the same record, or a record it
+    cannot verify; audited once by the cache) is not tried again while the row names the same record and version, so
+    a refusal that persists never audits every pass."""
     owner, row = poll.owner_id, (poll.record_id, poll.record_version)
     refused = _refused_fetches(context)
     if refused.get(owner) == row:
@@ -553,10 +556,12 @@ async def _fetch_newer(context: Any, poll: store.Poll) -> None:
     try:
         await cache.fetch(context, owner, bot.KIND)
     except RecordRefused as error:
-        if error.code == "version_conflict" and await _replaced(context, owner):
+        outcome = await _replaced(context, owner) if error.code == "version_conflict" else KEPT
+        if outcome == REPLACED:
             refused.pop(owner, None)
             return
-        refused[owner] = row
+        if outcome == KEPT:
+            refused[owner] = row
         inbound.log_line(context, f"record_fetch_failed owner={owner} error={type(error).__name__}")
     except (HubRefusal, HubTransportError, CredentialUnavailable) as error:
         inbound.log_line(context, f"record_fetch_failed owner={owner} error={type(error).__name__}")
@@ -564,31 +569,40 @@ async def _fetch_newer(context: Any, poll: store.Poll) -> None:
         refused.pop(owner, None)
 
 
-async def _replaced(context: Any, owner: str) -> bool:
-    """The hub's record is another record than the cached one: verified as the cache verifies every record
-    (`cache.verify_record`) and under another ID. Then the cached record is purged, as after the hub's `404`, and the
-    hub's one fetched; True once it is cached. The cache's rollback guard stays as it is: the hub can bring in any
-    verified record after a `404` all the same, so taking one of another ID gives it nothing new, while a lower version
-    of the same record stays refused. False (logged) when the record is the same one or a step fails."""
+async def _replaced(context: Any, owner: str) -> str:
+    """Whether the hub's record replaces the cached one: read once, verified as the cache verifies every record
+    (`cache.verify_record`) and under another ID, it takes the cached record's place in one step (`cache.replace`), so
+    the owner is never left without a cached record (and out of `targets`). The cache's rollback guard stays as it is:
+    the hub can bring in any verified record after a `404` all the same, so taking one of another ID gives it nothing
+    new, while a lower version of the same record stays refused.
+
+    `REPLACED` once the hub's record is cached; `KEPT` when it cannot replace the cached one - the same record, or a
+    record that does not verify; `LATER` (logged) when the step cannot be taken now - no sync runtime, nothing cached,
+    or a refusal of the hub or the network, the cached record untouched -, so the next refused status tries again."""
     sync = runtime(context)
+    if sync is None:
+        inbound.log_line(context, f"record_replace_later owner={owner} reason=no_runtime")
+        return LATER
     async with session(context.pool) as conn:
         found = await cache.cached(conn, owner, bot.KIND)
-    if sync is None or found is None:
-        return False
+    if found is None:
+        inbound.log_line(context, f"record_replace_later owner={owner} reason=nothing_cached")
+        return LATER
     try:
         answer = await sync.client.request("GET", f"/v1/device/credentials/{owner}/{bot.KIND}")
-        header, _key = await cache.verify_record(context, owner, bot.KIND, answer.get("record"))
-        if str(header["id"]) == str(found[1]["header"]["id"]):
-            return False
-        await cache.purge(context, owner, bot.KIND)
-        taken = await cache.fetch(context, owner, bot.KIND)
-    except (HubRefusal, HubTransportError, RecordRefused, CredentialUnavailable) as error:
-        inbound.log_line(context, f"record_replace_failed owner={owner} error={type(error).__name__}")
-        return False
-    if taken is None:
-        return False
+        record = answer.get("record")
+        header, _key = await cache.verify_record(context, owner, bot.KIND, record)
+    except RecordRefused as error:
+        inbound.log_line(context, f"record_replace_refused owner={owner} code={error.code}")
+        return KEPT
+    except (HubRefusal, HubTransportError, CredentialUnavailable) as error:
+        inbound.log_line(context, f"record_replace_later owner={owner} error={type(error).__name__}")
+        return LATER
+    if str(header["id"]) == str(found[1]["header"]["id"]):
+        return KEPT
+    await cache.replace(context, owner, bot.KIND, cast(dict[str, Any], record))
     inbound.log_line(context, f"record_replaced owner={owner}")
-    return True
+    return REPLACED
 
 
 async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, store.Poll] | None:

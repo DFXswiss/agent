@@ -206,7 +206,7 @@ def test_get_updates_with_a_result_of_the_wrong_form_is_invalid(result: object) 
 def test_send_message_sends_plain_text_without_a_link_preview() -> None:
     telegram = Telegram(ok({"message_id": 99, "chat": {"id": 42}, "text": "hello"}))
     assert call(telegram, send) == 99
-    assert telegram.body() == {"chat_id": 42, "text": "hello", "disable_web_page_preview": True}
+    assert telegram.body() == {"chat_id": 42, "text": "hello", "link_preview_options": {"is_disabled": True}}
     assert "parse_mode" not in telegram.body()
     assert telegram.requests[0].url.path == f"/bot{TOKEN}/sendMessage"
     assert telegram.requests[0].headers["content-type"] == "application/json"

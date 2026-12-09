@@ -82,6 +82,7 @@ def view(task: str | None, session: str | None, phase: str = "running") -> dict[
     return {
         "orchestrator": {
             "task_id": task,
+            "number": 1,
             "org_id": OTHER,
             "wg_id": OTHER,
             "task_state": "open",

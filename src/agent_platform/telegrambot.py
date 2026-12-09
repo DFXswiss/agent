@@ -11,8 +11,11 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   (`verified` false with the reason `unverifiable` when the record does not open, `params_invalid` when it opens to a
   body of another form; `link` and `unlink` then answer `no_telegram_bot`) - and the hub's state of the bot (`GET
   /v1/me/telegram`: `state`, `state_at`, `refused`, `blocked`; null without a bot), shown as it is.
-- `telegram connect --confirm-notice [--username NAME]`: the user's own command, run in their own terminal (the user's
-  agent never runs it and never takes a token written in the chat; the guide): the token from stdin only (trimmed;
+- `telegram connect --confirm-notice [--username NAME]`: the user's own command, run in their own terminal. An agent
+  never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only
+  exception is an account that is only an agent, whose agent runs `agent-platform telegram connect` on its own command
+  line with the token on stdin, never in a conversation (no agent takes a token written in the chat; the guide). The
+  token from stdin only (trimmed;
   never an argument, never printed or logged), checked for the form `<bot ID>:<30-64 characters>`; `--confirm-notice`
   states that the user read `NOTICE` (without it nothing is stored); a new body, `PUT /v1/me/credentials/telegram_bot`
   with the plaintext `bot_id` (a stored record is replaced): a new token of the same bot keeps the linked accounts of
@@ -345,7 +348,9 @@ def register(tree: Tree) -> None:
         "connect",
         connect,
         "connect an own Telegram bot (token on stdin) to the hosted orchestrator - the user's own command in their "
-        "own terminal, never run by an agent",
+        "own terminal. An agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason "
+        "`users_own_command`); the only exception is an account that is only an agent, whose agent runs "
+        "`agent-platform telegram connect` on its own command line with the token on stdin, never in a conversation",
         writes=True,
         example="printf '%s' \"$TOKEN\" | agent-platform telegram connect --username my_orchestrator_bot "
         "--confirm-notice",

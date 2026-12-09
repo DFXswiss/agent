@@ -339,7 +339,6 @@ function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly
     }
   }
   const confirm = async () => {
-    if (loading) return;
     setBusy(true);
     setFailure(null);
     try {

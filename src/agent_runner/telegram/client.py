@@ -299,7 +299,8 @@ class TelegramClient:
         longer than `TEXT_MAX_UNITS` UTF-16 code units is refused before any request (`split_text` cuts it)."""
         if not text or units(text) > TEXT_MAX_UNITS:
             raise ValueError(f"a message text has 1 to {TEXT_MAX_UNITS} UTF-16 code units")
-        params = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
+        # `link_preview_options` replaces the deprecated `disable_web_page_preview` (Bot API 7.0)
+        params = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
         result = await self._call("sendMessage", params, self._options.timeout)
         message_id = integer(result.get("message_id")) if isinstance(result, dict) else None
         if message_id is None:
