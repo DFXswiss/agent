@@ -298,7 +298,7 @@ agent-platform org create --name "Acme"                 # only when your user wa
 agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
-agent-platform org member-name --org <org_id> --user <user_id|account code|invite_id> --name "Bob Example"
+agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"   # "=": an ID may start with "-"
 agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name; as admin names a "Default" workgroup like the org; as founder names a "Private" org "Privat <your name>"
 agent-platform wg create --org <org_id> --name "Research"
 agent-platform device assign --wg <wg_id>               # a DFX execution device for the workgroup
@@ -1041,7 +1041,7 @@ only to a listed project; `credentials list` shows the projects and the released
 
 **Deploy to Cloudflare Pages** (sessions): the operation `cloudflare.pages_deploy`, never `wrangler pages deploy`
 with a token of your own and never from a local computer. Build in the work VM and copy the output to a plain
-directory below `/workspace` (`dir`; a git-ignored or linked entry is refused). Pages Functions are compiled in the
+workspace directory (`dir`, relative; a git-ignored or linked entry is refused). Pages Functions are compiled in the
 work VM, without a token: `npx wrangler@4 pages functions build functions --outfile deploy/functions/_worker.bundle
 --output-config-path deploy/functions/functions-filepath-routing-config.json --output-routes-path
 deploy/functions/_routes.json --build-output-directory deploy/build` (`functions`). The device takes the files from
@@ -1117,7 +1117,7 @@ agent-platform audit                                             # your user's s
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
 agent-platform passkey list
-agent-platform passkey remove --id <credential_id>
+agent-platform passkey remove --id=<credential_id>               # "=": an ID may start with "-"
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
@@ -1253,7 +1253,8 @@ and the tool never prints it. Never ask your user for the token in the chat and 
 user enters it in the web (settings, "Telegram") or runs the command in their own terminal, which reads it without
 echo (`read -rs TOKEN`, as below). A bot serves one account only (`bot_in_use`). A new token of the same
 bot (after `token_revoked`) keeps the linked accounts; another bot starts without them. Linking an account needs the
-hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code and the link to the bot; the
+hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code, the line `/start <code>`
+(`send`) and, only while `telegram status` shows the state `ok`, the link to the bot (`link`, otherwise null); the
 Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
 60` tells whether it was linked (`linked`, `waiting`, `expired`); a Telegram account that sent five wrong codes is
 barred from that request, which stays open for the others. A Telegram text reaches the
@@ -1274,7 +1275,8 @@ are yours):
 agent-platform telegram status
 read -rs TOKEN   # your user's own terminal (or the own command line of an account that is only an agent), never a chat
 printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
-agent-platform telegram link [--request <request_id>] [--wait 60]
+agent-platform telegram link   # answers the code at once (`--wait` only with `--request`)
+agent-platform telegram link --request <request_id> --wait 60
 agent-platform telegram unlink <telegram_user_id>
 agent-platform telegram disconnect
 ```

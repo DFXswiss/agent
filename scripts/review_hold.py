@@ -3,7 +3,8 @@
 
 The owner's rule of 2026-12-08: a draft without the label `CI` gets no heavy CI on a push; the heavy suites start when
 the pull request carries the label `CI` or is ready for review, and an agent sets `CI` once the defect-free Review 1
-comment of the head is posted. Light checks (`platform-static`: lint, format, types) run on every push. A run whose
+comment of the head is posted. Light checks (`platform-static`: lint, format, types; `platform-web`: lint, types,
+Vitest, build, ADR-854) run on every push; the heavy suites never start on a push to a branch (ADR-854). A run whose
 trigger is not met starts no heavy job: its jobs are skipped, never started only to fail or to be cancelled. This
 script brings that rule to the suites of `CONFIG.workflows` in two halves; the Review 1 comment is judged with the
 guard's own function, `agent_cli.a38_review.first_review_on_head_at` (the guard's record `first_on_head_at`: the oldest
@@ -13,10 +14,12 @@ only with `defects` 0):
 - **gate** (`python3 -P scripts/review_hold.py gate --output "$GITHUB_OUTPUT"`): the step `CI trigger` of the job
   `review 1` of every held workflow, run on `pull_request` from a checkout of the default branch (never the pull
   request's code) with the workflow's read-only token. It answers `released=true` when `CONFIG` of the default branch
-  is off, for a release pull request (`develop` -> `staging` or `staging` -> `main` from this repository itself,
-  ADR-758), while the release workflow is not active (then nothing would start a held run again), when the pull
+  is off, while the release workflow is not active (then nothing would start a held run again), when the pull
   request carries the label `CI`, when it is ready for review (not a draft), and when the defect-free Review 1 comment
-  of exactly the event's head exists; otherwise `released=false`, and the heavy jobs of the run are skipped. A fact it
+  of exactly the event's head exists - except for a release pull request (`develop` -> `staging` or `staging` ->
+  `main` from this repository itself, ADR-758), which only the label starts (ADR-854: it must be ready to be merged, so
+  ready is no request there); otherwise
+  `released=false`, and the heavy jobs of the run are skipped. A fact it
   cannot read fails the step, and the deciding jobs fail with it. Without `--output` it answers with its exit code as
   before ADR-823 (0 starts the run, 1 holds it), for workflow files that still call it that way.
 - **release** (`python3 -P scripts/review_hold.py release`): the release workflow (`platform-review-hold.yml`), which
@@ -27,7 +30,10 @@ only with `defects` 0):
   `CI`; once the pull request carries `CI`, is ready for review or has that comment, it re-runs the newest completed
   run of each held workflow for the current head whose step `review 1` did not run. A re-run keeps the `pull_request`
   event, its head, its read-only token and the privileges of the actor who started it, so a fork's code never runs
-  with more, and a fork's run that GitHub holds for approval never ran a gate and is never re-run here. The sweep also
+  with more, and a fork's run that GitHub holds for approval never ran a gate and is never re-run here. A release pull
+  request with the label `CI` has its held runs re-run as well; the release automation opens it
+  with the workflow token, which starts no run, so a held workflow without any run for its head is started by hand on
+  its head branch (`workflow_dispatch`) while that branch's tip is still the head (ADR-854). The sweep also
   cancels the queued and running runs whose head no open pull request has any more (`cancel_stale`, ADR-817): a closed
   pull request's runs would otherwise still take runners of the organization.
 
@@ -36,7 +42,7 @@ request cannot change it for itself. A new head is a new event, and the concurre
 runs of the older head (the owner's correction of 2026-12-08: superseded runs on GitHub are cancelled).
 
 **Delegated to the platform CI** (ADR-817): for a pull request from this repository's own branches that is not a
-release pull request (those are neither held nor delegated, and run their suites here as before), and while the
+release pull request (those are never delegated and run their suites here on request), and while the
 release workflow is active (else nothing would release a held run, and every run starts as before), the gate reads
 the commit statuses of the head (`platform_state`) before it looks at the label `CI`, ready for review or the Review 1
 comment. When the newest `agent/ci` status of the head was created by an app `CONFIG.platform_ci` names (the bot
@@ -97,7 +103,7 @@ RELEASED = "the defect-free Review 1 comment of this head exists"
 LABELLED = "the pull request carries the label CI"
 READY = "the pull request is ready for review"
 OFF = "the default branch holds no pull request CI"
-RELEASE_PULL = "the release pull request is not held"
+RELEASE_HELD = "a release pull request without the label CI"
 NO_RELEASE = "the release workflow is not active, so nothing would start a held run again"
 DELEGATED = "the platform CI passed this head (agent/ci success); its suites do not run here"
 PLATFORM = "the platform CI checks this head and has not passed it yet (agent/ci {state})"
@@ -136,8 +142,9 @@ class HoldError(Exception):
 
 @dataclass(frozen=True)
 class HoldConfig:
-    """Which workflows wait for their trigger, the workflow that releases them, and the release pull requests that
-    never wait (ADR-655 section 4): `release_pairs` names each as (base, head) of this repository's own branches.
+    """Which workflows wait for their trigger, the workflow that releases them, and the release pull requests (ADR-655
+    section 4), which are never delegated and wait only for the label `CI`, never for ready for review or a Review 1
+    (ADR-854): `release_pairs` names each as (base, head) of this repository's own branches.
     `platform_ci` names the bot accounts (`<slug>[bot]`) of the app "agent CI" whose `agent/ci` status on a head
     delegates its suites to the platform CI (ADR-817); empty: nothing is delegated."""
 
@@ -150,20 +157,27 @@ class HoldConfig:
     platform_ci: tuple[str, ...] = ()
     event_workflow: str = ""
     """The pull request event signal of the guard (`a38-pr-event.yml`): the sweep cancels its stale runs too."""
+    former_workflows: tuple[str, ...] = ()
+    """Workflows that were held and no longer are (ADR-854: `platform-web.yml`): a head pushed before still has a held
+    run of them, which the release and the sweep re-run like the runs of `workflows` once the trigger is met. They are
+    never started by hand. Remove an entry once no open pull request has such a head."""
 
 
 CONFIG = HoldConfig(
     enabled=True,
-    # platform-static (lint, format, types) is a light check and runs on every push (ADR-823)
+    # platform-static (lint, format, types, ADR-823) and platform-web (lint, types, Vitest, build, ADR-854) are light
+    # checks and run on every push
     workflows=(
         ".github/workflows/test.yml",
-        ".github/workflows/platform-web.yml",
         ".github/workflows/platform-runner.yml",
     ),
     release_workflow=".github/workflows/platform-review-hold.yml",
-    # develop -> staging -> main (ADR-758): each commit of both was reviewed in its own pull request to develop
+    # develop -> staging -> main (ADR-758): each commit of both was reviewed in its own pull request to develop; they
+    # are never delegated and start their suites only with the label CI (ADR-854)
     release_pairs=(("staging", "develop"), ("main", "staging")),
     event_workflow=".github/workflows/a38-pr-event.yml",
+    # held until ADR-854: the held runs of heads pushed before it are still re-run
+    former_workflows=(".github/workflows/platform-web.yml",),
 )
 
 
@@ -281,16 +295,22 @@ def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[
     needed."""
     if not config.enabled:
         return True, OFF
-    if event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs:
-        return True, RELEASE_PULL  # never held and never delegated: its suites run here (ADR-817)
+    # a release pull request (ADR-758) is never delegated and has no Review 1: only the label `CI` starts its suites
+    # (ADR-854; each of its commits was tested on request in its own pull request)
+    release_pull = event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs
     client = api()
     if not release_active(client, event.repo, config):
         return True, NO_RELEASE  # nothing would release a held run: also a delegated head runs its suites here
     # a head the platform CI checks is decided by its `agent/ci` alone, before the label, ready and Review 1 (ADR-817)
-    decided = _delegation(client, config, event) if config.platform_ci and event.head_repo == event.repo else None
+    own = event.head_repo == event.repo and not release_pull
+    decided = _delegation(client, config, event) if config.platform_ci and own else None
     if decided is not None:
         return decided
     pull = _pull(client, event.repo, event.number)
+    if release_pull:
+        # ready is no request here: a release pull request must be ready to be merged, and it stays open across many
+        # heads of its head branch; only the label asks for its suites (ADR-854)
+        return (True, LABELLED) if labelled(pull) else (False, RELEASE_HELD)
     # the label and ready need no comment read; only a draft without the label looks for its Review 1
     reason = triggered(pull) or (
         RELEASED if review_1_at(client, repo=event.repo, number=event.number, head=event.head, pull=pull) else ""
@@ -451,7 +471,7 @@ def _held_runs(api: Any, config: HoldConfig, *, repo: str, sha: str, head_repo: 
         and _object(run.get("head_repository"), "run head repository").get("full_name") == head_repo
     ]
     held: list[tuple[int, int]] = []
-    for path in config.workflows:
+    for path in (*config.workflows, *config.former_workflows):
         mine = [run for run in runs if run.get("path") == path]
         if not mine:
             continue
@@ -493,10 +513,12 @@ def release_pull(
     head_repo = _object(head.get("repo"), "pull request head repository").get("full_name")
     if not isinstance(sha, str) or _SHA_RE.fullmatch(sha) is None or not isinstance(head_repo, str):
         raise HoldError("pull request head unreadable")
+    base_ref = _object(pull.get("base"), "pull request base").get("ref")
+    if head_repo == repo and (base_ref, head.get("ref")) in config.release_pairs:
+        return _release_pull_request(api, config, repo=repo, pull=pull, sha=sha, dry_run=dry_run)
     held = _held_runs(api, config, repo=repo, sha=sha, head_repo=head_repo)
     # a head the platform CI checks is released by the app's `agent/ci` success alone, as its gate decides (ADR-817):
     # while that status is not `success` nothing is re-run, so no attempt is spent on a run its gate would hold again
-    base_ref = _object(pull.get("base"), "pull request base").get("ref")
     state = (
         platform_state(api, repo, sha, config.platform_ci, number=number, base_ref=str(base_ref))
         if held and config.platform_ci and head_repo == repo
@@ -510,6 +532,12 @@ def release_pull(
         released = released or state is None
     if not held or not released:
         return writes
+    return writes + _rerun(api, repo, held, dry_run)
+
+
+def _rerun(api: Any, repo: str, held: Sequence[tuple[int, int]], dry_run: bool) -> list[str]:
+    """Re-run the held runs `(id, attempt)`; one another release started already is no error."""
+    writes: list[str] = []
     for run_id, attempt in held:
         if dry_run:
             writes.append(f"dry-run:rerun:{run_id}")
@@ -521,6 +549,50 @@ def release_pull(
             writes.append(f"rerun:{run_id}:already")
         else:
             raise HoldError(f"re-run of workflow run {run_id} answered HTTP {status}")
+    return writes
+
+
+def _has_run(api: Any, repo: str, path: str, sha: str) -> bool:
+    """Whether the workflow `path` has any run, of any event, for the commit `sha`: GitHub's count of that workflow's
+    runs for the commit (one read), so the runs of other workflows on the same commit - the default branch's tip
+    carries every comment, schedule and status run - never hide one."""
+    name = path.rsplit("/", 1)[-1]
+    data = _object(api.get_json(f"/repos/{repo}/actions/workflows/{name}/runs?head_sha={sha}&per_page=1"), "run list")
+    total = data.get("total_count")
+    if type(total) is not int:
+        raise HoldError(f"the run count of {name} is unreadable")
+    return total > 0
+
+
+def _release_pull_request(
+    api: Any, config: HoldConfig, *, repo: str, pull: Mapping[str, Any], sha: str, dry_run: bool
+) -> list[str]:
+    """A release pull request (ADR-758) whose label `CI` is set (ADR-854; ready for review is no request for it): never
+    a Review 1 and never the platform CI. Its held runs are re-run. The release automation opens it with the workflow
+    token, which starts no run, so a held workflow without any run for the head - of any event, also a manual one - is
+    started by hand on the head branch (`workflow_dispatch`), and only while that branch's tip is still the head: a
+    manual run tests the tip, and its check runs land on the head."""
+    if not labelled(pull):
+        return []
+    head_ref = _object(pull.get("head"), "pull request head").get("ref")
+    writes = _rerun(api, repo, _held_runs(api, config, repo=repo, sha=sha, head_repo=repo), dry_run)
+    missing = [path for path in config.workflows if not _has_run(api, repo, path, sha)]
+    if not missing:
+        return writes
+    ref = _object(api.get_json(f"/repos/{repo}/git/ref/heads/{head_ref}"), "head branch")
+    if _object(ref.get("object"), "head branch object").get("sha") != sha:
+        return writes  # the branch moved on: its new head gets a pull request event of its own
+    for path in missing:
+        name = path.rsplit("/", 1)[-1]
+        if dry_run:
+            writes.append(f"dry-run:dispatch:{name}")
+            continue
+        status, _data, _headers = api.request(
+            "POST", f"/repos/{repo}/actions/workflows/{name}/dispatches", body={"ref": head_ref}
+        )
+        if status != 204:
+            raise HoldError(f"manual run of {name} on {head_ref} answered HTTP {status}")
+        writes.append(f"dispatch:{name}")
     return writes
 
 
@@ -586,10 +658,15 @@ class OpenPull:
     base: str = ""
     """Its base branch ("" when GitHub names none)."""
     triggered: bool = False
-    """It carries the label `CI` or is ready for review (`triggered`)."""
+    """It carries the label `CI` or is ready for review (`triggered`); a release pull request only with the label
+    (ADR-854)."""
+    release: bool = False
+    """It is a release pull request of `HoldConfig.release_pairs` (ADR-758): never delegated, no Review 1 (ADR-854)."""
 
 
-def _open_pulls(api: Any, repo: str, *, strict: bool = False) -> list[OpenPull]:
+def _open_pulls(
+    api: Any, repo: str, *, strict: bool = False, release_pairs: Sequence[tuple[str, str]] = ()
+) -> list[OpenPull]:
     """Every open pull request; one whose head, number or author cannot be read is left out, or with `strict` (a write
     depends on the list being complete) ends the read with `HoldError`."""
     found: list[OpenPull] = []
@@ -602,7 +679,10 @@ def _open_pulls(api: Any, repo: str, *, strict: bool = False) -> list[OpenPull]:
             own = isinstance(source, Mapping) and source.get("full_name") == repo
             base = pull.get("base")
             ref = base.get("ref") if isinstance(base, Mapping) else None
-            found.append(OpenPull(sha, number, author, own, ref if isinstance(ref, str) else "", bool(triggered(pull))))
+            base_ref = ref if isinstance(ref, str) else ""
+            release = own and (base_ref, head.get("ref")) in release_pairs
+            met = labelled(pull) if release else bool(triggered(pull))
+            found.append(OpenPull(sha, number, author, own, base_ref, met, release))
         elif strict:
             raise HoldError("an open pull request is unreadable")
     return found
@@ -629,7 +709,7 @@ def _completed_runs(api: Any, repo: str, path: str) -> list[Mapping[str, Any]]:
 def _newest_runs(api: Any, config: HoldConfig, repo: str, heads: Mapping[str, object]) -> dict[str, list[Any]]:
     """Head SHA -> the newest completed run of each held workflow for that head, newest first."""
     newest: dict[tuple[str, str], Mapping[str, Any]] = {}
-    for path in config.workflows:
+    for path in (*config.workflows, *config.former_workflows):
         for run in _completed_runs(api, repo, path):
             sha = run.get("head_sha")
             if isinstance(sha, str) and sha in heads:
@@ -684,18 +764,20 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
     Pull requests with the newest runs come first; the reads are bounded by `SWEEP_READS` and the names by
     `SWEEP_PULLS`, so a pull request whose runs are all released never takes a place: every read shares the
     repository's hourly token quota with the guard. A read that fails names the pull request, so its release names the
-    error."""
-    heads = {pull.sha: pull for pull in _open_pulls(api, repo)}
+    error. A release pull request with the label `CI` of which a held workflow never ran on the head is named as well
+    (`_unstarted_releases`, ADR-854), so a start by hand that failed is tried again; it is checked first, so the held
+    drafts never spend its reads."""
+    heads = {pull.sha: pull for pull in _open_pulls(api, repo, release_pairs=config.release_pairs)}
     by_head = _newest_runs(api, config, repo, heads)
     budget = _Budget(SWEEP_READS)
-    numbers: list[int] = []
+    numbers = _unstarted_releases(api, config, repo, list(heads.values()), budget=budget, room=SWEEP_PULLS)
     for sha in sorted(by_head, key=lambda head: _run_key(by_head[head][0]), reverse=True):
         if len(numbers) >= SWEEP_PULLS or budget.left <= 0:
             break
         pull = heads[sha]
         if not _any_held(api, repo, by_head[sha], budget):
             continue
-        if config.platform_ci and pull.own:
+        if config.platform_ci and pull.own and not pull.release:
             if not budget.take(_PLATFORM_READS):
                 break
             try:
@@ -707,8 +789,9 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
                 if state == "success":
                     numbers.append(pull.number)
                 continue
-        if pull.triggered:
-            numbers.append(pull.number)
+        # a release pull request has no Review 1: only the label starts it (ADR-854)
+        if pull.triggered or pull.release:
+            numbers.extend([pull.number] if pull.triggered else [])
             continue
         if not budget.take():
             break
@@ -719,7 +802,32 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
             continue
         if any(_candidate(item, sha, pull.author) for item in comments):
             numbers.append(pull.number)
-    return sorted(numbers)
+    return sorted(set(numbers))
+
+
+def _unstarted_releases(
+    api: Any, config: HoldConfig, repo: str, pulls: Sequence[OpenPull], *, budget: _Budget, room: int
+) -> list[int]:
+    """Release pull requests with the label `CI` of which a held workflow has no run at all for the head (ADR-854): its
+    start by hand failed, or its signal was lost; their release starts them again. One count read per workflow from the
+    sweep's budget; a count it cannot read names the pull request, so its release names the error."""
+    found: list[int] = []
+    for pull in pulls:
+        if len(found) >= room:
+            break
+        if not (pull.release and pull.triggered):
+            continue
+        for path in config.workflows:
+            if not budget.take():
+                return found
+            try:
+                started = _has_run(api, repo, path, pull.sha)
+            except (HoldError, GuardError):
+                started = False
+            if not started:
+                found.append(pull.number)
+                break
+    return found
 
 
 def _comment_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
@@ -890,6 +998,12 @@ def main(
                         f"{HELD} (`{event.head}`): the heavy jobs are skipped. Set the label `{LABEL}`, mark the pull "
                         "request ready for review, or post the defect-free Review 1 comment; platform-review-hold "
                         "then starts this run again.",
+                    )
+                elif not passed and reason == RELEASE_HELD:
+                    _summary(
+                        environ,
+                        f"{RELEASE_HELD} (`{event.head}`): the heavy jobs are skipped. Set the label `{LABEL}`; "
+                        "platform-review-hold then starts this run again (ADR-854).",
                     )
                 elif not passed:
                     _summary(

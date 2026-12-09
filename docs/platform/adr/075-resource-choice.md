@@ -337,11 +337,20 @@ counts as "no limit" (the behaviour before this ADR).
 >   `PUT /v1/workgroups/{wg}/placement`) is refused `409 placement_invalid` with the pointer of `device_id`, so nobody
 >   pins work to a device that is closed. The workgroup default's stored device sent again with the same `PUT` (the
 >   web dialog and `agent-platform wg placement --vm-per-task` do so when only `vm_per_task` changes) is no new choice
->   and is kept; a task's own choice sent again is refused. Opening the device re-runs the scheduler for its
+>   and is kept; so is that device as the `placement` of `POST /v1/tasks` (the person picks it again in the web
+>   composer, or another client such as the agent tool sends it): the task is created and waits `placement_offline`.
+>   The composer's untouched preselection sends no `placement`, and the hub applies its default itself (06-web.md
+>   §4.1). A task's own choice sent again is refused.
+>   Opening the device re-runs the scheduler for its
 >   workgroups (signal `device.pause`).
 > - **Untouched:** sessions that run there, prompts to them, resumes on their own VM, work VMs, test runs and browsers
 >   of running sessions. A new subagent starts on its parent's device as before (`agent_hub.operations.children`
 >   creates it there without the scheduler), also on a closed device: it belongs to work that already runs.
+  *Changed 2026-12-08 by ADR-631 §7 (implementation step 4, #675): this holds while the hub switch
+  `AGENT_HUB_CAPACITY_MOVE` is off. With it on, `agent_hub.operations.children` asks
+  `agent_hub.operations.placement.device_for`, which takes the scheduler's candidates: a closed parent device counts as
+  offline there and so has no room, and a new subagent goes to another device with room; with none it still starts on
+  its parent's device, also a closed one.*
 > - **The reason travels with the device row.** The backup export of an organization takes whole `hub.device` rows,
 >   so the operator's reason is part of every organization's export of that device; an operator writes no
 >   confidential text into it (04-crypto.md §7 lists it as plaintext the hub sees).

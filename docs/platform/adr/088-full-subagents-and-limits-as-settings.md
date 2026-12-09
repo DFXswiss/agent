@@ -61,7 +61,8 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   `instruction_id` while that turn runs; `idle`/`suspended` with `final_text`, `finished_at` and `instruction_id` once
   it ended; `stopped` with the last turn's `final_text`; `failed`. `wait_seconds` waits for the end of the newest
   instruction's turn (or of the child). The text is read from the outbox as before (ADR-038), so a turn read an hour or
-  more after it ended answers an empty `final_text`.
+  more after it ended answers an empty `final_text` (a child on another device, ADR-631 §7, keeps it readable while it
+  lives and until an hour after it ended).
 - **Rights** are the parent's (A1): the instructing human of a child's turn is the acting user of the instruction that
   turn works on - set when the child accepts the instruction's prompt (prompt ID = operation ID), like the turn actor of
   a main session - and it decides the child's reads (ADR-089), its operations' `triggered_by` and its personal

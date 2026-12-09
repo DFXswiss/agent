@@ -26,7 +26,7 @@ from typing import Any, cast
 
 import psycopg
 
-from agent_hub.backup.tables import RULE_BY_TABLE, schema_tables
+from agent_hub.backup.tables import EXCLUDED_APPEND_ONLY, RULE_BY_TABLE, schema_tables
 from agent_hub.config import HubConfig
 from agent_hub.registry import PROJECTION_REBUILDERS, merge_mappings
 
@@ -67,11 +67,14 @@ def call(rebuilder: Rebuilder, connection: Connection, config: HubConfig) -> int
 
 
 def mutable_tables(connection: Connection) -> list[str]:
-    """The tables of the schema the hub can change, sorted: not append-only and not `schema_version` (migrations)."""
+    """The tables of the schema the hub can change, sorted: not append-only (by its rule or `EXCLUDED_APPEND_ONLY`) and
+    not `schema_version` (migrations)."""
     return sorted(
         name
         for name in schema_tables(connection)
-        if name != "schema_version" and not (name in RULE_BY_TABLE and RULE_BY_TABLE[name].append_only)
+        if name != "schema_version"
+        and name not in EXCLUDED_APPEND_ONLY
+        and not (name in RULE_BY_TABLE and RULE_BY_TABLE[name].append_only)
     )
 
 

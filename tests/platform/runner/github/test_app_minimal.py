@@ -333,13 +333,22 @@ def test_each_ref_move_of_a_workflow_change_needs_workflows(store_dsn: str, star
 
 
 @pytest.mark.parametrize(
-    "gate", ["none", "checks_green", "agent_ci", "separate_duties", "passed_verdicts", "github_approvals"]
+    "gate", ["none", "checks_green", "agent_ci", "separate_duties", "passed_verdicts", "github_approvals", "migrations"]
 )
 def test_a_merge_needs_each_permission_its_gates_read(
     store_dsn: str, start_github: Any, tmp_path: Path, gate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """`migrations`: the base declares a series and the pull request adds a migration, so the migration check of the
+    merge (ADR-855) reads the pull request's files (`pull_requests`)."""
     data = world_with()
     github = start_github(world=with_base_checks(data) if gate == "agent_ci" else data)
+    if gate == "migrations":
+        advance(
+            github,
+            "main",
+            {".agent/migrations.json": '{"series": [{"name": "db", "dir": "db"}]}', "db/0001_a.sql": "x"},
+        )
+        advance(github, "feature", {"db/0002_b.sql": "y"})
     head = repo(github).refs["refs/heads/feature"]
     repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
     repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
@@ -357,6 +366,7 @@ def test_a_merge_needs_each_permission_its_gates_read(
         "separate_duties": frozenset({"pull_requests"}),
         "passed_verdicts": frozenset({"pull_requests"}),  # the pull request's commits, against the verdicts' heads
         "github_approvals": frozenset({"pull_requests"}),
+        "migrations": frozenset({"pull_requests"}),
     }.get(gate, frozenset())
     if gate == "passed_verdicts":
         with_reviews(monkeypatch)

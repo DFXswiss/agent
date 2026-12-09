@@ -3,9 +3,10 @@
 `triggered_by` of `hub.operation` and `hub.session` is the person whose instruction the row follows from: for an
 operation the acting user the runner stamped on the turn (`POST /v1/device/operations`; for a typed turn the attached
 writer, a guess), for a main session the author of the prompt it was created for, for a child session the triggering
-person of the `subagent.request` that created it - for a request of a typed turn that is the attached writer as the
-runner reported it, kept on the child's row and in its `session.requested` audit row for the audit only: the child
-itself takes no person from it (the runner's `acting.stamp`, `subagents.turns.passed_on`). That person decides no
+person of the `subagent.request` that created it - nobody for a request of a typed turn: the runner reports no
+`triggered_by` for a typed `subagent.request` or `subagent.instruct` (`operations.register.CHILD_TYPES`), because a
+child on another device takes its person from here (ADR-631 section 7) and a typed turn's writer is a guess no child
+gets (ADR-636 point 5). That person decides no
 right: a session acts as the agent of its task, so what it may read and use follows from the task owner and the task's
 workgroup (ADR-636, which replaces the intersection of KOR-45).
 

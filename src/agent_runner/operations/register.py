@@ -15,7 +15,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `invalid.type` (a guest-rejected request may name anything; the params event keeps the exact type);
 - `requested_at` of the journal record when it is a contract time, else the device time;
 - `triggered_by` (KOR-47, ADR-078 sections 2 and 6): the acting user stamped at the receipt (`operation.actor_id`,
-  `credentials.acting`, HOT-14), for the audit only (KONZEPT E-70, ADR-636); left out without one;
+  `credentials.acting`, HOT-14), for the audit only (KONZEPT E-70, ADR-636); left out without one, and left out for
+  a `subagent.request` or `subagent.instruct` of a typed turn (`CHILD_TYPES`): the hub hands that person to a child
+  on another device (ADR-631 section 7, `subagents.remote`), and a typed turn's writer is a guess that is never passed
+  on to a child (ADR-636 point 5, as `subagents.turns.passed_on` for a child on this device);
 - `github_identity`: for `github.*` types the identity the pre-check resolved, for `subagent.request` the child
   session's identity of its parameter (`attribution`); left out without one;
 - `child_profile` (KOR-51, ADR-094 section 3): for `subagent.request` the profile its parameter `profile` names, as
@@ -67,6 +70,8 @@ from agent_runner.sync.seal import Sealer, check_draft
 
 TARGET = "/v1/device/operations"
 INVALID_TYPE = "invalid.type"
+CHILD_TYPES = frozenset({"subagent.request", "subagent.instruct"})
+"""The types whose `triggered_by` becomes the person of a child's instruction (module docstring)."""
 TYPE_RE = re.compile(r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$")
 TYPE_MAX = 64
 TIME_RE = re.compile(
@@ -110,6 +115,10 @@ class Decision:
     """HTTP status of a `refused` request."""
     request_task_id: str | None = None
     """`person.request` (ADR-351): the task the hub captured for the person."""
+    handed_to: str | None = None
+    """`test.run` with `workspace_copy` (ADR-631 section 8): the device the hub handed the run to."""
+    child_elsewhere: bool = False
+    """`subagent.request` (ADR-631 section 7): the hub placed the child on another device."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -203,7 +212,7 @@ async def build(
         "type": plain_type(op.type),
         "requested_at": op.requested_at if TIME_RE.fullmatch(op.requested_at) else at,
     }
-    if op.actor_id is not None:
+    if op.actor_id is not None and not (op.actor_typed and op.type in CHILD_TYPES):
         body["triggered_by"] = op.actor_id
     chosen = noted.get("github_identity")
     if isinstance(chosen, str) and (op.type.startswith("github.") or op.type == "subagent.request"):
@@ -286,8 +295,14 @@ DECISION_FIELDS = frozenset(
         "child_session_id",
         "child_profile",
         "request_task_id",
+        "handed_to",
+        "child_elsewhere",
     }
 )
+ACCEPTED_FIELDS = frozenset(
+    {"state", "replayed", "child_session_id", "child_profile", "request_task_id", "handed_to", "child_elsewhere"}
+)
+"""The fields of an `accepted` decision."""
 
 
 def parse_decision(data: Mapping[str, object]) -> Decision:
@@ -297,17 +312,22 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
     if state not in STATES or extra or ("replayed" in data and not isinstance(data["replayed"], bool)):
         raise ValueError("decision")
     if state == "accepted":
-        if set(data) - {"state", "replayed", "child_session_id", "child_profile", "request_task_id"}:
+        if set(data) - ACCEPTED_FIELDS:
             raise ValueError("decision")
         child = data.get("child_session_id")
         named = "child_profile" in data
         captured = data.get("request_task_id")
+        elsewhere = data.get("child_elsewhere")
+        if elsewhere is not None and (elsewhere is not True or child is None):
+            raise ValueError("decision")  # the contract's const true, only with the child
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
             child_profile=parse_profile(data.get("child_profile")) if named else None,
             child_profile_named=named,
             request_task_id=None if captured is None else _uuid(captured),
+            handed_to=None if data.get("handed_to") is None else _uuid(data.get("handed_to")),
+            child_elsewhere=elsewhere is not None,
         )
     if state == "duplicate":
         original = data.get("original")

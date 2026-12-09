@@ -102,3 +102,26 @@ def test_a_typed_turn_runs_mail_and_test_runs_like_a_prompt_and_names_the_writer
         assert executed == [("mail.find", BOB), ("test.run", BOB), ("test.run", None)]
 
     run(rig, body)
+
+
+def test_a_typed_turn_registers_its_subagent_request_without_the_writer(rig: Rig) -> None:
+    """ADR-636 point 5, ADR-631 section 7: the hub hands the `triggered_by` of a `subagent.request` or
+    `subagent.instruct` to a child on another device, so a typed turn's guess is not reported for them
+    (`register.CHILD_TYPES`); its other operations still name the writer for the audit."""
+
+    async def body(env: Any) -> None:
+        async def executor(_ctx: Any) -> dict[str, Any]:
+            return {}
+
+        kit = await setup(env, executors={"mail.find": executor, "subagent.request": executor})
+        typed = Typed(kit, await kit.session(actor=None))
+        kit.hub.decisions.append({"state": "accepted", "child_session_id": uuid7()})
+        with attached.writing(typed.sid, BOB):
+            await typed.typed()
+            child = await typed.run("subagent.request", {"purpose": "Review", "prompt": "Review PR 7."})
+            assert (child.state, child.actor_id, child.actor_typed) == ("succeeded", BOB, True), child.answer
+            assert "triggered_by" not in kit.hub.requests[-1]
+            await typed.run("mail.find", MAIL)
+            assert kit.hub.requests[-1]["triggered_by"] == BOB
+
+    run(rig, body)

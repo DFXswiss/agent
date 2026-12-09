@@ -464,7 +464,9 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
   hold, because each of its commits was reviewed in its own pull request.
 - DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823): a draft without the label `CI` runs only the
-  light checks (lint, format, types); the jobs that test something are skipped - no failure, no defect of the change -
+  light checks (lint, format, types, and since its ADR-854 the web client's unit tests and build; the heavy suites
+  never start on a push to a branch or on a schedule); the jobs that test something are skipped - no failure, no
+  defect of the change -
   until the pull request carries the label `CI` or is ready for review. Post the defect-free Review 1 comment: the
   workflow `platform-review-hold` then sets `CI` and starts the held run again by itself; from then on every push runs
   the heavy checks, and a new head cancels the runs of the old one. Do not re-run a held run yourself.
@@ -483,16 +485,12 @@ the first file is written in `repos/<owner>/<name>`, are:
 Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
 repository's own rules make it ready. A task that only reads or researches opens no pull request; bring build
 output, logs or reports of such a task back outside `repos/`, because every `workvm_sync` from the work VM into a
-checkout counts as a change, also one that brought nothing back. When you first
-write a file in a checkout (also with `workvm_sync` from the work VM), or request a `github.commit` that changes files
-and is not refused (also one still pending), and no pull request of this task is known to your session for that
-repository, the platform tells you at once with a session notice to open the draft now (the empty initial commit of
-step 2 is no change). Ten minutes after that first change the open task is marked "no PR" in the task list for the
+checkout counts as a change, also one that brought nothing back. Ten minutes after the first change of a checkout (a
+file written there, also with `workvm_sync` from the work VM, or a `github.commit` that changes files and is not
+refused; the empty initial commit of step 2 is no change) the open task is marked "no PR" in the task list for the
 people of the workgroup, while it has no linked pull request of its own that is open or merged (a pull request linked
-to another task does not count). If the task already has a pull request your
-session does not know (opened on another VM, or by a person), request `github.create_pull_request` with its head and
-base once more: it answers `duplicate` with that pull request. The repository's own rules on pull requests
-(`CONTRIBUTING.md` and the documents it names) apply in addition.
+to another task does not count). The repository's own rules on pull requests (`CONTRIBUTING.md` and the documents it
+names) apply in addition.
 
 ## A moved target branch is never a reason to wait
 
@@ -665,8 +663,8 @@ workgroup.
 
 ## Hosted orchestrator
 
-When the context of this session says that it is a hosted orchestrator of the user (the user may have several, each a
-task of its own, next to local ones), you do nothing yourself: you only
+When the context of this session says that it is a hosted orchestrator of the user (a user has one hosted
+orchestrator, a task of its own, next to local ones, ADR-763), you do nothing yourself: you only
 capture tasks and manage other sessions. The tools of the MCP server `orchestrator` act for the user on
 agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
 

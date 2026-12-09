@@ -135,7 +135,7 @@ TABLES = {
         "bound_family",
         "bound_model_id",
         "model_crossed",
-        # 0079_session_turn_typed (ADR-636): the current turn holds text typed into the pane
+        # 0081_session_turn_typed (ADR-636): the current turn holds text typed into the pane
         "turn_typed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
@@ -193,7 +193,7 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
-        # 0080_operation_actor_typed (ADR-636): the operation came from a typed turn
+        # 0082_operation_actor_typed (ADR-636): the operation came from a typed turn
         "actor_typed",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
@@ -289,7 +289,7 @@ TABLES = {
     "operator_binding": ["session_id", "file_name", "bound_at"],
     "billing_meter": ["vm_id", "measured_through"],
     "operator_origin": ["session_id", "bound_at"],
-    # actor_id: 0040; actor_typed: 0081_continuation_actor_typed (ADR-636)
+    # actor_id: 0040; actor_typed: 0083_continuation_actor_typed (ADR-636)
     "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
     # 0022 (KOR-50, ADR-081 sections 2-4): used-up and refused accesses, the model pauses of main sessions
     "access_limit": ["access_key", "kind", "until", "readable", "limited_at", "identity"],
@@ -305,10 +305,10 @@ TABLES = {
         "suspended",
         "resumed_at",
         "actor_id",  # 0040 (HOT-28)
-        "actor_typed",  # 0081_continuation_actor_typed (ADR-636)
+        "actor_typed",  # 0083_continuation_actor_typed (ADR-636)
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
-    # 0081_continuation_actor_typed (ADR-636): whether that turn was typed
+    # 0083_continuation_actor_typed (ADR-636): whether that turn was typed
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
@@ -519,7 +519,33 @@ TABLES = {
         "turn_ceiling",
         "ceiling_message",
         "result_message",
+        # 0079_remote_children (ADR-631 section 7): the model a child placed here for a parent elsewhere requested
+        "requested_model",
     ],
+    # 0079_remote_children (ADR-631 section 7): children on another device than their parent
+    "remote_child": [
+        "session_id",
+        "parent_id",
+        "task_id",
+        "org_id",
+        "wg_id",
+        "operation_id",
+        "created_at",
+        "state",
+        "ended_at",
+    ],
+    "remote_child_event": [
+        "event_id",
+        "session_id",
+        "kind",
+        "turn_end",
+        "instruction_id",
+        "scope_seq",
+        "author_sig",
+        "sealed",
+        "received_at",
+    ],
+    "child_params": ["event_id", "operation_id", "org_id", "wg_id", "session_id", "author_sig", "sealed", "kept_at"],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],
     # 0033 (KOR-71, ADR-092): renewals not yet confirmed by the hub (ciphertext only)

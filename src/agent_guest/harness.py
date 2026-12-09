@@ -132,9 +132,9 @@ ANALYSIS_BRIEF = (
 )
 
 ORCHESTRATOR_PROFILE = "orchestrator"
-"""The built-in rights profile of a hosted orchestrator of the user (ADR-320 section 3; any number, ADR-432)."""
+"""The built-in rights profile of a hosted orchestrator of the user (ADR-320 section 3; one per user, ADR-763)."""
 ORCHESTRATOR_BRIEF = (
-    "This session is a hosted orchestrator of the user (the user may have several, next to local ones). Follow the"
+    "This session is a hosted orchestrator of the user (a user has one, ADR-763, next to local ones). Follow the"
     ' section "Hosted orchestrator" of the rules: you only'
     " capture tasks and manage other sessions through the tools of the MCP server orchestrator and do no other work"
     " yourself. A new directive of the user becomes a task at once, with the user's words verbatim. You make the"

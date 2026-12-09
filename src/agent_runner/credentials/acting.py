@@ -55,7 +55,7 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   wait; both survive a restart of the daemon in their pause rows) is no new instruction of a person, but it continues
   the turn of one. The pause records the acting user of the interrupted turn (`TURN_ACTOR`: the session's
   `turn_actor` when the pause is recorded, NULL when that turn had none) and whether that turn was typed
-  (`TURN_TYPED`, runner migration `0081_continuation_actor_typed`); before the prompt is handed to the guest,
+  (`TURN_TYPED`, runner migration `0083_continuation_actor_typed`); before the prompt is handed to the guest,
   `continuation` stores both with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes that person
   the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the session it
   was written for - and the continuation of a typed turn a typed turn again, so the audit keeps its writer while a
@@ -229,7 +229,7 @@ async def prompt_accepted(
     the pane - a prompt ID that names neither a delivery nor a continuation of this session, the `typed_prompt` of
     `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
     (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
-    `0079_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
+    `0081_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
