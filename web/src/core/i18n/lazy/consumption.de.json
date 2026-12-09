@@ -99,7 +99,7 @@
   "decision.own.subscription": "Läuft auf dem eigenen Abo des Besitzers.",
   "decision.own.api_key": "Läuft auf dem eigenen API-Schlüssel des Besitzers.",
   "decision.platform": "Läuft auf dem DFX-Plattformzugang.",
-  "decision.waits.subscription": "Das eigene Abo des Besitzers, auf das sie wartet, ist aufgebraucht.",
+  "decision.waits.subscription": "Das eigene Abo des Besitzers, auf das sie wartet, ist aufgebraucht oder deckt ihr Modell gerade nicht ab.",
   "decision.waits.platform": "Der DFX-Plattformzugang, auf den sie wartet, ist aufgebraucht.",
   "decision.none": "Kein Modellzugang: kein Abo kam in Frage.",
   "decision.wait": "Wartet bis {at} auf Modellkontingent.",

@@ -1291,7 +1291,9 @@ DECISION_TEXTS = {
     "decision.own.subscription": "Runs on the owner's own subscription.",
     "decision.own.api_key": "Runs on the owner's own API key.",
     "decision.platform": "Runs on DFX platform access.",
-    "decision.waits.subscription": "The owner's own subscription, which it waits on, is used up.",
+    "decision.waits.subscription": (
+        "The owner's own subscription, which it waits on, is used up or does not cover its model right now."
+    ),
     "decision.waits.platform": "DFX platform access, which it waits on, is used up.",
     "decision.none": "No model access: no subscription was eligible.",
     "decision.wait": "Waits for model quota until {at}.",
@@ -1324,7 +1326,10 @@ OWN_KINDS = ("subscription", "api_key")
 """The access kinds of the owner's own access with a sentence (`decision.own.<kind>`)."""
 WAITED_KINDS = ("subscription", "platform")
 """The access kinds without a chosen subscription a session can wait on (`decision.waits.<kind>`): the hub orders a
-wait only on a used-up access - the owner's own subscription or DFX access; an API key is never used up."""
+wait only on an access with a release time - the owner's own subscription, which is used up or refused the
+session's model for a time (`agent_hub.models.access.own_step`), or DFX access, which is used up; an API key never
+is. The decision names no cause for an own access (it has no candidate), so the sentence of the own subscription
+says both."""
 
 
 def _number(value: object) -> bool:
@@ -1404,9 +1409,10 @@ def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
 
 def _kind_text(found: dict[str, Any]) -> str:
     """`access_text` of an order that names no subscription of the organization: a session that waits on its
-    owner's own subscription or on DFX access says that this access is used up, never that it runs on it
-    (`WAITED_KINDS`); else the sentence of DFX access or of the owner's own access; and a session without an access
-    says the error catalog's text for the hub's reason (`NO_ACCESS_TEXTS`), else `decision.none`."""
+    owner's own subscription or on DFX access says why it waits on that access - the own subscription is used up
+    or does not cover its model right now, DFX access is used up -, never that it runs on it (`WAITED_KINDS`); else
+    the sentence of DFX access or of the owner's own access; and a session without an access says the error
+    catalog's text for the hub's reason (`NO_ACCESS_TEXTS`), else `decision.none`."""
     kind = found["kind"]
     if found["wait"] is not None and kind in WAITED_KINDS:
         return _said(f"waits.{kind}")

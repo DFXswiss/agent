@@ -99,7 +99,7 @@
   "decision.own.subscription": "Runs on the owner's own subscription.",
   "decision.own.api_key": "Runs on the owner's own API key.",
   "decision.platform": "Runs on DFX platform access.",
-  "decision.waits.subscription": "The owner's own subscription, which it waits on, is used up.",
+  "decision.waits.subscription": "The owner's own subscription, which it waits on, is used up or does not cover its model right now.",
   "decision.waits.platform": "DFX platform access, which it waits on, is used up.",
   "decision.none": "No model access: no subscription was eligible.",
   "decision.wait": "Waits for model quota until {at}.",

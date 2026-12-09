@@ -52,8 +52,9 @@ function accessText(
     const key = found.inFlight ? 'flight' : found.mostFree ? 'most' : 'kept';
     return t(`consumption.decision.chosen.${key}`, { name: name(chosen), free: freeText(chosen.freePercent) });
   }
-  // the hub orders a wait only on a used-up access - the owner's own subscription or DFX access; an API key is never
-  // used up -, and the session does not run on it
+  // the hub orders a wait only on an access with a release time - the owner's own subscription (used up, or it
+  // refused the session's model for a time: the decision names no cause for an own access, so its sentence says
+  // both) or DFX access (used up); an API key never is -, and the session does not run on it
   if (found.wait !== null && (kind === 'subscription' || kind === 'platform'))
     return t(`consumption.decision.waits.${kind}`);
   if (kind === 'platform') return t('consumption.decision.platform');

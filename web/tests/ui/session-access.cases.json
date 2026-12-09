@@ -156,8 +156,20 @@
       "chosen": null,
       "more": { "source": "own", "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": true } },
       "key": "decision.waits.subscription",
-      "text": "The owner's own subscription, which it waits on, is used up.",
+      "text": "The owner's own subscription, which it waits on, is used up or does not cover its model right now.",
       "wait": "decision.wait.dfx"
+    },
+    {
+      "name": "a wait on the owner's own subscription that refused the model (the decision names no cause of an own access: the same sentence, never 'used up' alone)",
+      "chosen": null,
+      "more": {
+        "trigger": "observation",
+        "source": "own",
+        "wait": { "until": "2026-12-04T14:05:00.000Z", "dfx_choice": false }
+      },
+      "key": "decision.waits.subscription",
+      "text": "The owner's own subscription, which it waits on, is used up or does not cover its model right now.",
+      "wait": "decision.wait"
     },
     {
       "name": "a wait on DFX access",
