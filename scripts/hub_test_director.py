@@ -165,12 +165,15 @@ class BusPublisher:
     """Publishes every frame and hint of this process on the hub's bus channel (like another hub process).
 
     As in a hub process (`agent_hub.stream.bus.Bus`), `publish` only queues the message and one sender thread sends the
-    queue in batches of up to `SEND_BATCH` on one pooled connection, pipelined, so a caller never waits for the database
-    and the sender keeps up with the live load of the volume gate (`POST /volume/live`, 200 events per second with a
-    hint to each of the org's 150 devices: about 30 000 messages per second). One connection and transaction per message
-    held that load to about 5 events per second. Every frame goes on the bus, the browser frames of events included:
-    the volume chat (`web/e2e/volume/task-chat.spec.ts`) misses chat kinds without them. The hub's `Bus` itself is not
-    used because it also starts a listener that would read every message of the run in this process.
+    queue in batches of up to `SEND_BATCH` on one pooled connection (here with one pipelined `executemany`), so a
+    caller never waits for the database and the sender keeps up with the live load of the volume gate
+    (`POST /volume/live`, 200 events per second with a hint to each of the org's 150 devices: about 30 000 messages per
+    second). One connection and transaction per message held that load to about 5 events per second. The hub's `Bus`
+    itself is not used because it also starts a listener that would read every message of the run in this process.
+
+    A known deviation from a hub process: `StreamService.publish` (`agent_hub/stream/service.py`) leaves the browser
+    frames of events to `hub_events`, this double also puts them on the bus, as it always did. Without them the volume
+    chat (`web/e2e/volume/task-chat.spec.ts`) misses chat kinds - an open finding of its own, not a requirement.
     """
 
     def __init__(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:

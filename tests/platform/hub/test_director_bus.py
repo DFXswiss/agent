@@ -1,8 +1,9 @@
 """The bus publisher of the web suite's device double (`scripts/hub_test_director.py`, `BusPublisher`): `publish`
-returns at once, one sender thread sends every message - the browser frames of events included - in order on the hub's
-bus channel in batches of up to `SEND_BATCH` per connection, as the hub's own bus sender, and a batch that cannot be
-sent is reported while the next one is still sent. One connection and transaction per message held the volume gate's
-live load to about 5 events per second. Every test that sends uses a real PostgreSQL."""
+returns at once, one sender thread sends every message - the browser frames of events included, a known deviation from
+a hub process - in order on the hub's bus channel in batches of up to `SEND_BATCH` per connection, as the hub's own bus
+sender, and a batch that cannot be sent is reported while the next one is still sent. One connection and transaction
+per message held the volume gate's live load to about 5 events per second. Every test that sends uses a real
+PostgreSQL."""
 
 from __future__ import annotations
 
@@ -95,8 +96,9 @@ def test_publish_returns_at_once_and_every_message_arrives_in_order_in_batches(
 
 
 def test_the_browser_frames_of_events_go_on_the_bus_too(director: ModuleType, migrated_db: HubDatabase) -> None:
-    # unlike a hub process, the double puts the browser frames of its events on the bus as well: the volume chat
-    # (web/e2e/volume/task-chat.spec.ts) misses chat kinds without them
+    # pins a known deviation from a hub process (StreamService.publish leaves these frames to hub_events), not a
+    # requirement: the double keeps putting them on the bus while the volume chat misses chat kinds without them
+    # (web/e2e/volume/task-chat.spec.ts, an open finding)
     org = uuid.uuid4()
     frames = sorted({EVENT_FRAME, *WATCHED_FRAMES})
     with (
