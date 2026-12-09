@@ -1115,22 +1115,11 @@
    "MAX_ENVELOPE": "size",
    "MAX_KEY_BYTES": "size"
   },
-  "src/agent_runner/model/exhaustion.py": {
-   "LIMITED": "page"
-  },
-  "src/agent_runner/model/limits.py": {
-   "limited_at": "time"
-  },
   "src/agent_runner/model/operator.py": {
-   "LIMITED": "page",
-   "LIMIT_S": "time",
    "MAX_BYTES": "size"
   },
   "src/agent_runner/model/orders.py": {
    "MAX_CHILDREN": "answer"
-  },
-  "src/agent_runner/model/policy.py": {
-   "MODEL_MAX": "size"
   },
   "src/agent_runner/model/provision.py": {
    "MAX_KEY_BYTES": "size"
