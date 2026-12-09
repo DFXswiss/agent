@@ -114,6 +114,8 @@ SPEC_SESSION_FAILURES = (
     " local_session_removed"
     # ADR-631 section 3 (contracts/changes/ADR-631.md): the device released the session so that its task moves
     " device_short"
+    # ADR-818 section 7 (contracts/changes/ADR-818.md): a runner that obeys the access orders got none for the session
+    " access_order_missing"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (

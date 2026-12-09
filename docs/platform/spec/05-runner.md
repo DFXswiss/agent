@@ -2092,6 +2092,37 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 
 ### 10.1 Selection
 
+**The hub decides** (KONZEPT [E-67](../KONZEPT.md#e-67),
+[ADR-818](../adr/818-the-hub-chooses-the-subscription-of-a-session.md) §5 to §7). Towards a hub whose device state
+announces `subscriptions.api >= 6` the runner selects nothing: every session entry carries its **access order**
+(`sessions[].access`; for a child that starts before a device state lists it, `child_access` of the registration
+answer of its `subagent.request`), and `agent_runner.model.ordered` carries it out. The runner announces the feature
+`model.access_order`.
+
+- **Start, resume, continuation** (`ordered.resolve`): exactly the ordered access is provisioned - the owner's own
+  record of the kind, the further subscription `subscription_id`, the token file `file` of this device, or DFX
+  access - after the runner's own check: an own record opens on this device; for a further subscription only the
+  ordered record is opened (`operator.refresh_shared` opens no other listed record), its row of
+  `subscriptions.shared` names the organization the session is served for, its sealed use allows it, the record
+  verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
+  operator's files; the catalog of the access serves the session's model. A failed check provisions nothing, is
+  reported once as the outbox item `access_refused {session_id, seq, reason}`, and no other access is taken in its
+  place: the start waits up to 30 s for the hub's next order (the hub decides again at once), at most three orders,
+  then fails with `model_access_unavailable`. A session without an order starts on no model access and fails with
+  `access_order_missing`; an order without an access fails it with the hub's reason. An order with a wait starts a
+  main session on the named access and records its pause with the hub's `until` and `dfx_choice` (§10.5).
+- **Running sessions** (`model.gateways.ordered_target`, `model.fallback`): a new order of the same kind is
+  provisioned in place (the model stays); another kind interrupts, suspends and resumes the session on the ordered
+  access; an order without an access, and an ordered access the check refuses, are withdrawn at once - the gateway
+  never keeps the token of a subscription the order no longer names. The runner moves no session to another entry
+  by itself.
+- **Observations** (`model.orders.observed`): what the gateway observed of a request (`401`, `403`, `429`, `402`, a
+  model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
+  runner marks nothing (no block, no deferral, no streak).
+
+The rest of this section describes the former resolution on the runner. It still applies towards a hub with
+`subscriptions.api` below 6 and is removed with step 5 of ADR-818 §14.
+
 Inputs: owner's `user_settings.model_access` (from `GET /v1/device/state`), owner's credentials decryptable on
 this device, device kind. `auto` order: `claude_subscription` → `anthropic_api_key` → operator subscription → `platform` (only on
 platform devices with `OPENROUTER_KEY_FILE`). **Operator subscription** (ADR-052, runner only): on a platform device

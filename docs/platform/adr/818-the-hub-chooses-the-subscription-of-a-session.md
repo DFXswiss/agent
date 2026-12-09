@@ -333,6 +333,37 @@ Each is applied in its simplest reading until the owner decides otherwise.
    Stored samples of the course keep the state they were stored with: the figure's formula is unchanged, no central
    limit existed before this step, so both rules give an old sample the same state.
 3. Protocol: the access order, `child_access`, the feature, `subscriptions.api` 6; the runner obeys and checks.
+   Built. **Hub:** `sessions[].access` of `GET /v1/device/state` and `child_access` of the registration answer of
+   `subagent.request` (`access.orders`; `child_access` only for a device that announced `model.access_order`),
+   `subscriptions.api` 6; an order for a device that announced the feature is recorded as applied and counts as a
+   placement, any other as not applied (`access.applies`); when a device announces the feature for the first time
+   the hub decides again for its live sessions (`access.adopt`, trigger `runner`), so their orders count from then
+   on; a child's decision uses the model its request asked for (`child_model` of the registration,
+   `hub.session.requested_model`, a required model); the outbox item `access_refused {session_id, seq, reason}`
+   makes a limit `runner_refused` for the access on that device for 300 s - for a record only while its version is
+   the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
+   `platform:<device>` - and an immediate re-decision for that session (`access.refused`, trigger `refusal`); every
+   order the hub changes from an outbox item is announced with the hint `reconcile {}`. Hub migration
+   `0099_access_orders`, runner migration `0077_access_refused_item`. A further subscription the hub limits before
+   any reading of it shows that state on "My subscriptions" as well (`quotas.further_state`): page and decision read
+   one state. **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
+   a start, a resume and a continuation provision exactly the ordered access after the runner's own check
+   (`ordered.provide`), only the ordered records are opened (`operator.refresh_shared`), a failed check provisions
+   nothing and reports `access_refused` - the start then waits up to 30 s for the hub's next order, at most three
+   orders -, a session without an order gets no access (new session failure reason `access_order_missing`), an
+   order with a wait starts a main session on the named access with the hub's `until` and `dfx_choice`. A running
+   session follows its order: the same kind is provisioned in place (`gateways.ordered_target`), another kind is
+   suspended and resumed (`model.fallback`, sentence `ORDERED`), an order without an access and an ordered access the
+   check refuses are withdrawn at once. The gateway's observations go to the hub as `access_observation`
+   (`orders.observed`); the pool and `model.exhaustion` mark nothing, and no session is moved to another entry by
+   this device. **Not yet, and where:** towards a hub with `subscriptions.api` below 6 the runner still resolves the
+   access itself with the former code - the rule of section 7 for an old hub lands with the removal of that code in
+   step 5, so a runner released before its hub starts sessions as before; the `cause` of an order carries the
+   trigger and the reason only (the former access and its release time for the continuation sentence come with step
+   4, until then a move the hub orders says no release time); the occasions of section 6 beyond an observation, a
+   reading and a refusal - a release, a setting, a consent or a credential that changes, the periodic job -, the
+   hub's own `session.model_switched` audit and its writing of `hub.session.wait_until` come with step 4 (the runner
+   still reports the wait it carries out with `session_wait`).
 4. Moves, waits and pauses decided centrally.
 5. The runner's logic removed, the architecture test, the rule for an old hub.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents.

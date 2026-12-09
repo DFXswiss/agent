@@ -40,6 +40,13 @@ the session's prompts until the step `model_fallback` continued it; a success en
 `refusal: "model_not_in_plan"` (the subscription does not cover the requested model) counts as neither a deferral nor
 an exhaustion: `model.revocation` remembers the model as refused for that access and moves the session.
 
+**The hub keeps the limits** (KONZEPT E-67, ADR-818 section 6): towards a hub that decides the model access
+(`model.orders.obeys`) neither the pool nor `model.exhaustion` is handed the status - this device marks nothing and
+moves nothing. The fact goes to the hub as the outbox item `access_observation` (`model.orders.observed`: `401`, `403`,
+`429`, `402` or `model_not_in_plan` with the model, under the `seq` of the order the session's gateway holds); a
+success needs no item, the hub takes it from the `usage` item. `model.revocation` still holds the prompts of a main
+session whose access was refused until its gateway holds a valid one - which the hub's next order brings.
+
 A `provider` outside the catalog allow-list (the gateway flags `provider_outside_allowlist`) also writes the audit
 `model.provider_outside_allowlist` (metadata: provider and model), a fact line and counts it in the daemon counter
 `provider_outside_allowlist` (`counters`; 08-monitoring.md names no metric for it, so it is not exported); the request
@@ -62,7 +69,7 @@ from psycopg import AsyncConnection
 from agent_runner.billing import state as billing
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import access, exhaustion, merge, operator, revocation, served
+from agent_runner.model import access, exhaustion, merge, operator, orders, revocation, served
 from agent_runner.prompts import hub_queue
 from agent_runner.sessions.journal import MAX_COUNT, JournalRecordInvalid
 from agent_runner.sessions.records import LocalSession
@@ -175,13 +182,22 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     bound: tuple[str, bool] | None = None
     stamp: access.Stamp | None = None
     provisioned: operator.Identity | None = None
+    obeying = orders.obeys(journal.env.desired)
     if session.model_access == "subscription":
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None
         provisioned = stamp.operator[1] if stamp is not None and stamp.operator is not None else None
-        bound = await operator.observed(context, session.id, counted, provisioned, conn)
+        if obeying:
+            # the hub keeps the limits (ADR-818 section 6): the pool marks nothing, the binding only names the entry
+            name = await operator.bound(context, session.id, conn)
+            bound = None if name is None else (name, False)
+        else:
+            bound = await operator.observed(context, session.id, counted, provisioned, conn)
     key = exhaustion.access_key(journal.env, session, None if bound is None else bound[0])
-    exhaustion.observe(journal.env, counted, key, True if bound is None else bound[1])
+    if obeying:
+        await orders.observed(journal.env, conn, session.id, body, record.ts)
+    else:
+        exhaustion.observe(journal.env, counted, key, True if bound is None else bound[1])
     if session.model_access == "subscription":
         assert key is not None  # a subscription can run out
         label = access.OPERATOR if bound is not None else "subscription"

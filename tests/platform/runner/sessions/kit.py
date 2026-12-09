@@ -87,7 +87,7 @@ def wire(item: Desired) -> dict[str, Any]:
     return {
         key: value
         for key, value in item.__dict__.items()
-        if (key != "model_required" or value) and (key != "resume_from" or value is not None)
+        if (key != "model_required" or value) and (key not in ("resume_from", "access") or value is not None)
     }
 
 

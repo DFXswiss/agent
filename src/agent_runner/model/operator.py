@@ -108,7 +108,7 @@ from typing import Any
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto.log.platform import PlatformState
-from agent_runner.model import limits
+from agent_runner.model import limits, orders
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
 
@@ -995,7 +995,9 @@ def _expired(pool: Pool, name: str) -> bool:
 
 async def refresh_shared(context: Any, pool: Pool) -> None:
     """The shared subscriptions of the desired state as entries of the pool, with the organizations the hub releases
-    each for (`Pool.released`; module docstring)."""
+    each for (`Pool.released`; module docstring). Towards a hub that decides the model access (`orders.obeys`) only
+    the records an access order of this device names are opened (`orders.records`, ADR-090 section 3 as amended by
+    ADR-818 section 5): a listed record nobody is ordered onto is no entry and its record is never opened."""
     desired = _desired(context)
     found = listed_shared(desired)
     listed = found or []
@@ -1006,10 +1008,12 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     # a row without `orgs` releases nothing for a new session (`allowed`), but its entry is read, so a session already
     # running on it keeps the former rules (`former`) and has no known end (`ended`)
     pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)
+    # towards a hub that decides the model access only the ordered records are opened (ADR-818 section 5)
+    ordered = orders.records(context, desired) if orders.obeys(desired) else None
     kept = {
         SHARED_PREFIX + record_id
         for record_id, owner, _orgs in listed
-        if await _shared_entry(context, pool, record_id, owner)
+        if (ordered is None or record_id in ordered) and await _shared_entry(context, pool, record_id, owner)
     }
     for name in [name for name in pool.shared if name not in kept]:
         del pool.shared[name]

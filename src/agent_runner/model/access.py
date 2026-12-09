@@ -1,6 +1,11 @@
 """Model access of a session start: selection, credential and gateway provisioning body (05-runner.md sections 6.1
 step 3, 10.1-10.3, 2.6; 03-api.md section 7.1; ADR-010, ADR-026, ADR-052; KOR-50, ADR-081 sections 1 and 3).
 
+**The hub decides** (KONZEPT E-67, ADR-818): towards a hub that sends access orders (`model.orders.obeys`:
+`subscriptions.api >= 6`) `resolve` and `decide` answer from the session's order (`model.ordered`) - this device
+provisions exactly the ordered access after its own check and walks, ranks and chooses nothing. What follows
+describes the former resolution, which stays for an older hub until it is removed (ADR-818 section 14, step 5).
+
 `resolve(env, desired)` is called by the session start (and the resume) of the session area. It walks the steps the
 owner's preference allows (`plan`: `auto` = own subscription -> own API key -> operator pool -> platform; the explicit
 `subscription` = own subscription -> operator pool; an explicit `api_key` or `platform` only its own kind, without any
@@ -80,6 +85,7 @@ from agent_runner.model import (
     hosted,
     limits,
     operator,
+    orders,
     pauses,
     policy,
     provision,
@@ -593,7 +599,12 @@ async def _steps(
 
 async def decide(env: Any, desired: Desired) -> Resolved | Wait | None:
     """What a start or resume of the session would get now, without binding anything: an access, a wait, or None
-    (no access and no release time)."""
+    (no access and no release time). Towards a hub that decides the model access the answer is the session's order
+    (`model.ordered.outcome`, ADR-818 section 5): this device walks nothing."""
+    if orders.obeys(env.desired):
+        from agent_runner.model import ordered  # noqa: PLC0415 - `model.ordered` imports this module
+
+        return ordered.outcome(env, desired)
     try:
         found = await walk(env, desired, probe=True)
     except AccessRefused:
@@ -605,7 +616,12 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
     """The model access of a session start or resume (module docstring); `AccessRefused` when there is none. With a
     wait a main session starts on the skipped access with the earliest release and its pause is recorded (`hold`); a
     subagent fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`:
-    `model_access_unavailable`)."""
+    `model_access_unavailable`). Towards a hub that decides the model access the session gets exactly what its order
+    names (`model.ordered.resolve`, ADR-818 section 5), and without an order nothing (`access_order_missing`)."""
+    if orders.obeys(env.desired):
+        from agent_runner.model import ordered  # noqa: PLC0415 - `model.ordered` imports this module
+
+        return await ordered.resolve(env, desired)
     previous = None if env.context is None else await _previous(env, desired.session_id)
     found = await walk(env, desired)
     resolved = found.found

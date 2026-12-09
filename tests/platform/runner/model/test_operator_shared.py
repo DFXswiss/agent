@@ -402,7 +402,7 @@ def test_a_bound_session_moves_when_its_use_no_longer_allows_its_organization(
     monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
     monkeypatch.setattr(provision, "owner_credential", lambda **_kw: {"auth_value": "x"})
     context = SimpleNamespace(log=io.StringIO())
-    env = SimpleNamespace(context=context, catalog=None, log=lambda text: context.log.write(text + "\n"))
+    env = SimpleNamespace(context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n"))
     # no model of its own: no week of a required model counts (`gateways.required_week`)
     session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None)
     target = asyncio.run(gateways.operator_target(cast(Any, env), cast(Any, session), "sub-a"))

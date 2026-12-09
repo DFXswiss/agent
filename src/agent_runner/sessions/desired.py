@@ -7,7 +7,8 @@ are optional: absent, there is no previous session and no preferred VM. A prefer
 manager takes it only when it is a live VM of the session's workgroup. An older hub's `vm_new_allowed` is read past: no
 fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (ADR-112, optional, default false) marks
 a session of a test workgroup: its task gets a fresh VM of its own (`VmManager.ensure_vm(dedicated=task)`,
-`vm_choice`).
+`vm_choice`). `access` (ADR-818 section 5, optional) is the access order of the session: the model access the hub
+decided for it, parsed by `model.orders.parse`; a malformed order fails the list like any other malformed field.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.model import orders
 from agent_runner.reconcile import wire
 
 SESSION_STATES = frozenset(
@@ -60,6 +62,8 @@ class Desired:
     """`model_id_pref` is a required model: the model chosen for the task (the hub's `model_required`, ADR-641 section
     2) or the `model_id` of a `subagent.request` (HOT-31). Only an access whose catalog allows that model is taken
     (`model.access.walk`); the session never runs silently on another model."""
+    access: orders.Order | None = None
+    """The access order of the session (the hub's `access`, ADR-818 section 5); None when the hub sent none."""
 
 
 def _text(value: object, what: str, allowed: frozenset[str] | None = None, *, maximum: int = 128) -> str:
@@ -85,6 +89,10 @@ def parse(item: object) -> Desired:
     required = data.get("model_required", False)
     if not isinstance(required, bool):
         raise wire.ResponseInvalid("sessions")
+    try:
+        order = None if data.get("access") is None else orders.parse(data["access"])
+    except ValueError:
+        raise wire.ResponseInvalid("sessions") from None
     return Desired(
         session_id=wire.uuid_text(data.get("session_id"), "sessions"),
         task_id=wire.uuid_text(data.get("task_id"), "sessions"),
@@ -100,6 +108,7 @@ def parse(item: object) -> Desired:
         vm_id_pref=vm,
         vm_dedicated=dedicated,
         model_required=required,
+        access=order,
     )
 
 

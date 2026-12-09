@@ -1007,6 +1007,18 @@
       "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell."
     }
   },
+  "access_order_missing": {
+    "en": {
+      "title": "No model access was assigned",
+      "body": "The platform did not tell the device which model access this session runs on, so the device started it on none.",
+      "action": "Send the message again. If it happens again, tell the operator: the platform and the device run different versions."
+    },
+    "de": {
+      "title": "Kein Modellzugang zugewiesen",
+      "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft; das Gerät hat sie deshalb auf keinem gestartet.",
+      "action": "Sende die Nachricht erneut. Passiert es wieder, melde es dem Betreiber: Plattform und Gerät laufen mit verschiedenen Versionen."
+    }
+  },
   "model_quota_exhausted": {
     "en": {
       "title": "Model quota used up",

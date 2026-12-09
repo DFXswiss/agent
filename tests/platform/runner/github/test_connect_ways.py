@@ -42,9 +42,10 @@ ANNOUNCED = (
     "terminal",
     "terminal.files",
     "task.model",
+    "model.access_order",
 )
 """What every device announces before its GitHub ways (`github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
-`task.model`: ADR-641)."""
+`task.model`: ADR-641; `model.access_order`: ADR-818)."""
 
 
 def authorize(github: GitHub) -> Callable[[int], None]:

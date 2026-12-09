@@ -139,7 +139,7 @@ from agent_runner.github import app as github_app
 from agent_runner.github import identity, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import policy
+from agent_runner.model import orders, policy
 from agent_runner.operations import checks, drain, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -537,7 +537,8 @@ class Pipeline:
         if any(name not in found.dedupe for name in NEEDS_PRECHECK.get(op.type, ())):
             raise CheckFailed("unknown_type", message="The operation type is not enabled on this device.")
         noted = await register.attribution(env.context, session, op, params)
-        return {"params": params, "dedupe": dict(found.dedupe), "data": {**profiled, **noted, **found.data}}
+        asked = self._child_model(op, params)
+        return {"params": params, "dedupe": dict(found.dedupe), "data": {**profiled, **noted, **asked, **found.data}}
 
     async def _checks(self, op: Operation) -> tuple[Operation, dict[str, Any] | None, dict[str, Any]] | None:
         """The (reloaded) operation, the local error and the checked parameters; None while the operation is held."""
@@ -1017,6 +1018,14 @@ class Pipeline:
         error = (op.checked or {}).get("error")
         return error if isinstance(error, dict) else None
 
+    def _child_model(self, op: Operation, params: Mapping[str, Any]) -> dict[str, str]:
+        """`child_model` of the registration of a `subagent.request` that asks for a model, towards a hub that decides
+        the model access of the child for it (`register`, ADR-818 section 5); empty otherwise."""
+        model = params.get("model_id")
+        if op.type != "subagent.request" or not isinstance(model, str):
+            return {}
+        return {"child_model": model} if orders.obeys(self.env.desired) else {}
+
     async def _decide(self, op: Operation, decision: register.Decision) -> Operation:
         local = self._local_error(op)
         if local is not None and decision.state in ("accepted", "duplicate"):
@@ -1026,6 +1035,9 @@ class Pipeline:
                 await records.update(conn, op.id, state="accepted", child_session_id=decision.child_session_id)
                 if decision.child_session_id is not None and decision.child_profile_named:
                     await profile_state.remember_child(conn, decision.child_session_id, decision.child_profile)
+            if decision.child_session_id is not None and decision.child_access_named:
+                # the child starts before a device state lists it: its order comes with this answer (ADR-818)
+                orders.remember(self.env.context, decision.child_session_id, decision.child_access)
             return await self._reload(op.id)
         if decision.state == "duplicate":
             async with self.env.transaction() as conn:

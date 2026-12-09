@@ -95,7 +95,7 @@ def test_a_session_bound_to_a_measure_only_entry_is_moved_or_kept_waiting(monkey
     monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
     monkeypatch.setattr(provision, "owner_credential", owner_credential)
     context = SimpleNamespace(log=io.StringIO())
-    env = SimpleNamespace(context=context, catalog=None, log=lambda text: context.log.write(text + "\n"))
+    env = SimpleNamespace(context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n"))
     # no model of its own: no week of a required model counts (`gateways.required_week`)
     session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None)
     # nothing the organization may use: the release ended, no token

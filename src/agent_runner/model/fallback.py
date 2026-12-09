@@ -70,6 +70,14 @@ model becomes usable or the refusal's time (`model.limits.REFUSED_MODEL_S`) pass
 again). No tries limit and no `revocation.WAIT_S` here: each refusal marks one more file. The used-up check of step 1
 already looks only for files that serve the session's model.
 
+**The hub decides** (KONZEPT E-67, ADR-818 section 6): towards a hub that sends access orders (`model.orders.obeys`)
+this step decides nothing. The occasion to pause a running session is its order - another access kind than it runs on,
+a wait, or no access (`model.ordered.away`) - and "an access is allowed now" is what the order says
+(`model.access.decide` answers from it): another kind is paused and resumed at once on the ordered access (sentence
+`ORDERED` when the hub names no release time of the former one), a wait is suspended with the hub's `until` and
+`dfx_choice` and continued when an order without a wait arrives, a subagent is stopped as above. A new order of the
+same kind needs no pause: the renewal provisions it in place (`model.gateways`).
+
 The sentences have a stable prompt ID per pause (`prompt_id`; a refusal: its time), so a repeated hand-over is the same
 prompt for the guest; they carry no user text. The sentences of a pause have the platform's sender line (`LINE`,
 ADR-083; an older guest gets them without). **The person of the interrupted turn** (HOT-28): the pause records the
@@ -92,7 +100,19 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.model import access, exhaustion, gateways, hosted, limits, operator, pauses, policy, revocation
+from agent_runner.model import (
+    access,
+    exhaustion,
+    gateways,
+    hosted,
+    limits,
+    operator,
+    ordered,
+    orders,
+    pauses,
+    policy,
+    revocation,
+)
 from agent_runner.model.access import Resolved, Wait
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY, desired_of, vm_running
@@ -124,6 +144,8 @@ REMOVED = (
     "The platform switched this session's model access from {source} to {target} because {source} was removed."
     " Continue the interrupted work."
 )
+ORDERED = "The platform switched this session's model access from {source} to {target}. Continue the interrupted work."
+"""The sentence of a move the hub ordered without a release time of the former access (ADR-818 section 6)."""
 LINE = speaker.check(speaker.PLATFORM_MODEL_CONTINUATION)
 """The sender line of the sentences (ADR-083 section 1): the platform, not a person."""
 CAUSE = "model"
@@ -141,13 +163,14 @@ WAIT_CAUSE = "model_unavailable"
 LOCK = "_model_fallback_lock"
 
 
-def sentence(source: str, target: str, until: datetime | None) -> str:
+def sentence(source: str, target: str, until: datetime | None, *, ordered: bool = False) -> str:
     """The continuation prompt of a pause (ADR-081 section 5); a pause without `until` is the move away from a removed
-    own access (`model.gateways`, ADR-081 section 4 point 9)."""
+    own access (`model.gateways`, ADR-081 section 4 point 9) or - `ordered`: towards a hub that decides the model
+    access - a move the hub ordered (ADR-818 section 6)."""
     if source == target:
         return AVAILABLE
     if until is None:
-        return REMOVED.format(source=NAMES[source], target=NAMES[target])
+        return (ORDERED if ordered else REMOVED).format(source=NAMES[source], target=NAMES[target])
     when = until.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
     return SWITCHED.format(source=NAMES[source], target=NAMES[target], time=when)
 
@@ -230,10 +253,22 @@ async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.
     return label, limit
 
 
+async def _ordered_away(env: SessionEnv, session: LocalSession) -> tuple[str, None] | None:
+    """The label of a running session's access when its order names something its gateway cannot take in place
+    (`ordered.away`: a wait, no access, another kind), None when the order is carried out by the renewal."""
+    if not ordered.away(env, session.model_access, desired_of(env, session)):
+        return None
+    label, _key = await label_of(env, session)
+    return label, None
+
+
 async def check(deliverer: Any, session: LocalSession) -> bool:
-    """A running session without a pause (steps 1-4 of the module docstring); True when it now holds its prompts."""
+    """A running session without a pause (steps 1-4 of the module docstring); True when it now holds its prompts.
+    Towards a hub that decides the model access the occasion is the session's order, not a limit this device keeps
+    (`_ordered_away`, ADR-818 section 6)."""
     env: SessionEnv = deliverer.env
-    found = await _used_up(env, session)
+    found: tuple[str, limits.Limit | None] | None
+    found = await _ordered_away(env, session) if orders.obeys(env.desired) else await _used_up(env, session)
     if found is None:
         return False
     label, limit = found
@@ -257,7 +292,7 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
                 kind=pauses.WAIT if wait else pauses.SWITCH,
                 interrupted=current.state == "working",
                 at=env.wall(),
-                until=outcome.until if isinstance(outcome, Wait) else limit.until,
+                until=outcome.until if isinstance(outcome, Wait) else None if limit is None else limit.until,
                 choice=outcome.choice if isinstance(outcome, Wait) else False,
                 from_access=label,
                 from_model=current.model_id,
@@ -303,7 +338,7 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             if row is None:
                 return True
             target, _key = await label_of(env, current)
-            text = sentence(pause.from_access, target, pause.until)
+            text = sentence(pause.from_access, target, pause.until, ordered=orders.obeys(env.desired))
             continued = prompt_id(session_id, pause.paused_at)
             async with env.transaction() as conn:
                 actor = await acting.still_acting(env.context, conn, session_id, pause.actor_id)

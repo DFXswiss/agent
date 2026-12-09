@@ -57,6 +57,16 @@ A session's gateway holds the credential it was provisioned with at the start (`
   `model_access_unavailable`. A pool that has read no list yet, an entry that is still released but cannot be opened
   right now and an entry listed without `orgs` (a hub before ADR-788) keep the rules above; an entry a list with an
   unreadable row does not name (`Pool.unsettled`) is neither ended nor revoked: the gateway keeps what it holds.
+- **The hub's order** (KONZEPT E-67, ADR-818 section 6): towards a hub that decides the model access
+  (`model.orders.obeys`) a running session's gateway follows its access order (`ordered_target`). A new order of the
+  same kind is provisioned in place - another subscription of the organization, or the owner's own record after one -
+  and the model stays; an order of another kind keeps the gateway as it is until the step `model_fallback` has
+  suspended the session, whose resume provisions the order; an order without an access, and an ordered access the
+  runner's own check refuses (reported as `access_refused`), are withdrawn at once - the gateway never keeps the token
+  of a subscription the order no longer names - and the session is paused (a `switch` pause, or a `wait` pause with
+  the hub's `until`) or, when it gets nothing, fails. This device moves no session to another entry by itself: a
+  bound entry that is blocked, used up or gone keeps what it holds until the hub's next order. A session without an
+  order keeps what it holds and is renewed from the same record or file only.
 - **Refused access** (HOT-26): every provisioning of a running session (renewal, reprovisioning) is noted for
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
 - **Hand-over of a renewal** (`hand_over`, HOT-26, ADR-092 section 5): a renewal on this device puts the new token of
@@ -80,7 +90,7 @@ from typing import Any
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import access, hosted, operator, pauses, provision, revocation
+from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, revocation
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.prompts.resume import desired_of
@@ -104,6 +114,13 @@ KEEP = "keep"
 ENDED = "release_ended"
 """`target` of a session whose shared subscription is no longer released for its organization (ADR-788 section 4); also
 the cause of its withdrawal."""
+ORDERED = "order_withdrawn"
+"""`target` of a session whose access order names no access (ADR-818 section 6); also the cause of its withdrawal."""
+REFUSED = "order_refused"
+"""`target` of a session whose ordered access the runner's own check refused; also the cause of its withdrawal."""
+WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED})
+"""The targets that take the access away at once without a deleted record: the session is paused, not failed, when
+it may get another access or wait for one (`_moved`)."""
 ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
 
 
@@ -118,6 +135,13 @@ async def target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[st
     tries again (05 section 2.6 withdraws deleted credentials only). For an owner credential whose version did not
     change the body is not built (no decryption)."""
     kind, owner = session.model_access, session.owner_id or ""
+    if orders.obeys(env.desired):
+        wanted = desired_of(env, session)
+        order = ordered.current(env, wanted)
+        if order is not None:
+            found = await ordered_target(env, session, wanted, order)
+            if found is not None:
+                return found
     if kind == "platform":
         key = env.platform_key(session.org_id)
         if key is None:
@@ -132,6 +156,69 @@ async def target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[st
     if name is not None:
         return await operator_target(env, session, name)
     return await owner_target(env, session)
+
+
+Target = tuple[Stamp, dict[str, Any] | None] | str
+
+
+async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:
+    """`target` of a running session by its access order (KONZEPT E-67, ADR-818 section 6), None for an order whose
+    access is renewed by the rules of its kind (the owner's own record: only a new version is opened; DFX access: the
+    key and the budget):
+
+    - an order without an access: `ORDERED` - the access is withdrawn at once;
+    - an order of another kind than the session runs on: `KEEP` - the step `model_fallback` suspends the session and
+      its resume provisions the order (`model.ordered.away`);
+    - a subscription of the organization: the ordered entry after the runner's own check (`ordered.entry`), in place -
+      the session is bound to it and its token provisioned when the gateway holds another one. A failed check is
+      reported (`access_refused`) and answers `REFUSED`: the gateway never keeps the token of a subscription the
+      order no longer names, and no other entry is taken in its place;
+    - the owner's own record after a subscription of the organization: the record is opened as a start opens it
+      (`ordered.provide`), the binding to the pool ends and the record is provisioned; a record that does not open
+      is refused as above."""
+    if order.kind is None:
+        _line(env, f"order_without_access session_id={session.id} seq={order.seq}")
+        return ORDERED
+    if order.kind != session.model_access:
+        return KEEP
+    try:
+        return await _ordered_entry(env, session, wanted, order)
+    except ordered.Refused as refused:
+        await ordered.report(env, session.id, order, refused.reason)
+        return REFUSED
+
+
+async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:
+    """`ordered_target` of an order of the session's kind; `ordered.Refused` when the runner's own check fails."""
+    known = provisions(env.context).stamps.get(session.id)
+    if order.label != orders.OPERATOR:
+        if await operator.bound(env.context, session.id) is None:
+            return None
+        # from a subscription of the organization to the owner's own record: opened as a start opens it
+        found = await ordered.provide(env, wanted, order, start=False)
+        await operator.unbind(env.context, session.id)
+        return found.stamp, found.credential
+    name, token, identity = await ordered.entry(env, wanted, order)
+    pool = operator.ensure(env.context)
+    assert pool is not None  # `ordered.entry` read the entry from it
+    if pool.bindings.get(session.id) != name:
+        await operator.bind(env.context, pool, session.id, name)
+        _line(env, f"order_entry session_id={session.id} seq={order.seq} file={name}")
+    stamp = Stamp(access="subscription", owner_id=session.owner_id or "", operator=(name, identity))
+    if known == stamp:
+        return known, None
+    upstream = access.upstream_anthropic(env.context)
+    return stamp, provision.owner_credential(kind="subscription", secret=token, upstream=upstream, catalog=env.catalog)
+
+
+def note_order(env: SessionEnv, session: LocalSession, stamp: Stamp) -> None:
+    """Keep the `seq` of the order the session's gateway holds after a renewal (`orders.Memory.held`): the
+    observations of its requests are reported under it (`model.orders.observed`)."""
+    if not orders.obeys(env.desired) or provisions(env.context).stamps.get(session.id) != stamp:
+        return
+    order = ordered.current(env, desired_of(env, session))
+    if order is not None and order.kind == session.model_access:
+        orders.memory(env.context).held[session.id] = order.seq
 
 
 async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[str, Any] | None] | str | None:
@@ -189,7 +276,9 @@ async def operator_target(
     usable = stays and not pool.refuses(name, model) and pool.week_full(name, week) is None
     current = pool.current(name) if usable else None
     if current is None:
-        other = pool.choose(exclude=(name,), org_id=org, model=model, week=week)
+        # towards a hub that decides the model access this device moves no session by itself (ADR-818 section 1)
+        obeying = orders.obeys(env.desired)
+        other = None if obeying else pool.choose(exclude=(name,), org_id=org, model=model, week=week)
         if other is None:
             if pool.ended(name, org):
                 return _ended(env, session, name)
@@ -280,10 +369,11 @@ async def _moved(env: SessionEnv, session: LocalSession, cause: str) -> bool:
     (`ENDED`), gets a pause instead of failing (module docstring: removed own access, ended release): a `switch` pause
     when another access is allowed now; for an ended release also a `wait` pause while the accesses it may use are used
     up, as on an exhausted pool. True when it got one."""
-    if session.depth > 0 or session.model_access not in ("subscription", "api_key"):
+    ended = cause in WITHDRAWALS
+    if session.depth > 0 or ((cause == ENDED or not ended) and session.model_access not in ("subscription", "api_key")):
         return False
-    ended = cause == ENDED
-    if not ended and await operator.bound(env.context, session.id) is not None:
+    name = await operator.bound(env.context, session.id)
+    if not ended and name is not None:
         return False  # the operator's pool: its access was revoked, not the owner's record deleted
     outcome = await access.decide(env, desired_of(env, session))
     wait = isinstance(outcome, access.Wait)
@@ -306,7 +396,7 @@ async def _moved(env: SessionEnv, session: LocalSession, cause: str) -> bool:
             at=env.wall(),
             until=outcome.until if isinstance(outcome, access.Wait) else None,
             choice=outcome.choice if isinstance(outcome, access.Wait) else False,
-            from_access=access.OPERATOR if ended else str(session.model_access),
+            from_access=access.OPERATOR if cause == ENDED or name is not None else str(session.model_access),
             from_model=current.model_id,
         )
     pauses.pend(env.context, session.id)
@@ -319,13 +409,14 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
         if session.id in found.withdrawn:
             return
         wanted = await target(env, session)
-        if wanted is None or wanted == ENDED:
+        if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
             found.withdrawn.add(session.id)
-            await _withdraw(env, session, "credential_deleted" if wanted is None else ENDED)
+            await _withdraw(env, session, "credential_deleted" if wanted is None else str(wanted))
             return
         if wanted != KEEP:
             assert not isinstance(wanted, str)
             await _renew(env, session, *wanted)
+            note_order(env, session, wanted[0])
 
 
 async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dict[str, Any] | None) -> None:
@@ -369,6 +460,7 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     for stale in [sid for sid in found.locks if sid not in keep and not found.locks[sid].locked()]:
         del found.locks[stale]
     found.withdrawn &= keep
+    orders.forget(env.context, keep)
     await operator.prune(env.context, keep)
     for session in live:
         try:
@@ -493,9 +585,9 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
             return
         found.stamps.pop(session_id, None)
         wanted = await target(env, session)
-        if wanted is None or wanted == ENDED:
+        if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
             found.withdrawn.add(session_id)
-            await _withdraw(env, session, "credential_missing" if wanted is None else ENDED)
+            await _withdraw(env, session, "credential_missing" if wanted is None else str(wanted))
             return
         if isinstance(wanted, str):
             _line(env, f"reprovision_deferred session_id={session_id}")
@@ -507,5 +599,6 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
             if stamp.operator is not None:
                 operator.delivered(env.context, session_id)
             reprovisions(env.context).done_at[session_id] = env.clock()
+            note_order(env, session, stamp)
             revocation.provisioned(env.context, session_id, env.clock())
             _line(env, f"credential_reprovisioned session_id={session_id} access={stamp.access}")

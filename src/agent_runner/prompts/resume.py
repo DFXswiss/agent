@@ -69,7 +69,7 @@ from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
-from agent_runner.model import policy
+from agent_runner.model import orders, policy
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
@@ -142,6 +142,8 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         model_access_pref=preference or session.model_access or "auto",
         model_id_pref=task or session.model_id,
         model_required=task is not None,
+        # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
+        access=orders.remembered(env.context, session.id),
     )
 
 

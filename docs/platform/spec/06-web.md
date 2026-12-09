@@ -1172,7 +1172,8 @@ the look of Claude Code started locally.
 input of its own for a local session any more: an ended local session shows its text protocol like every other
 session (a stored `session.input` reads as a prompt, a stored `session.status` that was not taken over reads as its
 failure reason), and writers have the prompt input, whose prompt starts the task on the platform. The reasons
-`local_session_removed` and `local_unreachable` are said in words from the error catalog.
+`local_session_removed`, `local_unreachable` and `access_order_missing` (ADR-818 §7: the device got no access order for
+the session) are said in words from the error catalog.
 
 ### 5.2b Details (`/o/:org/t/:task`, default and first tab, also `?tab=details`)
 

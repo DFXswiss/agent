@@ -90,7 +90,7 @@ from typing import Any
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import access, policy
+from agent_runner.model import access, orders, policy
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
@@ -198,14 +198,20 @@ def ping_id(child_session_id: str) -> str:
 
 
 def child_desired(
-    state: Mapping[str, Any] | None, parent: LocalSession, child_id: str, model_id: object = None
+    state: Mapping[str, Any] | None,
+    parent: LocalSession,
+    child_id: str,
+    model_id: object = None,
+    order: orders.Order | None = None,
 ) -> Desired:
     """The child's start as the session start needs it. The hub lists the child only with a later desired state, so
     the owner's access preference comes from the parent's entry (`model.policy.preference`; without one the parent's
     recorded access): the child walks the same steps as its main session, and the access resolution takes the owner's
     fallback settings and the task's consent from that entry as well (HOT-31). The model is the requested one - then
     required: only an access that serves it is taken (`Desired.model_required`) -, else the task's model as a required
-    model when that entry carries one (`model.policy.task_model`, ADR-641 section 2), else the parent's."""
+    model when that entry carries one (`model.policy.task_model`, ADR-641 section 2), else the parent's. `order` is
+    the access order the registration answer named for the child (`child_access`, ADR-818 section 5): towards a hub
+    that decides the model access the child starts on exactly that access, and the preference only fills the entry."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
     preference = policy.preference(state, task_id=parent.task_id, owner_id=parent.owner_id, parent_id=parent.id)
@@ -227,6 +233,7 @@ def child_desired(
         model_access_pref=preference or parent.model_access,
         model_id_pref=model_id if isinstance(model_id, str) and requested else task or parent.model_id,
         model_required=requested or task is not None,
+        access=order,
     )
 
 
@@ -326,11 +333,14 @@ class Subagents:
             if known.parent_id == parent.id and known.task_id == parent.task_id:
                 return {"session_id": child}
             raise OperationFailed("upstream_error", message="The hub named another session as the child.")
-        desired = child_desired(self.env.desired, parent, child, ctx.params.get("model_id"))
+        obeying = orders.obeys(self.env.desired)
+        order = orders.remembered(self.env.context, child) if obeying else None
+        desired = child_desired(self.env.desired, parent, child, ctx.params.get("model_id"), order)
         if await self._in_task_vm(parent):
             # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
             desired = replace(desired, vm_dedicated=True)
-        refused = await model_refusal(self.env, desired)
+        # towards a hub that decides the model access the child's order says what it gets: no probe of this device
+        refused = None if obeying else await model_refusal(self.env, desired)
         if refused is not None:
             code, message = refused
             self.line(f"model_refused child_session_id={child} parent_session_id={parent.id} code={code}")

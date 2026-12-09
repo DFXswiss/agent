@@ -1,0 +1,765 @@
+"""U-RUN-model (KONZEPT E-67, ADR-818 sections 5 to 7): the runner carries out the access order of the hub and chooses
+nothing. It provisions exactly the ordered access while a freer one is listed; a failed check of its own provisions
+nothing and reports `access_refused`; without an order a session gets no access (`access_order_missing`); a new order
+of the same kind moves a running session in place, another kind suspends and resumes it; what its gateway observes
+goes to the hub as `access_observation` and marks nothing here."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.credentials import cache
+from agent_runner.model import access, fallback, gateways, limits, operator, ordered, orders, pauses
+from agent_runner.model.operator import Entry, Use
+from agent_runner.model.orders import Order
+from agent_runner.prompts.resume import desired_of
+from agent_runner.reconcile import wire as reconcile_wire
+from agent_runner.sessions import desired as desired_module
+from agent_runner.sessions.records import time_text
+from agent_runner.subagents import controller
+
+from ..sessions.kit import ORG, desired, session_id, wire
+from .fallback_kit import AT, HOUR, FKit, entry, fallback_kit, state
+from .kit import ALICE, API_KEY, FLASH, OPUS, TOKEN, api_key_body, model_env, store_record
+from .test_operator import pool_dir, put, token
+
+RECORD = "01930060-0000-7000-8000-000000000060"
+SHARED = orders.SHARED_PREFIX + RECORD
+SHARED_TOKEN = token(7)
+Body = Callable[[FKit], Awaitable[None]]
+
+
+def order(seq: int = 1, kind: str | None = "subscription", source: str | None = "own", **more: Any) -> dict[str, Any]:
+    """An access order as the hub sends it."""
+    reason = more.pop("reason", None)
+    found = {"seq": seq, "kind": kind, "wait": None, "cause": {"trigger": "start", "reason": reason}, **more}
+    if source is not None:
+        found["source"] = source
+    return found
+
+
+def on_file(name: str, seq: int = 1, **more: Any) -> dict[str, Any]:
+    return order(seq, "subscription", "file", file=name, **more)
+
+
+def on_record(seq: int = 1, **more: Any) -> dict[str, Any]:
+    return order(seq, "subscription", "shared", subscription_id=RECORD, **more)
+
+
+def waiting(until: float, choice: bool = False) -> dict[str, Any]:
+    return {"until": time_text(until), "dfx_choice": choice}
+
+
+def listed(n: int, given: dict[str, Any] | None, **over: Any) -> dict[str, Any]:
+    """The session's entry of the device state with its order."""
+    return {**entry(n, **over), "access": given}
+
+
+def obeying(*entries: Any, **extra: Any) -> dict[str, Any]:
+    """The device state of a hub that decides the model access."""
+    extra.setdefault("subscriptions", {"api": 6, "shared": [], "duplicates": []})
+    return state(*entries, **extra)
+
+
+def give(found: FKit, n: int, given: dict[str, Any] | None, **over: Any) -> Any:
+    """The hub orders `given` for session `n`: the device state lists it; the session as its start gets it."""
+    found.set_desired(obeying(listed(n, given, **over)))
+    return desired(n, access=None if given is None else orders.parse(given), **over)
+
+
+def case(store_dsn: str, tmp_path: Path, body: Body, **options: Any) -> None:
+    async def main() -> None:
+        async with model_env(store_dsn) as env, fallback_kit(env, pool_dir(tmp_path), **options) as found:
+            await body(found)
+
+    asyncio.run(main())
+
+
+def secret(body: Any) -> str:
+    """The secret a provisioning body carries (`provision.owner_credential`)."""
+    return str(body["auth_value"]).removeprefix("Bearer ")
+
+
+def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refused start does not wait for the hub's next order."""
+    monkeypatch.setattr(ordered, "NEXT_S", 0.0)
+
+
+# --- the order as the hub sends it ---
+
+
+def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
+    assert orders.parse(order()) == Order(1, "subscription", "own")
+    assert orders.parse(order(2, "api_key")) == Order(2, "api_key", "own")
+    assert orders.parse(order(3, "platform", None)) == Order(3, "platform")
+    assert orders.parse(on_record(4)) == Order(4, "subscription", "shared", RECORD)
+    assert orders.parse(on_file("max-01", 5)) == Order(5, "subscription", "file", None, "max-01")
+    nothing = orders.parse(order(6, None, None, reason="model_access_unavailable"))
+    assert nothing == Order(6, None, reason="model_access_unavailable")
+    held = orders.parse({**on_file("a"), "wait": waiting(AT, True), "later": "a field of a later hub"})
+    assert (held.until, held.choice) == (AT, True)
+    # the label of `model.access` and the entry of the pool
+    assert [orders.parse(item).label for item in (order(), order(1, "api_key"), order(1, "platform", None))] == [
+        "subscription",
+        "api_key",
+        "platform",
+    ]
+    assert (orders.parse(on_record()).label, orders.parse(on_record()).entry) == ("operator", SHARED)
+    assert (orders.parse(on_file("a")).label, orders.parse(on_file("a")).entry) == ("operator", "a")
+    assert (nothing.label, nothing.entry, orders.parse(order()).entry) == (None, None, None)
+    malformed: tuple[Any, ...] = (
+        None,
+        [],
+        {**order(), "seq": 0},
+        {**order(), "seq": True},
+        {**order(), "seq": "1"},
+        {**order(), "kind": "operator"},
+        {**order(), "cause": None},
+        {**order(), "cause": {"trigger": "start", "reason": 5}},
+        {**order(), "cause": {"trigger": "start", "reason": "No Reason"}},
+        {**order(), "wait": {"until": "soon", "dfx_choice": False}},
+        {**order(), "wait": {"until": time_text(AT)}},
+        {**order(), "wait": []},
+        order(1, "subscription", None),
+        order(1, "subscription", "shared"),
+        order(1, "subscription", "shared", subscription_id="record"),
+        order(1, "subscription", "file"),
+        order(1, "subscription", "file", file="../a"),
+        order(1, "subscription", "file", file="sub-a"),
+        order(1, "api_key", None),
+        order(1, "api_key", "shared"),
+        order(1, "platform", "own"),
+        order(1, None, "own"),
+    )
+    for wrong in malformed:
+        with pytest.raises(ValueError, match="access"):
+            orders.parse(wrong)
+
+
+def test_the_session_entry_carries_the_order_and_a_malformed_one_fails_the_list() -> None:
+    plain = wire(desired(1))
+    assert desired_module.parse(plain).access is None
+    assert desired_module.parse({**plain, "access": on_file("a", 3)}).access == Order(
+        3, "subscription", "file", None, "a"
+    )
+    with pytest.raises(reconcile_wire.ResponseInvalid):
+        desired_module.parse({**plain, "access": {**order(), "kind": "other"}})
+    # which hub decides, the orders of a state and the records they name
+    old: tuple[Any, ...] = (None, {}, {"subscriptions": []}, {"subscriptions": {"api": 5}})
+    assert [orders.obeys(item) for item in old] == [False] * 4
+    assert orders.obeys({"subscriptions": {"api": True}}) is False
+    assert orders.obeys({"subscriptions": {"api": 6}}) is True
+    held = obeying(listed(1, on_record()), listed(2, order()), listed(3, None), listed(4, {"seq": 0}), "no entry")
+    assert orders.listed(held) == {session_id(1): orders.parse(on_record()), session_id(2): orders.parse(order())}
+    assert (orders.listed(None), orders.listed({"sessions": "none"})) == ({}, {})
+    context = SimpleNamespace()
+    assert orders.remembered(None, "child") is None
+    orders.remember(None, "child", None)
+    orders.remember(context, "child", orders.parse(on_record(2)))
+    orders.remember(context, "other", None)
+    assert orders.remembered(context, "child") == orders.parse(on_record(2))
+    assert orders.records(context, held) == frozenset({RECORD})
+    assert orders.records(SimpleNamespace(), obeying(listed(1, on_file("a")))) == frozenset()
+    # a child's order is kept until its gateway held an order and it ended: before its start it is not live yet
+    found = orders.memory(context)
+    found.held.update(child=2, gone=1)
+    found.reported.update(child=1, gone=1)
+    orders.forget(context, {"child"})
+    assert (set(found.children), found.held, found.reported) == ({"child", "other"}, {"child": 2}, {"child": 1})
+    orders.forget(context, set())
+    assert (set(found.children), found.held, found.reported) == ({"other"}, {}, {})
+    # what a start that never comes leaves behind is bounded: the oldest goes first
+    for n in range(orders.MAX_CHILDREN):
+        orders.remember(context, f"child-{n}", None)
+    assert len(found.children) == orders.MAX_CHILDREN
+    assert "other" not in found.children
+
+
+class Outbox:
+    def __init__(self) -> None:
+        self.items: list[tuple[str, dict[str, Any]]] = []
+
+    async def enqueue(self, _conn: Any, kind: str, body: dict[str, Any]) -> None:
+        self.items.append((kind, body))
+
+
+def test_refusals_and_observations_go_only_to_a_hub_that_decides() -> None:
+    at = "2026-12-08T12:00:00.000Z"
+    env = SimpleNamespace(context=SimpleNamespace(), desired=obeying(), outbox=Outbox(), at=lambda: at)
+    old = SimpleNamespace(context=SimpleNamespace(), desired=state(subscriptions={"api": 5}), outbox=Outbox())
+    bare = SimpleNamespace(context=None, desired=obeying(), outbox=Outbox())
+
+    async def main() -> None:
+        # a refusal is reported once per order
+        assert await orders.refused(env, None, "s1", 1, orders.ABSENT) is True
+        assert await orders.refused(env, None, "s1", 1, orders.ABSENT) is False
+        assert await orders.refused(env, None, "s1", 2, orders.SEALED_USE) is True
+        assert await orders.refused(old, None, "s1", 1, orders.ABSENT) is False
+        assert await orders.refused(bare, None, "s1", 1, orders.ABSENT) is False
+        # an observation needs the order the gateway holds
+        limited = {"status": 429, "model": OPUS}
+        assert await orders.observed(env, None, "s1", limited, at) is False
+        orders.memory(env.context).held["s1"] = 4
+        orders.memory(old.context).held["s1"] = 4
+        assert await orders.observed(env, None, "s1", limited, "not a time") is True
+        assert await orders.observed(env, None, "s1", {"status": 200}, at) is False
+        assert await orders.observed(old, None, "s1", limited, at) is False
+        assert await orders.observed(bare, None, "s1", limited, at) is False
+
+    asyncio.run(main())
+    assert env.outbox.items == [
+        ("access_refused", {"session_id": "s1", "seq": 1, "reason": "missing"}),
+        ("access_refused", {"session_id": "s1", "seq": 2, "reason": "sealed_use"}),
+        ("access_observation", {"session_id": "s1", "seq": 4, "at": at, "status": "429"}),
+    ]
+    assert (old.outbox.items, bare.outbox.items) == ([], [])
+    body = {"session_id": "s1", "seq": 1, "at": at}
+    for status in (401, 403, 429, 402):
+        assert orders.observation("s1", 1, {"status": status}, at) == {**body, "status": str(status)}
+    refused = {"status": 400, "refusal": "model_not_in_plan", "model": OPUS}
+    assert orders.observation("s1", 1, refused, at) == {**body, "status": "model_not_in_plan", "model": OPUS}
+    for nothing in ({"status": 200}, {"status": True}, {"status": "429"}, {}, {"refusal": "model_not_in_plan"}):
+        assert orders.observation("s1", 1, nothing, at) is None
+
+
+# --- a start on the ordered access ---
+
+
+def test_the_runner_provisions_the_ordered_file_while_a_freer_one_is_listed(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        # the runner's own estimate would take the owner's subscription, and of the files the emptier `b`
+        found.pool.measure("a", 90.0)
+        found.pool.measure("b", 5.0)
+        report = await found.start(1, **vars(give(found, 1, on_file("a"))))
+        assert report.started
+        sid = session_id()
+        assert found.pool.bindings == {sid: "a"}
+        [(_sid, credential)] = found.credentials()
+        assert secret(credential) == token(1)
+        assert orders.memory(found.context).held == {sid: 1}
+        assert f"order_provisioned session_id={sid} seq=1 access=operator" in found.log()
+        stored = await found.stored(sid)
+        assert stored.model_access == "subscription"
+        assert await access.stored_access(found.kit.session_env, stored) == ("operator", limits.operator_key("a"))
+        assert await found.kit.of_kind("access_refused") == []
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_every_kind_of_order_is_provisioned_as_ordered(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        own = await ordered.resolve(env, give(found, 1, order()))
+        assert (own.label, own.key, secret(own.credential)) == ("subscription", limits.own_key(ALICE), TOKEN)
+        key = await ordered.resolve(env, give(found, 1, order(2, "api_key")))
+        assert (key.label, key.key, secret(key.credential)) == ("api_key", None, API_KEY)
+        platform = await ordered.resolve(env, give(found, 1, order(3, "platform", None)))
+        assert (platform.label, platform.stamp.access, platform.wait) == ("platform", "platform", None)
+        # a model the task requires is run on the ordered access, never replaced
+        asked = await ordered.resolve(
+            env, give(found, 1, order(4, "platform", None), model_id_pref=FLASH, model_required=True)
+        )
+        assert asked.choice.model_id == FLASH
+        assert orders.memory(found.context).held == {session_id(): 4}
+        assert found.pool.bindings == {}
+        # the order decides, whatever this device would have walked: `access.resolve` and `access.decide` answer it
+        again = await access.resolve(env, give(found, 1, on_file("b", 5)))
+        assert (again.label, again.key) == ("operator", limits.operator_key("b"))
+        probe = await access.decide(env, give(found, 1, on_file("b", 5)))
+        assert isinstance(probe, access.Resolved)
+        assert (probe.label, probe.key, probe.credential) == ("operator", limits.operator_key("b"), {})
+        assert ordered.key_of(env, desired(1), orders.parse(order())) == limits.own_key(ALICE)
+        assert ordered.key_of(env, desired(1), orders.parse(order(1, "api_key"))) is None
+        assert ordered.key_of(env, desired(1), orders.parse(order(1, "platform", None))) is None  # a platform device
+        # what a start would get: the wait of the order, nothing without an order or an access
+        held = ordered.outcome(env, give(found, 1, {**on_file("a", 6), "wait": waiting(AT + HOUR, True)}))
+        assert held == access.Wait(until=AT + HOUR, choice=True)
+        assert ordered.outcome(env, give(found, 1, None)) is None
+        assert ordered.outcome(env, give(found, 1, order(7, None, None, reason="model_access_unavailable"))) is None
+        unserved = give(found, 1, order(8), model_id_pref=FLASH, model_required=True)
+        assert ordered.outcome(env, unserved) is None
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_main_session_starts_on_the_ordered_access_and_waits_with_the_hubs_wait(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        until = AT + HOUR
+        report = await found.start(1, **vars(give(found, 1, {**on_file("a"), "wait": waiting(until, True)})))
+        assert report.started
+        sid = session_id()
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.until, pause.dfx_choice, pause.from_access) == (
+            pauses.WAIT,
+            pauses.stamp(until),
+            True,
+            "operator",
+        )
+        assert pauses.held(found.context, sid)
+        assert await found.kit.of_kind("session_wait") == [
+            {"session_id": sid, "wait_until": time_text(until), "dfx_choice": True, "at": env.at()}
+        ]
+        # a child never waits: the hub orders it no access then, and an order that waits is carried out without a pause
+        child = give(found, 2, {**on_file("b"), "wait": waiting(until)}, depth=1, parent_session_id=sid)
+        resolved = await ordered.resolve(env, child)
+        assert resolved.wait is None
+        assert await found.pause_row(session_id(2)) is None
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_without_an_order_a_session_gets_no_access(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        # the hub decides but sent no order: nothing is walked, the start fails loudly
+        report = await found.start(1, **vars(give(found, 1, None)))
+        assert (report.started, report.reason) == (False, orders.MISSING)
+        assert ("failed", orders.MISSING) in await found.kit.transitions(session_id())
+        assert found.credentials() == []
+        assert found.pool.bindings == {}
+        # an order without an access ends the start with the hub's reason
+        for reason, expected in (
+            ("model_access_unavailable", access.UNAVAILABLE),
+            ("model_quota_exhausted", access.QUOTA),
+            ("something_else", access.UNAVAILABLE),
+            (None, access.UNAVAILABLE),
+        ):
+            with pytest.raises(access.AccessRefused) as refused:
+                await ordered.resolve(env, give(found, 2, order(1, None, None, reason=reason)))
+            assert refused.value.reason == expected
+        # towards a hub that does not decide the former resolution stays (ADR-818 section 14, step 5)
+        found.set_desired(state(entry(3)))
+        assert (await found.start(3)).started
+        assert secret(found.credentials()[0][1]) == TOKEN
+
+    case(store_dsn, tmp_path, body)
+
+
+# --- the runner's own check ---
+
+
+def test_a_failed_check_provisions_nothing_and_reports_the_refusal(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    no_waiting(monkeypatch)
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        directory = found.pool.directory
+        assert directory is not None
+        put(directory, "broken", "no token")
+
+        async def refusal(given: dict[str, Any], **over: Any) -> str:
+            with pytest.raises(ordered.Refused) as refused:
+                await ordered.provide(env, give(found, 1, given, **over), orders.parse(given))
+            return refused.value.reason
+
+        assert await refusal(on_file("gone")) == orders.ABSENT
+        assert await refusal(on_file("broken")) == orders.UNREADABLE
+        assert await refusal(order(1, "api_key")) == orders.ABSENT  # the owner has no such record
+        assert await refusal(order(), model_id_pref=FLASH, model_required=True) == orders.MODEL_NOT_SERVED
+        with pytest.raises(ordered.Refused, match=orders.ORDER_INVALID):
+            await ordered.provide(env, desired(1), Order(1, None))
+
+        async def unusable(*_args: object) -> str:
+            return access.UNUSABLE
+
+        monkeypatch.setattr(access, "owner_status", unusable)
+        assert await refusal(order()) == orders.UNREADABLE
+        monkeypatch.undo()
+        no_waiting(monkeypatch)
+        # the organization may not use the operator's token files
+        allowed = found.pool.orgs
+        found.pool.orgs = frozenset()
+        assert await refusal(on_file("a")) == orders.NOT_RELEASED
+        found.pool.orgs = allowed
+        # the key of DFX access is not on this device; a spent budget refuses a start, not a renewal
+        key = env.platform_key
+        env.platform_key = lambda _org=None: None
+        assert await refusal(order(1, "platform", None)) == orders.ABSENT
+        env.platform_key = key
+        spent = {"platform_budget": [{"org_id": ORG, "usd_per_day": 1.0, "spent_usd": 2.0}]}
+        found.set_desired(obeying(listed(1, order(1, "platform", None)), **spent))
+        with pytest.raises(access.AccessRefused, match=access.BUDGET):
+            await ordered.provide(env, desired(1), Order(1, "platform"))
+        renewed = await ordered.provide(env, desired(1), Order(1, "platform"), start=False)
+        assert renewed.label == "platform"
+        # the start: nothing is provisioned, the refusal is reported once, no other file is taken in its place
+        report = await found.start(1, **vars(give(found, 1, on_file("gone", 2))))
+        assert (report.started, report.reason) == (False, access.UNAVAILABLE)
+        assert found.credentials() == []
+        assert found.pool.bindings == {}
+        assert await found.kit.of_kind("access_refused") == [
+            {"session_id": session_id(), "seq": 2, "reason": "missing"}
+        ]
+        assert f"order_refused session_id={session_id()} seq=2 reason=missing" in found.log()
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_checks_of_an_ordered_record(store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(found: FKit) -> None:
+        env, pool = found.kit.session_env, found.pool
+        opened: list[str] = []
+
+        async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:
+            opened.append(record)
+            return record == RECORD and SHARED in pool.shared
+
+        monkeypatch.setattr(operator, "_shared_entry", read)
+        other = "01930061-0000-7000-8000-000000000061"
+        rows = [
+            {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]},
+            {"subscription_id": other, "owner_id": ALICE, "orgs": [ORG]},
+        ]
+        given = on_record()
+
+        def ordered_state(*shared: Any) -> Any:
+            found.set_desired(obeying(listed(1, given), subscriptions={"api": 6, "shared": list(shared)}))
+            return desired(1, access=orders.parse(given))
+
+        async def refusal(*shared: Any) -> str:
+            with pytest.raises(ordered.Refused) as refused:
+                await ordered.entry(env, ordered_state(*shared), orders.parse(given))
+            return refused.value.reason
+
+        # the record does not open on this device: no entry, and only the ordered record was asked for
+        assert await refusal(*rows) == orders.UNREADABLE
+        assert set(opened) == {RECORD}
+        pool.reported[f"shared:{RECORD}"] = "invalid"
+        assert await refusal(*rows) == orders.RECORD_INVALID
+        pool.expires[SHARED] = pool.wall() - 1.0
+        assert await refusal(*rows) == orders.TOKEN_EXPIRED
+        pool.expires.clear()
+        pool.reported.clear()
+        # the list of the device state does not release it for the session's organization
+        pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+        pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
+        assert await refusal({**rows[0], "orgs": [other]}) == orders.NOT_RELEASED
+        pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+        assert await refusal() == orders.NOT_RELEASED
+        # the sealed use does not allow it
+        pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+        pool.uses[SHARED] = Use(ALICE, False, frozenset({other}), 1)
+        assert await refusal(*rows) == orders.SEALED_USE
+        # a record without a token
+        pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
+        pool.shared[SHARED] = Entry((0, 0, 1, 0), None, "unused")
+        assert await refusal(*rows) == orders.UNREADABLE
+        # every check passed: exactly this record is provisioned
+        pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+        resolved = await ordered.resolve(env, ordered_state(*rows))
+        assert (resolved.label, secret(resolved.credential)) == ("operator", SHARED_TOKEN)
+        assert pool.bindings == {session_id(): SHARED}
+        # towards a hub that does not decide every listed record is opened, as before
+        opened.clear()
+        found.set_desired(state(entry(1), subscriptions={"api": 5, "shared": rows}))
+        await operator.refresh_shared(found.context, pool)
+        assert set(opened) == {RECORD, other}
+
+        # no pool on this device
+        async def none(_context: Any) -> None:
+            return None
+
+        monkeypatch.setattr(operator, "refreshed", none)
+        assert await refusal(*rows) == orders.ABSENT
+        with pytest.raises(ordered.Refused, match=orders.ORDER_INVALID):
+            await ordered.provide(SimpleNamespace(context=None), desired(1), orders.parse(given))
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_refused_start_takes_the_hubs_next_order(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        waits: list[float] = []
+
+        async def decided(seconds: float) -> None:
+            # the hub decided again at once: its next order arrives with the next device state
+            waits.append(seconds)
+            found.set_desired(obeying(listed(1, on_file("a", len(waits) + 1))))
+
+        monkeypatch.setattr(ordered, "sleep", decided)
+        resolved = await ordered.resolve(env, give(found, 1, on_file("gone")))
+        assert (resolved.label, resolved.key, waits) == ("operator", limits.operator_key("a"), [ordered.POLL_S])
+        assert await found.kit.of_kind("access_refused") == [
+            {"session_id": session_id(), "seq": 1, "reason": "missing"}
+        ]
+
+        # the hub keeps ordering what this device cannot provision: the start gives up after `TRIES` orders
+        async def again(_seconds: float) -> None:
+            waits.append(0.0)
+            found.set_desired(obeying(listed(2, on_file("gone", len(waits)))))
+
+        monkeypatch.setattr(ordered, "sleep", again)
+        with pytest.raises(access.AccessRefused, match=access.UNAVAILABLE):
+            await ordered.resolve(env, give(found, 2, on_file("gone")))
+        assert len(await found.kit.of_kind("access_refused")) == 1 + ordered.TRIES
+        # no new order within the time: the start gives up
+        monkeypatch.setattr(ordered, "NEXT_S", 0.0)
+        with pytest.raises(access.AccessRefused, match=access.UNAVAILABLE):
+            await ordered.resolve(env, give(found, 3, on_file("gone")))
+        # nothing is kept without a daemon context
+        bare = SimpleNamespace(context=None, log=found.lines.append)
+        kept = await ordered._resolved(bare, desired(1), Order(1, "subscription", "own"), resolved)
+        assert kept is resolved
+
+    case(store_dsn, tmp_path, body)
+
+
+# --- running sessions follow the order ---
+
+
+async def started(found: FKit, n: int, given: dict[str, Any], **over: Any) -> str:
+    report = await found.start(n, **vars(give(found, n, given, **over)))
+    assert report.started
+    await found.state(session_id(n), "working")
+    return session_id(n)
+
+
+async def renew(found: FKit, sid: str) -> None:
+    await gateways.refresh(found.kit.session_env, await found.stored(sid))
+
+
+def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, on_file("a"))
+        # the same order: nothing is provisioned again
+        await renew(found, sid)
+        assert len(found.credentials()) == 1
+        # a new order names the other file: the gateway gets its token, the session keeps running
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert found.pool.bindings == {sid: "b"}
+        assert [secret(body) for _sid, body in found.credentials()] == [token(1), token(2)]
+        assert orders.memory(found.context).held == {sid: 2}
+        assert f"order_entry session_id={sid} seq=2 file=b" in found.log()
+        assert (await found.stored(sid)).state == "working"
+        assert await found.pause_row(sid) is None
+        # the owner's own record after a subscription of the organization: same kind, in place
+        found.set_desired(obeying(listed(1, order(3))))
+        await renew(found, sid)
+        assert found.pool.bindings == {}
+        assert secret(found.credentials()[-1][1]) == TOKEN
+        assert orders.memory(found.context).held == {sid: 3}
+        await renew(found, sid)
+        assert len(found.credentials()) == 3
+        # another kind is not provisioned in place: the gateway keeps what it holds until the session is suspended
+        found.set_desired(obeying(listed(1, order(4, "api_key"))))
+        await renew(found, sid)
+        assert len(found.credentials()) == 3
+        assert orders.memory(found.context).held == {sid: 3}
+        # a session the hub sent no order for keeps what it holds, renewed from the same record only
+        found.set_desired(obeying(listed(1, None)))
+        store_record(
+            found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"}, version=2
+        )
+        await cache.refresh_owner(found.context, ALICE)
+        await renew(found, sid)
+        assert secret(found.credentials()[-1][1]) == token(9)
+        assert orders.memory(found.context).held == {sid: 3}
+        assert ordered.away(env, "subscription", desired_of(env, await found.stored(sid))) is False
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_this_device_moves_no_session_by_itself(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        # the hub sent no newer order and the file is gone: the former renewal would take `b`; this device waits
+        found.set_desired(obeying(listed(1, None)))
+        directory = found.pool.directory
+        assert directory is not None
+        (directory / "a.token").unlink()
+        await renew(found, sid)
+        assert found.pool.bindings == {sid: "a"}
+        assert len(found.credentials()) == 1
+        assert f"operator_pool_exhausted session_id={sid} file=a" in found.log()
+
+    case(store_dsn, tmp_path, body, own=False)
+
+
+def test_a_refused_or_withdrawn_order_takes_the_token_away_at_once(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    no_waiting(monkeypatch)
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        sid = await started(found, 1, on_file("a"))
+        # the next order names a file this device does not have: reported, the gateway keeps no token, the session
+        # is paused and resumed on what the hub orders next
+        found.set_desired(obeying(listed(1, on_file("gone", 2))))
+        await renew(found, sid)
+        assert await found.kit.of_kind("access_refused") == [{"session_id": sid, "seq": 2, "reason": "missing"}]
+        assert secret(found.credentials()[-1][1]) == "withdrawn"
+        assert (
+            f"access_withdrawn session_id={sid} access=subscription cause={gateways.REFUSED} moved=true" in found.log()
+        )
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.from_access, pause.interrupted) == (pauses.SWITCH, "operator", True)
+        assert sid in access.provisions(found.context).withdrawn
+        # an order without an access and without a wait: the session fails with the reason people see
+        other = await started(found, 2, order(1, "api_key"))
+        found.set_desired(obeying(listed(2, order(2, None, None, reason="model_access_unavailable"))))
+        await renew(found, other)
+        assert f"order_without_access session_id={other} seq=2" in found.log()
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(other)
+        # ... and with a wait it is paused with the hub's wait, whatever kind it ran on
+        third = await started(found, 3, order(1, "platform", None))
+        until = AT + HOUR
+        found.set_desired(obeying(listed(3, {**order(2, None, None), "wait": waiting(until, True)})))
+        await gateways.reprovision(env, third)
+        pause = await found.pause_row(third)
+        assert pause is not None
+        assert (pause.kind, pause.until, pause.dfx_choice, pause.from_access) == (
+            pauses.WAIT,
+            pauses.stamp(until),
+            True,
+            "platform",
+        )
+        # a child is never paused: it fails
+        child = await started(found, 4, on_file("b"), depth=1, parent_session_id=sid)
+        found.set_desired(obeying(listed(4, on_file("gone", 2), depth=1, parent_session_id=sid)))
+        await renew(found, child)
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(child)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_another_kind_suspends_and_resumes_the_session_on_the_ordered_access(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        sid = await started(found, 1, on_file("a"))
+        # an order of the same kind is no occasion to pause
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(sid) is None
+        # the hub orders the owner's API key: interrupted, suspended and resumed there, with the sentence of the move
+        found.set_desired(obeying(listed(1, order(3, "api_key"))))
+        await fallback.run_once(found.deliverer)
+        stored = await found.stored(sid)
+        assert stored.model_access == "api_key"
+        assert secret(found.credentials()[-1][1]) == API_KEY
+        assert ("suspended", fallback.SWITCH_REASON) in await found.kit.transitions(sid)
+        assert orders.memory(found.context).held == {sid: 3}
+        assert await found.pause_row(sid) is None
+        expected = fallback.ORDERED.format(source=fallback.NAMES["operator"], target=fallback.NAMES["api_key"])
+        assert found.guest.texts() == [expected]
+        assert env.desired is not None
+        # a wait: suspended with the hub's `until`, continued when an order without a wait arrives
+        await found.state(sid, "working")
+        until = AT + HOUR
+        found.set_desired(obeying(listed(1, {**order(4, "api_key"), "wait": waiting(until)})))
+        await fallback.run_once(found.deliverer)
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.until) == (pauses.WAIT, pauses.stamp(until))
+        assert ("suspended", access.QUOTA) in await found.kit.transitions(sid)
+        found.set_desired(obeying(listed(1, order(5, "api_key"))))
+        await fallback.run_once(found.deliverer)
+        assert await found.pause_row(sid) is None
+        # a subagent is never paused: it is stopped
+        child = await started(found, 2, on_file("a"), depth=1, parent_session_id=sid)
+        found.set_desired(obeying(listed(1, order(5, "api_key")), listed(2, order(2, "api_key"), depth=1)))
+        await fallback.run_once(found.deliverer)
+        assert f"model_subagent_stopped session_id={child}" in found.log()
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_sentences_of_a_pause() -> None:
+    names = fallback.NAMES
+    assert fallback.sentence("operator", "operator", None, ordered=True) == fallback.AVAILABLE
+    moved = fallback.sentence("subscription", "platform", None, ordered=True)
+    assert moved == fallback.ORDERED.format(source=names["subscription"], target=names["platform"])
+    removed = fallback.sentence("subscription", "platform", None)
+    assert removed == fallback.REMOVED.format(source=names["subscription"], target=names["platform"])
+    assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT), ordered=True)
+
+
+# --- what the gateway observes ---
+
+
+def test_the_runner_reports_what_the_gateway_observed_and_marks_nothing(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        for _ in range(4):
+            found.emit(429)
+        found.emit(401)
+        found.emit(200)
+        await found.consume()
+        sent = await found.kit.of_kind("access_observation")
+        assert [(item["seq"], item["status"]) for item in sent] == [(1, "429")] * 4 + [(1, "401")]
+        assert all(item["session_id"] == sid for item in sent)
+        # no mark on this device: the file is neither deferred nor blocked nor used up, and no check was started
+        assert (found.pool.deferred, found.pool.blocked) == ({}, {})
+        assert await found.limit(limits.operator_key("a")) is None
+        assert found.pool.state("a") == operator.USABLE
+        # the owner's own subscription, and a model the access does not cover
+        own = await started(found, 2, order())
+        found.guest.emit(
+            own,
+            "usage",
+            {
+                "request_id": "req_2",
+                "model": OPUS,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "thinking_tokens": 0,
+                "context_window_tokens": 0,
+                "request_bytes": 1,
+                "response_bytes": 1,
+                "status": 400,
+                "refusal": "model_not_in_plan",
+            },
+        )
+        await found.consume()
+        last = (await found.kit.of_kind("access_observation"))[-1]
+        assert (last["session_id"], last["status"], last["model"]) == (own, "model_not_in_plan", OPUS)
+        assert await found.limit(limits.own_key(ALICE)) is None
+
+    case(store_dsn, tmp_path, body)
+
+
+# --- a child session ---
+
+
+def test_a_child_starts_on_the_order_its_registration_answer_named(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, order())
+        parent = await found.stored(sid)
+        child = session_id(2)
+        # the hub does not list the child yet: its order came with the registration answer
+        orders.remember(found.context, child, orders.parse(on_file("b")))
+        wanted = controller.child_desired(env.desired, parent, child, None, orders.remembered(found.context, child))
+        assert wanted.access == orders.parse(on_file("b"))
+        resolved = await access.resolve(env, wanted)
+        assert (resolved.label, resolved.key) == ("operator", limits.operator_key("b"))
+        assert found.pool.bindings == {child: "b"}
+        # a resume of the child before the device state lists it takes the same order
+        report = await found.start(2, **vars(wanted))
+        assert report.reason == "known" or report.started
+        assert controller.child_desired(env.desired, parent, child).access is None
+
+    case(store_dsn, tmp_path, body)
