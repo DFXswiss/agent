@@ -1,4 +1,4 @@
--- 0100_access_limits: what the runners observed of the model accesses and the limits the hub keeps from it (KONZEPT
+-- 0101_access_limits: what the runners observed of the model accesses and the limits the hub keeps from it (KONZEPT
 -- E-69, ADR-818 section 6; 02-data-model.md section 2.4, contracts/changes/ADR-818.md).
 --
 -- `hub.access_observation` is the append-only record of the facts: one row per `access_observation` item a device
