@@ -905,6 +905,7 @@
    "TEXT_LIMIT": "size"
   },
   "src/agent_runner/github/keeper_migrations.py": {
+   "MESSAGE_MAX": "size",
    "NAMED_MAX": "size",
    "OTHERS_MAX_PAGES": "page",
    "TEXT_MAX": "size"
@@ -1387,10 +1388,9 @@
    "MAX_SKEW_S": "time"
   },
   "src/agent_runner/sync/http.py": {
-   "MAX_CONNECTIONS": "rate",
-   "MAX_IDLE_CONNECTIONS": "rate",
    "MAX_RESPONSE_BYTES": "size",
-   "RETRY_AFTER_MAX_S": "time"
+   "RETRY_AFTER_MAX_S": "time",
+   "max_connections": "rate"
   },
   "src/agent_runner/sync/lease.py": {
    "MAX_FAILOVER_SECONDS": "time"
@@ -1688,6 +1688,9 @@
   },
   "src/agent_runner/mail/mailboxes.py": {
    "f'No mailbox named {wanted} is released to this workgroup.{here} {REMEDY}'[:1024]": "size"
+  },
+  "src/agent_runner/github/merge_base.py": {
+   "FORK.format(number=number, fork=fork or DELETED_FORK, repo=repo, sha=sha)[:1024]": "size"
   },
   "src/agent_runner/operations/extensions.py": {
    "self.pointers[:32]": "answer"
