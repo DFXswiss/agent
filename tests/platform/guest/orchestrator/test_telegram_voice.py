@@ -381,6 +381,29 @@ def test_an_end_before_the_hash_of_the_audio_keeps_nothing(
     assert len(tool.calls) == calls
 
 
+def test_an_end_whose_tool_stop_fails_still_drops_every_kept_transcript(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_end` drops the kept transcripts first: a stop of the tool that fails leaves none behind, and the end is
+    counted, so a transcription still running keeps nothing."""
+    tool.fail[COMMAND] = "hub_unreachable"
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    del tool.fail[COMMAND]
+    record = ready.record()
+    assert record is not None
+    assert list(ready._transcripts) == [PROMPT_ID]
+    ends = ready._ends
+
+    def broken() -> None:
+        raise RuntimeError("the tool did not stop")
+
+    monkeypatch.setattr(tool, "stop", broken)
+    with pytest.raises(RuntimeError):
+        ready._end(record)
+    assert ready._transcripts == {}
+    assert ready._ends == ends + 1
+
+
 @pytest.mark.parametrize("fails", [False, True], ids=["replaced", "failed"])
 def test_an_import_that_replaces_the_record_drops_every_kept_transcript(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, fails: bool

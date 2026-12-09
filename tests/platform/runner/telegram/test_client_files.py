@@ -120,6 +120,27 @@ def test_the_cap_counts_a_body_that_arrives_in_several_chunks() -> None:
     assert len(read) == 2
 
 
+@pytest.mark.parametrize(("length", "refused"), [("9", True), ("8", False), ("x9", False), ("", False)])
+def test_a_download_whose_content_length_is_over_the_cap_is_refused_before_its_body(length: str, refused: bool) -> None:
+    """A `2xx` whose `Content-Length` names more than the cap is `FileTooLarge` before any of its body is read; a length
+    within the cap, or one that is no whole number, leaves it to the cap that counts the bytes as they arrive."""
+    read: list[bytes] = []
+
+    async def counted() -> AsyncIterator[bytes]:
+        for part in (b"abcd", b"efgh"):
+            read.append(part)
+            yield part
+
+    headers = {"Content-Length": length} if length else {}
+    telegram = Telegram(httpx.Response(200, headers=headers, content=counted()))
+    if refused:
+        assert isinstance(failure(telegram, lambda client: client.download(PATH, 8)), FileTooLarge)
+        assert read == []
+    else:
+        assert call(telegram, lambda client: client.download(PATH, 8)) == b"abcdefgh"
+        assert len(read) == 2
+
+
 def test_a_download_past_its_total_bound_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     """A body whose second chunk never comes has not ended within `DOWNLOAD_MAX_S` (patched small): `unreachable`,
     without the URL. Only the outcome is checked, so the test runs under coverage (the wall-clock bound is the `timing`

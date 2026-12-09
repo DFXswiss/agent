@@ -191,7 +191,7 @@ def test_the_unit_s_settings_are_exactly_the_pinned_ones() -> None:
         ((1, b"partial"), transcribe.UNAVAILABLE),  # systemd-run could not start the unit, or the script failed
         ((255, b""), transcribe.UNAVAILABLE),  # a unit that ended abnormally before its time ran out
         ((2, b""), transcribe.UNAVAILABLE),
-        ((transcribe.EXIT_ENGINE_KILLED, b""), transcribe.UNAVAILABLE),  # the engine killed for memory
+        ((transcribe.EXIT_KILLED, b""), transcribe.UNAVAILABLE),  # a child killed for memory
         (OSError("no systemd-run"), transcribe.UNAVAILABLE),
         (subprocess.SubprocessError("broken"), transcribe.UNAVAILABLE),
     ],
@@ -387,20 +387,36 @@ def _unit(env: dict[str, str]) -> Callable[..., subprocess.CompletedProcess[byte
 def test_the_script_names_the_exit_codes_of_the_guest() -> None:
     codes = (
         f"readonly TOO_LONG={transcribe.EXIT_TOO_LONG} NO_TRANSCRIPT={transcribe.EXIT_NO_TRANSCRIPT}"
-        f" ENGINE_KILLED={transcribe.EXIT_ENGINE_KILLED}\n"
+        f" KILLED={transcribe.EXIT_KILLED}\n"
     )
     assert codes in SCRIPT.read_text(encoding="utf-8")
-    for code in (transcribe.EXIT_NO_TRANSCRIPT, transcribe.EXIT_ENGINE_KILLED):
+    for code in (transcribe.EXIT_NO_TRANSCRIPT, transcribe.EXIT_KILLED):
         assert code not in (0, 1, transcribe.EXIT_TOO_LONG, 255)  # none of systemd-run's own
-    assert transcribe.EXIT_NO_TRANSCRIPT != transcribe.EXIT_ENGINE_KILLED
+    assert transcribe.EXIT_NO_TRANSCRIPT != transcribe.EXIT_KILLED
 
 
-def test_an_engine_killed_by_sigkill_is_a_failed_call(tmp_path: Path) -> None:
-    """The out-of-memory killer (also one of the whole VM) ends the engine with `SIGKILL`: the script exits
-    `EXIT_ENGINE_KILLED`, no verdict on the audio, and `LinuxTranscriber` takes it for a failed call (`UNAVAILABLE`),
-    so the runner hands the voice message over again."""
-    env = _stubs(tmp_path, 10, says="kill -9 $$")
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_ENGINE_KILLED, b"")
+KILLS_ITSELF = "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n"
+"""A Python program that the kernel ends with `SIGKILL`, as the out-of-memory killer does."""
+
+
+@pytest.mark.parametrize("child", ["ogg_reader", "decoder", "wav_reader", "engine"])
+def test_a_child_killed_by_sigkill_is_a_failed_call(tmp_path: Path, child: str) -> None:
+    """The out-of-memory killer (also one of the whole VM) ends a child of the script with `SIGKILL` - the Ogg reader,
+    the decoder, the WAV reader or the engine: the script exits `EXIT_KILLED`, no verdict on the audio, and
+    `LinuxTranscriber` takes it for a failed call (`UNAVAILABLE`), so the runner hands the voice message over again."""
+    env = _stubs(tmp_path, 10, says="kill -9 $$" if child == "engine" else SAYS)
+    bin_dir = Path(env["PATH"].split(":", 1)[0])
+    if child == "ogg_reader":
+        reader = tmp_path / "ogg_reader.py"
+        reader.write_text(KILLS_ITSELF)
+        env["OGG_READER"] = str(reader)
+    elif child == "decoder":
+        (bin_dir / "opusdec").write_text("#!/bin/bash\nkill -9 $$\n")
+    elif child == "wav_reader":  # the script's inline WAV reader (`python3 -I -c ...`) is the one python3 with `-c`
+        shim = bin_dir / "python3"
+        shim.write_text(f'#!/bin/bash\n[ "$2" != "-c" ] || kill -9 $$\nexec {sys.executable} "$@"\n')
+        shim.chmod(0o755)
+    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_KILLED, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNAVAILABLE
 
 

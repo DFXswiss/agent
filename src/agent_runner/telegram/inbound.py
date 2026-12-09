@@ -140,12 +140,11 @@ HANDED = frozenset({PROMPT, VOICE})
 """The verdicts whose update is handed over to the orchestrator."""
 TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
 """`detail.cause` of the guest's `503 unavailable` when the transcription's call failed (the unit could not be run, did
-not start, its engine was killed or it ended with any other status, or the call's own wait ran out): nothing about the
-audio is known and nothing was sent, so the update is
-held - without an unknown outcome - and handed over again, as after another `unavailable`, until `MAX_HOLDS`, but every
-`VOICE_HOLD_S`, not every `bridge.HOLD_S` (`_hold_handed`). Only for
-a voice message: the text route never transcribes, so there the cause is a tool's code like any other, and its
-`unavailable` an unknown outcome."""
+not start, a child of it was killed or it ended with any other status, or the call's own wait ran out): nothing about
+the audio is known and nothing was sent, so the update is held - without an unknown outcome - and handed over again,
+as after another `unavailable`, until `MAX_HOLDS`, but every `VOICE_HOLD_S`, not every `bridge.HOLD_S`
+(`_hold_handed`). Only for a voice message: the text route never transcribes, so there the cause is a tool's code like
+any other, and its `unavailable` an unknown outcome."""
 REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
 """`detail.cause` of the guest's `request_invalid` for a voice message that is not transcribed (nothing was sent), with
 its fixed text."""
@@ -200,7 +199,7 @@ VOICE_HOLD_S = 30.0
 transcribes it (`VOICE_IN_PROGRESS`) or another one (`TRANSCRIBER_BUSY`), its transcription's call failed
 (`TRANSCRIBER_UNAVAILABLE`), a refusal of `KEEP` or an outcome nobody can tell (`_hold_handed`) - and before a
 download that did not reach Telegram or ran out of time is tried again (`UNREACHABLE`, `_audio`): no download and no
-hand-over of 20 MB every `bridge.HOLD_S`."""
+hand-over of 20 MiB every `bridge.HOLD_S`."""
 VOICE_HOLD_MAX_S = VOICE_TIMEOUT_S + VOICE_HOLD_S
 """How long after the first `VOICE_IN_PROGRESS` (or `TRANSCRIBER_BUSY`) since its last hand-over with another outcome a
 voice message is kept for it: the former hand-over ends within `guestlink.VOICE_TIMEOUT_S` of its start, which was
@@ -269,7 +268,8 @@ class _VoiceWait:
     owed: str | None = None
     """The fixed text a voice message is owed after its download or hand-over, kept for the bot's pause
     (`_voice_text`): a later pass sends only that text, without a new download or hand-over (`_act`). Such a wait never
-    expires by time; it is dropped when its update settles."""
+    expires by time; it is dropped when its update settles, at the owner's next update after a record of another bot
+    (`handle`), when the owner's bridge stops (`forget`) or with a restart."""
 
 
 VoiceKey = tuple[str, int | None, int]
@@ -296,10 +296,10 @@ def voice_wait(context: Any, owner: str, bot_id: int | None, update_id: int) -> 
     batch, not yet settled - may be handed over again (0 when it has no wait): the poller offers it after them, not
     after `bridge.HOLD_S`. Only that update's own wait counts: no wait of another bot, of another update or of one
     settled meanwhile. A wait is dropped when its update settles, whatever its verdict then, and the waits of a former
-    bot of the owner at the owner's next update (`handle`); one left behind otherwise (the owner's bot unlinked, no
-    update polled any more) is dropped once its `until` lies `VOICE_HOLD_MAX_S` behind - but not one that owes a text
-    (`_VoiceWait.owed`), which waits for its update however long the bot's pause lasts and goes only with a restart
-    (at most one per update held when the bot went)."""
+    bot of the owner at the owner's next update (`handle`), and every wait of the owner when the owner's bridge stops
+    (`forget`: its updates are not polled any more); one left behind otherwise is dropped once its `until` lies
+    `VOICE_HOLD_MAX_S` behind - but not one that owes a text (`_VoiceWait.owed`), which waits for its update however
+    long the bot's pause lasts and goes with the update, the bridge's stop or a restart."""
     waits, now = _voice_waits(context), context.host.clock()
     for key in [key for key, wait in waits.items() if wait.owed is None and wait.until + VOICE_HOLD_MAX_S <= now]:
         del waits[key]
@@ -777,7 +777,7 @@ async def _hold_voice(item: _Item, *, unknown: bool = False, spaced: bool = Fals
 async def _hold_handed(item: _Item, *, unknown: bool = False) -> bool:
     """Keep an update after its hand-over (`_hold`): a voice message - downloaded for that hand-over - is held as any
     other update, by `MAX_HOLDS`, but neither downloaded nor handed over again before `VOICE_HOLD_S` (`_hold_voice`),
-    so up to 20 MB are not downloaded every `bridge.HOLD_S`: after the guest's `TRANSCRIBER_UNAVAILABLE`, a refusal of
+    so up to 20 MiB are not downloaded every `bridge.HOLD_S`: after the guest's `TRANSCRIBER_UNAVAILABLE`, a refusal of
     `KEEP` and an outcome nobody can tell (`unknown`)."""
     if item.verdict.voice is not None:
         return await _hold_voice(item, unknown=unknown, spaced=True)

@@ -11,7 +11,7 @@
   "setting": "a default or the bounds of a setting (A5; ADR-075, ADR-088)",
   "compat": "the contract range of older peers, used only to answer them in their own format (ADR-088 section 1)",
   "external": "a bound of an external system or standard (GitHub, Linux, WebAuthn, Lima)",
-  "resource": "resources of one session process: memory, CPU share, processes (05-runner.md section 4.3)",
+  "resource": "resources of one session process or of the guest's sandboxed transcription unit: memory, CPU share, processes, its work directory in RAM (05-runner.md section 4.3, ADR-835 section 3)",
   "open": "a count of things people or sessions create that is still a fixed value: to become a setting (KONZEPT A14; listed in the report of KOR-45)"
  },
  "constants": {

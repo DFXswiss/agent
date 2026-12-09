@@ -158,7 +158,7 @@ install -m 0700 -o root -g root "$CACHE/py-spy/py_spy-$py_spy_version.data/scrip
 
 # The transcription of Telegram voice messages (ADR-835 section 3, agent_guest/transcribe.py): whisper.cpp (MIT) built
 # from its pinned source, the multilingual model `small` (MIT) and opusdec (opus-tools) for the OGG/Opus audio; readable
-# by every account (the guest runs it with a dynamic user). The build tools leave the image again.
+# by every account (the guest runs it with a dynamic user). The build packages are purged by name again.
 whisper_version=$(version whisper_cpp)
 log "whisper.cpp $whisper_version"
 apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends opus-tools libgomp1 build-essential cmake
@@ -176,7 +176,9 @@ install -d -m 0755 -o root -g root /opt/agent-transcribe
 install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli
 install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin
 rm -rf "$CACHE/whisper.cpp"
-apt-get -o DPkg::Lock::Timeout=300 purge -y -q --autoremove build-essential cmake
+# a plain purge of the named build packages: `--autoremove` would also take packages another step of the image installed
+# as a dependency and no one marked manual
+apt-get -o DPkg::Lock::Timeout=300 purge -y -q build-essential cmake
 /opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"
 command -v opusdec >/dev/null || die "opusdec is missing"
 

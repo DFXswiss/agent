@@ -47,7 +47,7 @@ session users (and Claude Code) can neither read the key nor start the tool.
   (``transcribe``: offline, in a sandboxed unit of its own, never as ``agent-orch``) and hands the transcript, after the
   fixed first line, to the tool exactly as a text. No transcript from this audio is ``request_invalid`` with the cause
   ``untranscribable`` or ``voice_too_long`` (nothing was sent); a failed call of the transcription (its unit could not
-  be run, did not start, its engine was killed or it ended with any other status, or the call's own wait ran out) is
+  be run, did not start, a child of it was killed or it ended with any other status, or the call's own wait ran out) is
   ``unavailable`` with the cause ``transcriber_unavailable``
   (nothing sent, nothing kept; the runner holds the voice message). One transcription runs at a time: while one runs,
   another voice message is ``state_conflict`` with the cause ``transcriber_busy`` (the runner holds it). The audio and
@@ -590,8 +590,8 @@ class Orchestrator:
         after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). Audio without
         a transcript is ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long``: nothing was sent,
         and the runner answers the chat. A transcription whose call failed (``transcribe.UNAVAILABLE``: the unit could
-        not be run, did not start, its engine was killed or it ended with any other status, or the call's own wait ran
-        out) is ``unavailable`` with that cause and keeps nothing: nothing is known about the audio, and the runner
+        not be run, did not start, a child of it was killed or it ended with any other status, or the call's own wait
+        ran out) is ``unavailable`` with that cause and keeps nothing: nothing is known about the audio, and the runner
         hands it over again later. One transcription runs at a time (``_transcribing``): a voice message that needs
         one while another runs is ``state_conflict`` with the cause ``transcriber_busy`` and transcribes nothing (a
         kept transcript needs no transcription and goes on). The session is checked before the transcription (nothing
@@ -806,10 +806,11 @@ class Orchestrator:
 
     def _end(self, record: Record) -> None:
         """End the orchestrator (module docstring): its tool stopped, its record removed, and every kept transcript
-        dropped - the user's content does not outlive the orchestrator it was for."""
+        dropped - the user's content does not outlive the orchestrator it was for, also when stopping the tool or
+        removing the record fails (the transcripts go first)."""
+        self._forget_transcripts()
         self.tool.stop()
         self._save(None)
-        self._forget_transcripts()
 
     def _forget_transcripts(self) -> None:
         """Drop every kept transcript and count the end (``_ends``, under the lock): the record ended or is replaced,

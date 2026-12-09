@@ -806,7 +806,7 @@ async def owe_a_text(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Any:
 def test_a_text_telegram_refuses_for_the_token_is_owed_as_well(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The voice message's fixed text gets a `401` (the token was revoked): the bridge stops (`token_revoked`), the
     update is kept, and its text is owed (`_VoiceWait.owed`), so the bot's next token sends only that text - without a
-    new download or hand-over."""
+    new download or hand-over (driven through a record with a new token of the same bot)."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -821,8 +821,26 @@ def test_a_text_telegram_refuses_for_the_token_is_owed_as_well(store_dsn: str, m
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         (owed,) = inbound._voice_waits(rig.context).values()
         assert (owed.owed, owed.unknown, owed.budget) == (texts.UNTRANSCRIBABLE, False, False)
+        # the owner records a new token of the same bot: Telegram offers the update again, and only its text goes
+        fresh = rig.telegram.add(NEW_TOKEN, BOT_ID)
+        fresh.files["v1"] = AUDIO
+        fresh.updates = [voice(1)]
+        await rig.record(bot_body(NEW_TOKEN, BOT_ID), version=2)
+        for _ in range(3):
+            await poll(rig)
+            if fresh.sent:
+                break
+        assert fresh.sent == [(CHAT, texts.UNTRANSCRIBABLE)]
+        assert (fresh.calls.count("getFile"), fresh.calls.count("download")) == (0, 0)
+        assert len(delivery.env.voices) == 1
+        assert (await updates(rig))[1][0] == store.ANSWERED
+        assert inbound._voice_waits(rig.context) == {}
 
     run(store_dsn, monkeypatch, body)
+
+
+NEW_TOKEN = "123456789:FAKE-new-token-not-real-00000000000000"
+"""A new token of the bot of `TOKEN` (the same `bot_id`)."""
 
 
 def test_a_stopped_bridge_forgets_the_owners_voice_waits_and_albums(

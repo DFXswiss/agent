@@ -199,9 +199,12 @@ DEVIATION_PROSE_PLACES = (
     "docs/platform/adr/320-hosted-orchestrator.md",
     "docs/platform/spec/11-agent-access.md",
     "docs/platform/spec/04-crypto.md",
+    "src/agent_runner/telegram/media.py",
+    "contracts/changes/ADR-835.md",
 )
 """Places that state the deviation in their own words (ADR-320 §3, the agent access spec, the threat table of the
-crypto spec), ending with the same "(D-538-3)." as the sentence of `DEVIATION`: their widening is the same sentence."""
+crypto spec, the module of the voice messages and the contract change of ADR-835), ending with the same "(D-538-3)."
+as the sentence of `DEVIATION`: their widening is the same sentence."""
 
 
 def test_every_place_of_the_deviation_names_its_widening_by_the_voice_messages() -> None:

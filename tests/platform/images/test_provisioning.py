@@ -179,7 +179,7 @@ def test_install_places_the_specified_artefacts() -> None:
         "-DGGML_NATIVE=OFF",  # built for the architecture, not for the build VM's CPU
         'install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli',
         'install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin',
-        "purge -y -q --autoremove build-essential cmake",
+        "purge -y -q build-essential cmake\n",  # a plain purge of the named packages, never `--autoremove`
     ):
         assert fragment in text, fragment
 
@@ -198,8 +198,9 @@ def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:
     assert transcribe.OGG_READER == "/opt/agent-guest/agent_guest/ogg.py"
     assert 'cp -R "$BUNDLE/src/agent_guest" /opt/agent-guest/agent_guest' in text
     assert "find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +" in text
-    # the build tools are removed in the same step that installed them
-    assert text.index("build-essential cmake\n") < text.index("purge -y -q --autoremove build-essential cmake")
+    # the build tools are removed in the same step that installed them, by name (no `--autoremove`)
+    assert text.index("build-essential cmake\n") < text.index("purge -y -q build-essential cmake\n")
+    assert "purge -y -q --autoremove" not in text
 
 
 def test_install_never_starts_the_guest_services() -> None:

@@ -292,6 +292,11 @@ def integer(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def integer_text(value: str | None) -> int | None:
+    """The whole number a header names (`Content-Length`: ASCII digits only), else None."""
+    return int(value) if value is not None and value.isascii() and value.isdigit() else None
+
+
 def _status_kind(code: object) -> str:
     number = integer(code)
     if number is None:
@@ -402,8 +407,9 @@ class TelegramClient:
         return File(path=path, size=size if size is not None and size >= 0 else None)
 
     async def download(self, path: str, limit: int = FILE_MAX_BYTES) -> bytes:
-        """The bytes of a file `get_file` named, at most `limit` of them: a larger file is `FileTooLarge` (its bytes
-        are dropped as they arrive), an empty one `invalid`, one not complete within `DOWNLOAD_MAX_S` `unreachable`.
+        """The bytes of a file `get_file` named, at most `limit` of them: a larger file is `FileTooLarge` (refused by
+        its `Content-Length` before any of its body is read, else its bytes are dropped as they arrive), an empty one
+        `invalid`, one not complete within `DOWNLOAD_MAX_S` `unreachable`.
         It asks for the bytes as stored (`Accept-Encoding: identity`) and takes only them: an answer with any other
         `Content-Encoding` is `invalid` before its body is read (`_exchange`), so nothing is decoded and the cap counts
         what arrives.
@@ -488,8 +494,9 @@ class TelegramClient:
     ) -> tuple[int, httpx.Headers, bytes | _TooLarge] | None:
         """The status, headers and body of one request (`_TooLarge` with the body's start: larger than `cap`, or than
         `MAX_BODY_BYTES` for an answer that is no `2xx`, whatever `cap` says); None when the request failed in
-        transport. `identity_only`: a `2xx` with a `Content-Encoding` other than identity is answered with an empty
-        body and nothing of it is read, so no decoder ever runs and the cap counts the bytes as they arrive. The httpx
+        transport. `identity_only` (a download): a `2xx` with a `Content-Encoding` other than identity is answered with
+        an empty body and nothing of it is read, so no decoder ever runs and the cap counts the bytes as they arrive; a
+        `2xx` whose `Content-Length` names more than `cap` is `_TooLarge` before any of its body is read. The httpx
         exception, which holds the URL, ends inside this function."""
         try:
             response = await self._client.send(request, stream=True)
@@ -498,6 +505,9 @@ class TelegramClient:
                 success = 200 <= response.status_code <= 299
                 if identity_only and success and not _identity(response.headers):
                     return response.status_code, response.headers, b""
+                named = integer_text(response.headers.get("content-length"))
+                if identity_only and success and named is not None and named > cap:
+                    return response.status_code, response.headers, _TooLarge(b"")
                 bound = cap if success else min(cap, MAX_BODY_BYTES)
                 async for chunk in response.aiter_bytes():
                     raw += chunk
