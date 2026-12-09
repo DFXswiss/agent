@@ -47,7 +47,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import merge, ops
+from agent_runner.github import merge, ops, pullbatch
 from agent_runner.github.client import GitHubClient, GitHubError, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -139,12 +139,17 @@ def _header(pull: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
     return found, cut_title, cut_body
 
 
-async def read_pull(client: GitHubClient, repo: str, number: int) -> dict[str, Any]:
+async def read_pull(client: GitHubClient, repo: str, number: int, *, settled: bool = True) -> dict[str, Any]:
     """`GET /repos/{repo}/pulls/{number}`, read again while the pull request is open and `mergeable` is null (module
-    docstring); the last answer."""
+    docstring); the last answer. In a background round the answer of the round's GraphQL query when it has one
+    (`pullbatch.pull`, ADR-809 section 3). `settled` False: the caller does not read `mergeable`, so it is neither read
+    again nor waited for."""
+    batched = await pullbatch.pull(client, repo, number, settled=settled)
+    if batched is not None:
+        return batched
     path = f"/repos/{repo}/pulls/{number}"
     pull = ops.obj((await client.request("GET", path)).data)
-    for delay in REREAD_DELAYS:
+    for delay in REREAD_DELAYS if settled else ():
         if pull.get("state") != "open" or pull.get("mergeable") is not None:
             break
         await client.sleep(delay)

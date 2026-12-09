@@ -150,7 +150,41 @@ export const PRELOAD_HELPER_ID = '\0vite/preload-helper.js';
 /** The in-repo helper that checks the integrity of everything a dynamic import loads. */
 export const INTEGRITY_HELPER = fileURLToPath(new URL('../src/core/assets/integrity.ts', import.meta.url));
 
-/** Vite plugin: dynamic imports go through `src/core/assets/integrity.ts` instead of the bundler's own helper. */
+/** A chunk of the bundle: its file and the modules the bundler put into it. */
+export interface BundledChunk {
+  readonly fileName: string;
+  readonly moduleIds: readonly string[];
+}
+
+/**
+ * The dynamic imports of a module that the bundler put into the importing module's own chunk, by the bundle's module
+ * graph (`dynamicImports`: the modules a module imports with `import()`). Such an import names no chunk, whatever form
+ * the bundler writes for it, so the integrity-checking helper refuses it at run time ("cannot tell which chunk the
+ * import loads", `src/core/assets/integrity.ts`): it must be a static import.
+ */
+export function sameChunkImports(
+  chunks: readonly BundledChunk[],
+  dynamicImports: (id: string) => readonly string[],
+): string[] {
+  const chunkOf = new Map<string, string>();
+  for (const chunk of chunks) for (const id of chunk.moduleIds) chunkOf.set(id, chunk.fileName);
+  const problems: string[] = [];
+  for (const chunk of chunks) {
+    for (const id of chunk.moduleIds) {
+      for (const target of dynamicImports(id)) {
+        if (chunkOf.get(target) === chunk.fileName) {
+          problems.push(`${chunk.fileName}: ${id} imports ${target} of its own chunk with import() (make it static)`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Vite plugin: dynamic imports go through `src/core/assets/integrity.ts` instead of the bundler's own helper, and the
+ * build fails on a dynamic import that the helper would refuse because it stays in its own chunk (`sameChunkImports`).
+ */
 export function lazyIntegrity(): Plugin {
   return {
     name: 'agent-platform-lazy-integrity',
@@ -159,6 +193,11 @@ export function lazyIntegrity(): Plugin {
     load(id) {
       if (id !== PRELOAD_HELPER_ID) return null;
       return `export { __vitePreload } from ${JSON.stringify(INTEGRITY_HELPER)};`;
+    },
+    generateBundle(_options, bundle) {
+      const chunks = Object.values(bundle).filter((item) => item.type === 'chunk');
+      const problems = sameChunkImports(chunks, (id) => this.getModuleInfo(id)?.dynamicallyImportedIds ?? []);
+      if (problems.length) this.error(`dynamic imports the integrity check refuses:\n  ${problems.join('\n  ')}`);
     },
   };
 }

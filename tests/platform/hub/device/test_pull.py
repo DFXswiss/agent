@@ -51,6 +51,16 @@ def test_pull_everything_the_device_reads(world: World, fleet: Fleet) -> None:
     assert all("received_at" in item for item in answer["events"])
 
 
+def test_the_org_scope_brings_the_skill_settings(world: World, fleet: Fleet) -> None:
+    """ADR-433 section 1: the runner keeps the organization's `settings.skills` events for every session start."""
+    scene = org_device_scene(world)
+    skills = scene.draft.event(scene.admin, "settings.skills", ref=scene.org)
+    assert scene.post(scene.admin, skills).status_code == 200
+    answer = fleet.client(scene.device).get("/v1/device/pull", params={"cursor": f"{scene.org}:0"}).json()
+    assert [kind for scope, _seq, kind in kinds(answer) if scope == scene.org][-1] == "settings.skills"
+    assert "settings.skills" in pull.ORG_KINDS
+
+
 def test_cursors_kinds_and_pages(world: World, fleet: Fleet) -> None:
     scene = org_device_scene(world)
     fill(scene)

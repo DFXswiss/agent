@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
 import { signIn } from '../../src/core/account/login';
 import { register, type Registration } from '../../src/core/account/register';
@@ -141,13 +141,23 @@ describe('LoginScreen', () => {
   });
 
   it('leaving the recovery prompt signs out with push switched off first', async () => {
-    const { hub } = await loginPage({ slot: false });
+    const { hub, app } = await loginPage({ slot: false });
     const push = pushPage(hub);
+    // the sign-out request reaches the hub some time after push is off (it is signed first); a slow request must not
+    // let the test read the sign-out of the set-up (registeredUser) as the one of the prompt
+    const request = app.client.request.bind(app.client);
+    vi.spyOn(app.client, 'request').mockImplementation(async (method, target, options) => {
+      if (`${method} ${target}` === 'POST /v1/session/end') await new Promise((resolve) => setTimeout(resolve, 100));
+      return request(method, target, options);
+    });
     try {
       fireEvent.click(screen.getByTestId('login.submit'));
       await screen.findByTestId('prf-missing.recovery.input');
+      const before = push.lastAt('POST /v1/session/end');
       fireEvent.click(screen.getByTestId('prf-missing.cancel'));
-      await waitFor(() => expect(push.switchedOff()).toBe(true));
+      await waitFor(() => expect(push.lastAt('POST /v1/session/end')).toBeGreaterThan(before));
+      expect(push.switchedOff()).toBe(true);
+      expect(push.deletedAt()).toBeGreaterThan(before);
       expect(push.deletedAt()).toBeLessThan(push.lastAt('POST /v1/session/end'));
       expect(await screen.findByTestId('login.submit')).toBeEnabled();
     } finally {
