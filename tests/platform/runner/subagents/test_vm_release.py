@@ -67,6 +67,8 @@ def test_a_resting_child_of_a_resting_parent_is_ended_and_its_result_stays(rig: 
         assert [(p.parent_session_id, p.child_session_id, p.ping_id) for p in found.pinged[len(pinged) :]] == [
             (parent, child, turns.released_ping_id(child, first))
         ]
+        # the end's ping never wakes the suspended parent; the ping of the turn did
+        assert [p.wake for p in found.pinged] == [True] * len(pinged) + [False]
         await found.tick()
         found.env.clock.now += SETTLE_S
         await found.tick()

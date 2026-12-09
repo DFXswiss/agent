@@ -564,9 +564,9 @@ class Subagents:
         found = await self.turns.final_ping_id(child) if await self.turns.current(child) else None
         await self.notify_parent(child, found)
 
-    async def notify_parent(self, child: LocalSession, found_id: str | None) -> None:
+    async def notify_parent(self, child: LocalSession, found_id: str | None, *, wake: bool = True) -> None:
         """The `subagent.finished` ping for a parent that has not ended, with the ping ID `found_id` (None: the ID per
-        child, `ping_id`)."""
+        child, `ping_id`); `wake` false: it must not wake an idle parent (`FinishedPing.wake`)."""
         parent_id = child.parent_id
         if self.notify is None or parent_id is None:
             return
@@ -575,7 +575,9 @@ class Subagents:
         if parent is None or parent.state in FINAL:
             return
         try:
-            await self.notify(self.env.context, FinishedPing(parent_id, child.id, found_id or ping_id(child.id)))
+            await self.notify(
+                self.env.context, FinishedPing(parent_id, child.id, found_id or ping_id(child.id), wake=wake)
+            )
         except Exception as exc:
             self.line(f"notify_failed child_session_id={child.id} error={type(exc).__name__}")
 

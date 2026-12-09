@@ -161,12 +161,12 @@ arrived empty), send the same parameters as JSON text in `params_json` instead o
 `{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
 `dfx_debug` takes its `where` the same way as `where_json`. The platform checks each request formally and against the rights of the task owner, recognises
 duplicates, executes it with its own components and returns a result. The answer has a `status`: `succeeded`,
-`failed`, `rejected`, `duplicate`, `denied` or `pending`. If it is `pending`, ask again later with
+`failed`, `rejected`, `duplicate`, `denied` or `pending`. Wait for a `pending` one with
 `mcp__platform__get_operation`. An answer `pending` for a GitHub operation means the platform is waiting for the
 task owner (e.g. to connect GitHub): wait for it with get_operation and do not request it again or explain what is
 missing. An answer `pending` with `waiting` names why the operation waits for GitHub (the GitHub account's request
 quota, or GitHub that did not answer) and the time the platform goes on with it by itself: GitHub is not broken, so
-keep the task going, wait for the result and do not request the operation again. Repeating the same request does not repeat the action: a duplicate returns the result of the first request.
+keep the task going, wait for the result and do not request the operation again.
 
 Operation types and parameter examples:
 
@@ -396,8 +396,9 @@ Subagents exist only through `subagent.request`: the platform decides, starts th
 links it to this task. A subagent keeps running after it answered: give it follow-up instructions with
 `subagent.instruct` and end it with `subagent.stop` when you need it no more (it also ends when you end). Read its
 answer with `mcp__platform__get_subagent_result`: it answers your newest instruction - `working` while that turn
-runs, then its `final_text` (`wait_seconds` waits up to 30 s for it). The notice `subagent.finished` means that a turn
-of the subagent ended.
+runs, then its `final_text`. Never ask again in short intervals: with nothing else to do, a main session ends its
+turn and is woken when the subagent's turn ends or the operation finishes. The notice
+`subagent.finished` means that a turn of the subagent ended.
 `mcp__platform__get_context` tells you your name and handle (a main agent `#42`, its subagents `#42.1`, `#42.2`), your
 main agent and your helpers (your own subagents with their handles and states).
 

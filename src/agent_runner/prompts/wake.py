@@ -1,0 +1,47 @@
+"""What every wake of a session by a prompt of the platform shares (the wake of a working mode's driver,
+`modes.drivers.wake`, and the wake of a main session for a subagent or an operation it waits for, `pings.wake`).
+
+- `instruction_waits(deliverer, session_id)`: an instruction of a person waits for the session - its delivery waits for
+  the session's lock (`Deliverer.wanted`), a delivery row was not handed to the guest yet, or a prompt of the task is
+  stored and its routing still on its way (`deliver.HOLD_S`). A wake gives way to it.
+- `wake_vm(deliverer, session_id)`: the running VM of the session, resumed for the wake when it was `suspended`; None
+  when it cannot take the wake now (ended, the resume did not succeed, no running VM). A session already `resuming`
+  (a delivery resumed it for an instruction just now) is not resumed a second time. The caller holds the session's
+  lock (`Deliverer.lock`).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_runner.prompts import queue
+from agent_runner.prompts.deliver import HOLD_S
+from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.sessions import records
+
+
+async def instruction_waits(deliverer: Any, session_id: str) -> bool:
+    """An instruction of a person waits for the session (module docstring)."""
+    if session_id in deliverer.wanted:
+        return True
+    async with deliverer.env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        if session is None:
+            return False
+        if any(row.state == "pending" for row in await queue.open_rows(conn, session_id)):
+            return True
+        return await queue.unrouted_recent(conn, session.task_id, HOLD_S)
+
+
+async def wake_vm(deliverer: Any, session_id: str) -> Any:
+    """The running VM of the session, resumed for the wake when it was paused (module docstring)."""
+    env = deliverer.env
+    async with env.transaction() as conn:
+        found = await records.get(conn, session_id)
+    if found is None or found.state in records.FINAL:
+        return None
+    if found.state == "suspended" and await deliverer.resumer.resume(found) != RESUMED:
+        return None
+    async with env.transaction() as conn:
+        current = await records.get(conn, session_id)
+    return None if current is None else await vm_running(env, current)
