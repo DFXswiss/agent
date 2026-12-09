@@ -24,6 +24,7 @@ from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
+from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
@@ -43,6 +44,7 @@ from tests.platform.hub.models.test_access import (
     _settings,
 )
 from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.models.test_reported import HELD
 from tests.platform.hub.orgs.support import Actor, new_id
 
 OWN = limits.own_key
@@ -499,6 +501,39 @@ def test_a_session_that_stopped_gets_no_renewed_row(keys: Keys) -> None:
     assert sorted(_stored(keys, writer)) == sorted([kept, moved])
     assert [len(_switches(keys, session)) for session in (kept, ended)] == [1, 0]
     assert "renewed" not in [row["cause"] for row in _switches(keys, moved)]
+
+
+def test_a_renewed_record_locks_every_task_row_before_the_lock_of_the_audit_chain(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two sessions of one owner in two tasks kept their order through the block of the own subscription. The row
+    `renewed` of the first takes the lock of the audit chain, and every other writer of a session takes its task row
+    before that lock: the occasion holds both task rows, in the order of their IDs, before it writes the first row.
+    The locks are read from `pg_locks`, as `test_reported` reads them."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    one, _order = _placed(keys)
+    other, _order = _placed(keys)
+    for session in (one, other):
+        _mark(keys, OWN(writer), "blocked", session)
+    locked: list[tuple[str, bool]] = []
+    known: set[tuple[str, str]] = set()
+    lock = taskstate.lock_task
+
+    def lock_task(connection: Any, task_id: Any) -> Any:
+        audit, transaction = connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
+        # a row this transaction holds already is only read again: nobody can be waited for
+        if (transaction, str(task_id)) not in known:
+            known.add((transaction, str(task_id)))
+            locked.append((str(task_id), bool(audit)))
+        return lock(connection, task_id)
+
+    monkeypatch.setattr(access, "lock_task", lock_task)
+    monkeypatch.setattr(occasions, "lock_task", lock_task)
+    assert sorted(_stored(keys, writer)) == sorted([one, other])
+    tasks = sorted([_task_of(keys, one), _task_of(keys, other)])
+    assert locked == [(tasks[0], False), (tasks[1], False)]
+    assert [[row["cause"] for row in _switches(keys, session)] for session in (one, other)] == [["renewed"]] * 2
 
 
 # --- the occasions ---

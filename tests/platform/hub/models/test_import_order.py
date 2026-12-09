@@ -20,6 +20,10 @@ FIRST = (
     "agent_hub.sessions.controls",
     "agent_hub.stream.presence",
     "agent_hub.models.access",
+    # the explanation of a decision orders its candidates with the choice's own function (`access.order_key`), and
+    # the read of a session imports the explanation
+    "agent_hub.models.explain",
+    "agent_hub.tasks.read",
 )
 """The modules of the ring, each imported first by a process of its own."""
 

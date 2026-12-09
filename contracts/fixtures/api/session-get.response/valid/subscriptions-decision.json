@@ -119,6 +119,7 @@
         "until": null
       },
       "most_free": true,
+      "in_flight": false,
       "candidates": [
         {
           "source": "shared",

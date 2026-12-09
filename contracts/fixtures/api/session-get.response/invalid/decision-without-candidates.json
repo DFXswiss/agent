@@ -111,7 +111,8 @@
       },
       "reason": "model_quota_exhausted",
       "chosen": null,
-      "most_free": false
+      "most_free": false,
+      "in_flight": false
     }
   }
 }

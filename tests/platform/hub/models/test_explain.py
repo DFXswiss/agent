@@ -17,7 +17,8 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import explain
+from agent_hub.models import access, explain
+from agent_hub.models.access import SHARED
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
@@ -95,6 +96,7 @@ def test_a_session_says_why_it_runs_on_its_subscription(keys: Keys) -> None:
         "reason": None,
         "chosen": _shared(high, 90.0),
         "most_free": True,
+        "in_flight": False,  # it had the highest figure as well
         # the others in the order of the choice: by rank, then the one without a figure
         "candidates": [_shared(low, 40.0), _shared(never, None)],
     }
@@ -123,6 +125,8 @@ def test_a_second_placement_counts_and_a_runner_that_does_not_obey_is_named(keys
     assert (found["applied"], found["chosen"]) == (False, _shared(second, 75.0))
     assert found["candidates"] == [_shared(first, 80.0, placements=1, rank=pytest.approx(70.0))]
     assert found["most_free"] is True  # by the rank the choice goes by
+    # and the hub says that the starts in flight decided: the other one had the higher figure (80 against 75)
+    assert found["in_flight"] is True
     # a freer subscription is released, and the runner of the second session starts to obey: the hub decides again,
     # the session keeps the subscription it runs on (it is moved only when its access must change) and the order is
     # recorded because it counts as a placement now. The hub says that the kept one is not the one with the most
@@ -132,7 +136,44 @@ def test_a_second_placement_counts_and_a_runner_that_does_not_obey_is_named(keys
     kept = _get(writer, session)["decision"]
     assert (kept["seq"], kept["trigger"], kept["applied"]) == (2, "runner", True)
     assert (kept["chosen"]["subscription_id"], kept["most_free"]) == (second, False)
+    assert kept["in_flight"] is False  # it is kept, not ranked first: nothing is said about starts in flight
     assert [item["subscription_id"] for item in kept["candidates"]] == [freer, first]
+
+
+def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: Keys) -> None:
+    """Two candidates with the same rank: 80 % free with one placement since its reading, and 70 % free with none.
+    The choice takes the one with the lower key - the placements are in the rank already and order only candidates
+    without a figure (`access.order_key`). The explanation orders the logged candidates with the same function: the
+    chosen one is first, whatever its placements, and the hub says that it ranked first."""
+    writer = keys.bill.scene.writer
+    low, high = sorted([_further(keys, writer.id, 20), _further(keys, writer.id, 20)])
+    session = _session(keys)
+    assert _decide(keys, session, AT, applied=True) is not None
+    for seq, (placed, free) in enumerate(((low, high), (high, low)), start=2):
+        # `placed` carries the placement and the higher figure, `free` neither: both rank 70
+        found = [access.Candidate(placed, SHARED, None, 80.0, T0, 1), access.Candidate(free, SHARED, None, 70.0, T0)]
+        assert [item.rank for item in found] == [70.0, 70.0]
+        chosen = access.choose(found)
+        assert chosen is not None
+        assert chosen.key == low  # the tie goes by key, not by the placements
+        keys.execute(
+            "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
+            " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, %s, %s, %s, 'timer', 'subscription',"
+            " 'shared', %s, NULL, NULL, %s::jsonb, true, %s)",
+            uuid7(),
+            session,
+            seq,
+            keys.org,
+            keys.device.id,
+            chosen.key,
+            json.dumps([item.as_json() for item in found]),
+            AT,
+        )
+        shown = _get(writer, session)["decision"]
+        assert (shown["seq"], shown["chosen"]["subscription_id"], shown["most_free"]) == (seq, low, True)
+        assert [item["subscription_id"] for item in shown["candidates"]] == [high]
+        # the starts in flight decided only where the other one had the higher figure
+        assert shown["in_flight"] is (placed == high)
 
 
 def test_token_files_are_named_for_the_members_of_a_granted_organization(keys: Keys) -> None:

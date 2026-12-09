@@ -90,9 +90,11 @@ _DUE = (
 answer is bounded by the sessions the devices run)."""
 _RENEWED = (
     "SELECT s.id, s.task_id, s.device_id, s.model_id FROM hub.session s JOIN hub.session_access a"
-    " ON a.session_id = s.id WHERE s.id = ANY(%s) AND s.state NOT IN ('stopped', 'failed') AND a.applied"
-    " AND a.kind = 'subscription' AND a.source = 'own' ORDER BY s.id"
+    " ON a.session_id = s.id WHERE s.id = ANY(%s) AND s.owner_id = %s AND s.state NOT IN ('stopped', 'failed')"
+    " AND a.applied AND a.kind = 'subscription' AND a.source = 'own' ORDER BY s.id"
 )
+"""The owner's live sessions among some that still run on the own subscription by an order a runner carried out:
+all of them are sessions of `_OF_OWNER`, whose task rows `credential` locks before it writes for any of them."""
 
 
 def _sessions(connection: Connection, query: str, *values: object) -> list[UUID]:
@@ -133,9 +135,11 @@ def task(
 
 def _renewed(connection: Connection, owner: UUID, now: datetime) -> None:
     """The owner's own subscription was stored again: its block ends, and each live session that kept its order
-    through the block gets the row `renewed` (module docstring)."""
+    through the block gets the row `renewed` (module docstring). The caller holds the task rows of all the owner's
+    live sessions already (`credential`): the first row written here takes the lock of the audit chain, and no task
+    row may be locked after it - `lock_task` only reads a row this transaction holds."""
     blocked = limits.renewed(connection, owner, now)
-    for session, task_id, device, model in connection.execute(_RENEWED, (blocked,)).fetchall():
+    for session, task_id, device, model in connection.execute(_RENEWED, (blocked, owner)).fetchall():
         row = lock_task(connection, task_id)
         assert row is not None  # a session names its task
         shown = moves.Session(UUID(str(session)), device, model, model)
@@ -159,15 +163,19 @@ def credential(
     if kind not in KINDS:
         return []
     bound.bind(config)
-    if record is None and kind == SUBSCRIPTION and not removed:
-        _renewed(connection, owner, now)
     # an own record serves its owner's sessions only - the waiting ones among them are asked with the others
     found = set(_sessions(connection, _OF_OWNER, owner))
     if record is not None:
         found.update(limits.sessions_on(connection, [str(record)]))
         found.update(_waiting_for(connection, record, config))
+    asked = sorted(found)
+    # every task row first, in one order: the rows `renewed` and the decisions made again take the lock of the audit
+    # chain, and every other writer of a session takes its task row before that lock
+    access.lock_tasks(connection, asked)
+    if record is None and kind == SUBSCRIPTION and not removed:
+        _renewed(connection, owner, now)
     trigger = access.STORED if record is None else access.RELEASE
-    return access.decide_again(connection, sorted(found), now, trigger=trigger, effects=effects, notices=notices)
+    return access.decide_again(connection, asked, now, trigger=trigger, effects=effects, notices=notices)
 
 
 def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> list[UUID]:

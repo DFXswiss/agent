@@ -16,8 +16,13 @@ is the one the decision was made with and logged.
   moved only when its access must change), for a session that waits on a subscription that is used up or refuses its
   model (the one with the earliest release, not the freest), for a chosen one without a figure and without a chosen
   one. The hub says it, so no client compares figures (E-58);
+- `in_flight`: the starts in flight decided (ADR-818 section 4) - `most_free` holds by the rank, and another eligible
+  candidate had a higher free figure: the sessions the hub placed on that one since its reading put it behind the
+  chosen one. False otherwise. With it a client says that the chosen one was not the one with the highest figure,
+  and why, without comparing figures itself;
 - `candidates`: every other subscription the decision looked at, the eligible ones first in the order of the choice
-  (the rank descending, then those without a figure by the fewest placements), then the excluded ones.
+  (`agent_hub.models.access.order_key`: the rank descending, ties by key; then those without a figure by the fewest
+  placements), then the excluded ones.
 
 A subscription is `{source, subscription_id | label, eligible, reason, free_percent, measured_at, placements, rank,
 until}`: `free_percent` is the figure "net free" of the page "My subscriptions" at the decision
@@ -37,7 +42,6 @@ sees how many there were and why the chosen one won. Never an owner, a sealed na
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -47,6 +51,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.log.platform import PlatformState
+from agent_hub.models.access import order_key
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions.shared import usable_by
 
@@ -102,17 +107,18 @@ def _candidate(item: Mapping[str, Any], names: Shown) -> dict[str, Any]:
     }
 
 
-def _order(item: Mapping[str, Any]) -> tuple[int, int, float, int, str]:
-    """Eligible before excluded; the eligible ones in the order of the choice (`access._order`): with a figure by
-    rank descending, then those without one by the fewest placements; ties by key."""
+def _order(item: Mapping[str, Any]) -> tuple[int, int, float, str]:
+    """Eligible before excluded; within each exactly the order of the choice (`access.order_key`, the one
+    implementation): with a figure by rank descending, then those without one by the fewest placements; ties by
+    key. The placements of a candidate with a figure are in its rank and order nothing a second time."""
     rank = item["rank"]
-    return (
-        0 if item["eligible"] else 1,
-        1 if rank is None else 0,
-        math.inf if rank is None else -float(rank),
-        int(item["placements"]),
-        str(item["key"]),
-    )
+    chosen = order_key(None if rank is None else float(rank), int(item["placements"]), str(item["key"]))
+    return (0 if item["eligible"] else 1, *chosen)
+
+
+def _freer(item: Mapping[str, Any], than: Mapping[str, Any]) -> bool:
+    """An eligible candidate whose logged free figure is above the one of `than`."""
+    return bool(item["eligible"]) and item["free"] is not None and float(item["free"]) > float(than["free"])
 
 
 def _unlisted(key: str, source: str) -> dict[str, Any]:
@@ -153,6 +159,8 @@ def decision(
     # only of a subscription the session runs on: one it waits on is used up or refuses its model, not the freest
     runs_on = chosen if wait is None and chosen is not None and chosen["eligible"] else None
     most = runs_on is not None and runs_on["free"] is not None and (rival is None or _order(runs_on) <= _order(rival))
+    # the starts in flight decided: it ranked first although another one had the higher figure
+    flight = most and runs_on is not None and any(_freer(item, runs_on) for item in others)
     return {
         "seq": int(seq),
         "trigger": trigger,
@@ -164,5 +172,6 @@ def decision(
         "reason": reason,
         "chosen": None if chosen is None else _candidate(chosen, names),
         "most_free": most,
+        "in_flight": flight,
         "candidates": [_candidate(item, names) for item in others],
     }

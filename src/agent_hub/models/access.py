@@ -427,11 +427,18 @@ class Candidate:
         }
 
 
+def order_key(rank: float | None, placements: int, key: str) -> tuple[int, float, str]:
+    """The place of a candidate in the order of the choice by its rank, its counted placements and its key: with a
+    figure by rank descending, then those without one by the fewest live placements; ties by key. The placements
+    order only the candidates without a figure - with one they are in the rank already. The one implementation of
+    that order: the choice (`_order`) and the explanation of a logged decision (`agent_hub.models.explain`) call it,
+    so the explanation never orders the candidates differently from the choice."""
+    return (1, float(placements), key) if rank is None else (0, -rank, key)
+
+
 def _order(candidate: Candidate) -> tuple[int, float, str]:
-    """The order of the eligible candidates: with a figure by rank descending, then those without one by the fewest
-    live placements; ties by key."""
-    rank = candidate.rank
-    return (1, float(candidate.placements), candidate.key) if rank is None else (0, -rank, candidate.key)
+    """The order of the eligible candidates (`order_key`)."""
+    return order_key(candidate.rank, candidate.placements, candidate.key)
 
 
 def choose(candidates: Iterable[Candidate]) -> Candidate | None:
@@ -1238,6 +1245,14 @@ def decide_placed(connection: Connection, session_id: UUID | str, now: datetime,
 TASKS = "SELECT DISTINCT task_id FROM hub.session WHERE id = ANY(%s) ORDER BY task_id"
 
 
+def lock_tasks(connection: Connection, sessions: Iterable[UUID]) -> None:
+    """Lock the task rows of `sessions`, in the order of the task IDs: two callers never hold them in different
+    orders. A caller that writes audit rows for several sessions takes them all here first, before its first write
+    takes the lock of the audit chain (`decide_again`, `agent_hub.models.occasions.credential`)."""
+    for (task,) in connection.execute(TASKS, (sorted(set(sessions)),)).fetchall():
+        lock_task(connection, task)
+
+
 def decide_again(
     connection: Connection,
     sessions: Sequence[UUID],
@@ -1261,8 +1276,7 @@ def decide_again(
         return []
     asked = sorted(set(sessions))
     # every task row first, in one order, before the first decision takes the lock of the audit chain
-    for (task,) in connection.execute(TASKS, (asked,)).fetchall():
-        lock_task(connection, task)
+    lock_tasks(connection, asked)
     for session in asked:
         decide(
             connection,
