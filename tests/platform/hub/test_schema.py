@@ -426,7 +426,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     # failed starts from a checkpoint (migration 0073_context_start_failures)
     "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
-    # instructions of a child on another device than its parent (ADR-631 section 7, migration 0100_child_prompts)
+    # instructions of a child on another device than its parent (ADR-631 section 7, migration 0101_child_prompts)
     "child_prompt": [
         ("operation_id", U),
         ("session_id", U),

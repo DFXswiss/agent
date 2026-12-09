@@ -512,10 +512,10 @@ TABLES = {
         "turn_ceiling",
         "ceiling_message",
         "result_message",
-        # 0078_remote_children (ADR-631 section 7): the model a child placed here for a parent elsewhere requested
+        # 0079_remote_children (ADR-631 section 7): the model a child placed here for a parent elsewhere requested
         "requested_model",
     ],
-    # 0078_remote_children (ADR-631 section 7): children on another device than their parent
+    # 0079_remote_children (ADR-631 section 7): children on another device than their parent
     "remote_child": [
         "session_id",
         "parent_id",
