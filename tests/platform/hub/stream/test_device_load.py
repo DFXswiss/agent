@@ -142,7 +142,7 @@ def test_the_counters_of_a_runner_before_the_change_are_accepted_and_dropped(
     # still connected: the next heartbeat is taken as well
     client.heartbeat({**old, "vm_slots_free": 0})
     assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "vm_slots_free": 0})
-    assert DROPPED_CAPACITY_KEYS == {"cpu_load_pct", "cpu_load_max_pct"}
+    assert sorted(DROPPED_CAPACITY_KEYS) == ["cpu_load_max_pct", "cpu_load_pct"]
     assert not DROPPED_CAPACITY_KEYS & OPTIONAL_CAPACITY_KEYS
 
 
