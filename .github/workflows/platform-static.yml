@@ -7,7 +7,7 @@
 # head it reports; here, a public repository, it runs on a GitHub-hosted runner (ADR-552). The platform tests run in
 # platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes. It is a
 # light check (lint, format, types, no database) and runs on every push of a pull request, drafts included; the heavy
-# suites wait for the label `CI`, ready for review or Review 1 (ADR-823).
+# suites wait for the label `CI` (ADR-823, ADR-863).
 name: platform-static
 
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths

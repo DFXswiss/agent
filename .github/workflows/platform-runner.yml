@@ -4,14 +4,14 @@
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under
 # ten minutes (shards, docs and guest at most 9, scope, plan and review 1 at most 3 or 4, combine 2). On a pull request
-# the tests wait for the job `review 1` (ADR-823, amending ADR-692): they start only when the pull request carries the
-# label `CI`, is ready for review, or has the defect-free Review 1 comment of its head (which sets the label); otherwise
-# `plan`, the shards, the guest tests, `docs` and the required job `combine` are skipped - not started, so never failed
-# or cancelled by the hold - and platform-review-hold re-runs the held run once the trigger is met. A skipped `combine`
-# is never green (.github/pr-guard.json requires it).
-# ADR-854: this is a heavy suite and runs only on request. A pull request, also a release pull request, starts it with
-# the label `CI` (or ready for review, or its Review 1 comment, which sets the label); a branch starts it by hand
-# (`gh workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow). A push to
+# the tests wait for the job `review 1` (ADR-823, ADR-863, amending ADR-692): they start only when the pull request
+# carries the label `CI`; otherwise `plan`, the shards, the guest tests, `docs` and the required job `combine` are
+# skipped - not started, so never failed or cancelled by the hold - and platform-review-hold re-runs the held run once
+# the label is set. A skipped `combine` is never green (.github/pr-guard.json requires it). Only the light jobs `scope`
+# and `review 1` (seconds) run automatically on every push.
+# ADR-854, ADR-863: this is a heavy suite and runs only on explicit request. A pull request, also a release pull request,
+# starts it only with the label `CI`; ready for review and the Review 1 comment start nothing. A branch starts it by
+# hand (`gh workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow). A push to
 # develop, staging or main starts nothing: the suite of a merge ran on its pull request.
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel; the
 # docs job needs no binding (no top-level test of tests/platform imports it).
@@ -55,7 +55,8 @@ on:
   workflow_dispatch:
 
 # actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull
-# request, its comments and the head's commit statuses (ADR-817)
+# request and the head's commit statuses (ADR-817); `issues` stays readable for a default branch whose gate still read
+# comments before ADR-863
 permissions:
   contents: read
   actions: read

@@ -3,7 +3,10 @@
 Status: Accepted (2026-12-08); amends [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md); amended by
 [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): `platform-web` is a light check and is not held, a
 push to `develop`, `staging` or `main` starts no heavy suite, and the release pull requests wait for the label `CI`
-(ready for review is no request for them)
+(ready for review is no request for them); amended by [ADR-863](863-heavy-suites-only-on-the-label-ci.md)
+(2026-12-09): only the label `CI` (or a manual run) starts the heavy suites - ready for review and the defect-free
+Review 1 comment no longer do, `platform-review-hold` never sets the label and no longer starts on comments (the text
+below describes the state before)
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

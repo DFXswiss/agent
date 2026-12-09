@@ -2,15 +2,15 @@
 # runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
 # the job `pytest` combines their coverage and checks `fail_under`. Every job stays under ten minutes (shards and timing
 # 7, review 1 3, scope and pytest 2).
-# On a pull request the tests wait for the job `review 1` (ADR-823, amending ADR-692): they start only when the pull
-# request carries the label `CI`, is ready for review, or has the defect-free Review 1 comment of its head (which sets
-# the label); otherwise the shards, `timing` and the required job `pytest` are skipped - not started, so never failed or
-# cancelled by the hold - and platform-review-hold re-runs the held run once the trigger is met. A skipped `pytest` is
-# never green (.github/pr-guard.json requires it).
-# ADR-854: this is a heavy suite and runs only on request. A pull request, also a release pull request, starts it with
-# the label `CI` (or ready for review, or its Review 1 comment, which sets the label); a branch starts it by hand
-# (`gh workflow run test.yml --ref <branch>`, or Actions -> test -> Run workflow). A push to develop, staging or main
-# starts nothing: the suite of a merge ran on its pull request.
+# On a pull request the tests wait for the job `review 1` (ADR-823, ADR-863, amending ADR-692): they start only when
+# the pull request carries the label `CI`; otherwise the shards, `timing` and the required job `pytest` are skipped -
+# not started, so never failed or cancelled by the hold - and platform-review-hold re-runs the held run once the label
+# is set. A skipped `pytest` is never green (.github/pr-guard.json requires it). Only the light jobs `scope` and
+# `review 1` (seconds) run automatically on every push.
+# ADR-854, ADR-863: this is a heavy suite and runs only on explicit request. A pull request, also a release pull request,
+# starts it only with the label `CI`; ready for review and the Review 1 comment start nothing. A branch starts it by
+# hand (`gh workflow run test.yml --ref <branch>`, or Actions -> test -> Run workflow). A push to develop, staging or
+# main starts nothing: the suite of a merge ran on its pull request.
 # A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head or
 # a release pull request, which run here) is held until that status is `success`, whatever its label; then
 # the job `review 1` answers `delegated`, the shards and `timing` are skipped and `pytest` passes without them, since
@@ -22,7 +22,8 @@ on:
   workflow_dispatch:
 
 # actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull
-# request, its comments and the head's commit statuses (ADR-817)
+# request and the head's commit statuses (ADR-817); `issues` stays readable for a default branch whose gate still read
+# comments before ADR-863
 permissions:
   contents: read
   actions: read

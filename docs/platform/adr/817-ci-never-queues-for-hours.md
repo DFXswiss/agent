@@ -1,6 +1,8 @@
 # ADR-817: CI never queues for hours: the suites of this repository can run on the platform CI
 
 Status: Accepted (2026-12-08); switched off until the owner switches it on (section 6); amended by
+[ADR-863](863-heavy-suites-only-on-the-label-ci.md) (2026-12-09): a head the platform does not check starts its suites
+on GitHub only with the label `CI` (ready for review no longer does); amended by
 [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a release pull request is still never delegated but
 runs its suites on GitHub only with the label `CI` (section 2, point 4), and `platform-web` is a
 light check without a gate like `platform-static`, so it is not delegated and its job `web` always runs its steps
