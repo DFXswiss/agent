@@ -3659,7 +3659,9 @@ Telegram chat texts in plaintext; ADR-538 already places the bridge, its token a
 executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
 the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
 the chat texts it handles are session content under ADR-538 §4a / P7
-(D-538-3).
+(D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile`
+and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
+transcribes it offline; the transcript becomes the prompt.
 
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
 no inbound port; it asks only for the update kinds `message` and `edited_message` - a `channel_post` would only be
@@ -3748,9 +3750,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      "file is too big") gets "too large", any other `400` "not delivered", a `401` stops the bridge
      (`token_revoked`), every other failure of the download keeps the update without an unknown outcome. The guest's
      `request_invalid` with the cause `untranscribable` or `voice_too_long` gets that fixed text (nothing was sent);
-     every other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed
-     text that files are not accepted yet (the sealed upload waits for the owner's decision D-835-2). A sticker, a
-     video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
+     `state_conflict` with the cause `voice_in_progress` (a former hand-over of it still runs in the guest) keeps the
+     update; every other answer is that of a text. A document, a photo or an audio file of a linked account gets the
+     fixed text that files are not accepted yet (the sealed upload waits for the owner's decision D-835-2). A sticker,
+     an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
      account gets the fixed text that only text and voice messages reach the orchestrator; a service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.

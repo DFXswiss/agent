@@ -176,6 +176,7 @@ def test_install_places_the_specified_artefacts() -> None:
         "install -y -q --no-install-recommends opus-tools libgomp1 build-essential cmake",
         "apt-mark manual opus-tools libgomp1",
         "--target whisper-cli",
+        "-DGGML_NATIVE=OFF",  # built for the architecture, not for the build VM's CPU
         'install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli',
         'install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin',
         "purge -y -q --autoremove build-essential cmake",

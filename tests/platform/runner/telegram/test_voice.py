@@ -74,9 +74,11 @@ def test_files_get_the_text_that_they_are_not_accepted_yet(store_dsn: str, monke
             message(1, None, extra={"document": {"file_id": "d1", "file_unique_id": "d"}, "caption": "see attached"}),
             message(2, None, extra={"photo": [{"file_id": "p1", "file_unique_id": "p", "width": 1, "height": 1}]}),
             message(3, None, extra={"audio": {"file_id": "a1", "file_unique_id": "a", "duration": 3}}),
+            # an animation comes with a `document` too: it is no file, it gets the text-only answer
+            message(4, None, extra={"animation": {"file_id": "g1"}, "document": {"file_id": "g1"}}),
         ]
         assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)] * 3
+        assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)] * 3 + [(CHAT, texts.TEXT_ONLY)]
         assert (delivery.env.handed, delivery.env.voices) == ([], [])
         assert "getFile" not in rig.bot.calls
         assert {state for state, _a, _e in (await updates(rig)).values()} == {store.ANSWERED}
@@ -253,6 +255,28 @@ def test_an_unknown_outcome_hands_the_same_voice_message_over_again(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_hand_over_still_running_in_the_guest_keeps_the_update(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guest's `state_conflict` with the cause `voice_in_progress` (a former hand-over of the same voice message
+    still transcribes): the update is kept without a text and handed over again at a later pass."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict", cause="voice_in_progress")]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == bridge.HOLD_S
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+        assert rig.bot.sent == []
+        assert await poll(rig) == 0.0
+        assert (await updates(rig))[1][0] == store.ACCEPTED
+        assert len(delivery.env.voices) == 2
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_guest_without_the_voice_route_keeps_the_voice_message(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -300,6 +324,10 @@ def test_classify_tells_voice_messages_and_files_apart() -> None:
     both = message(1, None, extra={"voice": voice(1)["message"]["voice"], "document": {"file_id": "d"}})
     assert inbound.classify(both, linked).action == inbound.VOICE
     assert inbound.classify(message(1, None, extra={"photo": []}), linked).action == inbound.FILES
+    # an animation (a GIF) comes with a `document` as well, as Telegram sends it: the text-only answer, no file
+    gif = {"file_id": "g1", "file_unique_id": "g", "mime_type": "video/mp4"}
+    animation = message(1, None, extra={"animation": gif, "document": gif})
+    assert inbound.classify(animation, linked).action == inbound.TEXT_ONLY
     stranger = voice(1)
     stranger["message"]["from"]["id"] = 9999
     assert inbound.classify(stranger, linked).action == inbound.REFUSE
@@ -333,11 +361,18 @@ def test_a_voice_messages_size_is_kept_only_when_telegram_names_one(size: object
 
 def test_the_bounds_of_runner_and_guest_are_equal() -> None:
     """The guest checks the decoded audio against the runner's bounds; its transcription bound is the runner's wait."""
-    from agent_guest import transcribe  # noqa: PLC0415 - the guest's module, only for the comparison
+    # the guest's modules, only for the comparison
+    from agent_guest import orchestrator as guest_orchestrator  # noqa: PLC0415
+    from agent_guest import transcribe  # noqa: PLC0415
     from agent_platform import tasks  # noqa: PLC0415
 
     assert transcribe.MAX_SECONDS == media.VOICE_MAX_SECONDS == 600
     assert transcribe.MAX_AUDIO_BYTES == client.FILE_MAX_BYTES
     assert transcribe.TIMEOUT_SECONDS == guestlink.TRANSCRIBE_TIMEOUT_S
     assert transcribe.PROMPT_MAX == tasks.PROMPT_MAX
-    assert guestlink.VOICE_TIMEOUT_S > transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS
+    assert transcribe.GRACE_SECONDS == guestlink.TRANSCRIBE_GRACE_S
+    # the runner waits for the guest's worst case - the transcription with its grace, then the tool's run - and the
+    # margin of the guest's answer: it never gives up on a guest that is still within its own bounds
+    worst = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS + guest_orchestrator.TOOL_TIMEOUT_SECONDS
+    assert guestlink.VOICE_TIMEOUT_S == worst + guestlink.TELEGRAM_MARGIN_S
+    assert guestlink.TELEGRAM_MARGIN_S > 0

@@ -116,6 +116,8 @@ TRANSCRIPTS_MAX = 8
 """The most transcripts the control process keeps for a repeat of their voice message (``telegram_voice``): the runner
 hands over one update at a time per owner, so a few cover every voice message still waiting; each is kept as the
 prompt's text, already cut to ``transcribe.PROMPT_MAX`` (64 Ki characters), so at most that many characters each."""
+VOICE_IN_PROGRESS = "voice_in_progress"
+"""``detail.cause`` of the ``state_conflict`` for a voice message whose hand-over runs already (``telegram_voice``)."""
 SETTLING_REFUSALS = frozenset({"id_conflict", "request_invalid"})
 """Refusals after which the voice message never comes again (the hub holds its prompt, or its text is refused): its
 transcript is dropped. Every other refusal may be followed by a repeat, which reuses it."""
@@ -384,6 +386,8 @@ class Orchestrator:
     transcriber: transcribe.Transcriber | None = None
     """The transcription of a voice message (None: ``transcribe.LinuxTranscriber``; the tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
+    _voices: set[str] = field(default_factory=set, init=False)
+    """The ``prompt_id`` of every voice message being handed over now (``telegram_voice``)."""
     _transcripts: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
     """The kept transcripts by ``prompt_id``: the SHA-256 of their audio and the prompt's text made of the transcript
     (``transcribe.prompt_text``, at most ``transcribe.PROMPT_MAX`` characters; ``telegram_voice``)."""
@@ -567,8 +571,25 @@ class Orchestrator:
         lost answer, a hold): the transcript is kept in this process's memory (``_transcripts``, never on a disk, at
         most ``TRANSCRIPTS_MAX``, the oldest dropped first) for that ``prompt_id`` and the same audio, so such a repeat
         is not transcribed again. It is dropped once the prompt went out or will never go (``id_conflict``,
-        ``request_invalid``); a restart of the control process forgets it."""
+        ``request_invalid``); a restart of the control process forgets it.
+
+        One hand-over of a ``prompt_id`` at a time: while one runs (a repeat the runner sent after it gave up waiting),
+        another is ``state_conflict`` with the cause ``voice_in_progress`` - the runner keeps the update and hands it
+        over again later, when the first one's transcript is kept or its prompt went out - so two transcriptions of
+        the same voice message never run at once."""
         self._telegram_task(session_id)
+        with self._lock:
+            if prompt_id in self._voices:
+                raise OrchestratorError("state_conflict", VOICE_IN_PROGRESS)
+            self._voices.add(prompt_id)
+        try:
+            return self._telegram_voice(session_id, audio, prompt_id)
+        finally:
+            with self._lock:
+                self._voices.discard(prompt_id)
+
+    def _telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
+        """`telegram_voice` while it holds its ``prompt_id``."""
         digest = hashlib.sha256(audio).hexdigest()
         with self._lock:
             kept = self._transcripts.get(prompt_id)

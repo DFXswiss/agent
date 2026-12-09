@@ -51,7 +51,8 @@ def test_the_audio_goes_as_base64url_in_the_body_and_the_answer_names_the_prompt
     assert base64.urlsafe_b64decode(body["audio"] + "=" * (-len(body["audio"]) % 4)) == AUDIO
     # the guest transcribes for up to its own bound, then runs the tool: the runner waits for both
     assert request.extensions["timeout"]["read"] == client_module.VOICE_TIMEOUT_S
-    assert client_module.VOICE_TIMEOUT_S > transcribe.TIMEOUT_SECONDS + orchestrator.TOOL_TIMEOUT_SECONDS
+    worst = transcribe.TIMEOUT_SECONDS + transcribe.GRACE_SECONDS + orchestrator.TOOL_TIMEOUT_SECONDS
+    assert client_module.VOICE_TIMEOUT_S > worst
 
 
 def test_the_body_is_built_in_a_worker_thread(monkeypatch: pytest.MonkeyPatch) -> None:

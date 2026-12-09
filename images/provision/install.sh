@@ -168,8 +168,9 @@ model=$(fetch "$(version whisper_model_url)" "$(version whisper_model_sha256)" "
 rm -rf "$CACHE/whisper.cpp"
 install -d -m 0755 "$CACHE/whisper.cpp"
 tar -xzf "$source_tarball" -C "$CACHE/whisper.cpp" --strip-components=1 --no-same-owner
+# GGML_NATIVE=OFF: built for the architecture, not for the build VM's CPU, so the golden runs on every device's CPU
 cmake -S "$CACHE/whisper.cpp" -B "$CACHE/whisper.cpp/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-  -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF >/dev/null
+  -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF >/dev/null
 cmake --build "$CACHE/whisper.cpp/build" -j "$(nproc)" --target whisper-cli >/dev/null
 install -d -m 0755 -o root -g root /opt/agent-transcribe
 install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli

@@ -228,7 +228,10 @@ bot of the hosted orchestrator, one record per user; `bot_id` the token's numeri
 the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each
 `user_id` once, added by the device that answers a `telegram.link` (§4.5) and removed by the owner; `notice_confirmed_at`
 when the owner confirmed that Telegram chats are not end-to-end encrypted; the token is opened only on the executing
-device, never in a session, a VM or a log, and that device also handles the chat texts in plaintext - ADR-538 already
+device, never in a session, a VM or a log, and that device also handles the chat texts in plaintext and downloads a
+linked account's voice messages with the token (`getFile` and the download), carrying the audio in memory, for the one
+hand-over only, to the orchestrator's guest, which transcribes it offline; the transcript becomes the prompt
+(ADR-835) - ADR-538 already
 places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an
 entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the
 credential cache the bridge reads the record through, while the chat texts are session content under ADR-538 §4a /

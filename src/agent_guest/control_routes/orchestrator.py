@@ -20,7 +20,8 @@
 * ``POST /v1/sessions/{id}/orchestrator/telegram/voice`` (ADR-835) - as ``.../telegram`` for a voice message
   ``{audio, prompt_id}`` (b64u, at most ``VOICE_MAX_BODY``) the guest transcribes first; audio that is no base64url
   ``request_invalid`` (``/audio``), no transcript ``request_invalid`` with the cause ``untranscribable`` or
-  ``voice_too_long`` (nothing was sent)
+  ``voice_too_long`` (nothing was sent), a hand-over of the same ``prompt_id`` that still runs ``state_conflict`` with
+  the cause ``voice_in_progress``
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)

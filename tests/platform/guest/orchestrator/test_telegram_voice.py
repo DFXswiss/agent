@@ -177,6 +177,33 @@ def test_a_kept_transcript_is_cut_to_the_prompts_bound(
     assert len(engine.audio) == 1
 
 
+def test_two_hand_overs_of_one_voice_message_never_run_at_once(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    """A repeat of the same `prompt_id` while its hand-over runs (the runner gave up waiting) is `state_conflict` with
+    the cause `voice_in_progress` and transcribes nothing; another voice message meanwhile goes on; a finished
+    hand-over, also a failed one, frees its ID."""
+    other = "0193000a-0000-7000-8000-0000000000a2"
+    seen: list[tuple[str, str | None]] = []
+    passed: list[dict[str, object]] = []
+
+    def meanwhile() -> None:
+        engine.during = []
+        error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+        seen.append((error.code, error.cause))
+        passed.append(ready.telegram_voice(SESSION_ID, AUDIO, other))
+
+    engine.during = [meanwhile]
+    assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
+    assert seen == [("state_conflict", orchestrator.VOICE_IN_PROGRESS)]
+    assert passed == [ANSWER]
+    assert len(engine.audio) == 2  # the first one and the other one; the repeat transcribed nothing
+    assert ready._voices == set()
+    engine.fail = transcribe.UNTRANSCRIBABLE
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    assert ready._voices == set()
+
+
 def test_a_kept_transcript_serves_only_the_same_audio(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
 ) -> None:

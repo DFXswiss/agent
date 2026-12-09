@@ -7,7 +7,9 @@ Telegram chat texts in plaintext; ADR-538 already places the bridge, its token a
 executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
 the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
 the chat texts it handles are session content under ADR-538 §4a / P7
-(D-538-3).
+(D-538-3). ADR-835 widens it: the same device downloads a linked account's voice messages with the token (`getFile`
+and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
+transcribes it offline; the transcript becomes the prompt.
 
 `classify(update, bot)` - only a `message` with a `text` from a person (`from` present, `from.is_bot` false) in a
 private chat (`chat.type == "private"`) whose `from.id` is a linked account of the owner's record and whose chat is that

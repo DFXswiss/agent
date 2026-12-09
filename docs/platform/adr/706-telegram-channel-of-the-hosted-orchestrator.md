@@ -440,7 +440,10 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 - Hub: credential kind `telegram_bot` (one per user, `bot_id` mirror), `hub.telegram_bot_use`, device request kind
   `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0099_telegram_bot`.
 - Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
-- Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds) and the bridge (a
+- Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds; since
+  [ADR-835](835-telegram-voice-messages-and-files.md) also `getFile` and the download of a linked account's voice
+  message, whose audio the device carries in memory, for the one hand-over only, to the orchestrator's guest, which
+  transcribes it offline) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.

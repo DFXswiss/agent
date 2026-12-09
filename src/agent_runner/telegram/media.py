@@ -31,6 +31,8 @@ VOICE_MAX_SECONDS = 600
 guest checks the decoded audio against the same bound (`agent_guest.transcribe.MAX_SECONDS`)."""
 FILE_KINDS = ("document", "photo", "audio")
 """The message fields of a file (an audio file is a file: only a voice message is transcribed)."""
+ANIMATION = "animation"
+"""The field of an animation, which Telegram also names a `document` (for older clients): no file (`has_file`)."""
 
 
 @dataclass(frozen=True)
@@ -54,8 +56,9 @@ def voice_of(message: Mapping[str, Any]) -> Voice | None:
 
 
 def has_file(message: Mapping[str, Any]) -> bool:
-    """Whether the message carries a document, a photo or an audio file."""
-    return any(kind in message for kind in FILE_KINDS)
+    """Whether the message carries a document, a photo or an audio file. An animation (a GIF) is none, although
+    Telegram sends it with a `document` field as well: it gets the text-only answer like a video or a sticker."""
+    return ANIMATION not in message and any(kind in message for kind in FILE_KINDS)
 
 
 def too_long_or_large(voice: Voice) -> str | None:

@@ -65,6 +65,7 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=SystemCallFilter=@system-service",
         f"--property=TasksMax={transcribe.TASKS_MAX}",
         "--property=LimitFSIZE=33554432",
+        "--property=LimitCORE=0",  # no core dump, which would hold the audio
         f"--property=CPUQuota={transcribe.CPU_QUOTA}",
         f"--property=MemoryMax={transcribe.MEMORY_MAX}",
         "--property=RuntimeMaxSec=420",

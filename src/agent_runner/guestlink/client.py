@@ -82,9 +82,14 @@ hub requests go through the relay, then answers (`TELEGRAM_MARGIN_S`). Another j
 keys call and a relay answer of up to 8 MiB): this one must outlast the whole tool run and its answer."""
 TRANSCRIBE_TIMEOUT_S = 420.0
 """The guest's bound of one transcription (`agent_guest.transcribe.TIMEOUT_SECONDS`; a test keeps the two equal)."""
-VOICE_TIMEOUT_S = TRANSCRIBE_TIMEOUT_S + TELEGRAM_TIMEOUT_S
-"""Read limit of a Telegram voice message handed to the hosted orchestrator (ADR-835): the guest transcribes it (at
-most `TRANSCRIBE_TIMEOUT_S`), then runs the agent tool as for a text (`TELEGRAM_TIMEOUT_S` with its margin)."""
+TRANSCRIBE_GRACE_S = 30.0
+"""How much longer than its bound the guest waits for the transcription's unit to end and answer
+(`agent_guest.transcribe.GRACE_SECONDS`; a test keeps the two equal)."""
+VOICE_TIMEOUT_S = TRANSCRIBE_TIMEOUT_S + TRANSCRIBE_GRACE_S + TELEGRAM_TIMEOUT_S
+"""Read limit of a Telegram voice message handed to the hosted orchestrator (ADR-835): the guest's worst case - the
+transcription with its grace (`TRANSCRIBE_TIMEOUT_S` and `TRANSCRIBE_GRACE_S`), then the agent tool's run as for a
+text - and the margin of its answer (both in `TELEGRAM_TIMEOUT_S`), so the runner never gives up on a guest that is
+still within its own bounds."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""
@@ -454,7 +459,9 @@ class GuestClient:
         at the central executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the
         owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the
         bridge reads the record through; the chat texts it handles are session content
-        under ADR-538 §4a / P7 (D-538-3)."""
+        under ADR-538 §4a / P7 (D-538-3). ADR-835 widens it: the same device downloads a linked account's voice
+        messages with the token (`getFile` and the download) and carries the audio in memory, for the one hand-over
+        only, to the orchestrator's guest, which transcribes it offline; the transcript becomes the prompt."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram"
         body = {"text": text, "prompt_id": prompt_id}
         answer = await self._json("orchestrator", "POST", path, json=body, timeout=TELEGRAM_TIMEOUT_S)
