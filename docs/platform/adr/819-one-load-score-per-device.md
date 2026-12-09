@@ -495,9 +495,6 @@ statement (REVIEW.md, "A changed rule, an old text"):
   `web/src/core/platform/fleet.ts`; `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx`; the texts of the
   reason `cpu` and of `load_unknown` in `web/src/core/i18n/{errors,lazy/countdown}.{de,en}.json`.
 - `src/agent_platform/devices.py:8-9`, `:52-61`; `src/agent_platform/guide.md:800-802`.
-- The guard of the first load: `web/build/budget.ts` (`INITIAL_JS_BUDGET` raised by the 180 bytes gzip of the error
-  texts of `load_unknown`, to 230 580 bytes; the reason is in `docs/platform/spec/06-web.md` section 12.2) with
-  `web/tests/build/budget.test.ts`.
 - Doubles: `scripts/hub_test_director.py` (12 uses, `:118`), `web/e2e/helpers/director.ts`.
 
 **Tests**

@@ -12,13 +12,10 @@ import { parseAttributes } from './sri.ts';
  * agent rules every client verifies at sign-in) and to 221 KiB by KOR-48 (the error texts and the navigation entry of the
  * pull-request view) and to 224 KiB by KOR-56 (the support rules every client verifies and the support parts of the
  * background jobs) and to 225 KiB by KOR-74 (the settings entry "Mailboxes" and the mailbox fields of the credential
- * reader; the section's view, core module and texts load on demand) and by 180 bytes to 230 580 bytes by E-70 (ADR-819:
- * the error texts of the waiting reason `load_unknown` in both languages, which stay in the first load with the catalogs,
- * HOT-16 point 8; measured 230 433 bytes before and 230 613 bytes with them; the device card's load figure and its other
- * texts load with the device screen); the texts of the orchestrator dialog (KOR-57) stay within it, well below the 300 KiB ceiling of
+ * reader; the section's view, core module and texts load on demand); the texts of the orchestrator dialog (KOR-57) stay within it, well below the 300 KiB ceiling of
  * section 12.2, so every package sees growth of the first load in its own gates. Raise it only with a reason there.
  */
-export const INITIAL_JS_BUDGET = 225 * 1024 + 180;
+export const INITIAL_JS_BUDGET = 225 * 1024;
 
 const TAG_RE = /<(script|link)\b([^>]*)>/gi;
 // `import … from "x"`, `import "x"` and `export … from "x"` (also right after a comment) – never `import("x")`
@@ -61,14 +58,11 @@ export function initialScripts(dir: string): InitialScript[] {
   return [...seen.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-const kib = (bytes: number): string => (bytes / 1024).toFixed(1);
-
-/** Problems of the build in `dir` with the budget (none if the initial JS fits). The budget is no whole number of KiB,
- *  so the problem also names by how many bytes the first load is over it. */
+/** Problems of the build in `dir` with the budget (none if the initial JS fits). */
 export function budgetProblems(dir: string, budget = INITIAL_JS_BUDGET): string[] {
   const scripts = initialScripts(dir);
   const total = scripts.reduce((sum, script) => sum + script.gzip, 0);
   if (total <= budget) return [];
-  const list = scripts.map((script) => `${script.path} ${kib(script.gzip)} KiB`).join(', ');
-  return [`initial JS ${kib(total)} KiB gzip exceeds ${kib(budget)} KiB by ${total - budget} B (${list})`];
+  const list = scripts.map((script) => `${script.path} ${(script.gzip / 1024).toFixed(1)} KiB`).join(', ');
+  return [`initial JS ${(total / 1024).toFixed(1)} KiB gzip exceeds ${budget / 1024} KiB (${list})`];
 }

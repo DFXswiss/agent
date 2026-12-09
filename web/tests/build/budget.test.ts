@@ -1,6 +1,5 @@
 // The performance budget of 06-web.md section 12.2 in the build check: entry scripts and module preloads of
-// index.html, static imports followed transitively, dynamic imports left out, gzip sizes against the guard of
-// 230 580 bytes (225 KiB and 180 bytes).
+// index.html, static imports followed transitively, dynamic imports left out, gzip sizes against the guard of 225 KiB.
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -56,13 +55,8 @@ describe('initial JS budget', () => {
     });
     expect(budgetProblems(dir)).toEqual([]);
     const total = scripts.reduce((sum, script) => sum + script.gzip, 0);
-    expect(budgetProblems(dir, total)).toEqual([]);
-    // one byte over: the problem names the bytes, because the guard is no whole number of KiB
-    expect(budgetProblems(dir, total - 1)[0]).toMatch(
-      /^initial JS 0\.\d KiB gzip exceeds 0\.\d KiB by 1 B \(assets\/entry\.js 0\.\d KiB, /,
-    );
-    // 225 KiB (KOR-74) and the 180 bytes of the error texts of `load_unknown` (E-70, 06-web.md section 12.2)
-    expect(INITIAL_JS_BUDGET).toBe(230_580);
+    expect(budgetProblems(dir, total - 1)[0]).toMatch(/^initial JS .* KiB gzip exceeds .* KiB \(assets\/entry\.js/);
+    expect(INITIAL_JS_BUDGET).toBe(225 * 1024);
   });
 
   it('is part of the build check', () => {
@@ -75,7 +69,7 @@ describe('initial JS budget', () => {
       commit: 'a'.repeat(40),
       rootKey: '4es19ejjw83HvBQaTcmCqzLKLe7OQffXqDUsvsMeYkE',
     });
-    expect(check(dir, '4es19ejjw83HvBQaTcmCqzLKLe7OQffXqDUsvsMeYkE').join('\n')).toMatch(/exceeds 225\.2 KiB by \d+ B/);
+    expect(check(dir, '4es19ejjw83HvBQaTcmCqzLKLe7OQffXqDUsvsMeYkE').join('\n')).toMatch(/exceeds 225 KiB/);
   });
 
   it('keeps the consumption module out of the first load: the session slice imports it on demand', () => {

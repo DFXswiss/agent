@@ -3,7 +3,7 @@
 // asset table and the integrity-checking preload helper, KOR-04), the bundle contains no `__TEST__`
 // and assigns no globals, build-manifest.json describes exactly the files written, `agents.md` is the exact bytes of
 // src/agent_platform/guide.md (ADR-492) and the initial JavaScript fits the
-// budget (`INITIAL_JS_BUDGET`, 230 580 bytes gzip). Prints the build hash and the initial JS size. A release build
+// budget (`INITIAL_JS_BUDGET`, 225 KiB gzip). Prints the build hash and the initial JS size. A release build
 // (`npm run build -- --release`) runs this script itself, so a pull request runs exactly the release checks (HOT-47).
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -113,5 +113,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const initial = initialScripts(a).reduce((sum, script) => sum + script.gzip, 0);
   console.log(`build check passed: two builds byte-identical, SRI/CSP rules met, build hash ${hash}`);
-  console.log(`initial JS ${initial} bytes gzip (budget ${INITIAL_JS_BUDGET} bytes)`);
+  console.log(`initial JS ${(initial / 1024).toFixed(1)} KiB gzip (budget ${INITIAL_JS_BUDGET / 1024} KiB)`);
 }
