@@ -1,6 +1,7 @@
 // Vitest (07-testing.md sections 1 and 3): `tests/core` and `tests/build` run in Node, `tests/ui` in jsdom.
 // Coverage is collected by @vitest/coverage-v8 through vitest-monocart-coverage: Vitest's own thresholds enforce
-// 100 % for src/core alone, and the raw V8 data of all of src/ is kept for the merged gate of `npm run test:e2e`.
+// 100 % for src/core and src/ui with unit tests alone, and the raw V8 data of all of src/ is kept for the merged gate
+// of `npm run test:e2e`.
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 import { vitestCoverage } from './e2e/fixtures/coverage-options.ts';
@@ -34,7 +35,7 @@ export default defineConfig({
       customProviderModule: 'vitest-monocart-coverage',
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.d.ts'],
-      thresholds: { 'src/core/**': FULL },
+      thresholds: { 'src/core/**': FULL, 'src/ui/**': FULL },
       // @ts-expect-error option of vitest-monocart-coverage, passed through to monocart-coverage-reports
       coverageReportOptions: {
         ...vitestCoverage,
