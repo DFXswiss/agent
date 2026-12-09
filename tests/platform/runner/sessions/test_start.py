@@ -31,7 +31,7 @@ from agent_runner.vm.lifecycle import Bond
 
 from ..credentials.kit import ck, github_body, make_record
 from ..reconcile.rig import Rig, World, seal, standard_world
-from .kit import CLAUDE, KEY, ORG, OWNER, TASK, WG, Kit, desired, kit, session_id
+from .kit import CLAUDE, KEY, ORG, OWNER, TASK, WG, Kit, deciding, desired, kit, session_id
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 SCHEMAS = SchemaSet(CONTRACTS)
@@ -453,7 +453,7 @@ def test_the_session_context_takes_the_settings_of_the_desired_state(rig: Rig) -
     async def body(env: Any) -> None:
         found = await kit(env)
         limits = {"subagent_max_depth": 3, "subagent_max_running": 4, "subagent_max_total": 5}
-        found.session_env.desired = {"limits": {"api": 1, **limits, "subagent_max_runtime_seconds": 0}}
+        found.session_env.desired = deciding({"limits": {"api": 1, **limits, "subagent_max_runtime_seconds": 0}})
         assert (await Starter(found.session_env).start(desired())).started
         context = call(found, "create_session")["harness"]["context_markdown"]
         line = "depth 3, no limit of running subagents, 5 per task, no runtime limit"  # ADR-075 addendum 2

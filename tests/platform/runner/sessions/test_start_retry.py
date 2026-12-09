@@ -18,7 +18,7 @@ from agent_runner.sessions.start import Starter
 from agent_runner.startguard.reconcile import AGENT_START_TIMEOUT_S, STEPS
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import Kit, desired, kit, session_id
+from .kit import Kit, deciding, desired, kit, session_id, wire
 
 
 def run(rig: Rig, body: Any) -> None:
@@ -34,6 +34,8 @@ async def started(env: Any) -> tuple[Kit, SessionService, list[float]]:
     now = [1000.0]
     found.session_env.clock = lambda: now[0]
     assert (await Starter(found.session_env).start(desired())).started
+    # the hub lists the starting session with its access order: a start set up again provisions that order
+    found.session_env.desired = deciding({"sessions": [wire(desired(state="agent_starting"))]})
     found.guest.calls.clear()
     service = SessionService(found.session_env)
     setattr(env.context, ATTRIBUTE, service)
