@@ -513,6 +513,12 @@ statement (REVIEW.md, "A changed rule, an old text"):
   `tests/platform/hub/test_schema.py` (the new table, no cascade); new tests: one row per heartbeat with a
   measurement, none without, the two columns equal the newest row, a stored capacity with the old counters gives no
   score, freshness at 30 s and at 31 s, `load_unknown`, the tie on the device ID, the log line.
+- Hub, suites of other areas that meet the new table or the new order: `tests/platform/hub/db/test_append_only.py`
+  (a row of `hub.device_load` with its device row; the owner, the writer and the replica mode change nothing),
+  `tests/platform/hub/tasks/test_create.py` (the estimate is the one of the device with the lowest score; a running
+  or stopped VM of the workgroup on a device with a higher score attracts no session).
+- The agent tool's monitoring: `tests/platform/tool/test_inbox.py` (the shared overview fixture: `load` printed as
+  it came, no `cpu_use`, no capacity warning for a CPU use of 100 %).
 - Web and tool: `web/tests/ui/devices.test.tsx` (28 uses), `monitoring.test.tsx`, `platform-fleet.test.tsx`,
   `web/tests/core/org/devices.test.ts`, `web/tests/core/monitoring/*`, `web/tests/core/platform/*`,
   `web/tests/ui/one-place.test.tsx`, `web/e2e/devices/capacity.spec.ts`, `tests/platform/tool/test_devices.py`.
@@ -529,6 +535,8 @@ statement (REVIEW.md, "A changed rule, an old text"):
 - `docs/platform/spec/02-data-model.md` §2.1 (`device.capacity`, the two columns) and §2.8 (the new table);
   `docs/platform/spec/06-web.md:1837`; `docs/platform/spec/08-monitoring.md:303`;
   `docs/platform/spec/01-requirements.md` (the row E-69: "offen" becomes "gebaut").
+- `docs/platform/spec/15-prerequisites.md` (the row of the waiting reason `load_unknown`);
+  `docs/platform/key-model.md` section 10 (the concordance row of E-69: no key, no new key holder).
 - `docs/platform/adr/626-placement-follows-cpu-load.md:3` (status); `471-…md:118-155`, `:217-251`;
   `075-resource-choice.md:385-393`; `631-…md:22-42`, `:90-107`; `364-…md:153-166`, `:263`, `:319`;
   `013-…md:15`; `539-…md:46`.

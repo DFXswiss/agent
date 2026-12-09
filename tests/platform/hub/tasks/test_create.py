@@ -85,7 +85,7 @@ def test_estimate_follows_the_vm_of_the_workgroup(desk: Desk, vm_state: str, est
 
 @pytest.mark.parametrize("vm_state", ["running", "stopped"])
 def test_the_vm_of_the_workgroup_attracts_no_session(desk: Desk, vm_state: str) -> None:
-    """ADR-819 section 5: the workgroup's VM on a device is no key of the order. The device with the lower load score
+    """ADR-819 section 4: the workgroup's VM on a device is no key of the order. The device with the lower load score
     takes the session with a VM from its pool, also while the other device runs or holds a VM of the workgroup."""
     desk.measure(desk.scene.device, 10, 12)
     other = desk.load(desk.scene.other_device)
