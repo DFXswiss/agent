@@ -109,7 +109,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/startguard/__init__.py` | none - docstring only
 - `src/agent_runner/startguard/counts.py` | none - metric counter only
 - `src/agent_runner/startguard/liveness.py` | SE-17
-- `src/agent_runner/startguard/reconcile.py` | SE-09
+- `src/agent_runner/startguard/reconcile.py` | SE-09, SE-37
 - `src/agent_runner/startguard/tasks.py` | none - task wiring only
 - `src/agent_runner/requests/__init__.py` | none - empty
 - `src/agent_runner/requests/hints.py` | none - parsing hub hint
@@ -591,8 +591,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-37  Model preference when the hub does not list the session
-- where: `src/agent_runner/prompts/resume.py` `desired_of` (118-145), `Resumer._child_model` (279)
-- names: agent_runner.prompts.resume:desired_of, agent_runner.prompts.resume:listed, agent_runner.prompts.resume:Resumer._child_model, agent_runner.subagents.instructions:requested_model, agent_runner.model.policy:preference, agent_runner.model.policy:task_model
+- where: `src/agent_runner/prompts/resume.py` `desired_of` (118-145), `child_model` (148, at fc9d22e; #778 replaced `Resumer._child_model`), called from `Resumer._resume_once` (243) and from `src/agent_runner/startguard/reconcile.py` `_start_again` (160)
+- names: agent_runner.prompts.resume:desired_of, agent_runner.prompts.resume:listed, agent_runner.prompts.resume:child_model, agent_runner.startguard.reconcile:_start_again, agent_runner.subagents.instructions:requested_model, agent_runner.model.policy:preference, agent_runner.model.policy:task_model
 - kind: fallback, choose
 - decides: which access preference and model a resumed session takes when the desired state has no entry for it: that of another entry of the same task and owner, else the recorded access, else `auto`; a child keeps the model its request named as a required model.
 - inputs: the last desired state, the local session row, the local operation row of the `subagent.request`.

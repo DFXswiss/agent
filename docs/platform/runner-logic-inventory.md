@@ -2,7 +2,8 @@
 
 Status: working basis, 2026-12-08, read at `develop` c8fe593; the change of the device code up to `develop` d20d3fd
 (#797: a checkpoint leaves out the agent program's file history) was read as well and added (CT-08, GU-35). Line
-numbers in the items refer to c8fe593, except CT-08, CT-09 and GU-35, which refer to d20d3fd, and the items of
+numbers in the items refer to c8fe593, except CT-08, CT-09 and GU-35, which refer to d20d3fd, SE-37, which
+refers to fc9d22e (#778 replaced the method it named), and the items of
 `additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request. The device modules `develop` added up to fc9d22e (the skill sets of
 ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
@@ -418,7 +419,7 @@ covers that.
 | SE-32 | medium | moves | policy-check, local-state | `src/agent_runner/prompts/speaker.py` `for_prompt`, `person_line`, `previous_author`, `name_shared`, `imitates`, `for_child` | what the session is told about who speaks: the name, "another member uses the same name", "the person instructing you changed" and the imitation warning. | WP-07 |
 | SE-34 | medium | moves | policy-check | `src/agent_runner/prompts/release.py` `READ_TYPES`, `START_TYPES` (112-135), `Releaser._effect_operations` (579); `src/agent_runner/sessions/moving.py` `NO_EFFECT_TOOLS`, `effect_of` | which operation types and work VM tools make a turn uncuttable because it may have changed something outside (every type not in the list counts as an effect). | WP-07 |
 | SE-36 | medium | moves | retry-policy, threshold, local-state | `src/agent_runner/prompts/resume.py` `Resumer._resume_once` (258-277), `_store_busy` (209) | that a resume whose guest is unreachable is tried 10 times and then fails the session with that reason; any other failure fails it at once. | WP-07 |
-| SE-37 | medium | moves | fallback, choose | `src/agent_runner/prompts/resume.py` `desired_of` (118-145), `Resumer._child_model` (279) | which access preference and model a resumed session takes when the desired state has no entry for it: that of another entry of the same task and owner, else the recorded access, else `auto`; a child keeps the model its request named as a required model. | WP-SUB |
+| SE-37 | medium | moves | fallback, choose | `src/agent_runner/prompts/resume.py` `desired_of` (118-145), `child_model` (148, at fc9d22e; #778 replaced `Resumer._child_model`), called from `Resumer._resume_once` (243) and from `src/agent_runner/startguard/reconcile.py` `_start_again` (160) | which access preference and model a resumed session takes when the desired state has no entry for it: that of another entry of the same task and owner, else the recorded access, else `auto`; a child keeps the model its request named as a required model. | WP-SUB |
 | SE-38 | medium | moves | fallback, policy-check, local-state | `src/agent_runner/prompts/resume.py` `Resumer._resume` (300-348), `restarted` (382-394) | that a session resumed on another VM is restored from a checkpoint by the amenders (or gets the emergency line "read the earlier messages"), that a child never moves (`vm_start_failed`), and whether a new session counts as "restarted" (from `resume_from`, or from the prompts stored on this device). | WP-07 |
 | SE-41 | medium | moves | rank, fallback, threshold | `src/agent_runner/operations/settings.py` `keep`, `load`, `signed_in_time`, `DEFAULTS`, `UNREADABLE`; `src/agent_runner/operations/consumers.py` `keep_settings` | which `settings.workgroup` event is the current one (latest signed time, then event ID; an event signed more than 120 s after the hub received it is refused), and what holds without one (every repository, no protected branch, pull requests as drafts) or with an unreadable one (no repository). | WP-08 |
 | SE-42 | medium | moves | admit, local-state | `src/agent_runner/operations/pipeline.py` `Pipeline.enabled` (419), `_check` (523, 537); `src/agent_runner/operations/extensions.py` `NEEDS_PRECHECK`; `src/agent_runner/requests/service.py` `RequestService.start` (587-591) | that an operation type without an executor (or required pre-check) on this device is rejected `unknown_type`, that a request kind without a handler is answered `upstream_error`, and that an error code unknown here becomes `upstream_error`. | WP-08 |
@@ -1325,7 +1326,7 @@ covers that.
 | `src/agent_runner/startguard/__init__.py` | none - docstring only |
 | `src/agent_runner/startguard/counts.py` | none - metric counter only |
 | `src/agent_runner/startguard/liveness.py` | SE-17 |
-| `src/agent_runner/startguard/reconcile.py` | SE-09 |
+| `src/agent_runner/startguard/reconcile.py` | SE-09, SE-37 |
 | `src/agent_runner/startguard/tasks.py` | none - task wiring only |
 | `src/agent_runner/store/__init__.py` | none - empty file |
 | `src/agent_runner/store/cluster.py` | CT-33 |
