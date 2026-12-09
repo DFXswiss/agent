@@ -1,17 +1,20 @@
 """U-HUB-subscriptions (KONZEPT E-69, ADR-818 section 6, step 4): every write of a model access record is an occasion
 for the hub to decide the access of live sessions again - the owner's own record (`/v1/me/credentials/{kind}`, by a
 browser or by a device after a login) and a further subscription (`/v1/subscriptions/{id}`, whose record also seals
-its release). Each route calls `agent_hub.models.occasions.credential` in its transaction and sends what the
-decisions announce after its commit. What the occasion decides is tested with real sessions in
-`tests/platform/hub/models/test_occasions.py`."""
+its release). Each route calls `agent_hub.models.occasions.credential` after the commit of the record's write, in a
+transaction of its own (`credential_stored`: the write holds the lock of the audit chain, and a decision locks task
+rows first), and sends what the decisions announce after that commit. What
+the occasion decides is tested with real sessions in `tests/platform/hub/models/test_occasions.py`."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.models import occasions
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.credentials.support import Desk
@@ -27,7 +30,17 @@ def calls(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> list[Call]:
     seen: list[Call] = []
 
     def credential(connection: Any, owner: UUID, kind: str, now: Any, **options: Any) -> list[UUID]:
-        assert connection.info.transaction_status.name == "INTRANS"  # in the transaction of the write
+        # in a transaction of its own, after the write of the record committed: nobody holds the lock of the audit
+        # chain now, so the task rows the decisions lock are never taken after it (the order of every other writer
+        # of a session is the task first, then the audit chain - `transitions.apply`)
+        assert connection.info.transaction_status.name == "INTRANS"
+        with desk.hub.pool.connection() as other:
+            free = other.execute("SELECT pg_catalog.pg_try_advisory_lock(%s)", (AUDIT_LOCK,)).fetchone()
+            assert free is not None
+            assert free[0] is True, "the write of the record still holds the lock of the audit chain"
+            other.execute("SELECT pg_catalog.pg_advisory_unlock(%s)", (AUDIT_LOCK,))
+        if fails:
+            raise RuntimeError(fails.pop())
         assert options["config"] is desk.hub.config
         assert options["notices"] is not None
         record = options.get("record")
@@ -37,6 +50,28 @@ def calls(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> list[Call]:
 
     monkeypatch.setattr(occasions, "credential", credential)
     return seen
+
+
+fails: list[str] = []
+"""The next occasions fail, one each (a test puts a message in)."""
+
+
+def test_an_occasion_that_fails_is_logged_and_keeps_the_stored_record(
+    desk: Desk, calls: list[Call], published: MemoryPublisher, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The record is committed before the hub decides again: a decision that fails never turns the stored record
+    into an error - it is logged, and the runner's refusal and the periodic job decide again."""
+    writer = desk.scene.writer
+    fails.append("database")
+    first = desk.record(writer, KIND)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.scheduler"):
+        assert desk.put(writer, first, 0).status_code == 200
+    assert calls == []
+    assert _announced(published) == []
+    [line] = [record.getMessage() for record in caplog.records if "access.occasion_failed" in record.getMessage()]
+    assert line == f"access.occasion_failed owner={writer.id} kind={KIND} error=RuntimeError"
+    # the record is stored
+    assert writer.browser.get(f"/v1/me/credentials/{KIND}").status_code == 200
 
 
 def _announced(published: MemoryPublisher) -> list[int]:

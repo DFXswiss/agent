@@ -59,7 +59,6 @@ from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
-from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import hours, store, summary, usage
 from agent_hub.usage import binding
 from agent_hub.usage.polling import polls_for
@@ -120,14 +119,13 @@ async def _after(context: HubContext, change: records.Change, owner: UUID, accou
     await publish_rows_async(context, account)
 
 
-def _decide_again(
-    context: HubContext, connection: Any, owner: UUID, record_id: UUID, *, effects: Effects, rows: list[Notification]
-) -> None:
+async def _decide_again(context: HubContext, owner: UUID, record_id: UUID) -> None:
     """A further subscription was stored or removed: the hub decides the model access again for the sessions on it,
-    of its owner and those that wait (ADR-818 section 6; `agent_hub.models.occasions.credential`). The record carries
-    the sealed use, so this is also the occasion of a release that changed (ADR-788 section 4)."""
-    now, config = context.clock(), context.config
-    occasions.credential(connection, owner, KIND, now, config=config, effects=effects, notices=rows, record=record_id)
+    of its owner and those that wait where it is released (ADR-818 section 6; `agent_hub.models.occasions.credential`).
+    The record carries the sealed use, so this is also the occasion of a release that changed (ADR-788 section 4).
+    Called after the commit of the record's write, in a transaction of its own: the write holds the lock of the audit
+    chain, and a decision locks task rows first (`occasions.credential_stored`)."""
+    await asyncio.to_thread(occasions.credential_stored, context, owner, KIND, context.clock(), record=record_id)
 
 
 def _primary(connection: Any, record_id: UUID) -> bool:
@@ -244,13 +242,11 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         if body.use is not None:
             store.set_use(connection, record_id, user, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
-        _decide_again(context, connection, user, record_id, effects=effects, rows=account)
         return change, account
 
-    effects = Effects()
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
-    effects.flush()
+    await _decide_again(context, user, record_id)
     return {"version": change.version}
 
 
@@ -265,13 +261,11 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
         account = account_change(connection, user, "credential_changed", now, target=KIND)
-        _decide_again(context, connection, user, record_id, effects=effects, rows=account)
         return change, account
 
-    effects = Effects()
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
-    effects.flush()
+    await _decide_again(context, user, record_id)
     return {}
 
 
@@ -347,11 +341,9 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
-        _decide_again(context, connection, owner_id, record_id, effects=effects, rows=switches)
         return change
 
-    effects, switches = Effects(), list[Notification]()
     change = await _in_transaction(context, work)
-    await _after(context, change, owner_id, switches)
-    effects.flush()
+    await _after(context, change, owner_id, [])
+    await _decide_again(context, owner_id, record_id)
     return {"version": change.version}

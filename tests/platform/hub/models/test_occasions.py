@@ -40,7 +40,7 @@ from tests.platform.hub.models.test_access import (
     _settings,
 )
 from tests.platform.hub.models.test_choice import _record
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, new_id
 
 OWN = limits.own_key
 SUBSCRIPTION = "claude_subscription"
@@ -507,6 +507,35 @@ def test_the_model_of_the_task_is_an_occasion(keys: Keys) -> None:
     # the same model again is no occasion
     model(DEEPSEEK)
     assert len(_log(keys, session)) == 2
+
+
+def test_only_the_sessions_a_record_can_serve_are_asked_when_it_changes(keys: Keys) -> None:
+    """A stored record is no occasion for every session that waits: the owner's own record serves the owner's
+    sessions only, and a further subscription the waiting sessions of the organizations the one rule releases it
+    for. Any other waiting session is left to the periodic job."""
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    _settings(keys, "subscription")
+    mine, _order = _placed(keys)
+    theirs = _session(keys, model_id=OPUS)
+    keys.execute("UPDATE hub.session SET owner_id = %s WHERE id = %s", reader, theirs)
+    keys.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, wait, cause, applied, decided_at)"
+        " VALUES (%s, 1, 'subscription', 'own', %s, '{}', true, %s)",
+        theirs,
+        '{"until": "2026-12-31T00:00:00.000Z", "dfx_choice": false}',
+        _now(keys),
+    )
+    settings.unbind()
+    # the writer's own record: nobody else's session can run on it
+    assert _stored(keys, writer) == [mine]
+    # a further subscription released for another organization only: the session that waits here is not asked
+    elsewhere = _further(keys, writer, 5, orgs=[new_id()])
+    assert _stored(keys, writer, record=UUID(elsewhere)) == [mine]
+    assert len(_log(keys, theirs)) == 0
+    # one released for this organization: the session that waits in it is asked, and gets it
+    here = _further(keys, writer, 20)
+    assert sorted(_stored(keys, writer, record=UUID(here))) == sorted([mine, theirs])
+    assert _current(keys, theirs)[1:5] == ("subscription", SHARED, here, None)
 
 
 def test_a_further_subscription_that_changes_is_an_occasion(keys: Keys) -> None:

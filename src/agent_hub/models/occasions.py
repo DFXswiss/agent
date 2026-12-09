@@ -2,15 +2,19 @@
 (KONZEPT E-69, ADR-818 section 6, step 4).
 
 An observation, a reading and a refusal reach the hub as outbox items (`agent_hub.models.outbox`). Everything else
-that can change which access a session may use is a write of the hub itself, and the writer calls this module in its
-own transaction:
+that can change which access a session may use is a write of the hub itself, and the writer calls this module - in
+its own transaction, or, for a write that appends audit rows first (a credential record), in a transaction of its own
+after that write committed (`credential_stored`: a decision made again locks task rows, which no transaction may do
+after the lock of the audit chain):
 
 - `settings(...)` - the owner's access settings changed (`user_settings.model_access`, `fallback_own_to_dfx`,
   `fallback_operator_to_platform`, the preferred model): the owner's live sessions;
 - `task(...)` - the task's consent to DFX access was given, or the task's model changed: the task's live sessions;
 - `credential(...)` - a record of an owner's model access was stored (a new record or a new version) or removed: the
-  owner's live sessions, the sessions on that record and - because a record that works again or a new one may serve
-  them - the sessions that wait. For a further subscription the record's write is also the change of its release
+  owner's live sessions (an own record serves nobody else), and for a further subscription the sessions on that
+  record and - because a record that works again or a new one may serve them - the sessions that wait in an
+  organization the one rule releases it for (`released_in`; a session that waits elsewhere is left to `review`).
+  For a further subscription the record's write is also the change of its release
   (ADR-788 section 4: the use is sealed in the record and mirrored with it, trigger `release`): a session on a
   subscription that is no longer released for its organization is moved at once. A stored own subscription ends the
   block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and a session that kept its order through that
@@ -41,9 +45,11 @@ import psycopg
 from agent_hub.config import HubConfig
 from agent_hub.models import access, limits, moves
 from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings as bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.subscriptions.shared import released_in
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -59,7 +65,12 @@ _ORDERED = (
 )
 _OF_OWNER = _ORDERED + "s.owner_id = %s ORDER BY s.id"
 _OF_TASK = _ORDERED + "s.task_id = %s ORDER BY s.id"
-_WAITING = _ORDERED + "a.wait IS NOT NULL ORDER BY s.id"
+_WAITING_IN = _ORDERED + "a.wait IS NOT NULL AND s.org_id::text = ANY(%s) ORDER BY s.id"
+_WAITING_ORGS = (
+    "SELECT DISTINCT s.org_id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND a.wait IS NOT NULL"
+)
+"""The organizations with a live session that waits (bounded by the sessions the devices run)."""
 _DUE = (
     _ORDERED + "((a.wait IS NOT NULL AND (a.wait->>'until')::timestamptz <= %s)"
     " OR (a.applied AND a.source IN ('shared', 'file'))) ORDER BY s.id"
@@ -139,11 +150,64 @@ def credential(
     bound.bind(config)
     if record is None and kind == SUBSCRIPTION and not removed:
         _renewed(connection, owner, now)
-    found = {*_sessions(connection, _OF_OWNER, owner), *_sessions(connection, _WAITING)}
+    # an own record serves its owner's sessions only - the waiting ones among them are asked with the others
+    found = set(_sessions(connection, _OF_OWNER, owner))
     if record is not None:
         found.update(limits.sessions_on(connection, [str(record)]))
+        found.update(_waiting_for(connection, record, config))
     trigger = access.STORED if record is None else access.RELEASE
     return access.decide_again(connection, sorted(found), now, trigger=trigger, effects=effects, notices=notices)
+
+
+def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> list[UUID]:
+    """The sessions that wait in an organization the one rule releases the further subscription `record` for
+    (`released_in`, ADR-788): only they can be served by it. A session that waits anywhere else is not asked - the
+    periodic job decides again for it when its wait ends (`review`)."""
+    orgs = [str(row[0]) for row in connection.execute(_WAITING_ORGS).fetchall()]
+    platform = platform_state(connection, config.platform_root_key)
+    served = {
+        org for release in released_in(connection, orgs, platform) if release.id == record for org in release.orgs()
+    }
+    return _sessions(connection, _WAITING_IN, sorted(served))
+
+
+def credential_stored(
+    context: Any,
+    owner: UUID,
+    kind: str,
+    now: datetime,
+    *,
+    record: UUID | None = None,
+    removed: bool = False,
+) -> list[UUID]:
+    """`credential` in a transaction of its own, for the routes that store or remove a record: called **after** the
+    transaction of the record's write committed. That write appends audit rows, so it holds the lock of the audit
+    chain to its end, and a decision made again locks task rows - the order of every other writer of a session is the
+    task first, then the audit chain (`agent_hub.sessions.transitions.apply`). Deciding in the same transaction would
+    take a task lock after the audit lock and could wait for a transition that waits for the audit lock. Here the
+    task rows are locked first, in a transaction that holds nothing yet. The hints and the notification rows are
+    published after its commit. A failure is logged and does not undo the stored record: the runner's refusal of an
+    order it cannot carry out and the periodic job (`review`) decide again for the sessions concerned."""
+    effects, notices = Effects(), list[Notification]()
+    try:
+        with context.pool.connection() as connection, connection.transaction():
+            asked = credential(
+                connection,
+                owner,
+                kind,
+                now,
+                config=context.config,
+                effects=effects,
+                notices=notices,
+                record=record,
+                removed=removed,
+            )
+    except Exception as error:
+        LOG.warning("access.occasion_failed owner=%s kind=%s error=%s", owner, kind, type(error).__name__)
+        return []
+    effects.flush()
+    publish_rows(notices, context.pool)
+    return asked
 
 
 def review(context: Any) -> int:
