@@ -1275,7 +1275,7 @@ def test_the_daemon_task_runs_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
     assert rounds == ["d1", "d2"]
     assert "keeper_tick_failed error=RuntimeError" in Context.log.getvalue()
     assert Context.log.getvalue().count("watch_tick_failed error=ValueError") == 2
-    assert [spec.name for spec in tasks.TASKS] == ["github_operator_users", "github_branch_keeper"]
+    assert [spec.name for spec in tasks.TASKS] == ["github_operator_users", "github_branch_keeper", "github_events"]
 
 
 async def ready_with_modes(r: R10) -> tuple[str, Deliverer]:
