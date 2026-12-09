@@ -1211,8 +1211,12 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
 
 
 CANDIDATE_TEXTS = ("subscription_id", "label", "reason", "measured_at", "until")
-DECISION_SHOWN = ("seq", "trigger", "decided_at", "applied", "kind", "source", "wait", "reason", "most_free")
+DECISION_FLAGS = ("applied", "most_free", "in_flight")
+DECISION_SHOWN = ("seq", "trigger", "decided_at", "kind", "source", "wait", "reason", *DECISION_FLAGS)
 OWN_ACCESS = {"api_key": "the owner's own API key", "subscription": "the owner's own subscription"}
+WAITS_ON = {"used_up": "is used up", "refuses_model": "does not cover its model right now"}
+"""Why a session waits on the subscription its order names, by the reason the hub excluded it for (`chosen.reason`);
+any other reason is "cannot be used right now"."""
 
 
 def _number(value: object) -> bool:
@@ -1241,7 +1245,7 @@ def _decision_valid(found: dict[str, Any]) -> bool:
         and (chosen is None or _candidate_valid(chosen))
         and all(isinstance(found.get(name), str) for name in ("trigger", "decided_at"))
         and all(found.get(name) is None or isinstance(found.get(name), str) for name in ("kind", "source", "reason"))
-        and all(isinstance(found.get(name), bool) for name in ("applied", "most_free"))
+        and all(isinstance(found.get(name), bool) for name in DECISION_FLAGS)
         and _count(found.get("seq"))
         and (wait is None or (isinstance(wait, dict) and isinstance(wait.get("until"), str)))
     )
@@ -1269,7 +1273,9 @@ def decision_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     """Why the session runs on its model access, in one line (the line of the session's page in the web client,
     `SessionAccess.tsx`): the sentence of the ordered access, then the wait - with the choice of DFX access when the
     hub offers it - and, for an order no runner carries out (`applied` false), that the device does not carry out
-    the hub's choice yet."""
+    the hub's choice yet. A session that waits does not run on the subscription its order names: the sentence says
+    why it waits on it (`WAITS_ON`). When the starts in flight decided (`in_flight`, the hub's statement), the
+    sentence says that another subscription had more free quota and why the chosen one ranked before it."""
     wait, kind = found["wait"], found["kind"]
     more = []
     if wait is not None:
@@ -1280,8 +1286,16 @@ def decision_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     if chosen is not None:
         name = chosen["name"] or chosen["label"] or "a subscription of the organization"
         free = chosen["net_free"]
-        if free is None:
+        if wait is not None:
+            why = WAITS_ON.get(chosen["reason"], "cannot be used right now")
+            text = f"The subscription it waits on, {name}, {why}."
+        elif free is None:
             text = f"Runs on {name} - no reading of its quota yet."
+        elif found["in_flight"]:
+            text = (
+                f"Runs on {name} - {free} free. Another subscription it may use had more free quota; the sessions"
+                " started on that one since its reading were counted against it."
+            )
         elif found["most_free"]:
             text = f"Runs on {name} - {free} free, the most of the subscriptions it may use."
         else:
@@ -1299,8 +1313,8 @@ def session_decision(found: object, names: OwnNames) -> dict[str, Any] | None:
     """The hub's `subscriptions.decision` of a session (ADR-818 section 8) as the tool shows it: why the session runs
     on its model access - the ordered access, the chosen subscription and every other candidate named as `list`
     names them (`_candidate`), with the figure the decision was made with as `subscriptions summary` writes it, and
-    `text`, the explanation in one line. Nothing is computed here: the figures, the rank and `most_free` are the
-    hub's. None for a session the hub never decided for; a malformed one is `response_invalid`."""
+    `text`, the explanation in one line. Nothing is computed here: the figures, the rank, `most_free` and
+    `in_flight` are the hub's. None for a session the hub never decided for; a malformed one is `response_invalid`."""
     if found is None:
         return None
     if not isinstance(found, dict) or not _decision_valid(found):

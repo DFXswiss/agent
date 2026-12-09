@@ -6,6 +6,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { accessDecision } from '../../src/core/consumption/consumption';
+import errors from '../../src/core/i18n/errors.en.json';
 import { setPhase } from '../../src/core/store/slices/session';
 import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -45,6 +46,7 @@ function decision(chosen: unknown, more: Record<string, unknown> = {}): Record<s
     reason: null,
     chosen,
     most_free: chosen !== null,
+    in_flight: false,
     candidates: [],
     ...more,
   };
@@ -124,12 +126,13 @@ describe('why a session runs on its subscription', () => {
     ['an own API key', decision(null, { kind: 'api_key', source: 'own' }), "Runs on the owner's own API key."],
     ['an own subscription', decision(null, { source: 'own' }), "Runs on the owner's own subscription."],
     [
+      // the text the error catalog has for the hub's reason (`errors.en.json`), not a second wording
       'no access',
       decision(null, { kind: null, reason: 'model_access_unavailable' }),
-      'No model access: no model access it may use is available.',
+      errors.model_access_unavailable.body,
     ],
     [
-      'a reason without a sentence of its own',
+      'a reason the error catalog does not know',
       decision(null, { kind: null, reason: 'something_new' }),
       'No model access: no subscription was eligible.',
     ],
@@ -141,15 +144,49 @@ describe('why a session runs on its subscription', () => {
   it('names the wait with its end and the DFX choice', async () => {
     const wait = { until: '2026-12-04T14:05:00.000Z', dfx_choice: true };
     const found = await line(decision(null, { kind: null, reason: 'model_quota_exhausted', wait }));
-    expect(found).toHaveTextContent('No model access: every model access it may use is used up.');
+    expect(errors.model_quota_exhausted.body).toBe('Every model access this session may use is used up for now.');
+    expect(found).toHaveTextContent(errors.model_quota_exhausted.body);
+    expect(found).not.toHaveTextContent('No model access:');
     expect(found).toHaveTextContent(/Waits for model quota until .+; DFX access could serve it with your consent\./);
     expect(found).toHaveAttribute('data-kind', '');
   });
 
-  it('names a wait without the DFX choice', async () => {
-    const wait = { until: '2026-12-04T14:05:00.000Z', dfx_choice: false };
-    const found = await line(decision(candidate(3, { source: 'file', label: 'max-01' }), { wait }));
+  // the hub's shape of a session that waits on a subscription (`agent_hub.models.explain`, `test_explain.py`): the
+  // chosen one is not eligible and carries the reason and its release, the order has a wait, `most_free` is false
+  const WAIT = { until: '2026-12-04T14:05:00.000Z', dfx_choice: false };
+  const waitsOn = (reason: string, free: number): Record<string, unknown> =>
+    decision(candidate(free, { source: 'file', label: 'max-01', eligible: false, reason, until: WAIT.until }), {
+      wait: WAIT,
+      most_free: false,
+    });
+
+  it.each([
+    ['used_up', 0, 'The subscription it waits on, max-01, is used up.'],
+    ['refuses_model', 40, 'The subscription it waits on, max-01, does not cover its model right now.'],
+    ['blocked', 40, 'The subscription it waits on, max-01, cannot be used right now.'],
+  ])('says why a session waits on a subscription that is %s', async (reason, free, text) => {
+    const found = await line(waitsOn(reason, free));
+    expect(found).toHaveTextContent(text);
+    // it does not run on it, and it does not keep it
+    expect(found).not.toHaveTextContent('Runs on');
+    expect(found).not.toHaveTextContent('keeps the subscription');
     expect(found).toHaveTextContent(/Waits for model quota until [^;]+\. Chosen/);
+    expect(found).toHaveAttribute('data-most-free', 'false');
+  });
+
+  it('says that the starts in flight decided when the hub says so', async () => {
+    // the scenario of `test_explain.py`: 75 % free chosen, 80 % free with one placement since its reading behind it
+    const behind = candidate(80, { subscription_id: SUB, placements: 1, rank: 70 });
+    const chosen = candidate(75, { source: 'file', label: 'max-01' });
+    const found = await line(decision(chosen, { in_flight: true, candidates: [behind] }));
+    expect(found).toHaveTextContent(
+      'Runs on max-01 – 75% free. Another subscription it may use had more free quota; the sessions started on' +
+        ' that one since its reading were counted against it.',
+    );
+    expect(found).not.toHaveTextContent('the most of the subscriptions');
+    // nothing is compared here: without the hub's statement the same figures read "the most"
+    const plain = accessDecision(decision(chosen, { candidates: [behind] }))!;
+    expect(plain.inFlight).toBe(false);
   });
 
   it.each([
@@ -213,6 +250,7 @@ describe('the decision of the hub as the client reads it', () => {
       source: 'file',
       reason: null,
       mostFree: true,
+      inFlight: false,
       wait: { until: Date.parse(wait.until), dfxChoice: true },
       chosen: { source: 'file', label: 'max-01', subscriptionId: null, freePercent: 72.46, placements: 1, rank: 62.46 },
       candidates: [
@@ -243,6 +281,7 @@ describe('the decision of the hub as the client reads it', () => {
     ['a chosen one that is no object', decision('max-01')],
     ['applied that is no flag', decision(null, { applied: 'yes' })],
     ['most_free that is no flag', decision(null, { most_free: null })],
+    ['in_flight that is no flag', decision(null, { in_flight: 'yes' })],
     ['a candidate that is no object', decision(null, { candidates: ['x'] })],
     ['a candidate of another source', decision(candidate(1, { source: 'own' }))],
     ['a record ID that is no text', decision(candidate(1, { subscription_id: 7 }))],

@@ -260,7 +260,9 @@ export interface AccessCandidate {
 
 /** Why a session runs on its model access: the hub's newest decision (`subscriptions.decision` of
  * `GET /v1/sessions/{id}`, ADR-818 section 8). `chosen`: the subscription of the organization it was placed on, else
- * null; `mostFree`: the hub's statement that it had the most free quota; `candidates`: the others it looked at. */
+ * null; `mostFree`: the hub's statement that it had the most free quota (by its rank); `inFlight`: the hub's
+ * statement that the starts in flight decided - another one had the higher figure and ranked behind it;
+ * `candidates`: the others it looked at. */
 export interface AccessDecision {
   readonly seq: number;
   readonly trigger: string;
@@ -272,6 +274,7 @@ export interface AccessDecision {
   readonly reason: string | null;
   readonly chosen: AccessCandidate | null;
   readonly mostFree: boolean;
+  readonly inFlight: boolean;
   readonly candidates: readonly AccessCandidate[];
 }
 
@@ -314,10 +317,11 @@ export function accessDecision(value: unknown): AccessDecision | null | undefine
   if (seq === null || decidedAt === null || wait === undefined || typeof value.trigger !== 'string') return undefined;
   if (kind === undefined || source === undefined || reason === undefined || chosen === undefined) return undefined;
   if (typeof value.applied !== 'boolean' || typeof value.most_free !== 'boolean') return undefined;
-  if (candidates.includes(undefined)) return undefined;
-  const { trigger, applied, most_free: mostFree } = value;
+  if (typeof value.in_flight !== 'boolean' || candidates.includes(undefined)) return undefined;
+  const { trigger, applied, most_free: mostFree, in_flight: inFlight } = value;
   const others = candidates as AccessCandidate[];
-  return { seq, trigger, decidedAt, applied, kind, source, wait, reason, chosen, mostFree, candidates: others };
+  const access = { kind, source, wait, reason, chosen, mostFree, inFlight, candidates: others };
+  return { seq, trigger, decidedAt, applied, ...access };
 }
 
 function ai(row: Record<string, unknown>): Ai | null {
