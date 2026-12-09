@@ -47,14 +47,16 @@ not open) and without any release time the start fails with `model_access_unavai
 fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`).
 `decide(env, desired)` answers what a start or resume would get now without binding anything (`model.fallback`).
 
-**Production logs stay with Anthropic** (ADR-775 section 3): once a `loki.query` of the task is executing or
-succeeded (`loki.reads.task_read`), a step outside Anthropic (`anthropic`: `platform`) is skipped for every start,
-resume and fallback of the task's sessions (`Walk.logs`), whatever the settings allow. What is left decides as for
-any used-up access: a running session waits (`model_quota_exhausted` with `wait_until`) or keeps its access, a
-subagent ends with `model_quota_exhausted`, and a start or resume without any Anthropic access left fails with
-`model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`) instead of moving to
-the platform access; the log line `model_logs_kept session_id=...` names it, and a subagent that requires a model of
-another access gets `LOGS` as its refusal.
+**Production logs stay with Anthropic** (ADR-775 section 3): once the task has read production logs (`logs_read`:
+the hub's mark `logs_read` of the desired state, which outlives the task's close, the wipe of a closed task and a move
+to another device, or a `loki.query` of the task executing or succeeded here, `loki.reads.task_read`), a step
+outside Anthropic (`anthropic`: `platform`) is skipped for every start, resume and fallback of the task's sessions
+(`Walk.logs`), whatever the settings allow. What is left decides as for any used-up access: a running session waits
+(`model_quota_exhausted` with `wait_until`) or keeps its access, a subagent ends with `model_quota_exhausted`, and a
+start or resume without any Anthropic access left fails with `model_quota_exhausted` (towards a hub without
+`model_fallback.api`: `model_access_unavailable`) instead of moving to the platform access; the log line
+`model_logs_kept session_id=...` names it, and a subagent that requires a model of another access gets `LOGS` as its
+refusal.
 
 A resume that moves a session to another access because its access was used up, could not be used (also: the owner's
 own record of it was removed, cause `unusable`; ADR-081 section 4 point 9), or was released again writes the audit
@@ -495,8 +497,12 @@ def anthropic(step: str) -> bool:
 
 
 async def logs_read(env: Any, desired: Desired) -> bool:
-    """The session's task has read production logs (`loki.reads.task_read`); without a daemon context nothing is
-    known."""
+    """The session's task has read production logs: the hub marks it in the desired state (`policy.logs_read`, from its
+    record of the log queries: it survives the task's close, the wipe of a closed task and a move to another device),
+    or a `loki.query` of the task executes or succeeded on this device (`loki.reads.task_read`: the mark before the hub
+    has sent its next desired state); without a daemon context only the hub's mark is known."""
+    if policy.logs_read(env.desired, desired.task_id):
+        return True
     if env.context is None:
         return False
     async with store_session(env.context.pool) as conn:

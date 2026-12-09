@@ -3227,7 +3227,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   state `resuming` counts as outside whatever its `model_access`.
 - **Logs kept** (`loki.reads.task_read`, `model.access.walk`): once a `loki.query` of a task is executing or succeeded
   (its row in `runner.operation`; no runner migration), no session of the task is started, resumed or moved by a
-  fallback onto the platform access; a query that ended `failed` stops counting.
+  fallback onto the platform access; a query that ended `failed` stops counting. That row is the device's own mark
+  until the next desired state: the lasting mark is the hub's `logs_read` on the task's session entries (derived
+  from `hub.log_query`, `model.policy.logs_read`), which outlives the task's close, the wipe of a closed task and a
+  move to another device.
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is

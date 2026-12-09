@@ -57,7 +57,13 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   the same rule over its own records of the task's sessions before it queries. **After a read the logs stay with
   Anthropic:** once a `loki.query` of a task is executing or succeeded on a device, no start, resume, fallback or
   subagent of that task moves to an access outside Anthropic (`agent_runner.loki.reads`, `model.access.walk`; taken
-  from #527 unchanged). The mark is local to the device that ran the query, as in #527.
+  from #527). That local mark, the query's row in `runner.operation`, holds on the device that ran it from the
+  moment the query executes; it goes with the task's local traces when the task is closed, and another device never
+  had it. The lasting mark is therefore the hub's: every session entry of a task in `GET /v1/device/state` carries
+  `logs_read: true` once `hub.log_query` holds an attempt of that task that answered or has not finished (outcome `ok`
+  or none yet; `agent_hub.sessions.device_state`). The hub never deletes that record (rule E-66), so a closed task
+  that is prompted again, or that continues on another device, still never starts outside Anthropic
+  (`agent_runner.model.policy.logs_read`, taken by `model.access.logs_read` next to the local mark).
 
 ### 4. The query
 

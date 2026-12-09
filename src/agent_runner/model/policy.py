@@ -13,6 +13,8 @@ sections 1, 5 and 6).
   session the hub does not list yet - a subagent starts right after its `subagent.request`, before the next desired
   state names it - takes them from the entry of its parent, else of another session of the same task and owner
   (`kin`): the values are the owner's and the task's, the same for each of their sessions (HOT-31).
+- `logs_read(desired, task_id)`: the hub's mark that the task has read production logs (`logs_read` of an entry of the
+  task, ADR-775 section 3).
 - `preference(desired, ...)`: the owner's access preference from such an entry, for the same sessions.
 - `task_model(desired, ...)`: the model chosen for the task (`model_id_pref` of such an entry with `model_required`,
   ADR-641 section 2), for the same sessions: a subagent that names no model of its own and a session the hub does not
@@ -112,6 +114,18 @@ def task_model(
         return None
     value = found.get("model_id_pref")
     return value if isinstance(value, str) and 0 < len(value) <= MODEL_MAX else None
+
+
+def logs_read(desired: Mapping[str, Any] | None, task_id: str) -> bool:
+    """The hub marks the task as one that has read production logs (`logs_read` true on an entry of `sessions` of the
+    task, ADR-775 section 3): the hub derives it from its record of the log queries, which survives the task's close,
+    the runner's wipe of a closed task and a move to another device. Any entry of the task counts, so a session the hub
+    does not list yet follows its siblings."""
+    listed = None if desired is None else desired.get("sessions")
+    return any(
+        isinstance(item, Mapping) and item.get("task_id") == task_id and item.get("logs_read") is True
+        for item in (listed if isinstance(listed, list) else [])
+    )
 
 
 def settings(

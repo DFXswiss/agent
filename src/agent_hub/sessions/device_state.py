@@ -20,10 +20,14 @@
     the entry names `context_refused {object_id}` instead, on whichever device the session starts.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
-  the task's work VMs at once, ADR-080 section 5). `vm_new_allowed` is no longer sent: no fixed number of VMs per
-  workgroup exists (ADR-075 addendum 2; absent means true). `vm_dedicated: true` for every session of a test
-  workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the runner runs the task in a fresh VM of its own and deletes it
-  after the task) - such a session gets no `vm_id_pref` (a chosen VM would be shared);
+  the task's work VMs at once, ADR-080 section 5). `logs_read: true` once the hub ran a production log query for a
+  session of the task that answered or has not finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section
+  3): the runner never starts, resumes or moves a session of that task outside Anthropic. The record is never deleted
+  (rule E-66), so the mark outlives the task's close, the runner's wipe of a closed task and a move to another device.
+  `vm_new_allowed` is no longer sent: no fixed number of VMs per workgroup exists (ADR-075 addendum 2; absent means
+  true). `vm_dedicated: true` for every session of a test workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the
+  runner runs the task in a fresh VM of its own and deletes it after the task) - such a session gets no `vm_id_pref`
+  (a chosen VM would be shared);
 - per session, always: `github_identity` / `task_github_identity`, the GitHub identities chosen for the session and its
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
@@ -53,6 +57,10 @@ from agent_hub.device.state import Section, StateRequest
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
+LOGS_READ_OUTCOME = "ok"
+"""The outcome of a `hub.log_query` attempt whose lines reached the session; an attempt without an outcome yet (it runs,
+or its hub restarted before it finished) counts as well, one that ended otherwise does not (module docstring)."""
+
 
 def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | None:
     row = request.connection.execute(
@@ -76,6 +84,21 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
             item["interrupt_at"] = format_time(found[item["session_id"]])
 
 
+def _only_when_set(item: dict[str, Any], row: Any) -> None:
+    """The fields of a session entry that are sent only when set (module docstring), from its row of `provide`."""
+    if row[19]:
+        item["model_required"] = True  # the task's model (ADR-641 section 2)
+    if row[18]:
+        # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
+        item["vm_dedicated"] = True
+    elif row[10] is not None:
+        item["vm_id_pref"] = row[10]
+    if row[13]:
+        item["task_closed"] = True
+    if row[20]:
+        item["logs_read"] = True  # the task's production logs stay with Anthropic (ADR-775 section 3)
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
@@ -84,13 +107,14 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL"
+        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
+        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s))"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
         " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",
-        (request.device_id,),
+        (LOGS_READ_OUTCOME, request.device_id),
     ).fetchall()
     sessions: list[dict[str, Any]] = []
     for row in rows:
@@ -112,15 +136,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
             "model_consent": row[16],
         }
-        if row[19]:
-            item["model_required"] = True  # the task's model (ADR-641 section 2)
-        if row[18]:
-            # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
-            item["vm_dedicated"] = True
-        elif row[10] is not None:
-            item["vm_id_pref"] = row[10]
-        if row[13]:
-            item["task_closed"] = True
+        _only_when_set(item, row)
         if row[6] == 0:
             previous = _resume_from(request, item["task_id"], item["session_id"])
             if previous is not None:

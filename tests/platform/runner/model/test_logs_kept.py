@@ -10,7 +10,9 @@ moves a session of that task to the platform access (OpenRouter), whatever the o
 - **subagent**: a child that requires a model of the platform access is refused with the plain reason, and its start
   fails `model_quota_exhausted` (towards an older hub `model_access_unavailable`); a new subagent that prefers the
   platform access is never started there, already while the query executes; once it ended `failed` it may again;
-- **unaffected**: a query of another task, or one that ended `failed`, changes nothing.
+- **unaffected**: a query of another task, or one that ended `failed`, changes nothing;
+- **closed, wiped or moved**: once the task's local row is gone (the wipe of a closed task) or on a device that never
+  ran the query, the hub's mark `logs_read` of the desired state keeps every start outside Anthropic refused.
 
 Real session starts and resumes against the fake guest over the credential hub and a real store."""
 
@@ -22,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.model import access, fallback, limits, pauses
+from agent_runner.model import access, fallback, limits, pauses, policy
 from agent_runner.model.access import AccessRefused
 
 from ..sessions.kit import TASK, WG, desired, session_id
@@ -202,6 +204,68 @@ def test_a_new_subagent_stays_off_the_platform_while_a_query_executes(store_dsn:
             assert (await access.resolve(senv, child(3))).label == "platform"
 
     asyncio.run(main())
+
+
+def marked(n: int = 1, **over: Any) -> Any:
+    """The session as the device state lists it once the hub's record holds a log query of its task (`logs_read`)."""
+    return {**entry(n, **over), "logs_read": True}
+
+
+def test_the_hubs_mark_keeps_a_closed_or_moved_task_off_the_platform(store_dsn: str) -> None:
+    """Read logs -> the task is closed and its local traces wiped -> it is prompted again here or continues on another
+    device: the local mark is gone, the hub's `logs_read` still refuses every start outside Anthropic."""
+
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            store_record(env, "claude_subscription", subscription_body())
+            found = await model_kit(env)
+            senv = found.session_env
+
+            def child(n: int) -> Any:
+                return desired(n, depth=1, parent_session_id=session_id(1), model_access_pref="platform")
+
+            def main_session(n: int) -> Any:
+                return desired(n, model_access_pref="platform")
+
+            await queried(env.pool)  # the task read production logs on this device
+            senv.desired = state(entry(1), api=True)
+            with pytest.raises(AccessRefused):
+                await access.resolve(senv, child(2))
+            # the task is closed: the wipe removes its local traces, the `loki.query` row among them
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.operation WHERE task_id = %s", (TASK,))
+            assert not await access.logs_read(senv, main_session(3))
+            # prompted again (here, or on a device that never ran the query): the hub's mark holds
+            senv.desired = state(marked(3, model_access_pref="platform"), api=True)
+            for wanted in (main_session(3), child(4)):
+                assert await access.logs_read(senv, wanted)
+                with pytest.raises(AccessRefused) as refused:
+                    await access.resolve(senv, wanted)
+                assert refused.value.reason == "model_quota_exhausted"
+                assert f"model_logs_kept session_id={wanted.session_id} to=-" in "\n".join(found.lines)
+            # an Anthropic access still serves the task
+            assert (await access.resolve(senv, desired(5))).label == "subscription"
+            # without the hub's mark (the gap this closes) the platform access would serve it
+            senv.desired = state(entry(3, model_access_pref="platform"), api=True)
+            assert (await access.resolve(senv, main_session(6))).label == "platform"
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize(
+    ("sessions", "read"),
+    [
+        pytest.param([], False, id="none"),
+        pytest.param([{"task_id": TASK, "logs_read": False}], False, id="false"),
+        pytest.param([{"task_id": TASK, "logs_read": "yes"}], False, id="malformed"),
+        pytest.param([{"task_id": OTHER_TASK, "logs_read": True}], False, id="other-task"),
+        pytest.param(["junk", {"task_id": TASK, "logs_read": True}], True, id="marked"),
+        pytest.param("junk", False, id="not-a-list"),
+    ],
+)
+def test_the_hubs_mark_of_a_task(sessions: Any, *, read: bool) -> None:
+    assert policy.logs_read({"sessions": sessions}, TASK) is read
+    assert policy.logs_read(None, TASK) is False
 
 
 def test_which_steps_run_anthropic_models() -> None:

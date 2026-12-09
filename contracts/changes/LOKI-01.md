@@ -13,6 +13,9 @@ rows_total, truncated}`; new `$defs` `params_loki_query`, `loki_labels`, `result
   `loki.query`; the answer is the result or the failure (`device-loki-query.*`).
 - `GET` / `PUT /v1/workgroups/{wg}/logs` (`wg:read` / `org:admin`): the release of a workgroup for production logs and
   the record of its log queries (`workgroup-logs.*`, `workgroup-logs-put.*`); read resource `workgroup.logs`.
+- `GET /v1/device/state`: a session entry gains `logs_read` (boolean, only when true): the hub ran a log query for a
+  session of the task that answered or has not finished, so no session of the task leaves Anthropic; an older runner
+  ignores it and keeps its local mark only.
 
 ## Audit
 Hub actions `loki.read` (detail `{operation_id, owner_id, attempt, outcome, range_start?, range_end?, range_seconds?,

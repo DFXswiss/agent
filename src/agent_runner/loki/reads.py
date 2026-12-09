@@ -8,7 +8,10 @@ receive the lines; a query that ended `failed` stops counting. The lines then si
 reach every other session of the task (a subagent's answer, an instruction to a subagent, the context checkpoint a
 restarted session continues from), so the mark holds for the whole task.
 `model.access.walk` never starts, resumes or moves a session of such a task to a model access outside Anthropic
-(`ANTHROPIC_ACCESS`).
+(`ANTHROPIC_ACCESS`). This row is only the device's own mark until the hub has sent its next desired state: the row
+goes with the task's local traces when the task is closed, and another device never had it. The lasting mark is the
+hub's (`logs_read` of the task's entries in the desired state, derived from `hub.log_query`, which the hub never
+deletes; `model.policy.logs_read`), and `model.access.logs_read` takes either.
 
 For the same reason a read is allowed only while every session of the task that has not ended
 (`sessions.records.FINAL`) runs on an Anthropic access (`task_outside`, checked by `loki.access.check`): a session
