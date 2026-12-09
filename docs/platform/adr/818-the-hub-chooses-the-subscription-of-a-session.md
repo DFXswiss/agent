@@ -150,8 +150,9 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   - `source`: `own` (the owner's own record of that kind), `shared` (a further subscription, named by
     `subscription_id`) or `file` (a token file of this device, named by `file`); absent for `platform`;
   - `wait`: null, or `{until, dfx_choice}` when nothing the session may use is free (ADR-081 §3 and §4);
-  - `cause`: why the order was made, with what the session ran on before and until when that is used up - the fields
-    the continuation sentences of ADR-081 §5 need.
+  - `cause`: why the order was made - `trigger`, `reason` - with what the session ran on before and until when that
+    is used up, `former {access, why, until}` - the fields the continuation sentences of ADR-081 §5 need (`why`:
+    `exhausted`, `removed`, `unusable`, `released`, `model`; `until` only with `exhausted`).
 - **Versions.** `subscriptions.api` is raised to 6. A runner that obeys the order announces the feature
   `model.access_order` (`agent_runner.sync.ws.FEATURES`).
 - **A child starts before the next device state lists it.** The hub therefore adds `child_access` to the answer of
@@ -188,16 +189,26 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   version is the refused one (the runner kept it in memory with the same time); and a **token file** has no identity
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
-  new version of the record. The `402` of a per-device DFX key limits it for 120 s; the rule that it stays limited
-  until 00:00 UTC while the issuer's room of the day is used up stays with the runner until step 4. Nothing is
+  new version of the record. The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
+  that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
+  (the limit of the key is not raised until then, so each further `402` marks it again), and with step 4 only the
+  hub applies it - the room itself is known to the issuer alone, never to the hub. A `401`/`403` of an **own**
+  subscription blocks it until its record changes - unless the record was written within 60 s before the refusal
+  or after it (the request may still have carried the token its renewal revoked). Only the owner's sessions run on
+  it: the hub moves a session on it when another access is allowed, and otherwise the session keeps its order and
+  its runner continues it on the renewed record (ADR-081 §4 point 7); the stored record ends the block. A
+  subscription of the organization that refuses a session's model serves it again when the refusal's time has
+  passed: without another one the session keeps its model and waits until then (ADR-081 §4 point 8). Nothing is
   deleted: a limit ends by its time, by a new version of its record or by an end a newer fact sets
   ([E-66](../KONZEPT.md#e-66)).
 - **When the hub decides again.** On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times
   pass without any event). When the result differs it raises `seq` and sends `reconcile`. A session that has an
   order keeps the subscription it runs on while that stays eligible: it is moved only when its access must change,
-  never because another subscription has more free quota now. A deferral holds for new placements only and moves
-  nobody.
+  never because another subscription has more free quota now. The same holds between the kinds: a running session
+  keeps the access it runs on while the owner's preference names it, the crossing rules allow it and it is free -
+  it is never moved back because an access before it in the order is free again (ADR-081 §4: no flapping); a
+  session that waits takes any free access. A deferral holds for new placements only and moves nobody.
 - **What the runner does with a new order.** Same kind: it provisions the ordered entry in place (the gateway
   renewal, the model stays). Another kind: interrupt, suspend and resume as today (ADR-081 §4 point 2). None with a
   `wait`: it withdraws the access and pauses the session with the hub's `wait`. An order that ends an access is
@@ -358,13 +369,38 @@ Each is applied in its simplest reading until the owner decides otherwise.
    (`orders.observed`); the pool and `model.exhaustion` mark nothing, and no session is moved to another entry by
    this device. **Not yet, and where:** towards a hub with `subscriptions.api` below 6 the runner still resolves the
    access itself with the former code - the rule of section 7 for an old hub lands with the removal of that code in
-   step 5, so a runner released before its hub starts sessions as before; the `cause` of an order carries the
-   trigger and the reason only (the former access and its release time for the continuation sentence come with step
-   4, until then a move the hub orders says no release time); the occasions of section 6 beyond an observation, a
-   reading and a refusal - a release, a setting, a consent or a credential that changes, the periodic job -, the
-   hub's own `session.model_switched` audit and its writing of `hub.session.wait_until` come with step 4 (the runner
-   still reports the wait it carries out with `session_wait`).
-4. Moves, waits and pauses decided centrally.
+   step 5, so a runner released before its hub starts sessions as before. (What step 3 still left to the runner -
+   the former access and its release time of an order, the other occasions of section 6, the audit and the wait -
+   is built with step 4.)
+4. Moves, waits and pauses decided centrally. Built. **Hub:** the occasions of section 6 beyond the runner's
+   reports (`agent_hub.models.occasions`): the owner's access settings (`PUT /v1/me/settings`: preference, model,
+   crossing rules), the task's consent and the task's model, a stored or removed credential record of a model
+   access (the routes of own records and of further subscriptions, by a browser or a device) - for a further
+   subscription that write is also the change of its release, because the use is sealed in the record -, and the
+   job `models.access_review` every 60 s for the sessions whose wait has ended and for the live sessions on a
+   subscription of the organization (a release also ends by a membership, the platform log or a device's key
+   eligibility, which no single write announces). A decision made again locks the task rows first, in one order.
+   With a new order for a runner that obeys the hub writes (`agent_hub.models.moves`) the wait of a main session
+   in `hub.session.wait_until`, `dfx_choice` and `wait_at` (set at the placement as well, cleared by the next
+   order without a wait; a decision made again sends the `session` frame and derives the task), the audit
+   `session.model_switched` with the notification of the task's owner when the order names another access label -
+   cause `exhausted` with the release time, `unusable` or `released` -, and `cause.former {access, why, until}` of
+   the order. A running session keeps the access it runs on (section 6). The own subscription's `401`/`403` and
+   the wait on a refused model are decided as section 6 says; the rows `renewed` (a stored own subscription ends
+   its block for a live session that kept its order; another subscription of the organization takes a session
+   whose model the former did not cover) and `model_unavailable` (no subscription covers the model: the session
+   waits) are the hub's as well. No migration: the columns and the audit action existed. **Runner:** the
+   continuation sentence is rendered from `cause.former` (`model.orders.Order.former`, `why`, `former_until`;
+   `model.fallback`): `SWITCHED` with the hub's release time, `REMOVED` for `why` `removed`, else `ORDERED`; the
+   person of the interrupted turn is kept as before. Towards a hub with `subscriptions.api >= 6` it sends no
+   model-quota `session_wait` and no `session.model_switched`, and a main session whose access the provider refused
+   follows an order for another access instead of waiting for a renewal in place. Towards a hub with
+   `subscriptions.api` below 6 all of it is unchanged. **Not yet, and where:** the renewal in place of a refused
+   own subscription and its sentence (`model.revocation`, `RENEWED`, `MODEL_SERVED`) still run on the runner as
+   the execution of the hub's unchanged order, and are removed or moved with the deciding parts of
+   `model.revocation` in step 5; a session whose own record was removed is still withdrawn by the runner's cache
+   listener before the hub's order arrives (step 5); a resume does not ask the hub for a new decision - it
+   provisions the current order.
 5. The runner's logic removed, the architecture test, the rule for an old hub.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents.
 

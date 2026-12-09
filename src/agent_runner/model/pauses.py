@@ -22,6 +22,8 @@ from the `usage` record on until the step carried the refusal on.
 `report(conn, env, session_id, until, choice)`: towards a hub with `model_fallback.api` the outbox item `session_wait`
 `{session_id, wait_until, dfx_choice, at}` whenever the wait of a session starts or changes, and with `wait_until:
 null` when it ends (`end`); an unchanged wait is never sent again (the last report of each session is kept in memory).
+Towards a hub that decides the model access (`model.orders.obeys`, `subscriptions.api >= 6`) nothing is sent: the hub
+wrote the wait of the session with its order (KONZEPT E-69, ADR-818 section 6), and this device only carries it out.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from agent_runner.credentials import acting
-from agent_runner.model import policy
+from agent_runner.model import orders, policy
 from agent_runner.sessions.records import time_text
 
 ATTRIBUTE = "model_pauses"
@@ -78,8 +80,10 @@ def pend(context: Any, session_id: str) -> None:
 
 
 async def report(conn: AsyncConnection[Any], env: Any, session_id: str, until: float | None, choice: bool) -> None:
-    """The outbox item `session_wait` when the session's wait changed (module docstring)."""
-    if env.context is None or not policy.api(env.desired):
+    """The outbox item `session_wait` when the session's wait changed (module docstring). None towards a hub that
+    decides the model access (`orders.obeys`): that hub wrote the wait itself with the order this device carries
+    out (ADR-818 section 6)."""
+    if env.context is None or not policy.api(env.desired) or orders.obeys(env.desired):
         return
     sent = state_of(env.context).reported
     if sent.get(session_id) == (until, choice):

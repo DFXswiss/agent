@@ -18,8 +18,11 @@ of it as `effect`):
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
-- `429` of an own subscription counts towards its streak; a `401`/`403` of it is the session's matter (ADR-081 section
-  4 point 7; decided centrally with step 4 of ADR-818);
+- `429` of an own subscription counts towards its streak; a `401`/`403` of it blocks it (`blocked`, ADR-081 section
+  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) -
+  unless the record was written within `GRACE` before the refusal or after it: that request may still have carried
+  the token the renewal revoked. Only the owner's own sessions run on it, so the limit of the untrusted guest does
+  not apply;
 - a subscription of the organization (a further subscription or a token file) follows the limit of the untrusted
   guest: one session acts against at most one of them within `ONE_ACT` (a forged observation cannot take the whole pool
   away). A `429` defers it for new placements until `at + DEFER` (`deferred`) and counts towards its streak; further
@@ -202,6 +205,32 @@ def marks(
     return found
 
 
+def refusals(connection: Connection, keys: Iterable[str], now: datetime, *, model: str | None) -> dict[str, datetime]:
+    """Until when each of `keys` refuses `model` (the latest end of its `refused_model` limits that hold; such a
+    limit always has one): the time a session that has no other access waits for (ADR-081 section 4 point 8)."""
+    found: dict[str, datetime] = {}
+    for key, limits in active(connection, keys, now).items():
+        ends = [
+            limit.until
+            for limit in limits
+            if limit.kind == REFUSED_MODEL and limit.model == model and limit.until is not None
+        ]
+        if ends:
+            found[key] = max(ends)
+    return found
+
+
+def renewed(connection: Connection, owner: UUID | str, at: datetime) -> list[UUID]:
+    """The owner's own subscription record changed (a new version, a new record or its removal): the blocks of it
+    end (module docstring; nothing is deleted, E-66). The sessions whose refusals made them, by ID."""
+    rows = connection.execute(
+        "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
+        " RETURNING session_id",
+        (at, own_key(owner)),
+    ).fetchall()
+    return sorted({UUID(str(row[0])) for row in rows})
+
+
 # --- observations ---
 
 
@@ -272,8 +301,22 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
     if seen.status == "402":
         return NONE, None
     if key.startswith(OWN):
-        return (COUNTED if seen.status == "429" else NONE), None
+        if seen.status == "429":
+            return COUNTED, None
+        return (NONE if _renewed_since(connection, key, seen.at - GRACE) else BLOCKED), None
     return _pool(connection, seen)
+
+
+_RENEWED = (
+    "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription' AND is_primary"
+    " AND updated_at > %s"
+)
+
+
+def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
+    """The owner's own subscription record of the access `key` was written after `since`: the refused request may
+    still have carried the token its renewal revoked, so the refusal is no fact about the record of now."""
+    return connection.execute(_RENEWED, (key[len(OWN) :], since)).fetchone() is not None
 
 
 _OBSERVED = (

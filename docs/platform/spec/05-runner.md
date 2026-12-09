@@ -2152,6 +2152,13 @@ answer of its `subagent.request`), and `agent_runner.model.ordered` carries it o
 - **Observations** (`model.orders.observed`): what the gateway observed of a request (`401`, `403`, `429`, `402`, a
   model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
   runner marks nothing (no block, no deferral, no streak).
+- **Moves, waits and their reports** (ADR-818 §6, step 4): the hub decides them and writes the session's wait and
+  the audit `session.model_switched` itself. The runner sends no model-quota `session_wait` (`pauses.report`) and no
+  `session.model_switched` to such a hub. The continuation sentence of a pause (§10.5) is rendered from the order's
+  `cause.former` and nothing else: "used up until <time>" with the release time the hub names, the removal sentence
+  when the hub says the owner's record was removed, else the neutral sentence; the continued turn keeps the acting
+  user of the interrupted one. A main session whose access the provider refused (§10.7) is no longer renewed in
+  place once its order names another access, a wait or none: the refusal is settled and the order carried out.
 
 The rest of this section describes the former resolution on the runner. It still applies towards a hub with
 `subscriptions.api` below 6 and is removed with step 5 of ADR-818 §14.

@@ -36,7 +36,12 @@
         "wait": null,
         "cause": {
           "trigger": "reading",
-          "reason": null
+          "reason": null,
+          "former": {
+            "access": "operator",
+            "why": "exhausted",
+            "until": "2026-12-08T15:00:00.000Z"
+          }
         }
       }
     },
@@ -110,7 +115,12 @@
         "wait": null,
         "cause": {
           "trigger": "refusal",
-          "reason": null
+          "reason": null,
+          "former": {
+            "access": "subscription",
+            "why": "unusable",
+            "until": null
+          }
         }
       }
     },

@@ -92,8 +92,16 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
         ended = limits.read(item.connection, key, fetched, full=full)
         used = any(window["used_percent"] >= quotas.FULL for window in windows)
         (changed if used or ended else other).append(key)
-    access.redecide(item.connection, changed, item.now, trigger=access.READING, effects=item.effects)
-    access.redecide(item.connection, other, item.now, trigger=access.READING, effects=item.effects, waiting=True)
+    for keys, waiting in ((changed, False), (other, True)):
+        access.redecide(
+            item.connection,
+            keys,
+            item.now,
+            trigger=access.READING,
+            effects=item.effects,
+            waiting=waiting,
+            notices=item.notices,
+        )
 
 
 def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
@@ -140,7 +148,14 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay
     if key is not None and set(made) - {limits.DEFERRED}:
-        access.redecide(item.connection, [key], item.now, trigger=access.OBSERVATION, effects=item.effects)
+        access.redecide(
+            item.connection,
+            [key],
+            item.now,
+            trigger=access.OBSERVATION,
+            effects=item.effects,
+            notices=item.notices,
+        )
 
 
 def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
@@ -148,7 +163,7 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
     docstring)."""
     org, _wg, _task, session = session_on_device(item, body.session_id)
     refusal = limits.Refused(session, body.seq, org, item.device, body.reason)
-    if not access.refused(item.connection, refusal, item.now, effects=item.effects):
+    if not access.refused(item.connection, refusal, item.now, effects=item.effects, notices=item.notices):
         raise HubError("not_found")
 
 

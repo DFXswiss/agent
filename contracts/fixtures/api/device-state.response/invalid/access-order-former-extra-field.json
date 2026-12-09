@@ -1,0 +1,216 @@
+{
+  "state": "active",
+  "last_origin_seq": 41,
+  "orgs": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "log_head": {
+        "seq": 7,
+        "hash": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU"
+      }
+    }
+  ],
+  "assigned": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002"
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "state": "working",
+      "parent_session_id": null,
+      "depth": 0,
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "model_access_pref": "auto",
+      "model_id_pref": "claude-opus-4-8",
+      "access": {
+        "seq": 3,
+        "kind": "subscription",
+        "source": "shared",
+        "subscription_id": "01930040-0000-7000-8000-000000000040",
+        "wait": null,
+        "cause": {
+          "trigger": "reading",
+          "reason": null,
+          "former": {
+            "access": "operator",
+            "why": "exhausted",
+            "until": "2026-12-08T15:00:00.000Z",
+            "key": "operator:max-01"
+          }
+        }
+      }
+    },
+    {
+      "session_id": "01930029-0000-7000-8000-000000000029",
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "state": "requested",
+      "parent_session_id": "01930028-0000-7000-8000-000000000028",
+      "depth": 1,
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "model_access_pref": "platform",
+      "model_id_pref": "deepseek/deepseek-v4.1-flash-1017",
+      "resume_from": "01930027-0000-7000-8000-000000000027",
+      "access": {
+        "seq": 1,
+        "kind": null,
+        "wait": {
+          "until": "2026-12-08T15:00:00.000Z",
+          "dfx_choice": true
+        },
+        "cause": {
+          "trigger": "child",
+          "reason": "model_quota_exhausted"
+        }
+      }
+    },
+    {
+      "session_id": "0193002a-0000-7000-8000-00000000002a",
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "state": "working",
+      "parent_session_id": null,
+      "depth": 0,
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "model_access_pref": "auto",
+      "model_id_pref": "claude-opus-4-8",
+      "model_required": true,
+      "access": {
+        "seq": 1,
+        "kind": "subscription",
+        "source": "file",
+        "file": "team-a",
+        "wait": {
+          "until": "2026-12-08T15:00:00.000Z",
+          "dfx_choice": false
+        },
+        "cause": {
+          "trigger": "start",
+          "reason": null
+        }
+      }
+    },
+    {
+      "session_id": "0193002b-0000-7000-8000-00000000002b",
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "state": "working",
+      "parent_session_id": null,
+      "depth": 0,
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "model_access_pref": "auto",
+      "model_id_pref": "claude-opus-4-8",
+      "model_required": true,
+      "access": {
+        "seq": 2,
+        "kind": "platform",
+        "wait": null,
+        "cause": {
+          "trigger": "refusal",
+          "reason": null,
+          "former": {
+            "access": "subscription",
+            "why": "unusable",
+            "until": null
+          }
+        }
+      }
+    },
+    {
+      "session_id": "0193002c-0000-7000-8000-00000000002c",
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "state": "working",
+      "parent_session_id": null,
+      "depth": 0,
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "model_access_pref": "auto",
+      "model_id_pref": "claude-opus-4-8",
+      "model_required": true,
+      "access": {
+        "seq": 1,
+        "kind": "api_key",
+        "source": "own",
+        "wait": null,
+        "cause": {
+          "trigger": "start",
+          "reason": null
+        }
+      }
+    }
+  ],
+  "pending_prompts": [
+    {
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "scope_id": "01930002-0000-7000-8000-000000000002",
+      "scope_seq": 12,
+      "event_id": "01930032-0000-7000-8000-000000000032"
+    }
+  ],
+  "delivered_prompt_event_ids": {
+    "01930028-0000-7000-8000-000000000028": [
+      "01930031-0000-7000-8000-000000000031"
+    ]
+  },
+  "requests": [
+    {
+      "request_id": "0193003c-0000-7000-8000-00000000003c"
+    }
+  ],
+  "pings": [
+    {
+      "ping_id": "0193005f-0000-7000-8000-00000000005f",
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "kind": "whiteboard.entry",
+      "level": "task",
+      "ref": "01930046-0000-7000-8000-000000000046",
+      "created_at": "2026-11-21T12:00:00.000Z"
+    },
+    {
+      "ping_id": "01930060-0000-7000-8000-000000000060",
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "kind": "subagent.finished",
+      "level": null,
+      "ref": "01930029-0000-7000-8000-000000000029",
+      "created_at": "2026-11-21T12:00:00.000Z"
+    }
+  ],
+  "credentials_changed": [
+    "0193000a-0000-7000-8000-00000000000a"
+  ],
+  "rotation_pending": [],
+  "quota_poll_owners": [
+    "0193000a-0000-7000-8000-00000000000a"
+  ],
+  "platform_budget": {
+    "usd_per_org_day": 5.0,
+    "spent_today_by_org": {
+      "01930001-0000-7000-8000-000000000001": 0.42
+    }
+  },
+  "hub_time": "2026-11-21T12:00:00.000Z",
+  "subscriptions": {
+    "api": 6,
+    "shared": [
+      {
+        "subscription_id": "01930040-0000-7000-8000-000000000040",
+        "owner_id": "0193000a-0000-7000-8000-00000000000a",
+        "orgs": [
+          "01930001-0000-7000-8000-000000000001"
+        ]
+      }
+    ],
+    "duplicates": []
+  }
+}

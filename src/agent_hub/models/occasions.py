@@ -1,0 +1,167 @@
+"""The occasions on which the hub decides the model access of live sessions again, besides what their runners report
+(KONZEPT E-69, ADR-818 section 6, step 4).
+
+An observation, a reading and a refusal reach the hub as outbox items (`agent_hub.models.outbox`). Everything else
+that can change which access a session may use is a write of the hub itself, and the writer calls this module in its
+own transaction:
+
+- `settings(...)` - the owner's access settings changed (`user_settings.model_access`, `fallback_own_to_dfx`,
+  `fallback_operator_to_platform`, the preferred model): the owner's live sessions;
+- `task(...)` - the task's consent to DFX access was given, or the task's model changed: the task's live sessions;
+- `credential(...)` - a record of an owner's model access was stored (a new record or a new version) or removed: the
+  owner's live sessions, the sessions on that record and - because a record that works again or a new one may serve
+  them - the sessions that wait. For a further subscription the record's write is also the change of its release
+  (ADR-788 section 4: the use is sealed in the record and mirrored with it, trigger `release`): a session on a
+  subscription that is no longer released for its organization is moved at once. A stored own subscription ends the
+  block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and a session that kept its order through that
+  block gets the audit row `session.model_switched` with the cause `renewed` (HOT-26: the task's quiet line; its
+  runner continues it on the renewed record);
+- `review(context)` - the periodic job `models.access_review` (`agent_hub.models.jobs`): release times pass without
+  any event, so every `REVIEW_SECONDS` the hub decides again for the sessions whose wait has ended, and for the live
+  sessions on a subscription of the organization: a release also ends by a membership, by the platform log or by a
+  device's key eligibility, which no single write announces. Each session has its own short transaction (a decision
+  holds the lock of the audit chain), and a session that fails is logged and does not stop the others.
+
+Each binds the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the platform root key and
+the model catalog), so an occasion decides in a hub process that placed no session yet. Every function decides
+through `agent_hub.models.access.decide_again`: a session whose order stays the same gets no new one, a new order is
+announced to its device with the hint `reconcile {}` on `effects`, and the notification rows of a switch go to
+`notices`, which the caller publishes after its commit.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.config import HubConfig
+from agent_hub.models import access, limits, moves
+from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.scheduler import settings as bound
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import lock_task
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.scheduler")
+
+SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
+KINDS = frozenset({SUBSCRIPTION, API_KEY})
+"""The credential kinds that are a model access."""
+REVIEW_SECONDS = 60.0
+
+_ORDERED = (
+    "SELECT s.id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND "
+)
+_OF_OWNER = _ORDERED + "s.owner_id = %s ORDER BY s.id"
+_OF_TASK = _ORDERED + "s.task_id = %s ORDER BY s.id"
+_WAITING = _ORDERED + "a.wait IS NOT NULL ORDER BY s.id"
+_DUE = (
+    _ORDERED + "((a.wait IS NOT NULL AND (a.wait->>'until')::timestamptz <= %s)"
+    " OR (a.applied AND a.source IN ('shared', 'file'))) ORDER BY s.id"
+)
+"""The live sessions whose wait has ended, and those on a subscription of the organization (only live sessions: the
+answer is bounded by the sessions the devices run)."""
+_RENEWED = (
+    "SELECT s.id, s.task_id, s.device_id, s.model_id FROM hub.session s JOIN hub.session_access a"
+    " ON a.session_id = s.id WHERE s.id = ANY(%s) AND s.state NOT IN ('stopped', 'failed') AND a.applied"
+    " AND a.kind = 'subscription' AND a.source = 'own' ORDER BY s.id"
+)
+
+
+def _sessions(connection: Connection, query: str, *values: object) -> list[UUID]:
+    return [UUID(str(row[0])) for row in connection.execute(query, values).fetchall()]
+
+
+def settings(
+    connection: Connection,
+    owner: UUID,
+    now: datetime,
+    *,
+    config: HubConfig,
+    effects: Effects,
+    notices: list[Notification],
+) -> list[UUID]:
+    """The owner's access settings changed (module docstring); the sessions asked."""
+    bound.bind(config)
+    found = _sessions(connection, _OF_OWNER, owner)
+    return access.decide_again(connection, found, now, trigger=access.SETTING, effects=effects, notices=notices)
+
+
+def task(
+    connection: Connection,
+    task_id: UUID,
+    now: datetime,
+    *,
+    trigger: str,
+    config: HubConfig,
+    effects: Effects,
+    notices: list[Notification],
+) -> list[UUID]:
+    """The task's consent (`access.CONSENT`) or model (`access.MODEL`) changed (module docstring); the sessions
+    asked."""
+    bound.bind(config)
+    found = _sessions(connection, _OF_TASK, task_id)
+    return access.decide_again(connection, found, now, trigger=trigger, effects=effects, notices=notices)
+
+
+def _renewed(connection: Connection, owner: UUID, now: datetime) -> None:
+    """The owner's own subscription was stored again: its block ends, and each live session that kept its order
+    through the block gets the row `renewed` (module docstring)."""
+    blocked = limits.renewed(connection, owner, now)
+    for session, task_id, device, model in connection.execute(_RENEWED, (blocked,)).fetchall():
+        row = lock_task(connection, task_id)
+        assert row is not None  # a session names its task
+        shown = moves.Session(UUID(str(session)), device, model, model)
+        moves.stayed(connection, row, shown, "subscription", moves.RENEWED, now=now)
+
+
+def credential(
+    connection: Connection,
+    owner: UUID,
+    kind: str,
+    now: datetime,
+    *,
+    config: HubConfig,
+    effects: Effects,
+    notices: list[Notification],
+    record: UUID | None = None,
+    removed: bool = False,
+) -> list[UUID]:
+    """A record of the owner's model access was stored, or `removed` (module docstring): `record` names a further
+    subscription, None the owner's own (primary) record of `kind`. The sessions asked; none for any other kind."""
+    if kind not in KINDS:
+        return []
+    bound.bind(config)
+    if record is None and kind == SUBSCRIPTION and not removed:
+        _renewed(connection, owner, now)
+    found = {*_sessions(connection, _OF_OWNER, owner), *_sessions(connection, _WAITING)}
+    if record is not None:
+        found.update(limits.sessions_on(connection, [str(record)]))
+    trigger = access.STORED if record is None else access.RELEASE
+    return access.decide_again(connection, sorted(found), now, trigger=trigger, effects=effects, notices=notices)
+
+
+def review(context: Any) -> int:
+    """One pass of the periodic job (module docstring); the sessions looked at."""
+    bound.bind(context.config)
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            due = _sessions(connection, _DUE, context.clock())
+        for session in due:
+            effects, notices = Effects(), list[Notification]()
+            try:
+                with connection.transaction():
+                    access.decide_again(
+                        connection, [session], context.clock(), trigger=access.TIMER, effects=effects, notices=notices
+                    )
+            except Exception as error:
+                LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)
+                continue
+            effects.flush()
+            publish_rows(notices, context.pool)
+    return len(due)

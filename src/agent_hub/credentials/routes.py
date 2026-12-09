@@ -60,6 +60,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.models import occasions
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
@@ -183,7 +184,10 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             accounts.uploaded(connection, user, body.account_ref, now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
-        return change, account_change(connection, user, "credential_changed", now, target=found_kind)
+        account = account_change(connection, user, "credential_changed", now, target=found_kind)
+        # ADR-818 section 6: the hub decides the access of the owner's live sessions again
+        occasions.credential(connection, user, found_kind, now, config=context.config, effects=effects, notices=account)
+        return change, account
 
     change, account = await _in_transaction(context, work)
     notices.hint_devices(change.devices, user)
@@ -196,16 +200,23 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
 async def delete_credential(context: Context, principal: CurrentPrincipal, kind: str) -> dict[str, Any]:
     user, found_kind, now = user_id(principal), _kind(kind), context.clock()
     owner = records.Author(id=user, kind="user", sig_public=b"")
+    effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
-        return change, account_change(connection, user, "credential_changed", now, target=found_kind)
+        account = account_change(connection, user, "credential_changed", now, target=found_kind)
+        # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9)
+        occasions.credential(
+            connection, user, found_kind, now, config=context.config, effects=effects, notices=account, removed=True
+        )
+        return change, account
 
     change, account = await _in_transaction(context, work)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
+    effects.flush()
     return {}
 
 
@@ -273,7 +284,7 @@ async def put_device_credential(
     if kind not in records.KINDS:
         raise HubError("forbidden")
 
-    effects = Effects()
+    effects, switches = Effects(), list[Notification]()
 
     def work(connection: Any) -> records.Change:
         if not is_eligible(connection, device, owner_id) or not authorizes_write(
@@ -293,10 +304,13 @@ async def put_device_credential(
         )
         # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
         model_retry.after_credential(connection, owner_id, kind, now, effects)
+        # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6)
+        occasions.credential(connection, owner_id, kind, now, config=context.config, effects=effects, notices=switches)
         return change
 
     change = await _in_transaction(context, work)
     notices.hint_devices(change.devices, owner_id)
+    await publish_rows_async(context, switches)
     effects.flush()
     return {"version": change.version}
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache
-from agent_runner.model import access, fallback, gateways, limits, operator, ordered, orders, pauses
+from agent_runner.model import access, fallback, gateways, limits, operator, ordered, orders, pauses, revocation
 from agent_runner.model.operator import Entry, Use
 from agent_runner.model.orders import Order
 from agent_runner.prompts.resume import desired_of
@@ -23,7 +24,10 @@ from agent_runner.reconcile import wire as reconcile_wire
 from agent_runner.sessions import desired as desired_module
 from agent_runner.sessions.records import time_text
 from agent_runner.subagents import controller
+from agent_runner.vm import records as vm_records
 
+from ..credentials.continued import continued_audits, continued_request, set_turn
+from ..credentials.kit import BOB
 from ..sessions.kit import ORG, desired, session_id, wire
 from .fallback_kit import AT, HOUR, FKit, entry, fallback_kit, state
 from .kit import ALICE, API_KEY, FLASH, OPUS, TOKEN, api_key_body, model_env, store_record
@@ -36,12 +40,18 @@ Body = Callable[[FKit], Awaitable[None]]
 
 
 def order(seq: int = 1, kind: str | None = "subscription", source: str | None = "own", **more: Any) -> dict[str, Any]:
-    """An access order as the hub sends it."""
-    reason = more.pop("reason", None)
-    found = {"seq": seq, "kind": kind, "wait": None, "cause": {"trigger": "start", "reason": reason}, **more}
+    """An access order as the hub sends it; `former`: what the session ran on before it (`cause.former`)."""
+    reason, former = more.pop("reason", None), more.pop("former", None)
+    cause = {"trigger": "start", "reason": reason} | ({} if former is None else {"former": former})
+    found = {"seq": seq, "kind": kind, "wait": None, "cause": cause, **more}
     if source is not None:
         found["source"] = source
     return found
+
+
+def ran_on(label: str, why: str, until: float | None = None) -> dict[str, Any]:
+    """`cause.former` of an order."""
+    return {"access": label, "why": why, "until": None if until is None else time_text(until)}
 
 
 def on_file(name: str, seq: int = 1, **more: Any) -> dict[str, Any]:
@@ -113,7 +123,23 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
     assert (orders.parse(on_record()).label, orders.parse(on_record()).entry) == ("operator", SHARED)
     assert (orders.parse(on_file("a")).label, orders.parse(on_file("a")).entry) == ("operator", "a")
     assert (nothing.label, nothing.entry, orders.parse(order()).entry) == (None, None, None)
+    # what the session ran on before the order, why it leaves it and until when that is used up (ADR-818 section 6)
+    first = orders.parse(order())
+    assert (first.former, first.why, first.former_until) == (None, None, None)
+    moved = orders.parse(order(2, "platform", None, former=ran_on("operator", "exhausted", AT)))
+    assert (moved.former, moved.why, moved.former_until) == ("operator", "exhausted", AT)
+    gone = orders.parse(order(2, "api_key", former=ran_on("subscription", "removed")))
+    assert (gone.former, gone.why, gone.former_until) == ("subscription", "removed", None)
+    for why in ("unusable", "released", "model", "exhausted"):
+        assert orders.parse(order(2, former=ran_on("platform", why))).why == why
     malformed: tuple[Any, ...] = (
+        order(former="operator"),
+        order(former=ran_on("shared", "exhausted", AT)),
+        order(former=ran_on("operator", "faster")),
+        order(former={"access": "operator", "why": "released"}),
+        order(former={**ran_on("operator", "exhausted"), "until": "soon"}),
+        order(former={**ran_on("operator", "exhausted"), "until": 5}),
+        order(former=ran_on("operator", "released", AT)),
         None,
         [],
         {**order(), "seq": 0},
@@ -307,9 +333,8 @@ def test_a_main_session_starts_on_the_ordered_access_and_waits_with_the_hubs_wai
             "operator",
         )
         assert pauses.held(found.context, sid)
-        assert await found.kit.of_kind("session_wait") == [
-            {"session_id": sid, "wait_until": time_text(until), "dfx_choice": True, "at": env.at()}
-        ]
+        # the hub wrote the wait with its order: this device reports none (ADR-818 section 6)
+        assert await found.kit.of_kind("session_wait") == []
         # a child never waits: the hub orders it no access then, and an order that waits is carried out without a pause
         child = give(found, 2, {**on_file("b"), "wait": waiting(until)}, depth=1, parent_session_id=sid)
         resolved = await ordered.resolve(env, child)
@@ -694,7 +719,114 @@ def test_the_sentences_of_a_pause() -> None:
     assert moved == fallback.ORDERED.format(source=names["subscription"], target=names["platform"])
     removed = fallback.sentence("subscription", "platform", None)
     assert removed == fallback.REMOVED.format(source=names["subscription"], target=names["platform"])
+    assert fallback.sentence("subscription", "platform", None, ordered=True, removed=True) == removed
     assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT), ordered=True)
+
+
+def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_the_hub(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-818 section 6, step 4: the hub writes the wait and the audit of a move itself; this device renders the
+    continuation sentence from `cause.former` of the order and keeps the person of the interrupted turn."""
+    no_waiting(monkeypatch)
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        names = fallback.NAMES
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        sid = await started(found, 1, on_file("a"))
+        await set_turn(found.env.pool, sid, BOB)
+        # the subscription of the organization is used up until a time the hub names: the sentence names it
+        release = AT + HOUR
+        found.set_desired(obeying(listed(1, order(2, "api_key", former=ran_on("operator", "exhausted", release)))))
+        await fallback.run_once(found.deliverer)
+        assert (await found.stored(sid)).model_access == "api_key"
+        assert found.guest.texts() == [fallback.sentence("operator", "api_key", pauses.stamp(release))]
+        assert found.guest.speakers() == [fallback.LINE]
+        # the continued turn acts for the person of the interrupted one
+        (prompt_id,) = found.guest.sent()
+        row = await vm_records.get(found.env.pool, "vm-00000001")
+        assert row is not None
+        assert (await continued_request(env, row, sid, prompt_id)).actor_id == BOB
+        assert continued_audits(await found.env.audits()) == [
+            {"cause": "model", "continuation_id": prompt_id, "triggered_by": BOB}
+        ]
+        # the owner's record was removed, says the hub: the removal sentence
+        await found.state(sid, "working")
+        found.set_desired(obeying(listed(1, order(3, "platform", None, former=ran_on("api_key", "removed")))))
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts()[-1] == fallback.REMOVED.format(source=names["api_key"], target=names["platform"])
+        # an access taken away at once (its pause has no time yet) is told with the release of the next order
+        await found.state(sid, "working")
+        found.set_desired(obeying(listed(1, order(4, None, None, reason="model_access_unavailable"))))
+        await gateways.refresh(env, await found.stored(sid))
+        assert await found.pause_row(sid) is None  # nothing to move to: it would fail; the hub orders an access
+        other = await started(found, 2, on_file("a"))
+        found.set_desired(obeying(listed(2, on_file("gone", 2))))
+        await gateways.refresh(env, await found.stored(other))
+        pause = await found.pause_row(other)
+        assert pause is not None
+        assert (pause.kind, pause.until) == (pauses.SWITCH, None)
+        found.set_desired(obeying(listed(2, order(3, "api_key", former=ran_on("operator", "exhausted", release)))))
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts()[-1] == fallback.sentence("operator", "api_key", pauses.stamp(release))
+        # nothing of all this is reported as a wait or a switch: the hub wrote both with its orders
+        assert await found.kit.of_kind("session_wait") == []
+        assert [row for row in await found.env.audits() if row["action"] == "session.model_switched"] == []
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_refused_access_follows_the_order_of_the_hub(store_dsn: str, tmp_path: Path) -> None:
+    """HOT-26 towards a hub that decides (ADR-818 section 6): the provider refused the token of a running main
+    session. While its order keeps the access, the renewal in place goes on and reports no row of its own; once the
+    hub orders another access the refusal is settled and the session moves there."""
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        context = found.context
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        sid = await started(found, 1, order())
+        await found.state(sid, "idle")
+        refused = revocation.Seen(401, access.provisions(context).stamps[sid], "subscription", "own:" + ALICE)
+        revocation.observe(env, await found.stored(sid), refused)
+        assert pauses.held(context, sid)
+        # the order still names the own subscription: the renewal in place waits for a valid record, as before
+        await fallback.run_once(found.deliverer)
+        assert sid in revocation.revocations(context).refused
+        # the renewed record arrives: continued with the renewal sentence, and the hub writes the row `renewed`
+        store_record(
+            found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"}, version=2
+        )
+        await cache.refresh_owner(context, ALICE)
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.RENEWED]
+        assert [row for row in await found.env.audits() if row["action"] == "session.model_switched"] == []
+        # refused again, and this time the hub orders the API key: no renewal in place, the order is carried out
+        await found.state(sid, "idle")
+        refused = revocation.Seen(401, access.provisions(context).stamps[sid], "subscription", "own:" + ALICE)
+        revocation.observe(env, await found.stored(sid), refused)
+        found.set_desired(obeying(listed(1, order(2, "api_key", former=ran_on("subscription", "unusable")))))
+        await fallback.run_once(found.deliverer)
+        assert sid not in revocation.revocations(context).refused
+        assert f"access_renewal_given_up session_id={sid} reason=ordered" in found.log()
+        # no turn was interrupted: the session is suspended, and its next prompt resumes it on the ordered access
+        assert ("suspended", fallback.SWITCH_REASON) in await found.kit.transitions(sid)
+        assert await found.pause_row(sid) is None
+        assert not pauses.held(context, sid)
+        # a subagent, and a session that is not running, are left to the rules they had
+        child = await started(found, 2, order(), depth=1, parent_session_id=sid)
+        for session, state_ in ((child, "idle"), (sid, "suspended")):
+            await found.state(session, state_)
+            mark = revocation.Refusal(env.clock(), None, "subscription", datetime.fromtimestamp(env.wall(), UTC))
+            revocation.revocations(context).refused[session] = mark
+            assert fallback._ordered_first(env, await found.stored(session)) is False
+        # and so is every session towards a hub that sends no orders
+        await found.state(sid, "idle")
+        found.set_desired(state(entry(1)))
+        assert fallback._ordered_first(env, await found.stored(sid)) is False
+
+    case(store_dsn, tmp_path, body)
 
 
 # --- what the gateway observes ---

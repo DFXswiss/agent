@@ -21,7 +21,7 @@ def test_a_child_starts_on_the_access_its_registration_answer_ordered(rig: Rig) 
         found = await setup(env)
         parent = await found.parent()
         found.service.env.desired = DECIDES
-        accepted = {"state": "accepted"}
+        accepted: dict[str, Any] = {"state": "accepted"}
         # the hub ordered DFX access for the child: nothing is probed or walked here, the child starts there
         child = uuid7()
         decision = {**accepted, "child_session_id": child, "child_access": PLATFORM}

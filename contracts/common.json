@@ -5047,6 +5047,9 @@
               "type": "null"
             }
           ]
+        },
+        "former": {
+          "$ref": "#/$defs/access_former"
         }
       },
       "required": [
@@ -5054,7 +5057,48 @@
         "reason"
       ],
       "additionalProperties": false,
-      "description": "why an access order was made (ADR-818 section 5): the trigger of the decision (start, child, observation, reading, refusal, runner) and, for an order without an access or a child that would have to wait, the reason (a session failure reason)"
+      "description": "why an access order was made (ADR-818 sections 5 and 6): the trigger of the decision (start, child, observation, reading, refusal, runner, setting, consent, model, credential, release, timer), for an order without an access or a child that would have to wait the reason (a session failure reason), and - for a session that ran on an access before this order - former: what it ran on and why it leaves it"
+    },
+    "access_former": {
+      "type": "object",
+      "properties": {
+        "access": {
+          "type": "string",
+          "enum": [
+            "subscription",
+            "api_key",
+            "operator",
+            "platform"
+          ]
+        },
+        "why": {
+          "type": "string",
+          "enum": [
+            "exhausted",
+            "removed",
+            "unusable",
+            "released",
+            "model"
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "access",
+        "why",
+        "until"
+      ],
+      "additionalProperties": false,
+      "description": "what a session ran on before an access order and why it leaves it (ADR-818 section 6): access is the access label (operator: a subscription of the organization), why one of exhausted (used up until until), removed (the owner's own record is gone), unusable (blocked, refused or no longer released), model (it does not cover the session's model) and released (it is free: the session moves back in the order of the kinds, or its wait ended); until is set only with exhausted. The runner renders the continuation sentence of ADR-081 section 5 from these fields"
     }
   }
 }

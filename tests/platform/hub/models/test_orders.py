@@ -314,7 +314,8 @@ def test_the_hub_decides_again_without_the_access_a_runner_refused(keys: Keys, p
         SHARED,
         second,
         None,
-        {"trigger": "refusal", "reason": None},
+        # the order names what the session ran on and why it leaves it (ADR-818 section 6)
+        {"trigger": "refusal", "reason": None, "former": {"access": "operator", "why": "unusable", "until": None}},
         True,
     )
     assert _candidates(keys, session)[first]["reason"] == "runner_refused"
@@ -364,7 +365,9 @@ def test_a_refused_own_record_and_a_refused_dfx_access(keys: Keys) -> None:
     assert _refuse(keys, session, "unreadable", seq=3) == ("ok", None)
     assert [row[0] for row in _refusals(keys, limits.platform_key(device.id))] == ["unreadable"]
     current = _current(keys, session)
-    assert (current[0], current[1], current[5]) == (4, None, {"trigger": "refusal", "reason": access.UNAVAILABLE})
+    former = {"access": "platform", "why": "unusable", "until": None}
+    cause = {"trigger": "refusal", "reason": access.UNAVAILABLE, "former": former}
+    assert (current[0], current[1], current[5]) == (4, None, cause)
     assert current[4] is not None
     # an order without an access names nothing to refuse: the refusal is taken, no limit is made
     limits_before = keys.rows("SELECT count(*) FROM hub.access_limit")

@@ -8,7 +8,7 @@ with every candidate to the log (`hub.access_decision`, never deleted, E-66) and
 placement of a main session (`agent_hub.sessions.lifecycle.place`) and the creation of a child session
 (`agent_hub.operations.children.create_child`) -, with what `agent_hub.scheduler.settings` bound.
 
-**Built so far (ADR-818 section 14, steps 1 to 3).** The runner of a device that announced the feature
+**Built so far (ADR-818 section 14, steps 1 to 4).** The runner of a device that announced the feature
 `model.access_order` carries the order out (`orders`: `sessions[].access` of `GET /v1/device/state` and `child_access`
 of the registration answer of `subagent.request`, ADR-818 section 5) and chooses nothing itself; an order made for
 such a device is recorded as applied (`applied` true) and is a placement that counts for the later choices. An order
@@ -24,6 +24,17 @@ limits it or a reading shows it used up, `refused` for the session whose runner 
 only when its access must change; a new order is announced to its device with the hint `reconcile {}`. The model of a
 child session is the model its `subagent.request` asked for (`hub.session.requested_model`, a required model), else
 the task's or the owner's. The budget of the organization's DFX access is still refused by the runner.
+
+**Moves, waits and pauses are decided here** (ADR-818 section 6, step 4). The further occasions of a decision made
+again are the hub's own writes and its periodic job (`agent_hub.models.occasions`). A running session keeps the
+access it runs on while it may use it (`_staying`: never moved back because an access before it is free again); a
+session on an own subscription its provider refused keeps its order while nothing else is allowed (`_holds`). With a
+recorded order for a runner that obeys the hub writes what follows from it (`_written`, `agent_hub.models.moves`):
+the wait of a main session in `hub.session.wait_until`, `dfx_choice` and `wait_at`, the audit
+`session.model_switched` with the notification of the task's owner, and in the order's `cause` what the session ran
+on, why it leaves it and until when that is used up (`Reader.former`, `cause.former`) - the fields the runner
+renders the continuation sentence from. A decision made again locks the task rows before the lock of the audit
+chain (`decide_again`).
 
 **The order between the kinds** (ADR-818 section 2; moved from `agent_runner.model.access.plan`, `_steps` and
 `selection.order`, unchanged): `plan(preference)` - `auto` walks the own subscription, the own API key, the
@@ -78,7 +89,7 @@ import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -92,18 +103,19 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import dfx, limits, quotas
+from agent_hub.models import dfx, limits, moves, quotas
+from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.profiles.store import effective
 from agent_hub.scheduler import settings as bound
+from agent_hub.sessions import rows as session_rows
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import Shared, released_in
 from agent_hub.subscriptions.store import reading_of
-
-if TYPE_CHECKING:
-    from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -124,19 +136,31 @@ CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_k
 
 OWN, SHARED, FILE = "own", "shared", "file"
 MISSING, UNUSABLE, FREE, USED_UP = "missing", "unusable", "free", "used_up"
+REFUSED = "refused"
+"""The state of an own subscription its provider refused (`limits.BLOCKED`): no access until its record changes."""
 NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_released", "token", "blocked", "deferred"
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
 REASONS = (USED_UP, BLOCKED, DEFERRED, REFUSES_MODEL, TOKEN, NOT_RELEASED, NOT_ELIGIBLE, RUNNER_REFUSED)
 """Why a candidate is excluded (ADR-818 section 3)."""
+STEP_WHY = {FREE: moves.RELEASED, USED_UP: moves.EXHAUSTED, MISSING: moves.REMOVED}
+REASON_WHY = {USED_UP: moves.EXHAUSTED, REFUSES_MODEL: moves.MODEL}
+"""Why a session leaves the access of a step by its state, and a subscription of the organization by the reason it is
+excluded for (`agent_hub.models.moves.WHY`); anything else is `unusable`."""
+WAITED = frozenset({USED_UP, REFUSES_MODEL})
+"""The reasons with a release time a session without any other access waits for."""
 FILE_STATES = {"ignored": TOKEN, "blocked": BLOCKED}
 """The reason of a token file by the state its device reports (`agent_runner.model.operator.STATES`)."""
 UNAVAILABLE = "model_access_unavailable"
 QUOTA = "model_quota_exhausted"
 START, CHILD = "start", "child"
 OBSERVATION, READING, REFUSAL, RUNNER = "observation", "reading", "refusal", "runner"
-"""The triggers of a decision so far: the placement of a main session and the creation of a child session, and - for
-a session that has an order - an observation of its runner, a new reading of the access it runs on, a refusal of its
+"""The triggers of a decision: the placement of a main session and the creation of a child session, and - for a
+session that has an order - an observation of its runner, a new reading of the access it runs on, a refusal of its
 order by the runner's own check, and a runner that announces for the first time that it obeys the orders."""
+SETTING, CONSENT, MODEL, STORED, RELEASE, TIMER = "setting", "consent", "model", "credential", "release", "timer"
+"""The further occasions of ADR-818 section 6 (`agent_hub.models.occasions`): the owner's access settings, the task's
+consent, the task's model, an own credential record that changed, a further subscription whose record - and with it
+its release - changed, and the periodic job (a release time that passed without any event)."""
 RECONCILE_HINT = "reconcile"
 """The hint that announces a new order to the session's device (ADR-818 section 5)."""
 
@@ -189,7 +213,8 @@ def barred(settings: Settings, *, own: bool, pool_used_up: bool) -> frozenset[st
 @dataclass(frozen=True)
 class Step:
     """What the hub knows of the access of one step: `missing` (none), `unusable` (an own record the device cannot
-    open, tried again at `until`), `free`, or `used_up` until `until`. `source` and `key` name the access an order for
+    open, tried again at `until`), `refused` (an own subscription its provider refused: no access and no release
+    time until its record changes), `free`, or `used_up` until `until`. `source` and `key` name the access an order for
     it carries (none for an own access and DFX access), `offered` a DFX access that would serve now."""
 
     state: str
@@ -499,21 +524,25 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     # what excludes a candidate for this session only: a model it refused, a refusal of this device's runner
     keys = [draft.key for draft in drafts]
     marks = limits.marks(connection, keys, scope.now, model=scope.model, device=scope.device)
+    refusals = limits.refusals(connection, keys, scope.now, model=scope.model)
     placed: dict[str, list[tuple[datetime, bool]]] = {}
     for key, at, live in connection.execute(PLACED, (keys, scope.session)).fetchall():
         placed.setdefault(key, []).append((at, bool(live)))
     found = []
     for draft in drafts:
         free, measured_at = _figure(draft.row, scope.family == quotas.FABLE, scope.now)
+        reason = draft.reason or marks.get(draft.key)
+        # a subscription that refuses the session's model serves it again when the refusal's time has passed
+        until = refusals.get(draft.key) if reason == REFUSES_MODEL else draft.until
         found.append(
             Candidate(
                 draft.key,
                 draft.source,
-                draft.reason or marks.get(draft.key),
+                reason,
                 free,
                 measured_at,
                 _count(placed.get(draft.key, ()), measured_at),
-                draft.until if draft.until is not None and draft.until > scope.now else None,
+                until if until is not None and until > scope.now else None,
             )
         )
     return sorted(found, key=lambda candidate: candidate.key)
@@ -522,8 +551,9 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
 def pool(connection: Connection, scope: Scope) -> tuple[Step, list[Candidate]]:
     """The step of the organization's subscriptions under the advisory lock (module docstring): the subscription the
     session runs on while it stays eligible (`Scope.keep`: a session is moved only when its access must change), else
-    the chosen candidate, else the used-up one with the earliest known release, else none; and every candidate for
-    the log. The lock of the
+    the chosen candidate, else the one with the earliest known release - a used-up one, or one that refuses the
+    session's model until the refusal's time has passed (ADR-081 section 4 point 8: the session keeps its model and
+    waits) -, else none; and every candidate for the log. The lock of the
     audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
     so the two locks are taken in one order everywhere and no two placements can wait for each other."""
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
@@ -533,7 +563,7 @@ def pool(connection: Connection, scope: Scope) -> tuple[Step, list[Candidate]]:
     chosen = kept or choose(found)
     if chosen is not None:
         return Step(FREE, chosen.source, chosen.key, offered=True), found
-    waiting = [(item.until, item.key) for item in found if item.reason == USED_UP and item.until is not None]
+    waiting = [(item.until, item.key) for item in found if item.reason in WAITED and item.until is not None]
     if not waiting:
         return Step(MISSING), found
     until, key = min(waiting)
@@ -562,13 +592,16 @@ class Facts:
     now: datetime
     obeys: bool = False
     """The runner of the device announced that it carries the access orders out (`model.access_order`)."""
+    task: UUID | None = None
+    running: str | None = None
+    """The model the session runs, as its runner reported it (`hub.session.model_id`; None before its start)."""
 
 
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'),"
     " COALESCE(s.requested_model, t.model_id, u.model_id), s.requested_model IS NOT NULL OR t.model_id IS NOT NULL,"
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
-    " d.kind = 'platform', %s = ANY(d.features)"
+    " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id WHERE s.id = %s"
 )
@@ -595,6 +628,8 @@ def facts_of(connection: Connection, session_id: UUID | str, now: datetime, root
         platform=platform,
         now=now,
         obeys=bool(row[11]),
+        task=row[12],
+        running=row[13],
     )
 
 
@@ -621,6 +656,10 @@ def own_step(connection: Connection, facts: Facts, step: str) -> Step:
         return Step(UNUSABLE, until=barred_until)
     if step == "api_key":
         return Step(FREE)
+    held = limits.of(connection, own, facts.now)
+    if held is not None and held.kind == limits.BLOCKED:
+        # its provider refused the record (`401`/`403`): no access, and no release time, until the record changes
+        return Step(REFUSED)
     reading = reading_of(connection, facts.owner, facts.owner, True)
     windows = [] if reading is None else reading["windows"]
     week = quotas.model_family(facts.model) if facts.required and facts.model is not None else None
@@ -707,6 +746,8 @@ class Reader:
     org: UUID
     keep: str | None = None
     candidates: list[Candidate] = field(default_factory=list)
+    seen: dict[str, Step] = field(default_factory=dict)
+    """The access of each step the walk asked, read once per decision."""
 
     def serves(self, step: str) -> bool:
         """The catalog allows the session's model for the step's access kind: always, unless the model is required."""
@@ -719,6 +760,11 @@ class Reader:
         return model if model is not None and model in self.catalog.allowed["subscription"] else None
 
     def look(self, step: str) -> Step:
+        if step not in self.seen:
+            self.seen[step] = self._read(step)
+        return self.seen[step]
+
+    def _read(self, step: str) -> Step:
         if step in OWN_STEPS:
             return own_step(self.connection, self.facts, step)
         if step == "platform":
@@ -728,6 +774,30 @@ class Reader:
         scope = Scope(facts.session, self.org, facts.device, facts.platform, family, facts.now, model, self.keep)
         found, self.candidates = pool(self.connection, scope)
         return found
+
+    def former(self, current: Sequence[Any] | None) -> moves.Former | None:
+        """What the session ran on by its current order (`CURRENT`) and why a new order leaves it
+        (`agent_hub.models.moves`), None without an order a runner carried out: by the access of its step as this
+        decision read it - a step the walk did not reach is free for the session (an access before it in the order of
+        the kinds serves it now, or the owner's preference no longer names it), and a step whose catalog does not
+        allow a required model cannot be used."""
+        if current is None or current[0] is None or not current[4]:
+            return None
+        kind, source, key = current[0], current[1], current[2]
+        pooled = source in (SHARED, FILE)
+        if not self.serves(OPERATOR if pooled else kind):
+            # the catalog of the former access does not allow the model the session must run now
+            return moves.Former(OPERATOR if pooled else kind, moves.UNUSABLE)
+        if not pooled:
+            step = self.seen.get(kind, Step(FREE))
+            why, until = STEP_WHY.get(step.state, moves.UNUSABLE), step.until
+        else:
+            found = next((item for item in self.candidates if item.key == key), None)
+            kind, until = OPERATOR, None if found is None else found.until
+            reason = None if found is None else found.reason
+            why = moves.RELEASED if reason is None else REASON_WHY.get(reason, moves.UNUSABLE)
+        # only a used-up access names its release
+        return moves.Former(kind, why, until if why == moves.EXHAUSTED else None)
 
 
 # --- the decision ---
@@ -758,7 +828,25 @@ def applies(facts: Facts, order: Order) -> bool:
     return facts.obeys and order.kind is not None
 
 
-def record(connection: Connection, facts: Facts, order: Order, found: Sequence[Candidate], *, trigger: str) -> int:
+def cause_of(trigger: str, order: Order, former: moves.Former | None) -> dict[str, Any]:
+    """`cause` of an order (ADR-818 section 5): the trigger, the reason of an order without an access, and - for a
+    session that ran on an access before - `former`: that access, why the session leaves it and until when it is
+    used up, the fields the runner renders the continuation sentence from (ADR-081 section 5)."""
+    cause: dict[str, Any] = {"trigger": trigger, "reason": order.reason}
+    if former is not None:
+        cause["former"] = former.as_json()
+    return cause
+
+
+def record(
+    connection: Connection,
+    facts: Facts,
+    order: Order,
+    found: Sequence[Candidate],
+    *,
+    trigger: str,
+    former: moves.Former | None = None,
+) -> int:
     """Keep the order as the session's current one, append the decision with its candidates to the log and write the
     log line `access.chosen`; the order's `seq`. An order without a kind, or for a runner that does not obey the
     orders, is never a placement (`applies`)."""
@@ -772,7 +860,7 @@ def record(connection: Connection, facts: Facts, order: Order, found: Sequence[C
         "source": order.source,
         "key": order.key,
         "wait": None if wait is None else Jsonb(wait),
-        "cause": Jsonb({"trigger": trigger, "reason": order.reason}),
+        "cause": Jsonb(cause_of(trigger, order, former)),
         "reason": order.reason,
         "candidates": Jsonb([candidate.as_json() for candidate in found]),
         "applied": applies(facts, order),
@@ -810,16 +898,22 @@ def decide(
     root_key: bytes,
     again: bool = False,
     effects: Effects | None = None,
+    notices: list[Notification] | None = None,
 ) -> Order | None:
     """Decide and record the model access of a session placed on a device (module docstring); None for a session
     that is not placed. The order counts as a placement when the runner of the device carries it out (`applies`).
     `again`: the hub decides again for a session that has an order (ADR-818 section 6) - the session keeps the
     subscription it runs on while that stays eligible, the decision is recorded only when the order differs from the
     current one (or counts as a placement now and did not before), and a recorded one is announced to the device
-    with the hint `reconcile {}` on `effects`."""
+    with the hint `reconcile {}` on `effects`. With a recorded order the hub writes what follows from it for a runner
+    that obeys (`_written`: the wait of the session and the audit `session.model_switched`); the notification rows
+    of a switch go to `notices`, which the caller publishes after its commit. A decision made again locks the task
+    row first - before the lock of the audit chain the decision takes, the order of every other writer of a
+    session."""
     facts = facts_of(connection, session_id, now, root_key)
     if facts is None:
         return None
+    task = lock_task(connection, facts.task) if again and facts.task is not None else None
     current = connection.execute(CURRENT, (facts.session,)).fetchone() if again else None
     hosted = pool_org(connection, facts)
     reader = Reader(connection, facts, catalog, hosted or facts.org, None if current is None else current[2])
@@ -827,15 +921,98 @@ def decide(
         out = pooled(reader.serves, reader.look)
     else:
         duplicate = facts.owner in duplicate_owners(connection, [facts.owner])
-        out = walk(facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate)
+        out = _staying(reader, current, duplicate) or walk(
+            facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate
+        )
     exhausted = out.choice and credit.exhausted(connection, facts.org, now)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted)
+    if current is not None and _holds(current, order, reader):
+        return Order(current[0], current[1])
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
     if current is None or tuple(current) != decided:
-        record(connection, facts, order, reader.candidates, trigger=trigger)
+        former = reader.former(current)
+        record(connection, facts, order, reader.candidates, trigger=trigger, former=former)
+        found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
+        if notices is not None:
+            notices.extend(found)
         if again and effects is not None:
             effects.hint(facts.device, RECONCILE_HINT, {})
     return order
+
+
+def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> Outcome | None:
+    """The walk that keeps a running session on the access it runs on (ADR-818 section 6: a session is moved only
+    when its access must change; ADR-081 section 4: no flapping, a running session is never moved back): the walk
+    with every other free access taken as used up, when it still reaches the step of the session's access and finds
+    that free - the owner's preference still names the step, the crossing rules still allow it, its catalog serves
+    the session's model. None for a session without an order a runner carried out, for one that waits (any free
+    access takes it), and when the access cannot stay: then the walk decides."""
+    if current is None or current[0] is None or current[3] is not None or not current[4]:
+        return None
+    step = OPERATOR if current[1] in (SHARED, FILE) else current[0]
+
+    def look(asked: str) -> Step:
+        found = reader.look(asked)
+        return Step(USED_UP) if asked != step and found.state == FREE else found
+
+    facts = reader.facts
+    out = walk(facts.preference, facts.settings, reader.serves, look, duplicate=duplicate)
+    return out if out.found is not None and out.found[0] == step else None
+
+
+def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
+    """A session on the owner's own subscription keeps its order while the provider refuses that subscription and no
+    other access is allowed (ADR-081 section 4 point 7): the refusal follows a renewal as a rule, the runner continues
+    the session on the renewed record, and a session whose access was taken away instead would fail. With another
+    access allowed the hub moves it like any session whose access cannot be used."""
+    own = (current[0], current[1]) == ("subscription", OWN)
+    return own and order.kind is None and reader.look("subscription").state == REFUSED
+
+
+def label_of(order: Order) -> str | None:
+    """The access label of an order (`subscription`, `api_key`, `operator`, `platform`), None without an access."""
+    return OPERATOR if order.source in (SHARED, FILE) else order.kind
+
+
+def _written(
+    connection: Connection,
+    facts: Facts,
+    order: Order,
+    former: moves.Former | None,
+    *,
+    catalog: ModelCatalog,
+    task: TaskRow | None,
+    effects: Effects | None,
+) -> list[Notification]:
+    """What the hub writes with a recorded order for a runner that obeys (ADR-818 section 6;
+    `agent_hub.models.moves`); the notification rows of a switch.
+
+    - The wait of a main session follows its order (`hub.session.wait_until`, `dfx_choice`, `wait_at`); a decision
+      made again also sends the `session` frame and derives the task (`task`: its locked row). The placement of a
+      session derives its task itself, after the decision.
+    - A session that ran on an access before (`former`): another access label is a switch (`moves.switched`); a
+      subscription of the organization that does not cover the session's model is `model_unavailable` while the
+      session has to wait for one that does, and `renewed` when another subscription of the organization takes it
+      (`moves.stayed`, HOT-26)."""
+    if not facts.obeys:
+        return []
+    until = None if order.kind is None else order.wait_until
+    waits = facts.depth == 0 and moves.wait(connection, facts.session, until, order.dfx_choice, facts.now)
+    if waits and task is not None:
+        sink = Effects() if effects is None else effects
+        sink.org_frame(task.org_id, "session", session_rows.session_frame(connection, facts.session))
+        refresh_task(connection, task, facts.now, HUB, sink)
+    if former is None or task is None:
+        return []
+    label = label_of(order)
+    served = order.kind is not None and facts.model in catalog.allowed[order.kind]
+    session = moves.Session(facts.session, facts.device, facts.running, facts.model if served else None)
+    if label is not None and label != former.access:
+        return moves.switched(connection, task, session, former, label, now=facts.now)
+    if former.why != moves.MODEL:
+        return []
+    cause = moves.MODEL_UNAVAILABLE if label is None or order.wait_until is not None else moves.RENEWED
+    return moves.stayed(connection, task, session, former.access, cause, now=facts.now)
 
 
 CURRENT = "SELECT kind, source, key, wait, applied FROM hub.session_access WHERE session_id = %s"
@@ -852,17 +1029,32 @@ def decide_placed(connection: Connection, session_id: UUID | str, now: datetime,
     return decide(connection, session_id, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key)
 
 
+TASKS = "SELECT DISTINCT task_id FROM hub.session WHERE id = ANY(%s) ORDER BY task_id"
+
+
 def decide_again(
-    connection: Connection, sessions: Sequence[UUID], now: datetime, *, trigger: str, effects: Effects | None
+    connection: Connection,
+    sessions: Sequence[UUID],
+    now: datetime,
+    *,
+    trigger: str,
+    effects: Effects | None,
+    notices: list[Notification] | None = None,
 ) -> list[UUID]:
-    """Decide again for `sessions` (`decide` with `again`); the sessions asked. A session whose order stays the same
-    gets no new one. Without a bound configuration nothing is decided (`access.undecided`)."""
+    """Decide again for `sessions` (`decide` with `again`), in the order of their IDs; the sessions asked. The task
+    rows of all of them are locked first, in the order of their IDs, so two callers never hold them in different
+    orders and none is taken after the lock of the audit chain of these decisions. A session whose order stays the
+    same gets no new one. Without a bound configuration nothing is decided (`access.undecided`)."""
     known = bound.access()
     if known is None:
         for session in sessions:
             LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session, trigger)
         return []
-    for session in sessions:
+    asked = sorted(set(sessions))
+    # every task row first, in one order, before the first decision takes the lock of the audit chain
+    for (task,) in connection.execute(TASKS, (asked,)).fetchall():
+        lock_task(connection, task)
+    for session in asked:
         decide(
             connection,
             session,
@@ -872,8 +1064,9 @@ def decide_again(
             root_key=known.root_key,
             again=True,
             effects=effects,
+            notices=notices,
         )
-    return list(sessions)
+    return asked
 
 
 def redecide(
@@ -884,21 +1077,29 @@ def redecide(
     trigger: str,
     effects: Effects | None,
     waiting: bool = False,
+    notices: list[Notification] | None = None,
 ) -> list[UUID]:
     """Decide again for the live sessions whose order a runner carried out names one of the accesses `keys` (with
     `waiting` only for those that wait on it), because a fact about that access changed (ADR-818 section 6: an
     observation, a reading); the sessions asked (`decide_again`)."""
     sessions = limits.sessions_on(connection, keys, waiting=waiting)
-    return decide_again(connection, sessions, now, trigger=trigger, effects=effects)
+    return decide_again(connection, sessions, now, trigger=trigger, effects=effects, notices=notices)
 
 
-def refused(connection: Connection, refusal: limits.Refused, now: datetime, *, effects: Effects) -> bool:
+def refused(
+    connection: Connection,
+    refusal: limits.Refused,
+    now: datetime,
+    *,
+    effects: Effects,
+    notices: list[Notification] | None = None,
+) -> bool:
     """The runner's own check refused an access order (`access_refused`, ADR-818 section 5): the hub keeps the
     refusal (`limits.refuse`) and decides again for that session at once, without the refused access. False for an
     order the hub never made."""
     if not limits.refuse(connection, refusal, now):
         return False
-    decide_again(connection, [refusal.session], now, trigger=REFUSAL, effects=effects)
+    decide_again(connection, [refusal.session], now, trigger=REFUSAL, effects=effects, notices=notices)
     return True
 
 

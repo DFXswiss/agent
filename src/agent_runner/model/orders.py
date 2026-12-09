@@ -6,8 +6,11 @@ The hub decides which model access a session runs on; this device carries the or
 
 - `Order`: one parsed order - its `seq`, the `kind` (None: the session gets no access, `reason` says why), the
   `source` with the record (`subscription_id`) or token file (`file`) it names, the wait (`until`, `choice`) and the
-  cause. `label` is the access label of `model.access` (`subscription`, `api_key`, `operator`, `platform`), `entry`
-  the name of the pool entry of a subscription of the organization (`sub-<record ID>` or the file's name).
+  cause: the reason and - for a session that ran on an access before - what it ran on, why it leaves it and until
+  when that is used up (`former`, `why`, `former_until` of `cause.former`; ADR-818 section 6: the fields the
+  continuation sentence of `model.fallback` is rendered from, and nothing else). `label` is the access label of
+  `model.access` (`subscription`, `api_key`, `operator`, `platform`), `entry` the name of the pool entry of a
+  subscription of the organization (`sub-<record ID>` or the file's name).
 - `parse(value)`: the order of a verified hub answer; the hub is untrusted, so every field the runner uses is checked
   and anything else raises `ValueError` (a malformed session entry fails the reconcile step, a malformed registration
   answer is retried). Fields the runner does not use are read past: a later hub may add some.
@@ -40,6 +43,12 @@ MISSING = "access_order_missing"
 KINDS = ("subscription", "api_key", "platform")
 OWN, SHARED, FILE = "own", "shared", "file"
 OPERATOR = "operator"
+LABELS = frozenset({"subscription", "api_key", OPERATOR, "platform"})
+"""The access labels `cause.former.access` names (`contracts/common.json#/$defs/access_former`)."""
+EXHAUSTED, REMOVED = "exhausted", "removed"
+WHYS = frozenset({EXHAUSTED, REMOVED, "unusable", "released", "model"})
+"""Why a session leaves the access it ran on (`cause.former.why`): used up until a time, the owner's record removed,
+not usable, free again, or not covering the session's model."""
 SHARED_PREFIX = "sub-"
 NOT_RELEASED, SEALED_USE, RECORD_INVALID = "not_released", "sealed_use", "record_invalid"
 TOKEN_EXPIRED, UNREADABLE, ABSENT = "token_expired", "unreadable", "missing"
@@ -70,6 +79,12 @@ class Order:
     """The end of the wait (wall time), None when the session does not wait."""
     choice: bool = False
     reason: str | None = None
+    former: str | None = None
+    """The access label the session ran on before this order (`cause.former.access`), None for a first order."""
+    why: str | None = None
+    """Why the session leaves it (`cause.former.why`, `WHYS`)."""
+    former_until: float | None = None
+    """Until when the former access is used up (wall time; only with `why` `exhausted`)."""
 
     @property
     def label(self) -> str | None:
@@ -84,6 +99,10 @@ class Order:
         return self.file if self.source == FILE else None
 
 
+def _time(value: str) -> float:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+
 def _wait(value: object) -> tuple[float | None, bool]:
     if value is None:
         return None, False
@@ -91,7 +110,19 @@ def _wait(value: object) -> tuple[float | None, bool]:
     choice = value.get("dfx_choice") if isinstance(value, Mapping) else None
     if not isinstance(until, str) or not _TIME_RE.fullmatch(until) or not isinstance(choice, bool):
         raise ValueError("access")
-    return datetime.fromisoformat(until.replace("Z", "+00:00")).timestamp(), choice
+    return _time(until), choice
+
+
+def _former(value: object) -> tuple[str | None, str | None, float | None]:
+    """`(access, why, until)` of `cause.former`: what the session ran on before the order (None without one)."""
+    if value is None:
+        return None, None, None
+    found = value if isinstance(value, Mapping) else {}
+    label, why, until = found.get("access"), found.get("why"), found.get("until", "")
+    timed = until is None or (isinstance(until, str) and _TIME_RE.fullmatch(until) is not None)
+    if label not in LABELS or why not in WHYS or not timed or (until is not None and why != EXHAUSTED):
+        raise ValueError("access")
+    return label, why, None if until is None else _time(until)
 
 
 def _named(source: object, data: Mapping[str, Any]) -> tuple[str | None, str | None]:
@@ -118,12 +149,13 @@ def parse(value: object) -> Order:
     if reason is not None and (not isinstance(reason, str) or not _REASON_RE.fullmatch(reason)):
         raise ValueError("access")
     until, choice = _wait(value.get("wait"))
+    former = _former(cause.get("former") if isinstance(cause, Mapping) else None)
     record = name = None
     if kind == "subscription":
         record, name = _named(source, value)
     elif (kind, source) not in (("api_key", OWN), ("platform", None), (None, None)):
         raise ValueError("access")
-    return Order(seq, kind, source, record, name, until, choice, reason)
+    return Order(seq, kind, source, record, name, until, choice, reason, *former)
 
 
 def obeys(desired: Mapping[str, Any] | None) -> bool:

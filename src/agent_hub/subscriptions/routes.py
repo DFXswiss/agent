@@ -54,10 +54,12 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.models import occasions
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
+from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import hours, store, summary, usage
 from agent_hub.usage import binding
 from agent_hub.usage.polling import polls_for
@@ -116,6 +118,16 @@ def _path(text: str, *, write: bool = False) -> UUID:
 async def _after(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
     await publish_rows_async(context, account)
+
+
+def _decide_again(
+    context: HubContext, connection: Any, owner: UUID, record_id: UUID, *, effects: Effects, rows: list[Notification]
+) -> None:
+    """A further subscription was stored or removed: the hub decides the model access again for the sessions on it,
+    of its owner and those that wait (ADR-818 section 6; `agent_hub.models.occasions.credential`). The record carries
+    the sealed use, so this is also the occasion of a release that changed (ADR-788 section 4)."""
+    now, config = context.clock(), context.config
+    occasions.credential(connection, owner, KIND, now, config=config, effects=effects, notices=rows, record=record_id)
 
 
 def _primary(connection: Any, record_id: UUID) -> bool:
@@ -231,10 +243,14 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         )
         if body.use is not None:
             store.set_use(connection, record_id, user, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
-        return change, account_change(connection, user, "credential_changed", now, target=KIND)
+        account = account_change(connection, user, "credential_changed", now, target=KIND)
+        _decide_again(context, connection, user, record_id, effects=effects, rows=account)
+        return change, account
 
+    effects = Effects()
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
+    effects.flush()
     return {"version": change.version}
 
 
@@ -248,10 +264,14 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
-        return change, account_change(connection, user, "credential_changed", now, target=KIND)
+        account = account_change(connection, user, "credential_changed", now, target=KIND)
+        _decide_again(context, connection, user, record_id, effects=effects, rows=account)
+        return change, account
 
+    effects = Effects()
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
+    effects.flush()
     return {}
 
 
@@ -316,7 +336,7 @@ async def put_device_subscription(
         if not allowed or not is_eligible(connection, device, owner_id):
             raise HubError("forbidden")
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
-        return records.put_identity(
+        change = records.put_identity(
             connection,
             owner=records.Owner(owner_id, records.USER),
             record_id=record_id,
@@ -327,7 +347,11 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
+        _decide_again(context, connection, owner_id, record_id, effects=effects, rows=switches)
+        return change
 
+    effects, switches = Effects(), list[Notification]()
     change = await _in_transaction(context, work)
-    notices.hint_devices(change.devices, owner_id)
+    await _after(context, change, owner_id, switches)
+    effects.flush()
     return {"version": change.version}

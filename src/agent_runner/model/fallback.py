@@ -78,11 +78,18 @@ already looks only for files that serve the session's model.
 **The hub decides** (KONZEPT E-69, ADR-818 section 6): towards a hub that sends access orders (`model.orders.obeys`)
 this step decides nothing. The occasion to pause a running session is its order - another access kind than it runs on,
 a wait, or no access (`model.ordered.away`) - and "an access is allowed now" is what the order says
-(`model.access.decide` answers from it): another kind is paused and resumed at once on the ordered access (sentence
-`ORDERED` when the hub names no release time of the former one), a wait is suspended with the hub's `until` and
-`dfx_choice` and continued when an order without a wait arrives. A subagent is not paused here (step 2 above): an
-order without an access is withdrawn by the renewal, which fails it. A new order of the same kind needs no pause: the
-renewal provisions it in place (`model.gateways`).
+(`model.access.decide` answers from it): another kind is paused and resumed at once on the ordered access, a wait is
+suspended with the hub's `until` and `dfx_choice` and continued when an order without a wait arrives. A subagent is
+not paused here (step 2 above): an order without an access is withdrawn by the renewal, which fails it. A new order
+of the same kind needs no pause: the renewal provisions it in place (`model.gateways`). **The sentence comes from the
+order's fields** (`cause.former`, `model.orders.Order.former_until` and `why`): `SWITCHED` with the release time the
+hub names for the former access, `REMOVED` when the hub says the owner's record was removed, else the neutral
+`ORDERED` - this device adds no knowledge of its own. **The hub writes the wait and the audit** (ADR-818 section 6,
+step 4): towards such a hub this device sends no `session_wait` (`pauses.report`) and no `session.model_switched`
+(`_audit`; the rows of a move were the resume's, which answers from the order as well) - both stay towards a hub
+with `subscriptions.api` below 6 until the former resolution is removed. **A refused access and an order** (HOT-26):
+a main session whose access the provider refused and whose order names another access, a wait or none is no longer
+renewed in place; its refusal is settled and the order carried out (`_ordered_first`).
 
 The sentences have a stable prompt ID per pause (`prompt_id`; a refusal: its time), so a repeated hand-over is the same
 prompt for the guest; they carry no user text. The sentences of a pause have the platform's sender line (`LINE`,
@@ -169,14 +176,16 @@ WAIT_CAUSE = "model_unavailable"
 LOCK = "_model_fallback_lock"
 
 
-def sentence(source: str, target: str, until: datetime | None, *, ordered: bool = False) -> str:
+def sentence(source: str, target: str, until: datetime | None, *, ordered: bool = False, removed: bool = False) -> str:
     """The continuation prompt of a pause (ADR-081 section 5); a pause without `until` is the move away from a removed
     own access (`model.gateways`, ADR-081 section 4 point 9) or - `ordered`: towards a hub that decides the model
-    access - a move the hub ordered (ADR-818 section 6)."""
+    access - a move the hub ordered for another reason than a used-up access (ADR-818 section 6): the removal
+    sentence when its order says the former access was `removed`, else the neutral one."""
     if source == target:
         return AVAILABLE
     if until is None:
-        return (ORDERED if ordered else REMOVED).format(source=NAMES[source], target=NAMES[target])
+        neutral = ordered and not removed
+        return (ORDERED if neutral else REMOVED).format(source=NAMES[source], target=NAMES[target])
     when = until.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
     return SWITCHED.format(source=NAMES[source], target=NAMES[target], time=when)
 
@@ -268,6 +277,18 @@ async def _ordered_away(env: SessionEnv, session: LocalSession) -> tuple[str, No
     return label, None
 
 
+def _order(env: SessionEnv, session: LocalSession) -> orders.Order | None:
+    """The session's access order towards a hub that decides the model access, None towards any other hub."""
+    return ordered.current(env, desired_of(env, session)) if orders.obeys(env.desired) else None
+
+
+def _ordered_release(env: SessionEnv, session: LocalSession) -> float | None:
+    """Until when the access the session ran on is used up, as its order says (`cause.former`, ADR-818 section 6);
+    None when the order names no such time or the hub sends no orders."""
+    order = _order(env, session)
+    return None if order is None else order.former_until
+
+
 async def check(deliverer: Any, session: LocalSession) -> bool:
     """A running session without a pause (steps 1-4 of the module docstring); True when it now holds its prompts.
     Towards a hub that decides the model access the occasion is the session's order, not a limit this device keeps
@@ -288,6 +309,8 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
     if outcome is None:
         return False
     wait = isinstance(outcome, Wait)
+    # the release of the former access: this device's limit, or - towards a hub that decides - what its order says
+    release = _ordered_release(env, session) if limit is None else limit.until
     async with deliverer.lock(session.id):
         async with env.transaction() as conn:
             current = await records.get(conn, session.id)
@@ -301,7 +324,7 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
                 kind=pauses.WAIT if wait else pauses.SWITCH,
                 interrupted=interrupted,
                 at=env.wall(),
-                until=outcome.until if isinstance(outcome, Wait) else None if limit is None else limit.until,
+                until=outcome.until if isinstance(outcome, Wait) else release,
                 choice=outcome.choice if isinstance(outcome, Wait) else False,
                 from_access=label,
                 from_model=current.model_id,
@@ -347,7 +370,17 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             if row is None:
                 return True
             target, _key = await label_of(env, current)
-            text = sentence(pause.from_access, target, pause.until, ordered=orders.obeys(env.desired))
+            # towards a hub that decides, the sentence is rendered from the fields of its order (ADR-818 section 6)
+            order = _order(env, current)
+            # a pause recorded without a time (a withdrawn access) takes the release the order names
+            until = pause.until if pause.until is not None or order is None else pauses.stamp(order.former_until)
+            text = sentence(
+                pause.from_access,
+                target,
+                until,
+                ordered=orders.obeys(env.desired),
+                removed=order is not None and order.why == orders.REMOVED,
+            )
             continued = prompt_id(session_id, pause.paused_at)
             async with env.transaction() as conn:
                 actor = await acting.still_acting(env.context, conn, session_id, pause.actor_id)
@@ -482,8 +515,9 @@ async def _audit(
     env: SessionEnv, session: LocalSession, source: str, target: str, cause: str, *, model: str | None = None
 ) -> None:
     """`session.model_switched` with a cause of HOT-26 (`renewed`, `model_unavailable`); only towards a hub with
-    `model_fallback.api >= 2`; the session's model (or the refused one) on both sides."""
-    if not policy.renewed_api(env.desired):
+    `model_fallback.api >= 2`; the session's model (or the refused one) on both sides. None towards a hub that
+    decides the model access (`orders.obeys`): that hub writes the row itself (ADR-818 section 6)."""
+    if not policy.renewed_api(env.desired) or orders.obeys(env.desired):
         return
     shown = session.model_id or model
     detail = {
@@ -553,6 +587,20 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
     return False
 
 
+def _ordered_first(env: SessionEnv, session: LocalSession) -> bool:
+    """A running main session whose access the provider refused got an order of the hub for another access, a wait
+    or no access (`ordered.away`, ADR-818 section 6: the hub moves a session whose access cannot be used): the
+    refusal is settled - nothing is renewed in place any more - and the order is carried out like for any session
+    (`check`). False towards a hub that sends no orders, for a subagent and while the order keeps the access."""
+    if not orders.obeys(env.desired) or session.depth > 0 or session.state not in RUNNING:
+        return False
+    if not ordered.away(env, session.model_access, desired_of(env, session)):
+        return False
+    revocation.settle(env.context, session.id, continued=False)
+    _line(env, f"access_renewal_given_up session_id={session.id} reason=ordered")
+    return True
+
+
 def run_lock(context: Any) -> asyncio.Lock:
     """One run at a time per daemon: the reconcile step and the daemon task never overlap."""
     found = getattr(context, LOCK, None)
@@ -594,7 +642,7 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
         try:
             if found is not None:
                 held = await carry_on(deliverer, session, found)
-            elif session.id in refused:
+            elif session.id in refused and not _ordered_first(env, session):
                 held = await renew(deliverer, session)
             elif session.state in RUNNING:
                 held = await check(deliverer, session)

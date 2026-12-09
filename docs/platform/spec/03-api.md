@@ -425,6 +425,14 @@ creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
 seq= kind= source= key= wait= reason= applied= candidates=<key>=<rank>|unmeasured|<reason>,…`. Until a runner obeys
 the order (ADR-818 §14, step 3) it is recorded as not applied and changes no session.
+The hub decides again for a live session (ADR-818 §6, step 4; `agent_hub.models.occasions`) when its runner reports
+an observation, a reading or a refusal, when its owner's access settings, its task's consent or model, a credential
+record or the release of a further subscription change, and from the job `models.access_review` every 60 s (a
+release time passed; a release ended without a write). A running session keeps the access it runs on while it may
+use it. With a new order for a runner that obeys, the hub writes the session's wait (`session.wait_until`,
+`dfx_choice`, `wait_at`), the audit `session.model_switched` (actor `hub`) with the notification `model.switched`,
+and `cause.former {access, why, until}` of the order: what the session ran on, why it leaves it (`exhausted`,
+`removed`, `unusable`, `released`, `model`) and until when it is used up.
 Estimates: (1) 2500 ms, (2) 6500 ms, (3) with `pool_ready > 0` 3000 ms else 8000 ms.
 No candidate: task stays `scheduling` with reason `device_offline` or `capacity_exhausted`; the hub re-runs the
 scheduler when a device of the workgroup connects, reports capacity or is opened again by a platform operator, and
@@ -1119,6 +1127,11 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
 | `dfx_key_issued` | `{request_id,org_id,device_id,key_ref,envelope}` (from the elected issuer) | `hub.dfx_key` (the envelope as an opaque string) |
 | `dfx_key_usage` | `{key_ref,org_id,device_id,spent_micro_usd,at}` (cumulative; from the issuer) | booking of the difference (`12-billing.md` §4a) |
 | `session_wait` | `{session_id,wait_until:time\|null,dfx_choice,cause?,at}` (the model-quota wait of a session in any live state, also a new main session in its start chain; `null` ends it; `cause:"github_quota"`, HOT-52, only to a hub with `model_fallback.api` ≥ 3: instead the earliest end of the GitHub quota waits of the session's operations) | the session's wait (newest by `at`, only from the device the session runs on); a main session with a wait gives the task `quota_wait` / `quota_choice` (ADR-081 §§3–5); a GitHub quota wait of a live session gives it `working/github_wait` |
+
+A hub that decides the model access (`subscriptions.api` ≥ 6, ADR-818 §6) writes the model-quota wait of a session
+and the audit `session.model_switched` itself, with the access order it makes (`agent_hub.models.moves`): a runner
+that obeys the orders sends neither the model-quota `session_wait` nor an audit item with that action (the GitHub
+quota wait, `cause:"github_quota"`, stays the runner's). Both are still taken from a runner that chooses itself.
 
 ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.quota_limit`), the optional
 `wait_until` and `dfx_choice` to `session_transition` (not `failed`) with the reason `model_quota_exhausted`, and the

@@ -150,7 +150,12 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
         SHARED,
         second,
         None,
-        {"trigger": "observation", "reason": None},
+        # with what the session ran on and until when that is used up, for the runner's continuation sentence
+        {
+            "trigger": "observation",
+            "reason": None,
+            "former": {"access": "operator", "why": "exhausted", "until": format_time(until)},
+        },
         True,  # the runner of the session's device obeys the orders: the new one is a placement as well
     )
     moved = _log(keys, session)[1]
@@ -289,7 +294,11 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
         None,
         None,
         None,
-        {"trigger": "observation", "reason": access.UNAVAILABLE},
+        {
+            "trigger": "observation",
+            "reason": access.UNAVAILABLE,
+            "former": {"access": "operator", "why": "unusable", "until": None},
+        },
     )
     assert _candidates(keys, session)[record]["reason"] == "blocked"
     assert _mine(keys, record)["state"] == {"usable": False, "binding": "five_hour", "release": None}
@@ -384,8 +393,8 @@ def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys)
     session, order = _placed(keys)
     assert order == Order("subscription", "own")
     _wait(keys, 60)
-    # a refused credential of an own subscription is the session's matter; three `429` use the subscription up
-    assert _observe(keys, session, "401") == ("ok", None)
+    # a `402` of a subscription means nothing; three `429` use the subscription up
+    assert _observe(keys, session, "402") == ("ok", None)
     for _ in range(3):
         assert _observe(keys, session, "429") == ("ok", None)
     until = _now(keys) + timedelta(seconds=900)
@@ -504,7 +513,7 @@ def test_a_new_reading_decides_again_for_the_sessions_on_the_subscription(keys: 
         SHARED,
         second,
         None,
-        {"trigger": "reading", "reason": None},
+        {"trigger": "reading", "reason": None, "former": {"access": "operator", "why": "exhausted", "until": later}},
     )
     assert _candidates(keys, session)[first]["reason"] == "used_up"
     # a session that waits on a used-up subscription is released by the reading that shows it free again
