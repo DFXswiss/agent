@@ -3349,7 +3349,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at`
   and `instruction_id` once that turn ended; `stopped` with the last turn's `final_text`; `failed`. `wait_seconds`
   (≤ 30) waits for the end of that turn or of the child. The text is read from the outbox (ADR-038); for a child on
-  another device from its `session.output`/`session.hook` events in the inbox (below), a few seconds later.
+  another device from its session.output events and its turn marks in the inbox (below), a few seconds later.
 - **Older guests.** A child whose VM runs a guest before ADR-088 (golden guest version < 0.3.0) keeps the one-shot
   end of ADR-038 (stopped after its first turn, one ping per child), its former harness line and the former answers of
   `get_subagent_result`.

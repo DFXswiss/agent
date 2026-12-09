@@ -659,6 +659,12 @@ open, it is recorded here; the sections above stay as accepted.
      rebuilds them from the hub's listing and the parent's `operation.params`.
    - A turn end is matched to its instruction by a `session.status` mark the child's device writes when it accepts
      the instruction, in the child's own event order; a remote child that ends pings its parent once, as a local child.
+   - The turn ends with a second mark the child's device writes where it ends the turn itself: `session.status` with
+     state `idle`, reason `instruction_ended` and the instruction's ID, with `turn_ceiling` when the child accepted
+     another prompt during that turn. Only an end mark above the instruction's start mark in the child's event order
+     ends that instruction's turn. The parent's device reads no `session.hook` event of a remote child (unlike
+     Implementation 4, "Result and notice"): a `Stop` or `StopFailure` ends no turn there, so a turn the platform
+     continues after a retryable model error stays the instruction's turn.
    - A child whose instruction cannot be handed over answers `refused` with a code, which fails the parent's
      `subagent.instruct`. A placed child whose request does not arrive fails after 600 s from a drained inbox pull, at
      most 3600 s from first sight.
