@@ -32,6 +32,7 @@ from agent_runner.quota.need import Need
 from agent_runner.selfcheck.check import REASONS as SELF_CHECK_REASONS
 from agent_runner.sessions.gate import QueueState
 from agent_runner.store.pool import PoolStats
+from agent_runner.sync.http import LaneStats
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm.manager import SlotState
 
@@ -212,6 +213,13 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             calls=(("github.commit", "contents", "counted", 4 + step), ("keeper", "pulls", "not_modified", 9 + step)),
             sessions=((WORKING, 4 + step),),
             budgets=(("account:1001", "core", 5000, 4987 - step, wall + 1800.0),),
+            fallbacks=(("GET /repos/{r}/commits/*/check-runs", 1 + step),),  # ADR-798 addendum 1
+            webhooks=(("events", 12 + step),),
+        ),
+        # the lanes of the hub client (c92f3ca0): steering requests in flight, a bulk lane that rebuilt its pool once
+        hub=(
+            LaneStats("control", 2 + step, 100, 0, 0.0, 0, 0, 0),
+            LaneStats("bulk", 1, 8, 0, 0.0, 3, 1, 1),
         ),
     )
 

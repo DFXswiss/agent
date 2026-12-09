@@ -96,7 +96,7 @@ export function HomeScreen() {
       {t('home.loading')}
     </p>
   );
-  // two checks (KOR-32): the merged coverage of Vitest and the browser counts each condition on its own
+  // two checks (KOR-32): each condition on its own
   if (state === null) return loading;
   if (userId === null) return loading;
   const writable = writableWorkgroups(state, userId);

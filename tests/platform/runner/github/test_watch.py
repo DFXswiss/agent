@@ -332,6 +332,99 @@ def test_a_new_head_is_a_new_conflict_only_with_other_files(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+GRAPHQL_ROUTE = "POST /graphql"
+"""The route of the rounds' batched read of their pull requests (ADR-809 section 3), which the fault
+`mergeable_stale` makes answer an older base."""
+
+
+def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """c92f3ca0: GitHub answers the `mergeable` false of a base tip it computed before while it computes for the current
+    one (the double's fault `mergeable_stale`); the merge of the current tip finds no conflict: the link is `checking`,
+    nothing is told and no row is written for the current tip, until GitHub reports the current tip."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], len(files.prompts)) == ("conflict", 1)
+        await taken(r)
+        advance(github, "main", {APP: "x = 2\n"})  # the base takes the branch's line: it merges cleanly now
+        # GitHub stays at the older tip for one tick (the round's one batched query, ADR-809)
+        github.faults({"route": GRAPHQL_ROUTE, "kind": "mergeable_stale", "times": 1})
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("checking", None)
+        assert len(files.prompts) == 1
+        assert len(await rows(r)) == 1  # only the row of the older tip
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "clean"
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_stale_answer_of_a_fork_in_one_tick_of_watch_and_keeper_is_never_told(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of c92f3ca0: the watch and then the keeper read GitHub's stale `mergeable` false of a fork's pull
+    request in one tick. The keeper's round must not take the watch's disagreement for GitHub's second report (which
+    would tell an unnamed conflict that does not exist), and it computes no merge for a base tip it told already."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+    read_pull = pulls.read_pull
+
+    async def from_fork(client: Any, repo_name: str, number: int, **kwargs: Any) -> dict[str, Any]:
+        pull: dict[str, Any] = await read_pull(client, repo_name, number, **kwargs)
+        pull["head"]["repo"] = {**pull["head"]["repo"], "full_name": "someone/hello"}
+        return pull
+
+    monkeypatch.setattr(pulls, "read_pull", from_fork)
+
+    async def tick(deliverer: Any) -> None:
+        await watch.run_once(deliverer)
+        await keeper.run_once(deliverer)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await tick(deliverer)  # the watch writes the confirmed conflict, the keeper tells the idle session
+        assert len(files.prompts) == 1
+        assert f"Conflicting files (1): {APP}." in files.prompts[0][2]
+        await taken(r)
+        trees = len([path for path in github.paths() if "/git/trees/" in path])
+        await tick(deliverer)  # told for this tip: the keeper computes no merge again
+        assert len([path for path in github.paths() if "/git/trees/" in path]) == trees
+        advance(github, "main", {APP: "x = 2\n"})  # the base takes the branch's line: it merges cleanly now
+        # both rounds of this tick (one batched query each, ADR-809) read the answer of the older tip
+        github.faults({"route": GRAPHQL_ROUTE, "kind": "mergeable_stale", "times": 2})
+        await tick(deliverer)
+        assert hub.reports[-1]["state"] == "checking"
+        await tick(deliverer)
+        assert hub.reports[-1]["state"] == "clean"
+        assert len(files.prompts) == 1
+        assert [row[:2] for row in await rows(r)] == [("conflict", [APP])]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_dirty_state_without_a_computed_mergeable_is_no_conflict() -> None:
+    """c92f3ca0: only `mergeable` false is a conflict; `mergeable` null with the `mergeable_state` `dirty` of an
+    earlier computation is still being computed."""
+    assert watch._mergeable({"mergeable": None, "mergeable_state": "dirty"}) == watch.CHECKING
+    assert watch._mergeable({"mergeable": False, "mergeable_state": "dirty"}) == watch.CONFLICT
+    assert watch._mergeable({"mergeable": True, "mergeable_state": "clean"}) == watch.CLEAN
+
+
 async def opened_from(r: R10, sid: str, fork: str) -> None:
     """A succeeded `github.create_pull_request` of the session's task for pull request #1 from the identity's fork
     (what `keeper.FORK_CANDIDATES` names, with the fork as the operation's result names it)."""
@@ -343,8 +436,26 @@ async def opened_from(r: R10, sid: str, fork: str) -> None:
         )
 
 
+async def moved_to_repo(r: R10, sid: str, sha: str) -> None:
+    """A succeeded `github.create_branch` of the session's task in the repository itself at `sha` (what
+    `keeper.moved` looks for: the move of a pull request from a fork that the notice names)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, 'github.create_branch', 'succeeded', %s, %s)",
+            (
+                uuid7(),
+                sid,
+                TASK,
+                WG,
+                json.dumps({"repo": REPO, "branch": "moved", "from": sha}),
+                json.dumps({"branch": "moved", "sha": sha}),
+            ),
+        )
+
+
 @pytest.mark.parametrize("fork_case", [("someone/hello", None), (None, None), (None, "Someone/Hello")])
-def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_head(
+def test_a_pull_request_from_a_fork_is_told_with_its_files_once_per_conflict(
     store_dsn: str,
     start_github: Any,
     tmp_path: Path,
@@ -352,10 +463,11 @@ def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_hea
     fork_case: tuple[str | None, str | None],
 ) -> None:
     """Step 3 for a pull request from a fork - or from a deleted one, whose head repository GitHub names `null`: the
-    device computes no merge into a fork, so the row holds no files and the notice names the fork; an empty list proves
-    no sameness, so a new head is told again, but not while the first notice still waits for the agent. The keeper gets
-    the link as its candidate with that fork (`extra`). A pull request the task opened from its own fork is named as the
-    keeper names it (`own`), so the keeper's notice of the row has the same text (review 1 round 19)."""
+    device merges the current base tip into the head, read in the repository, which holds it (c92f3ca0; before, it
+    computed no merge, the row held no files and every new head was told again), so the notice names the fork and the
+    conflicting files, and a new head with the same files is the same conflict. The keeper gets the link as its
+    candidate with that fork (`extra`). A pull request the task opened from its own fork is named as the keeper names
+    it (`own`), so the keeper's notice of the row has the same text (review 1 round 19)."""
     head, own = fork_case
     github = start_github(world=world())
     hub = Hub()
@@ -364,8 +476,8 @@ def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_hea
     conflicting(github)
     read_pull = pulls.read_pull
 
-    async def from_fork(client: Any, repo_name: str, number: int) -> dict[str, Any]:
-        pull: dict[str, Any] = await read_pull(client, repo_name, number)
+    async def from_fork(client: Any, repo_name: str, number: int, **kwargs: Any) -> dict[str, Any]:
+        pull: dict[str, Any] = await read_pull(client, repo_name, number, **kwargs)
         pull["head"]["repo"] = None if head is None else {**pull["head"]["repo"], "full_name": head}
         return pull
 
@@ -382,18 +494,31 @@ def test_a_pull_request_from_a_fork_is_told_without_files_and_again_on_a_new_hea
         [(to, _id, text, line)] = files.prompts
         assert (to, line) == (sid, keeper.LINE)
         assert f"from the fork {fork}" in text
-        assert "Conflicting files" not in text
-        assert [row[:3] for row in await rows(r)] == [("conflict", [], True)]
+        assert f"Conflicting files (1): {APP}." in text
+        assert "github.rebase" not in text
+        assert [row[:3] for row in await rows(r)] == [("conflict", [APP], True)]
         assert watch.extra(r.ok.kit.session_env.context, []) == [keeper.Candidate(sid, REPO, 1, fork)]
         advance(github, "feature", {"docs/b.md": "b\n"})  # a new head while the notice waits: no second copy
         await watch.run_once(deliverer)
         assert len(files.prompts) == 1
         await taken(r)
-        advance(github, "feature", {"docs/c.md": "c\n"})  # a new head once it was taken: told again
+        advance(github, "feature", {"docs/c.md": "c\n"})  # a new head with the same files: the same conflict
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        advance(github, "feature", {"docs/a.md": "branch\n"})  # another file conflicts now: a new conflict
+        advance(github, "main", {"docs/a.md": "base\n"})
         await watch.run_once(deliverer)
         assert len(files.prompts) == 2
         assert f"from the fork {fork}" in files.prompts[1][2]
-        assert [row[:3] for row in await rows(r)] == [("conflict", [], True)]
+        assert "Conflicting files (2): docs/a.md, src/app.py." in files.prompts[1][2]
+        assert [row[:2] for row in await rows(r)][-1] == ("conflict", ["docs/a.md", APP])
+        # review 2 of c92f3ca0: the task moved it into the repository (a branch there at its head commit); the old pull
+        # request stays open, its conflict on a new tip is never told again (it would ask for the move once more)
+        await moved_to_repo(r, sid, repo(github).refs["refs/heads/feature"])
+        advance(github, "main", {"docs/d.md": "base\n"})  # a new tip that still conflicts
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "checking"
+        assert len(files.prompts) == 2
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

@@ -183,6 +183,8 @@ describe('bottom navigation', () => {
     expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.work')).toBeNull();
     expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');
+    // its label is the area `securitynav` of the first load; the texts of the page itself are added lazily
+    expect(within(sheet).getByTestId('shell.more.security')).toHaveTextContent('Security');
     // the settings are the account entry of the header on every width, not an item of "More" (ADR-765)
     expect(within(sheet).queryByTestId('shell.more.settings')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.account')).toBeNull();
@@ -255,6 +257,18 @@ describe('connection announcements', () => {
     expect(screen.getByTestId('shell.connection.announce')).toHaveTextContent('Connection lost, reconnecting');
     expect(screen.getByTestId('shell.skip')).toHaveAttribute('href', '#content');
     expect(document.getElementById('content')).not.toBeNull();
+  });
+
+  it('moves the keyboard focus to the screen with "Skip to content", without changing the address', async () => {
+    await renderApp('/settings', {}, async (made) => {
+      await onboard(made);
+    });
+    await screen.findByTestId('settings.page');
+    const before = window.location.href;
+    // the link's own navigation (`#content`) is prevented: the fragment may hold an invitation code
+    expect(fireEvent.click(screen.getByTestId('shell.skip'))).toBe(false);
+    expect(document.activeElement).toBe(document.getElementById('content'));
+    expect(window.location.href).toBe(before);
   });
 });
 

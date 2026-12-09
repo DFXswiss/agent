@@ -5,7 +5,7 @@ guest refuses its own ID at once (``not_found``, a session is never its own chil
 and audited by the runner like every refused read, KOR-10) and forwards every other ID as
 ``platform.query``: the runner (RUN-11) holds the session tree and answers ``not_found`` for anything that is not a
 child of the caller, else the answer about the child's newest instruction (working, or idle/suspended with the final
-text of that turn; stopped or failed at the child's end), waiting up to ``wait_seconds`` (≤ 30, default 0) for that
+text of that turn; stopped or failed at the child's end), waiting up to ``wait_seconds`` (≤ 30, default 30) for that
 turn or the child to end (``_forward.waiting_read``). An answer about another session than the one asked for is
 ``unavailable``.
 """
@@ -28,6 +28,7 @@ def get_subagent_result(call: ToolCall) -> Any:
 TOOL = Tool(
     name="get_subagent_result",
     description="Return the answer of a subagent session started by this session to its newest instruction: working "
-    "while that turn runs, then its final text; wait_seconds (at most 30) waits for the turn or the subagent to end.",
+    "while that turn runs, then its final text; wait_seconds (at most 30, default 30) waits for the turn or the "
+    "subagent to end.",
     handler=get_subagent_result,
 )

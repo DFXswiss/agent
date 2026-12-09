@@ -8,7 +8,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
 | `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
-| `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
+| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, size, timeout_seconds), `head` | `check_id` |
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
@@ -36,10 +36,21 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
      along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
   2. the head archive `<spool>/<archive>` (written by the controller, `.tar.gz` of GitHub's tarball) is unpacked into
      `/workspace` (`UNPACK_SCRIPT`, the top directory of GitHub's archive stripped);
-  3. the command runs with `bash -lc` as root in `/workspace/<cwd>` (the job helper of the work VMs); the area follows
+  3. the command runs with `bash -lc` as root in `/workspace/<cwd>` (the job helper of the work VMs), with the head it
+     checks as its environment when the controller named it (the optional `head`: `repo`, `number`, `sha`,
+     `base_ref`; `head_env`, ADR-817): `AGENT_CI_REPOSITORY`,
+     `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers the controller read at
+     GitHub, no credential - so a command can rebuild the history GitHub's archive leaves out; the area follows
      it every `POLL_S` seconds until it ended, `timeout_seconds` passed on the **host clock** (`timed_out`: the job is
      killed), the credit of the organization was used up (`cancelled`, `credit_exhausted`), the controller cancelled
-     it (`cancelled`, e.g. `superseded` by a newer head) or the VM stopped answering (`error`, `vm_lost`);
+     it (`cancelled`, e.g. `superseded` by a newer head) or the VM stopped answering (`error`, `vm_lost`).
+     **A poll that gets no answer does not end the check** (HOT-45, like a test run, `testrun.LOST_SECONDS`): under
+     full load - several checks of one head start together and each fills its VM - one `limactl shell` call may take
+     longer than its budget. The area asks again every `POLL_S` seconds and reports the silence to the work VMs
+     (`WorkVms.unheard`: their alarm after `UNRESPONSIVE_SECONDS`); only after `LOST_S` seconds without any answer
+     (log line `runner.ci unresponsive check_id= silent_s=`) does the check end `vm_lost`. It ends `vm_lost` at once
+     when the VM no longer knows the job (`workvm_job_unknown`) or its row is no longer `running` (the VM was deleted
+     or stopped meanwhile), `cancelled` at once on a cancel or used-up credit, and `timed_out` at its time limit;
   4. **always**: the output is stored as an encrypted log of the owner's task (`capture`, like a work VM job's: its
      `ref` is the job ID `j-<12 hex>`, 04-crypto.md section 4.12; the commit status never carries output) and the VM is
      deleted - in a `finally`, shielded from cancellation. The state is `passed` (exit code 0), `failed`, `timed_out`,
@@ -79,6 +90,7 @@ from psycopg.rows import dict_row
 
 from agent_runner.admission import CI
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
+from agent_runner.ci.github import REF
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
 from agent_runner.ci.setup import SLUG
@@ -91,9 +103,11 @@ from agent_runner.workvm import full_suite, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
 from agent_runner.workvm.records import WorkVm
-from agent_runner.workvm.testrun import TAIL_CHARS, Capture, summarize
+from agent_runner.workvm.testrun import ANSWER_MARGIN, LOST_SECONDS, TAIL_CHARS, Capture, summarize
 
 POLL_S = 5.0
+LOST_S = LOST_SECONDS
+"""A check ends `error` (`vm_lost`) only when its VM gave no answer at all for this long (HOT-45, like a test run)."""
 KEEP_S = 3600.0
 CAPTURE_TIMEOUT = 300.0
 NUMBER_MAX = 2**31 - 1
@@ -223,6 +237,35 @@ def spec_of(value: object) -> Spec:
     return Spec(name, command, cwd, str(size), timeout)
 
 
+def head_env(value: object) -> tuple[tuple[str, str], ...]:
+    """The environment of a check's command from the head the controller names (module docstring step 3); none when it
+    names none (an older controller). Every value is checked, so nothing but a repository name, a number, a commit SHA
+    and a branch name reaches the VM."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        raise LinkRefused("request_invalid")
+    repo, number, sha, base = (value.get(key) for key in ("repo", "number", "sha", "base_ref"))
+    # the base branch by the controller's own rule for it (`github.REF`), so every head it accepts is one this takes
+    if (
+        repo_name(repo) is None
+        or not isinstance(number, int)
+        or isinstance(number, bool)
+        or not 1 <= number <= NUMBER_MAX
+        or not isinstance(sha, str)
+        or SHA.fullmatch(sha) is None
+        or not isinstance(base, str)
+        or REF.fullmatch(base) is None
+    ):
+        raise LinkRefused("request_invalid")
+    return (
+        ("AGENT_CI_REPOSITORY", str(repo)),
+        ("AGENT_CI_PULL_REQUEST", str(number)),
+        ("AGENT_CI_HEAD_SHA", sha),
+        ("AGENT_CI_BASE_REF", str(base)),
+    )
+
+
 @dataclass
 class Check:
     check_id: str
@@ -230,6 +273,8 @@ class Check:
     owner: Owner
     spec: Spec
     archive: Path
+    env: tuple[tuple[str, str], ...] = ()
+    """The command's environment (`head_env`)."""
     state: str = "queued"
     reason: str | None = None
     exit_code: int | None = None
@@ -276,6 +321,7 @@ class Area:
     """Stores a check's output as an encrypted log (`workvm.service.Capturer`); None: no log."""
     clock: Callable[[], float] = time.monotonic
     poll_s: float = POLL_S
+    lost_s: float = LOST_S
     keep_s: float = KEEP_S
     checks: dict[str, Check] = field(default_factory=dict)
     browsers: Any = None
@@ -385,6 +431,7 @@ class Area:
 
     async def check(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         owner, spec, archive = owner_of(body.get("owner")), spec_of(body.get("check")), body.get("archive")
+        env = head_env(body.get("head"))
         key = body.get("key")
         if (
             not isinstance(archive, str)
@@ -405,7 +452,7 @@ class Area:
         path = self.spool / archive
         if not path.is_file():
             raise LinkRefused("archive_missing")
-        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path)
+        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path, env)
         self.checks[found.check_id] = found
         found.task = asyncio.ensure_future(self._run(found))
         found.task.add_done_callback(lambda task: self._settled(found, task))
@@ -479,7 +526,9 @@ class Area:
         try:
             started = await shell(
                 jobs.start_argv(job_id, cwd, found.spec.timeout_seconds),
-                stdin=jobs.start_input(found.spec.command, [], None),
+                stdin=jobs.start_input(
+                    found.spec.command, [{"name": name, "value": value} for name, value in found.env], None
+                ),
                 timeout=30.0,
                 limit=4096,
             )
@@ -490,20 +539,26 @@ class Area:
             return
         found.job_id = job_id
         deadline = self.clock() + found.spec.timeout_seconds
+        heard = self.clock()
         while True:
             try:
                 piece = jobs.parse_piece(
                     await shell(
                         jobs.wait_argv(job_id, None, 0, self.poll_s),
                         stdin=None,
-                        timeout=self.poll_s + 10.0,
+                        timeout=self.poll_s + ANSWER_MARGIN,
                         limit=jobs.HEADER_LIMIT + 1,
                     ),
                     limit=0,
                 )
-            except WorkVmError:
-                found.end("error", reason="vm_lost")
-                return
+            except WorkVmError as error:
+                now = self.clock()
+                if await self._unanswered(vm, found, error, silent=now - heard, late=now >= deadline):
+                    return
+                await self.workvms.deps.sleep(self.poll_s)
+                continue
+            heard = self.clock()
+            self.workvms.heard(vm)
             found.output_bytes, found.duration_ms = piece.output_bytes, piece.duration_ms
             if piece.state != "running":
                 if piece.state == "timed_out":
@@ -523,6 +578,29 @@ class Area:
                     found.end("cancelled", reason=stop)
                 return
             await asyncio.sleep(0)  # a wait that answered at once still lets the other checks and `cancel` run
+
+    async def _unanswered(self, vm: WorkVm, found: Check, error: WorkVmError, *, silent: float, late: bool) -> bool:
+        """A poll without a usable answer; True when the check ended (module docstring step 3, HOT-45). A cancel or
+        used-up credit ends it `cancelled` at once, a job the VM no longer knows or a VM whose row is no longer
+        `running` `vm_lost` at once; silence only after `lost_s` (the VM may be busy: ask again and raise the alarm),
+        or the time limit."""
+        stop = found.cancel or ("credit_exhausted" if self.workvms.deps.exhausted(found.owner.org_id) else None)
+        if stop is not None:
+            found.end("cancelled", reason=stop)
+            return True
+        current = await records.get(self.db, vm.id)
+        if error.code == "workvm_job_unknown" or current is None or current.state != "running":
+            found.end("error", reason="vm_lost")
+            return True
+        await self.workvms.unheard(vm)
+        if silent >= self.lost_s:
+            self.log(f"runner.ci unresponsive check_id={found.check_id} silent_s={int(silent)}")
+            found.end("error", reason="vm_lost")
+            return True
+        if late:
+            found.end("timed_out")
+            return True
+        return False
 
     async def _keep(self, vm: WorkVm, found: Check, job_id: str) -> None:
         """The summary and the stored log of the check's job (no log without output or when the capture fails)."""

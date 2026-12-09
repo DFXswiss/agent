@@ -735,6 +735,26 @@ describe('OrgInvite: refusals', () => {
       fail();
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
+    // nor one that succeeds after the screen is gone (held until the unmount)
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    let found: unknown = null;
+    asked = false;
+    hub.override.set('POST /v1/invites/lookup', async (body) => {
+      asked = true;
+      await answered;
+      found = await (lookup as (body: unknown) => unknown)(body);
+      return found;
+    });
+    window.history.replaceState({ key: 'gone found' }, '', `/invite#${CODE}`);
+    const late = await renderApp('/invite', { hub });
+    await waitFor(() => expect(asked).toBe(true));
+    late.view.unmount();
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(found).not.toBeNull();
     hub.override.set('POST /v1/invites/lookup', lookup!);
     expect(await inviteId(CODE_BYTES)).toBe(setup.inviteId);
   });

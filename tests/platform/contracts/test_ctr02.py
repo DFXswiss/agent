@@ -272,7 +272,11 @@ SPEC_TOOLS = {
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
     # HOT-52: a pending answer names its GitHub wait (`waiting`)
-    "request_operation": ("type params idempotency_key", "operation_id status result error duplicate_of waiting"),
+    # contracts/changes/PARAMS-JSON.md: params also as the text of one JSON object
+    "request_operation": (
+        "type params params_json idempotency_key",
+        "operation_id status result error duplicate_of waiting",
+    ),
     "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting"),
     "list_operations": ("limit", "operations=operation_id,type,state,error_code,created_at"),
     # ADR-097 section 3 (contracts/changes/KOR-53.md): the analysis reads of one workgroup; the alternatives of
@@ -336,7 +340,7 @@ SPEC_TOOLS = {
     "browser_screenshot": ("path full_page snapshot", BROWSER_ANSWER),
     # ADR-110 section 5 (contracts/changes/DBG-01.md): the query DTO of the operation dfx.debug, its outcome
     "dfx_debug": (
-        "table select where groupBy orderBy limit offset",
+        "table select where where_json groupBy orderBy limit offset",
         "operation_id status result error duplicate_of waiting",
     ),
 }
@@ -824,7 +828,12 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     # ADR-094 section 4 (contracts/changes/KOR-51.md)
     "github.list_reviews": ("repo number github_identity", "number head_sha reviews verdicts truncated", "", None),
-    "github.get_checks": ("repo ref github_identity", "sha state check_runs statuses truncated", "", None),
+    "github.get_checks": (
+        "repo ref github_identity wait_seconds",  # ADR-798 addendum 1: wait for the checks to finish
+        "sha state check_runs statuses truncated waited_seconds wait_ended",
+        "",
+        None,
+    ),
     "review.verdict": (
         "repo number head_sha outcome summary evidence",
         "verdict_id repo number head_sha outcome profile",
@@ -1165,6 +1174,8 @@ def test_model_catalog_example(contracts: Contracts) -> None:
 ALLOWED_OPEN = {
     **{f"mcp/hooks/{event}.request.json": ["/"] for event in SPEC_HOOK_EVENTS.split()},
     "mcp/initialize.params.json": ["/properties/clientInfo"],
+    # ADR-798 addendum 1: GitHub's webhook payload, verified by its signature; the hub reads only routed fields
+    "api/github-webhooks.request.json": ["/"],
 }
 
 
