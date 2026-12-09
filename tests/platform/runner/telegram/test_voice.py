@@ -260,6 +260,24 @@ def test_a_failed_call_of_the_transcription_holds_the_voice_message(
     run(store_dsn, monkeypatch, body)
 
 
+def test_the_transcription_cause_holds_only_a_voice_message(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The text route never transcribes: an `unavailable` of a text is an unknown outcome whatever its cause, also one
+    named `transcriber_unavailable` - kept with `unknown` set, never as a voice message's failed transcription."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        failed = GuestRefused("orchestrator", 503, "unavailable", cause=inbound.TRANSCRIBER_UNAVAILABLE)
+        delivery.env.failures = [failed]
+        rig.bot.updates = [message(1)]
+        assert await poll(rig) == bridge.HOLD_S
+        found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, 1, True)]
+        assert delivery.env.voices == []
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_an_unknown_outcome_hands_the_same_voice_message_over_again(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

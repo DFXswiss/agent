@@ -208,6 +208,26 @@ def test_a_kept_transcript_serves_for_at_most_its_time(
     assert ready._transcripts[PROMPT_ID][2] == now[0]  # kept anew
 
 
+def test_every_expired_transcript_is_dropped_at_the_next_voice_message(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    """The bound holds for all kept transcripts, not only for the `prompt_id` asked for: another voice message's
+    transcript that reached `TRANSCRIPT_KEEP_MAX_S` is dropped at the next lookup or keep of any voice message; a
+    younger one stays."""
+    now = [100.0]
+    ready.monotonic = lambda: now[0]
+    first, second, third = (f"0193000a-0000-7000-8000-0000000002{n:02d}" for n in range(3))
+    assert ready.telegram_voice(SESSION_ID, AUDIO, first) == ANSWER  # sent: kept for a repeat of a lost answer
+    now[0] += 60
+    assert ready.telegram_voice(SESSION_ID, AUDIO, second) == ANSWER
+    assert list(ready._transcripts) == [first, second]
+    now[0] += orchestrator.TRANSCRIPT_KEEP_MAX_S - 60  # the first one's time is up, the second one's not
+    assert list(ready._transcripts) == [first, second]  # nothing runs between two voice messages
+    assert ready.telegram_voice(SESSION_ID, AUDIO, third) == ANSWER
+    assert list(ready._transcripts) == [second, third]
+    assert len(engine.audio) == 3
+
+
 def test_a_failed_call_of_the_transcription_is_unavailable_and_keeps_nothing(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
 ) -> None:

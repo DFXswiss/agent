@@ -125,7 +125,9 @@ HANDED = frozenset({PROMPT, VOICE})
 TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
 """`detail.cause` of the guest's `503 unavailable` when the transcription's call failed (the unit could not be run or
 did not start): nothing about the audio is known and nothing was sent, so the update is held - without an unknown
-outcome - and handed over again, as after another `unavailable`, until `MAX_HOLDS`."""
+outcome - and handed over again, as after another `unavailable`, until `MAX_HOLDS`. Only for a voice message: the text
+route never transcribes, so there the cause is a tool's code like any other, and its `unavailable` an unknown
+outcome."""
 REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
 """`detail.cause` of the guest's `request_invalid` for a voice message that is not transcribed (nothing was sent), with
 its fixed text."""
@@ -658,7 +660,8 @@ async def _refused(item: _Item, refused: GuestRefused) -> bool:
         return True
     if refused.error in KEEP:
         return await _hold(item)
-    if refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # the call failed, nothing was sent
+    voice = item.verdict.voice is not None
+    if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _hold(item)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
         return await _final(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))

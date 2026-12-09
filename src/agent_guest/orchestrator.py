@@ -45,9 +45,11 @@ session users (and Claude Code) can neither read the key nor start the tool.
 * ``telegram_voice(session_id, audio, prompt_id)`` (``POST /v1/sessions/{id}/orchestrator/telegram/voice``, ADR-835): a
   voice message of the user's linked account. The same checks as a text, then the guest transcribes the audio
   (``transcribe``: offline, in a sandboxed unit of its own, never as ``agent-orch``) and hands the transcript, after the
-  fixed first line, to the tool exactly as a text. No transcript is ``request_invalid`` with the cause
-  ``untranscribable`` or ``voice_too_long`` (nothing was sent). The audio and the transcript are the user's content:
-  never on a command line, in a log or in the journal.
+  fixed first line, to the tool exactly as a text. No transcript from this audio is ``request_invalid`` with the cause
+  ``untranscribable`` or ``voice_too_long`` (nothing was sent); a failed call of the transcription (its unit could not
+  be run or did not start) is ``unavailable`` with the cause ``transcriber_unavailable`` (nothing sent, nothing kept;
+  the runner holds the voice message). The audio and the transcript are the user's content: never on a command line,
+  in a log or in the journal.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session
   ``stopping``, ``stopped``, ``failed`` or unknown; never for a suspend or the orchestrator's own reload: the hub keeps
@@ -119,7 +121,9 @@ prompt's text, already cut to ``transcribe.PROMPT_MAX`` (64 Ki characters), so a
 TRANSCRIPT_KEEP_MAX_S = 1800.0
 """How long a kept transcript is used for a repeat of its voice message (``telegram_voice``): the runner hands a voice
 message over again within its holds (60 passes of 5 s, or the voice hold of up to the guest link's voice timeout and
-30 s more), far inside this; an older one is dropped, so a transcript never outlives the repeats it is kept for."""
+30 s more), far inside this. The bound is checked at every voice message's lookup and keep (``_expire_transcripts``):
+then every kept transcript older than it is dropped, whichever voice message it belongs to. Between two voice messages
+nothing runs, so an expired transcript stays in memory until the next one (at most ``TRANSCRIPTS_MAX`` of them)."""
 VOICE_IN_PROGRESS = "voice_in_progress"
 """``detail.cause`` of the ``state_conflict`` for a voice message whose hand-over runs already (``telegram_voice``)."""
 SETTLING_REFUSALS = frozenset({"id_conflict", "request_invalid"})
@@ -620,23 +624,29 @@ class Orchestrator:
             raise
 
     def _kept_transcript(self, prompt_id: str, digest: str) -> str | None:
-        """The kept prompt's text of ``prompt_id`` for the same audio, while ``TRANSCRIPT_KEEP_MAX_S`` holds (an older
-        one is dropped)."""
+        """The kept prompt's text of ``prompt_id`` for the same audio; every kept transcript older than
+        ``TRANSCRIPT_KEEP_MAX_S`` is dropped first (``_expire_transcripts``)."""
         with self._lock:
+            self._expire_transcripts()
             kept = self._transcripts.get(prompt_id)
-            if kept is None:
-                return None
-            if self.monotonic() - kept[2] >= TRANSCRIPT_KEEP_MAX_S:
-                del self._transcripts[prompt_id]
-                return None
-            return kept[1] if kept[0] == digest else None
+            return kept[1] if kept is not None and kept[0] == digest else None
 
     def _keep_transcript(self, prompt_id: str, digest: str, transcript: str) -> None:
+        """Keep the prompt's text of ``prompt_id`` as the newest; every one older than ``TRANSCRIPT_KEEP_MAX_S`` is
+        dropped first, then the oldest beyond ``TRANSCRIPTS_MAX``."""
         with self._lock:
+            self._expire_transcripts()
             self._transcripts.pop(prompt_id, None)
             self._transcripts[prompt_id] = (digest, transcript, self.monotonic())
             while len(self._transcripts) > TRANSCRIPTS_MAX:
                 del self._transcripts[next(iter(self._transcripts))]
+
+    def _expire_transcripts(self) -> None:
+        """Drop every kept transcript older than ``TRANSCRIPT_KEEP_MAX_S`` (under the lock): the bound holds for all of
+        them at each voice message's lookup and keep, not only for the ``prompt_id`` asked for."""
+        now = self.monotonic()
+        for prompt_id in [key for key, kept in self._transcripts.items() if now - kept[2] >= TRANSCRIPT_KEEP_MAX_S]:
+            del self._transcripts[prompt_id]
 
     def _drop_transcript(self, prompt_id: str) -> None:
         with self._lock:

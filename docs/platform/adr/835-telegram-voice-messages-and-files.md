@@ -104,8 +104,10 @@ against ADR-538 §4a / P7). The options before the owner:
 - A repeat is not transcribed again: the runner hands a voice message over again with the same event ID after an
   outcome it cannot know or a hold. The guest keeps the prompt's text made of the transcript (already cut to the
   prompt's 65,536 characters) in the control process's memory for that event ID and the same audio (SHA-256), at most
-  8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first) and for at most 30 minutes
-  (`orchestrator.TRANSCRIPT_KEEP_MAX_S`). It keeps it also after the prompt went out, since that answer may be the one
+  8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and uses none older than 30 minutes
+  (`orchestrator.TRANSCRIPT_KEEP_MAX_S`): at every voice message's lookup and keep, every kept transcript older than
+  that is dropped, whichever voice message it belongs to (between two voice messages nothing runs, so an expired one
+  stays in memory until the next). It keeps it also after the prompt went out, since that answer may be the one
   the runner lost: the repeat sends the kept text, the hub answers `prompt_taken`, and only then (`id_conflict`), or
   after `request_invalid`, is it dropped; a restart of the control process forgets it. One hand-over of an event ID runs
   at a time: a repeat while it runs is `409 state_conflict` with the cause `voice_in_progress`, which the runner keeps
@@ -133,8 +135,9 @@ against ADR-538 §4a / P7). The options before the owner:
   unit ran its 420 s (`RuntimeMaxSec`) - the same audio would run out of time again.
 - A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, or it ended
   with any other status. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
-  nothing; the runner holds the update without an unknown outcome (nothing was sent) and hands it over again, as after
-  another `unavailable`, until its 60 passes end with "not delivered".
+  nothing; the runner holds a voice message for it without a new unknown outcome (nothing was sent) and hands it over
+  again, as after another `unavailable`, until its 60 passes end with "not delivered" - or with "may not have arrived"
+  when an earlier hand-over of it had an unknown outcome.
 - Residual risk, stated: Whisper may write a word for pure silence (measured: 5 s of silence gave "you"); such a
   prompt reaches the orchestrator with the fixed first line that it is an automatic transcript.
 
