@@ -16,7 +16,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    time of the first `working`, `ended_at` for `stopped`/`failed`, reported `agent_version`/`model_access`/
    `model_id`; the first transition that reports a model access binds the session to that access's provider family
    (`FAMILIES`) and to the model it reports, `bound_family`/`bound_model_id`, which never change afterwards, ADR-791;
-   the model-quota wait, KOR-50, ADR-081 section 4: a `suspended` transition with
+   a session that ends lists its children on other devices `stopping`, ADR-631 section 7,
+   `agent_hub.operations.remote.stopping_children`; the model-quota wait, KOR-50, ADR-081 section 4: a `suspended`
+   transition with
    `model_quota_exhausted` stores the reported `wait_until` and `dfx_choice`, leaving such a pause or ending the
    session clears them, every other transition keeps a wait the item `session_wait` set; `wait_at` is the device
    time of the change), writes the audit row `session.<state>` and derives the task (`refresh_task`); the same
@@ -264,6 +266,11 @@ def record(
             # the guest ends the orchestrator and deletes its keys (`orchestrators` step `revoked`); a session with an
             # orchestrator has run on its device
             effects.hint(cast(UUID, session.device_id), orchestrator.HINT, {"session_id": str(session.id)})
+    if ends:
+        # ADR-631 section 7: a child on another device ends with its parent; its parent's device ends only local ones
+        from agent_hub.operations import remote  # noqa: PLC0415 - the remote children use this module's transitions
+
+        remote.stopping_children(connection, task, session.id, received_at, effects=effects)
     if derive:
         refresh_task(connection, task, received_at, actor, effects)
 

@@ -436,6 +436,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     # failed starts from a checkpoint (migration 0073_context_start_failures)
     "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
+    # instructions of a child on another device than its parent (ADR-631 section 7, migration 0104_child_prompts)
+    "child_prompt": [
+        ("operation_id", U),
+        ("session_id", U),
+        ("routed_at", TS),
+        ("accepted_at", TS),
+        ("refusal", T),
+    ],
+    "child_jobs": [("id", U), ("session_id", U), ("reported_at", TS), ("ended_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
         ("id", U),
@@ -630,7 +639,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
-    # production logs (ADR-775, migration 0104_production_logs): the released workgroups and the record of every query
+    # production logs (ADR-775, migration 0105_production_logs): the released workgroups and the record of every query
     # the hub ran for a session (the LogQL text and metadata, never a log line)
     "logs_release": [("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_by", U), ("set_at", TS)],
     "log_query": [
@@ -1456,7 +1465,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
-        # production logs, migration 0104_production_logs (ADR-775)
+        # production logs, migration 0105_production_logs (ADR-775)
         ("logs_release", "(org_id)"),
         ("log_query", "(wg_id, started_at DESC, operation_id DESC)"),
         ("log_query", "(owner_id, started_at DESC)"),
@@ -1692,14 +1701,17 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "task_counter",
             "event_pruned",
             "telegram_bot_use",
+            "child_prompt",
+            "child_jobs",
             "log_query",
             "logs_release",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
-            # 0099_telegram_bot), the record of the log queries and the releases for production logs, switched off by
-            # `enabled` (ADR-775, rule E-66): never removed
-            assert granted == {"SELECT", "INSERT", "UPDATE"}
+            # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
+            # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
+            # switched off by `enabled` (ADR-775, rule E-66): never removed
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)

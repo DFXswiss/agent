@@ -2024,7 +2024,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `failovers` entry carries `cut: true` and the restore waits for that checkpoint and repeats the cut prompt (§6.6).
 - **A child on another device** (ADR-631 §7): §13. The parent's device cannot see its turn, so the hub keeps the
   parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
-  final, has a routed instruction its device has not accepted yet, or runs a job: the child's device reports `jobs`
+  final, or has not ended and has a routed instruction its device has neither accepted nor refused while its
+  operation is `accepted` or `executing` or runs a job: the child's device reports `jobs`
   with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
@@ -2178,7 +2179,8 @@ alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the
 hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: the `model_id_pref`
-of the session's entry (the task's model, else the owner's `model_id`) if allowed for the access kind in the catalog,
+of the session's entry (the task's model, else for a child whose parent runs on another device its parent's model
+(§13, ADR-631 §7), else the owner's `model_id`) if allowed for the access kind in the catalog,
 else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
 no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
 default: only the kinds whose catalog allows it are tried. Chosen kind and model are reported in `session_transition`. Exhausted
@@ -3393,10 +3395,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (running with room, restarted, or new). That is the choice within its
   parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
   device while it is not short and has room for the child, else a device with room, else the parent's device as
-  before; a child in a task's dedicated VM (§3.10) always stays with its parent. A child placed on another device is
-  reached through the hub (a child on another device, below). Its sandbox is new and its own
-  on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner - for a
-  child on another device through the hub and the inbox, below), so
+  before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  the scheduler's candidates and so has no room, and with the switch off a child starts on its parent's device also
+  when it is closed; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
+  addendum 5) always stays with its parent. A child placed on another device is reached through the hub (a child on another
+  device, below). Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,
+  pings and reads go through the runner - for a child on another device through the hub and the inbox, below), so
   nothing ties it to its parent's VM. New sandbox,
   `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
@@ -3453,30 +3457,64 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at`
   and `instruction_id` once that turn ended; `stopped` with the last turn's `final_text`; `failed`. `wait_seconds`
   (≤ 30) waits for the end of that turn or of the child. The text is read from the outbox (ADR-038); for a child on
-  another device from its `session.output`/`session.hook` events in the inbox (below), a few seconds later.
+  another device from its session.output events and its turn marks in the inbox (below), a few seconds later.
 - **Older guests.** A child whose VM runs a guest before ADR-088 (golden guest version < 0.3.0) keeps the one-shot
   end of ADR-038 (stopped after its first turn, one ping per child), its former harness line and the former answers of
   `get_subagent_result`.
 - Full session in every respect: own events, terminal, hooks, audit, metrics; visible in the web as a child (at any
   depth).
-- **A child on another device** (ADR-631 §7, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE`): the hub may
-  place the child on another device with room (the registration answers `child_elsewhere`). The parent's device keeps
+- **A child on another device** (ADR-631 §7; the hub places one only while it runs with `AGENT_HUB_CAPACITY_MOVE`,
+  and lists it and takes its items whatever the switch): the hub may place the child on another device with room (the registration answers `child_elsewhere`). The parent's device keeps
   it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
   (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails
   (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
-  placed child whose request event has not arrived after `PARAMS_WAIT_S` (600 s) with `agent_start_failed`, which also
-  ends its booking at the hub; `subagent.instruct` and `subagent.stop`
-  pass the same pre-check against the child's state at the hub (`remote_children`) and are routed through the hub
-  (outbox item `child_prompt`, step `routed`); an instruction succeeds once the hub lists it accepted by the child's
-  device (`remote_children[].accepted`) and fails with the listed code once the hub lists it refused
-  (`remote_children[].refused`), a stop succeeds once the hub lists the child `stopping` or ended; the child's
-  `session.output`/`session.hook` events come through the inbox, end its turns, ping the parent and answer
-  `get_subagent_result` as above. The child's device starts a child listed with `parent_elsewhere` from its listed
-  request and hands over its listed instructions one per turn with the parent's sender line, each read from the
-  parent's `operation.params` and answered with step `accepted`; an instruction it can never hand over - the child
-  ended (`not_found`) or its guest refused the prompt (`upstream_error`) - it answers once with step `refused` and that
-  code (the first answer counts) and goes on with the next one. From its start on it is a child like any other there.
-  It ends with its parent: the hub lists it `stopping` when the parent ends.
+  placed child whose request event it cannot take with `agent_start_failed`, which also ends its booking at the hub:
+  `PARAMS_WAIT_S` (600 s) after a pull since it first saw the child drained the workgroup's inbox scope (no `more`, not
+  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains;
+  `subagent.instruct` and `subagent.stop` pass the same pre-check against the child's state at the hub
+  (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
+  succeeds once the hub lists it accepted by the child's device (`remote_children[].accepted`) and fails with the
+  listed code once the hub lists it refused by a step `refused` of that device (`remote_children[].refused`), a stop
+  succeeds once the hub lists the child `stopping` or ended. The child's `session.output` events and its turn marks
+  come through the inbox: the child's device marks the start of each instruction's turn with a `session.status` event
+  (`working`, reason `instruction_accepted`, its `instruction_id`) and, where it ends that turn itself (the end of a
+  turn the platform does not continue, or a continuation given up), its end (`idle`, reason `instruction_ended`, its
+  `instruction_id` and the `turn_ceiling` of a prompt accepted during the turn); the end mark above the start mark in
+  the child's event order ends that instruction's turn. A `Stop` or `StopFailure` of the child ends nothing on the
+  parent's device: a turn a retryable model error ended stays the instruction's turn while the child's device continues
+  it (`model.retry`), so `get_subagent_result` answers `working` and the parent gets no ping until the continued turn
+  ended, and its result is the continued answer, as for a local child; a turn's outputs at or above its
+  `turn_ceiling` are none of its result. The turn is closed, the parent pinged and `get_subagent_result` answered as
+  above only once that end settled, since the outputs of the turn's last message may follow its end: `SETTLE_S` (2 s) after the parent's device first saw the end and a pull
+  begun after that moment drained the workgroup's inbox scope, at the latest `SETTLE_MAX_S` (30 s) after the first
+  sight (the bounds of a local child's end); until then the turn counts as running. The end of the child - the hub
+  lists it `stopped` or `failed`, or no longer lists it (then `stopped`) - settles the same way, after which
+  `get_subagent_result` answers `stopped` with the last message of its last turn and the parent is pinged once, with
+  the ping ID of its newest instruction (a `failed` child has no final text and needs no settling); until then it
+  answers `stopping`. A restarted parent's device pings such an end of the last hour again once it settled, with the
+  same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
+  (a turn is closed before its ping, so a daemon that stopped between the two sent none). The child's device starts a child listed with `parent_elsewhere` from its listed
+  request: the `model_id` of its request, required (a listed `binding`, also one to that model, is dropped, as a
+  local child with a model of its own takes none: the child binds itself to its requested model's family,
+  `prompts.resume.requested`), else the task's model
+  (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
+  its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
+  reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - a local child takes its
+  parent's binding on its parent's device (`subagents.controller.inherited`); it keeps the `model_id`
+  of the request with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
+  no operation row of the request), so the resumed child keeps its requested model and its model family's week counts
+  (HOT-31, ADR-641 §6) as a local child's, and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
+  `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
+  good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its
+  `operation.params` are not on that device within the bounds of a missing request above (`timeout`) - it answers once
+  with step `refused` and that code (the first answer counts) and goes on with the next one; a retryable failure is
+  tried again at the next reconcile. A kept `operation.params` event is dropped a day after it arrived (the window of a
+  received prompt event, §2.3), never while the hub lists its instruction; the parent's device drops the kept events of
+  a remote child an hour after the child ended (as long as the window of a local child's final text, §2.3, which counts from the outbox items of its turn instead; until then the text stays readable, also while the child lives) and keeps its row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
+  start on it is a child like any other there. It ends with its parent: the hub lists it `stopping` when the parent
+  ends. All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
+  sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
+  starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 
