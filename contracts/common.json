@@ -458,7 +458,7 @@
     "placement_pause_reason": {
       "type": "string",
       "description": "why a platform operator closed a device for new sessions (PUT /v1/platform/devices/{device}/pause): one line of 1-200 code points with at least one character that is not a space; stored on the device row, never in an audit detail",
-      "pattern": "^[^\u0000-\u001f]*[^\u0000- ][^\u0000-\u001f]*$",
+      "pattern": "^[^\u0000-\u001f\u007f]*[^\u0000- \u007f][^\u0000-\u001f\u007f]*$",
       "minLength": 1,
       "maxLength": 200
     },
