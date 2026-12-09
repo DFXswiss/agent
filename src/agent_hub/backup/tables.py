@@ -284,6 +284,10 @@ EXCLUDED: Mapping[str, str] = {
     "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
 }
 
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
+"""The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
+table they cannot change, so `rebuild` neither locks nor digests them."""
+
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
 _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z")
