@@ -41,7 +41,7 @@ const hubRow = (id: string, extra: Record<string, unknown> = {}) => ({
   capacity_low: false,
   capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
-  cpu_use: null,
+  load: null,
   session_limit: null,
   assigned_wgs: [],
   ...extra,

@@ -277,14 +277,16 @@ describe('the hub figures of the overview (shared fixture)', () => {
     // contracts/fixtures/api/monitoring-overview.response/valid/figures.json: the hub tests produce it, the agent tool
     // prints it
     const overview = parseOverview(figures);
-    expect(overview.summary).toEqual({ capacity_low: 1, memory_alarms: 1, unassigned: 2 });
+    expect(overview.summary).toEqual({ capacity_low: 0, memory_alarms: 1, unassigned: 2 });
     const [low, ok] = overview.devices;
-    expect([low!.capacity_low, low!.capacity_reasons, low!.cpu_use!.short, low!.memory_use.short]).toEqual([
-      true,
-      ['cpu'],
-      true,
+    // a CPU at 100 % is the device's load score, not a capacity warning: the warning shows room (ADR-819)
+    expect([low!.capacity_low, low!.capacity_reasons, low!.load!.score_pct, low!.memory_use.short]).toEqual([
+      false,
+      [],
+      100,
       false,
     ]);
+    expect(low!.load).toEqual({ ...low!.load, cpu_pct: 100, memory_pct: 47, fresh: true });
     expect([ok!.capacity_low, ok!.capacity_reasons]).toEqual([false, []]);
     expect(netRates(low!)).toEqual({ rx: 1000, tx: 2000 });
     expect(netRates(ok!)).toBeNull();

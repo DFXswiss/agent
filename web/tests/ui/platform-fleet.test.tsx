@@ -193,6 +193,9 @@ describe('platform overview of devices and VMs', () => {
     expect(within(studio).getByTestId('platform-fleet.device.version')).toHaveTextContent('0.1.0');
     expect(within(studio).getByTestId('platform-fleet.device.uptime')).toHaveTextContent('1 h');
     expect(within(studio).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('1.5 of 24 cores (6.3%)');
+    // a device that never reported a load measurement: a dash, never a guessed figure
+    expect(within(studio).getByTestId('platform-fleet.device.load')).toHaveTextContent(/^Load –$/);
+    expect(within(studio).getByTestId('platform-fleet.device.load')).toHaveAttribute('data-load', 'none');
     expect(within(studio).getByTestId('platform-fleet.device.memory')).toHaveTextContent('6.0 GiB of 8.0 GiB (75%)');
     expect(within(studio).getByTestId('platform-fleet.device.disk')).toHaveTextContent('10 GiB of 100 GiB (10%)');
     expect(within(studio).getByTestId('platform-fleet.device.network')).toHaveTextContent('total');
@@ -321,9 +324,16 @@ describe('platform overview of devices and VMs', () => {
       },
       capacity_low: true,
       capacity_reasons: ['queued'],
+      load: { score_pct: 59, cpu_pct: 17, memory_pct: 59, measured_at: '2026-12-04T17:58:00.000Z', fresh: true },
       latest: sample('2026-12-04T17:58:00.000Z', { reachable: false }),
     });
-    const short = deviceJson({ device_id: OTHER_DEVICE, capacity_low: true, capacity_reasons: ['cpu', 'memory'] });
+    // a hub that still names the removed reason `cpu` is read without it (E-69)
+    const short = deviceJson({
+      device_id: OTHER_DEVICE,
+      capacity_low: true,
+      capacity_reasons: ['cpu', 'memory'],
+      load: { score_pct: 95, cpu_pct: 95, memory_pct: 94, measured_at: '2026-12-04T17:00:00.000Z', fresh: false },
+    });
     w.client.on('GET /v1/platform/fleet', () => ({
       devices: [queued, short],
       vms: [],
@@ -339,7 +349,15 @@ describe('platform overview of devices and VMs', () => {
     expect(within(m6).getByTestId('platform-fleet.device.reachable')).toHaveAttribute('data-reachable', 'false');
     expect(within(m6).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('1.5 of – cores');
     const red = within(other).getByTestId('platform-fleet.device.capacity-low');
-    expect(red).toHaveTextContent(/^Capacity low: CPU and memory$/);
+    expect(red).toHaveTextContent(/^Capacity low: memory$/);
+    // the row names the device's load score beside the warning (ADR-819 section 10): the hub's `load`, through the
+    // component of the device card; greyed with its note while the hub does not count the score as fresh
+    const load = within(m6).getByTestId('platform-fleet.device.load');
+    expect(load).toHaveTextContent(/^Load 59 %$/);
+    expect(load).toHaveAttribute('data-load', 'fresh');
+    const stale = within(other).getByTestId('platform-fleet.device.load');
+    expect(stale).toHaveTextContent(/^Load 95 % · no current measurement$/);
+    expect(stale).toHaveAttribute('data-load', 'stale');
     expect(red).toHaveAttribute('data-tone', 'red');
   });
 
