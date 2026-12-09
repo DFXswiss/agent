@@ -250,8 +250,15 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
         assert (own.asked, shared.asked, files.asked) == ([(ALICE, 1000.0)], [(RECORD, 1000.0)], [("a", 1000.0)])
         assert made.ran == [1000.0, 1000.0, 1000.0]
         # no fact about a subscription access: nothing is asked
-        for status, key in ((429, None), (429, limits.dfx_key("d")), (402, KEY_A), (True, KEY_A), ("429", KEY_A)):
-            after_limit.observe(env, status, key)
+        other_facts: tuple[tuple[object, str | None], ...] = (
+            (429, None),
+            (429, limits.dfx_key("d")),
+            (402, KEY_A),
+            (True, KEY_A),
+            ("429", KEY_A),
+        )
+        for status, named in other_facts:
+            after_limit.observe(env, status, named)
         after_limit.observe(SimpleNamespace(context=None), 429, KEY_A)
         await after_limit.settle(context)
         assert len(made.ran) == 3

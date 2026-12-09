@@ -46,6 +46,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from importlib import import_module
 from itertools import product
 from types import SimpleNamespace
 from typing import Any
@@ -152,19 +153,24 @@ def answer_of(walked: str, orders: list[str]) -> str:
 # --- the former runner walk (only with the base commit's sources on the path) ---
 
 
-def _catalog(serves: str) -> Any:
-    from agent_runner.model.catalog import AccessPolicy, Catalog, ModelInfo  # noqa: PLC0415 - the base's module
+def _base(name: str) -> Any:
+    """A module of the runner as the base commit has it, loaded by name: the names this generator uses of it are
+    gone on this branch, so they are not imported where the type check of this branch reads them."""
+    return import_module(f"agent_runner.{name}")
 
+
+def _catalog(serves: str) -> Any:
+    catalog = _base("model.catalog")
     kinds = SERVED[serves]
-    info = ModelInfo(context_window=200_000, max_output=32_000)
+    info = catalog.ModelInfo(context_window=200_000, max_output=32_000)
     access = {
-        kind: AccessPolicy(
+        kind: catalog.AccessPolicy(
             default=DEFAULT if kind == "platform" else None,
             allowed=(*((DEFAULT,) if kind == "platform" else ()), *((MODEL,) if kind in kinds else ())),
         )
         for kind in ("subscription", "api_key", "platform")
     }
-    return Catalog(access=access, models={MODEL: info, DEFAULT: info})
+    return catalog.Catalog(access=access, models={MODEL: info, DEFAULT: info})
 
 
 def _state(case: dict[str, str], credit_exhausted: bool) -> dict[str, Any]:
@@ -186,8 +192,8 @@ def _state(case: dict[str, str], credit_exhausted: bool) -> dict[str, Any]:
 
 def stubbed(case: dict[str, str]) -> None:
     """Replace what the base's walk reads from the device with the facts of `case` (module docstring)."""
-    from agent_runner.model import access, hosted, limits, operator  # noqa: PLC0415 - the base's modules
-
+    access, hosted = _base("model.access"), _base("model.hosted")
+    limits, operator = _base("model.limits"), _base("model.operator")
     own_at = float(OWN_AT[case["times"]])
     kinds = {"claude_subscription": case["subscription"], "anthropic_api_key": case["api_key"]}
     identity = (1, 2, 3, 4)
@@ -244,8 +250,7 @@ def stubbed(case: dict[str, str]) -> None:
 
 
 def _env(case: dict[str, str], credit_exhausted: bool) -> Any:
-    from agent_runner.model import selection  # noqa: PLC0415 - the base's module
-
+    selection = _base("model.selection")
     return SimpleNamespace(
         context=None,
         desired=_state(case, credit_exhausted),
@@ -260,10 +265,8 @@ def _env(case: dict[str, str], credit_exhausted: bool) -> Any:
 
 
 def _desired(case: dict[str, str], depth: int) -> Any:
-    from agent_runner.sessions.desired import Desired  # noqa: PLC0415 - the base's module
-
     required = case["serves"] != "all"
-    return Desired(
+    return _base("sessions.desired").Desired(
         session_id=SESSION,
         task_id=TASK,
         org_id=ORG,
@@ -280,8 +283,7 @@ def _desired(case: dict[str, str], depth: int) -> Any:
 
 async def _walked(case: dict[str, str]) -> str:
     """What the base's probing walk found, as the text of an answer."""
-    from agent_runner.model import access  # noqa: PLC0415 - the base's module
-
+    access = _base("model.access")
     try:
         found = await access.walk(_env(case, False), _desired(case, 0), probe=True)
     except access.AccessRefused:
@@ -294,8 +296,7 @@ async def _walked(case: dict[str, str]) -> str:
 
 async def _ordered(case: dict[str, str], depth: int, credit_exhausted: bool) -> str:
     """What the base's `resolve` gives a start, as the text of an answer."""
-    from agent_runner.model import access  # noqa: PLC0415 - the base's module
-
+    access = _base("model.access")
     try:
         found = await access.resolve(_env(case, credit_exhausted), _desired(case, depth))
     except access.AccessRefused as exc:
@@ -314,8 +315,7 @@ async def former(text: str) -> str:
 
 
 def main() -> None:
-    from agent_runner.model import access  # noqa: PLC0415 - the base's module
-
+    access = _base("model.access")
     if not hasattr(access, "walk") or not hasattr(access, "resolve"):
         raise SystemExit(f"run this with the sources of the base commit {BASE_COMMIT} on PYTHONPATH (module docstring)")
 

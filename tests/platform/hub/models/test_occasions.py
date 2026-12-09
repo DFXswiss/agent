@@ -22,6 +22,7 @@ from agent_hub.jobs.runner import Job
 from agent_hub.models import access, jobs, limits, moves, occasions
 from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications.rules import Notification
+from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
@@ -697,7 +698,6 @@ def test_the_review_looks_without_a_lock_and_decides_only_what_changes(
 
 def test_the_platform_log_is_verified_once_per_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     verifications: list[bytes] = []
-    platform_state = access.platform_state
 
     def counting(connection: Any, root_key: bytes) -> Any:
         verifications.append(root_key)
