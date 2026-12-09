@@ -541,6 +541,18 @@ describe('org switcher', () => {
     expect(screen.queryByTestId('org-switcher.create.loaded')).toBeNull();
   });
 
+  it('closes the organization dialog while its chunk still loads', async () => {
+    const w = await switcherWorld();
+    const chunk = deferred<{ default: ComponentType<CreateOrgDialogProps> }>();
+    const LazyDialog = lazy(() => chunk.promise);
+    const Dialog = (props: CreateOrgDialogProps) => <LazyDialog {...props} />;
+    mount(w, [{ path: '*', element: <OrgSwitcher createDialog={Dialog} /> }], '/');
+    fireEvent.click(screen.getByTestId('org-switcher.create.open'));
+    expect(screen.getByTestId('org-switcher.create.loading')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('org-switcher.create.chunk.cancel'));
+    expect(screen.queryByTestId('org-switcher.create.chunk')).toBeNull();
+  });
+
   it('keeps the shell usable and explains when the organization dialog chunk is unavailable', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined); // React reports the caught chunk error
     const LazyDialog = lazy(() =>

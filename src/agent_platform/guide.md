@@ -849,6 +849,9 @@ agent-platform github default set --org <org_id> --identity <identity_id>   # or
 agent-platform github enable --identity <identity_id> --wg <wg_id>      # the workgroups of a company account (admins); --none: none
 agent-platform task create --wg <wg_id> --text "…" --github-identity <identity_id>   # the task acts as that account
 agent-platform task github-identity --task <task_id> --identity <identity_id>        # or --none: automatic
+agent-platform github webhook create --owner example-org   # a webhook of a GitHub owner: URL, secret (shown once), events (operators)
+agent-platform github webhook list                        # every GitHub webhook with its deliveries, never a secret (admins)
+agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 ```
 
 **GitHub with an existing token.** Instead of the device page, `github connect --from-gh` stores the GitHub CLI login
