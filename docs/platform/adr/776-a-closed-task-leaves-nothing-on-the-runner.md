@@ -28,7 +28,7 @@ Status: Accepted (2026-12-07)
 
 - The desired state names a task closed with `task_closed: true` on its sessions (the flag of ADR-080 §5). The
   reconcile step `task_wipe` (order 90, after every step that ends sessions, VMs and operations;
-  `taskwipe/reconcile.py`) records it in `runner.task_wipe` (store migration `0079_task_wipe`) and drops the record
+  `taskwipe/reconcile.py`) records it in `runner.task_wipe` (store migration `0080_task_wipe`) and drops the record
   when the desired state lists the task open again (reopened).
 - The desired state lists only sessions that have not ended, in workgroups the device serves. So the device also asks
   the hub itself (`Wiper.sweep`, `taskwipe.hubstate`): at most every 10 minutes, for up to 20 tasks it still holds
@@ -81,7 +81,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    and `<home>/contexts/` (the checkpoint cache `<object>`) whose name holds one of the IDs, counted before and checked
    gone after; never through a symbolic link. Then the repository caches only this task used: each kept GitHub
    archive (`<home>/github-archives/<name>.tar`) and each blob of the encrypted blob store (`<contexts>/blobs`) that
-   `runner.github_archive_use` or `runner.context_blob_use` (migration `0079_task_wipe`) names for this task and for
+   `runner.github_archive_use` or `runner.context_blob_use` (migration `0080_task_wipe`) names for this task and for
    no other task of the device. `github.archives.plain` records the task before it takes an archive (a wipe that
    removes it meanwhile leaves the hard link in the operation's scratch); a checkpoint records every blob of its bases
    before its reduction. The blobs go under the store's exclusive lock, taken before the usage is read: a checkpoint
@@ -103,7 +103,7 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    name of `get_context`; a title or agent name only while the device keeps no such event of the task since,
    `sessions.profiles.kept`, so a newer one - also a reset to the automatic name - never brings back an older one).
    So before they go, each
-   workgroup scope they lay in is marked (`runner.read_refetch`, migration `0080_read_refetch`): the scope, a SHA-256
+   workgroup scope they lay in is marked (`runner.read_refetch`, migration `0081_read_refetch`): the scope, a SHA-256
    of a fixed prefix and the task ID (never the ID) and the range of scope sequence numbers up to the scope's inbox
    cursor. A read of a marked task asks the hub for that range again (`queries.refetch`: the existing `GET
    /v1/device/pull` with a cursor and the read's `kinds`, which the hub never records as a drain), keeps only the
@@ -127,7 +127,7 @@ the mails of a `mail.find`, a test run's output - never reaches the store (crypt
 - Each task gets its own key on the first seal: 32 random bytes in `<home>/keys/tasks/<task>.key` (mode 0600, outside
   the store, so no row, WAL record or clone of the store holds it; `agent_runner.taskkeys`).
 - `runner.operation` keeps the whole result and the whole answer to the session only as `result_ct` / `answer_ct`
-  (store migration `0081_sealed_results`): AES-256-GCM under the task's key with the row named in the AAD
+  (store migration `0082_sealed_results`): AES-256-GCM under the task's key with the row named in the AAD
   (`crypto.storage` purpose `task`, context `operation:<id>:<column>`). The plain column `result` keeps only the
   reference keys other rows are found by (`operations.records.REFERENCES`: pull request numbers, commit SHAs, branch
   and repository names, run IDs, the A38 check's `{run, head}`; `{}` for every other type), `answer` only
@@ -162,6 +162,43 @@ Tested on a real cluster (`test_no_plaintext_of_a_result_outlives_the_wipe_in_th
 database and every WAL segment, read after a checkpoint, holds the query text of the parameters (the scan finds what a
 row holds, also after the wipe), never the log line of the result; after the wipe the ciphertext is still there and
 no key opens it.
+
+### 2b. The files the runner writes of a task are sealed with its key
+
+Removing a file does not remove its bytes: they stay in the disk's free space until the blocks are reused, and on a
+copy-on-write file system (APFS) or an SSD that spreads its writes an overwrite before the removal may land in other
+blocks. Overwriting is therefore no guarantee. Every file the runner itself writes that can hold a result, an answer, a
+transcript or a workspace of a task is written sealed with a key the task's key wraps, so the destruction of the task
+key in step 4 makes every copy of it - the removed file, its blocks in free space, a backup of the disk - unreadable:
+
+- **`<home>/tmp`, the scratch of a task** (`agent_runner.sealfile`): a directory made for a task (`bulkio.scratch_dir`,
+  `bulkio.make_scratch`, `github.snapshot.fresh` / `ensure`) is bound to the task; every file below it is written as a
+  sealed file: a random file key of that file alone, wrapped with the task key (`seal_local`, purpose `task`, context
+  `file:<task>`), and the content in segments of 1 MiB, each AES-256-GCM under the file key with its index as nonce and
+  a flag on the last one (a cut file does not open). The readers seek by segment, so the checked archives read their
+  members at offsets as before. Covered so: the checkpoint's export and reduced archive and the restore's downloaded
+  and expanded archive (`contexts.checkpoint`, `contexts.restore`, `ctx-*`; the archive walks in the worker processes
+  get the seal with their arguments, `contexts.offload`); the exports, packs, merges and push archives of a work VM or
+  Mac mirror and of `fetch_file` (`workvm.manager`, `mac.manager`, `workvm.sync`); a test run's workspace export and
+  its output mirror (`workvm.testrun`: the output is kept in memory and written only as sealed pieces); the browser's
+  upload archive (`workvm.browser`); the Cloudflare Pages pack (`cfpages`); the blobs, workspace digest, bundle and
+  import archives of `github.checkout`, `github.bundle`, `github.commit`, `github.merge_base`, the branch keeper and the
+  pull-request watch (`op-<id>`, `op-keeper-*`, `op-watch-*`). What a host tool reads is streamed from the runner's own
+  process (`limactl shell` gets its stdin from the runner, the guest gets imports as a stream), so no plaintext copy is
+  written for a tool. Directories of no task stay plain: the image builds, the login relay (`login-<id>`, a sign-in of
+  the owner, not task data) and the links of the kept GitHub archives in `op-<id>/repository/` (repository content as
+  GitHub serves it, shared by the tasks that read the same commit; §4).
+- **`<home>/contexts`, the checkpoint cache** (`contexts.cache`): each chunk, already sealed with the workgroup's epoch
+  key (ADR-072), is stored sealed once more with the task key (context `context_chunk:<object>:<index>`, marked by a
+  prefix). Once the key is gone a cached chunk reads as missing. A chunk cached before this change has no prefix and is
+  read as it is, so an upload pending across the update completes; it goes with its object.
+- **Session, export and checkpoint archives** are the files above; the operation results and outbox copies are rows
+  (§2a).
+
+The seal of a directory lives in the daemon's memory only, and the daemon empties `<home>/tmp` at its start, so no
+scratch file outlives the binding that opens it. Tested in the proof of §2a and in `test_sealfile.py`: a result line written as a scratch file of the task and as a cached chunk is in
+neither file in plaintext and reads back whole while the task's key exists; a byte copy of the scratch file kept after
+its directory went, and the cached chunk left in place, open with no key after the wipe.
 
 ### 3. Report and failure
 
@@ -207,8 +244,28 @@ no key opens it.
 - The 32 bytes of a destroyed task key on a copy-on-write file system (APFS): the overwrite may go to new blocks, so
   the old bytes can remain in the disk's free space until reused - random bytes, not the results. The disk's own
   encryption (FileVault) covers them.
-- Rows written before store migration `0081_sealed_results`: a result written in plaintext before the update stays
+- Rows written before store migration `0082_sealed_results`: a result written in plaintext before the update stays
   plaintext until its task's wipe, and then a dead row version like any other.
+- The blocks of removed files the runner wrote of the task (§2b): ciphertext under file keys only the destroyed task
+  key unwraps. The links of the kept GitHub archives and the blob store's blobs (`contexts.gitpart`, sealed with a key
+  of the device) are repository content as GitHub serves it, kept for every task that reads the same commit, never a
+  result; a scratch file of an operation of no task (a login) is not task data.
+- **The remaining gap: the guest session folders and the per-task VM disks.** Inside the shared workgroup VM the guest
+  keeps a session's directories (transcript, workspace) on the VM's disk; the guest removes them at the purge (§2
+  step 2), but their blocks stay in the VM disk's free space. The disks of a task's work, browser and test VMs are
+  deleted with the VMs (KOR-43), and their blocks stay in the host's free space until reused. Neither is reached by
+  the runner's own file sealing: the session folders are written by the guest, and the work VM disks are cloned into
+  the warm pool before a task is assigned and live in the slot accounts' Lima homes. They are covered by the follow-up
+  pull request of this task, which needs a new base image: the guest keeps each session folder in an fscrypt directory
+  whose key is derived from a key the runner holds for the task and destroys with it, and a work VM formats its
+  workspace disk with LUKS at assignment under a key derived from the task key and held only in the VM's memory - so
+  the destroyed task key ends both. The golden-image rollout stays gated on the owner. Until #776 and that follow-up
+  are live on every runner, production-log access (`loki.query`, ADR-775) stays off for every workgroup.
+- On the device of a child whose parent runs on another device (ADR-631): the kept instruction of the parent
+  (`child_params`), named by the parent's session and operation, which this device does not hold, until its retention
+  removes it a day later (`subagents.remote.KEEP_PARAMS`). Like the kept outputs of a remote child
+  (`remote_child_event`, which the wipe deletes), it is kept with only its header in the clear and the event sealed
+  with the task's key (`taskseal.wrap_event`), so it opens no more after the wipe.
 - The daemon log: IDs and codes, never content (its own rotation bounds it).
 - Nothing in the guests: a session a guest still holds keeps the wipe open (§2) until it is purged or its VM deleted.
 - Nothing the hub does not hold: a checkpoint or log the hub refused holds the wipe (§1) instead of being deleted.

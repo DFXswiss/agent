@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.github import access, archives, checkout, gitobj, gitwire, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import (
@@ -106,18 +106,18 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
     """The bundle of the fetch `answer` as a plain tar with the one member `FILE` at `target`; the number of objects
     and the bundle's size. `gitwire.WireInvalid` / `FetchRefused` for an answer that is not a valid pack."""
     bundle = target.with_suffix(".bundle")
-    with bundle.open("wb") as out:
+    with sealfile.open_write(bundle) as out:
         out.write(gitwire.bundle_header(named))
         reader = gitwire.Answer(out.write, gitobj.object_format(named[0][0]))
-        with answer.open("rb") as source:
+        with sealfile.open_read(answer) as source:
             while chunk := source.read(checkout.CHUNK):
                 reader.feed(chunk)
         reader.close()
     answer.unlink()  # at most two copies in the scratch directory at a time
-    size = bundle.stat().st_size
+    size = sealfile.plain_size(bundle)
     with (
-        bundle.open("rb") as source,
-        target.open("wb") as out,
+        sealfile.open_read(bundle) as source,
+        sealfile.open_write(target) as out,
         tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive,
     ):
         archive.addfile(tarsafe.member_info(FILE, "file", size), source)
@@ -133,7 +133,7 @@ async def bundle(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     named = refs(head, base)
     wants = [sha for sha, name in named if name != "HEAD"]
     await bulkio.run(snapshot.sweep, ctx.context)
-    scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
+    scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id, ctx.session.task_id)
     try:
         # no slot: the fetch streams, the build runs in the `bulkio` pool (review of HOT-43: nothing waits for a fixed
         # number of heavy parts)

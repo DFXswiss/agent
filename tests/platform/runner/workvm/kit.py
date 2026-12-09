@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agent_runner import sealfile
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
@@ -229,7 +230,8 @@ class FakeBrowser:
             return ShellResult(255, b"", False)
         if argv[2] == "/bin/sh":
             assert isinstance(stdin, Path)
-            with tarfile.open(stdin) as archive:
+            # the runner's scratch files are sealed (`sealfile`): the double reads them as the shell's stdin does
+            with sealfile.open_read(stdin) as source, tarfile.open(fileobj=source) as archive:
                 files = {}
                 for member in archive.getmembers():
                     reader = archive.extractfile(member)
@@ -326,16 +328,16 @@ class FakeHelper:
             return ShellResult(0, b"{}", False)
         if command == "apply":
             assert isinstance(stdin, Path)
-            self.applied.append((args[0], stdin.read_bytes()))
+            self.applied.append((args[0], sealfile.read_bytes(stdin)))
             return ShellResult(0, b'{"files": 1, "bytes": 1, "deleted": 0}', False)
         assert command in ("pack", "packfile")
         assert out is not None
         if command == "packfile":
             self.world.packed.append(args[0])
             answer = self.world.packfile
-            out.write_bytes(pack_tar({args[1]: b"\x89PNG"}) if answer is None else answer)
+            sealfile.write_bytes(out, pack_tar({args[1]: b"\x89PNG"}) if answer is None else answer)
         else:
-            out.write_bytes(self.pack)
+            sealfile.write_bytes(out, self.pack)
         return ShellResult(0, b"", False)
 
 

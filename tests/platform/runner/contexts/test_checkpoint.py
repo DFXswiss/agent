@@ -91,7 +91,7 @@ def test_an_idle_main_session_is_checkpointed_uploaded_and_committed(rig: Rig) -
         key = crypto.context_key(scope_key("wg", WG, 1), b64u_decode(manifest["salt"]), obj.object_id)
         sealed = b64u_decode(ck.store.chunks[(obj.object_id, 0)])
         assert crypto.open_chunk(key, obj.object_id, 0, sealed)[:2] == b"\x1f\x8b"  # gzip
-        assert ck.contexts.cache.read_chunk(obj.object_id, 0) == sealed
+        assert ck.contexts.cache.read_chunk(obj.task_id, obj.object_id, 0) == sealed
         export = next(value for name, value in ck.guest.calls if name == "export_context")
         assert export == (sid, ck.contexts.workspace_bytes, ck.contexts.transcript_bytes)
         assert await due_rows(ck) == []
@@ -379,7 +379,7 @@ def test_upload_refusals_and_transport_errors(rig: Rig) -> None:
         assert (await objects(ck))[0].state == "refused"
         assert any("upload_refused code=quota_exceeded" in line for line in ck.lines)
         # the local copy stays; a chunk lost from the cache refuses the upload
-        assert ck.contexts.cache.read_chunk(obj.object_id, 0) is not None
+        assert ck.contexts.cache.read_chunk(obj.task_id, obj.object_id, 0) is not None
         ck.contexts.cache.remove(obj.object_id)
         assert await worker.upload(obj) == "refused"
         assert any("code=chunk_missing" in line for line in ck.lines)
@@ -414,7 +414,7 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
         assert newest.bytes > limit
         assert newest.state == "refused"
         assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts
-        assert ck.contexts.cache.read_chunk(newest.object_id, 0) is not None
+        assert ck.contexts.cache.read_chunk(newest.task_id, newest.object_id, 0) is not None
         skipped = f"upload_skipped code=quota_exceeded bytes={newest.bytes} limit={limit} object_id={newest.object_id}"
         assert any(skipped in line for line in ck.lines)
         # another session's first checkpoint over the limit is still sent: the hub refuses and audits it
@@ -450,7 +450,7 @@ def test_a_hub_without_the_route_gets_no_uploads_and_the_newest_copy_stays_local
         assert await taken(ck, sid) == "taken"
         [newest] = await objects(ck)
         assert newest.object_id != obj.object_id
-        assert ck.contexts.cache.read_chunk(obj.object_id, 0) is None
+        assert ck.contexts.cache.read_chunk(obj.task_id, obj.object_id, 0) is None
 
     run(rig, body)
 
@@ -589,7 +589,7 @@ def test_the_cache_keeps_the_newest_object_per_task_and_its_size_limit_covers_ev
         second = await taken(ck, sid)
         assert (first, second) == ("taken", "taken")
         [kept] = await objects(ck)  # the older object of the task went with the newer one
-        assert ck.contexts.cache.read_chunk(kept.object_id, 0) is not None
+        assert ck.contexts.cache.read_chunk(kept.task_id, kept.object_id, 0) is not None
         # an older object still being uploaded stays while the cache has room ...
         ck.store.refuse["put"] = (503, "unavailable")
         ck.guest.archives[sid] = archive(work={"notes.txt": b"third"})
@@ -609,7 +609,7 @@ def test_the_cache_keeps_the_newest_object_per_task_and_its_size_limit_covers_ev
         ck.guest.archives[sid] = archive(work={"notes.txt": b"fifth"})
         cache = ck.contexts.cache
 
-        def broken(object_id: str, index: int, data: bytes) -> None:
+        def broken(task_id: str, object_id: str, index: int, data: bytes) -> None:
             raise OSError("disk full")
 
         cache.write_chunk = broken  # type: ignore[method-assign]

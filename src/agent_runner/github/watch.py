@@ -518,7 +518,7 @@ async def _paths(
     name = f"watch-{item.session_id}-{hashlib.sha256(item.repo.lower().encode()).hexdigest()[:12]}-{item.number}"
     try:
         head = await merge_base.tree_files(client, item.repo, pull.head_sha)
-        scratch = await bulkio.run(snapshot.fresh, env.context, name)
+        scratch = await bulkio.run(snapshot.fresh, env.context, name, item.task_id or None)
         try:
             found = await keeper.compute(
                 env.context, client, item.repo, pull, head, scratch=scratch, task_id=item.task_id or None

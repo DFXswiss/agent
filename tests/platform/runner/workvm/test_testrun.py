@@ -17,11 +17,13 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_runner import sealfile
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import jobs, records, testrun
+from agent_runner.workvm import testrun as testrun_module
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WORKSPACE, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -469,9 +471,37 @@ def test_the_host_mirror_keeps_the_last_part(tmp_path: Path) -> None:
     spool.add(4, b"4567")
     assert (spool.start, spool.end, spool.last(2)) == (0, 8, b"67")
     spool.add(8, b"8")  # more than twice `keep`: the front goes
-    assert (spool.start, spool.end, (tmp_path / "output").read_bytes()) == (5, 9, b"5678")
+    assert (spool.start, spool.end) == (5, 9)
     assert asyncio.run(_pieces(spool)) == [b"5678"]
     assert spool.last(100) == b"5678"
+    assert list(tmp_path.iterdir()) == []  # under `SPOOL_PIECE` bytes: in memory only
+
+
+def test_the_host_mirror_writes_sealed_pieces_and_drops_whole_ones_from_the_front(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-776 section 4: the output on the host is written only as pieces sealed with the task's key."""
+    monkeypatch.setattr(testrun_module, "SPOOL_PIECE", 4)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    sealfile.bind(scratch, sealfile.task_seal(TASK))
+    try:
+        spool = Spool(scratch / "output", keep=6)
+        text = b"secret-output-of-a-test-run"
+        for at in range(0, len(text), 3):
+            spool.add(at, text[at : at + 3])
+        assert spool.end == len(text)
+        assert spool.start <= len(text) - 6
+        assert b"".join(asyncio.run(_pieces(spool))) == text[-6:]
+        assert spool.last(4) == text[-4:]
+        files = sorted(scratch.iterdir())
+        assert files  # pieces on disk, and only the ones the last `keep` bytes need
+        assert all(int(path.name.rsplit(".", 1)[1]) + 6 >= spool.start for path in files)
+        for path in files:
+            assert b"secret" not in path.read_bytes()
+            assert b"output" not in path.read_bytes()
+    finally:
+        sealfile.unbind(scratch)
 
 
 async def _pieces(spool: Spool) -> list[bytes]:

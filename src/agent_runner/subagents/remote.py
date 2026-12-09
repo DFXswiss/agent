@@ -89,6 +89,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from agent_runner import taskseal
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import open_event
@@ -305,7 +306,7 @@ async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -
                 event.scope_id,
                 header["session"],
                 book_for(context).author_sig(event.org_id, lh, event.author),
-                Jsonb(dict(event.sealed)),
+                Jsonb(taskseal.wrap_event(event.sealed)),  # the task's key as well (ADR-776 section 2a)
             ),
         )
         return
@@ -328,7 +329,7 @@ async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -
             named,
             event.scope_seq,
             book_for(context).author_sig(event.org_id, lh, event.author),
-            Jsonb(dict(event.sealed)),
+            Jsonb(taskseal.wrap_event(event.sealed)),  # the task's key as well (ADR-776 section 2a)
         ),
     )
 
@@ -374,10 +375,14 @@ UNREADABLE = (CryptoError, AttributeError, KeyError, TypeError, ValueError)
 
 
 async def _open(conn: AsyncConnection[Any], storage_key: bytes, wg_id: str, sealed: Any, sig: str) -> Any:
-    """A kept event opened into memory with the author's verified key and the scope key of its epoch (`UNREADABLE`
-    when it cannot be opened)."""
-    key = await load_scope_key(conn, storage_key, "wg", wg_id, sealed["header"]["epoch"])
-    return parse_json(open_event(cast(bytes, key), sealed, b64u_decode(sig)))
+    """A kept event opened into memory with the task's key (`taskseal.unwrap_event`: a copy of a task is kept with
+    only its header in the clear), the author's verified key and the scope key of its epoch (`UNREADABLE` when it
+    cannot be opened, also once the task's key is gone)."""
+    opened = taskseal.unwrap_event(sealed)  # the task's layer first (ADR-776 section 2a); None once its key is gone
+    if opened is None:
+        raise KeyError("task_key_gone")
+    key = await load_scope_key(conn, storage_key, "wg", wg_id, opened["header"]["epoch"])
+    return parse_json(open_event(cast(bytes, key), opened, b64u_decode(sig)))
 
 
 async def params(

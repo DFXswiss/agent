@@ -461,7 +461,7 @@ def test_a_refused_local_object_is_used_from_the_cache_and_kept_on_failure(rig: 
         ck.guest.fail["stage_context"] = GuestRefused("context_stage", 409, "state_conflict")
         await start(ck)
         assert await fallback_reasons(ck) == ["restore_failed"]
-        assert ck.contexts.cache.read_chunk(object_id, 0) is not None  # the refused local copy stays
+        assert ck.contexts.cache.read_chunk(TASK, object_id, 0) is not None  # the refused local copy stays
 
     run(rig, body)
 
@@ -564,7 +564,7 @@ def test_a_refused_stage_of_a_cached_checkpoint_keeps_the_cache(rig: Rig) -> Non
         ck.guest.fail["stage_context"] = GuestRefused("context_stage", 409, "state_conflict")
         await start(ck)
         assert await fallback_reasons(ck) == ["restore_failed"]
-        assert ck.contexts.cache.read_chunk(object_id, 0) is not None
+        assert ck.contexts.cache.read_chunk(TASK, object_id, 0) is not None
 
     run(rig, body)
 

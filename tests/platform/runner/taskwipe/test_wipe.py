@@ -34,7 +34,8 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from agent_runner import taskkeys, taskseal
+from agent_runner import bulkio, sealfile, taskkeys, taskseal
+from agent_runner.contexts.cache import Cache
 from agent_runner.crypto import event as crypto_event
 from agent_runner.crypto import storage
 from agent_runner.crypto.encoding import b64u_encode
@@ -79,6 +80,8 @@ class TaskIds:
     merge: str = field(default_factory=uuid7)
     meta_event: str = field(default_factory=uuid7)
     notice: str = field(default_factory=uuid7)
+    remote: str = field(default_factory=uuid7)
+    remote_event: str = field(default_factory=uuid7)
     suffix: str = "01"
 
     @property
@@ -194,9 +197,12 @@ COVERED = [
     *("pr_outcome", "profile_event", "prompt_delivery", "prompt_event", "prompt_withdrawal", "read_event", "session"),
     *("session_profile", "subagent_instruction", "task_mode", "test_run", "turn_retry", "vm", "workspace_state"),
     *("telegram_out", "telegram_poll", "telegram_update", "workvm", "workvm_mirror"),
+    *("remote_child", "remote_child_event"),
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
+    "child_params": "a parent's instruction to a child placed here, named by the parent's session and operation on"
+    " another device; kept a day (`subagents.remote.KEEP_PARAMS`) and sealed with the task's key (ADR-776 section 4)",
     "access_limit": "a model access key's limit (own:<person>, operator:<file>, dfxkey:<key>)",
     "billing_meter": "the runtime measured per workgroup VM",
     "credential_cache": "a person's credential records",
@@ -419,6 +425,17 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, created_at)"
             " VALUES (%s, %s, %s, %s)",
             (ids.op_pull, ids.child, ids.main, AT),
+        ),
+        # a child of the main session placed on another device (ADR-631) and one of its kept outputs
+        (
+            "INSERT INTO runner.remote_child (session_id, parent_id, task_id, org_id, wg_id, operation_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (ids.remote, ids.main, ids.task, ids.org, ids.wg, ids.op_child),
+        ),
+        (
+            "INSERT INTO runner.remote_child_event (event_id, session_id, kind, scope_seq, author_sig, sealed)"
+            " VALUES (%s, %s, 'session.output', 1, 's', '{}')",
+            (ids.remote_event, ids.remote),
         ),
         (
             "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
@@ -708,6 +725,7 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         for copy in copies:  # while the task's key exists, each copy opens to the log line
             assert line in copy.opened(), copy.where
         assert task.result_event in await local_drafts(rig)  # the readers of the local drafts see it
+        disk = await file_copies(tmp_path, task.task, line.encode())
 
         await wiper(rig).note([task.task], [])
         assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "waiting"  # the hub lacks an item
@@ -733,8 +751,44 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         # the workgroup's epoch key - none of them opens to the log line any more
         for copy in copies:
             assert copy.opened() == "", copy.where
+        # the copies of the files: the cached chunk reads as missing, the scratch file opens with no key of the task
+        assert disk.cache.read_chunk(task.task, disk.object_id, 0) is None
+        with pytest.raises(CryptoError):
+            sealfile.read_bytes(disk.scratch, sealfile.task_seal(task.task))  # a new key of the task opens nothing
 
     run(store_dsn, tmp_path / "home", body)
+
+
+@dataclass
+class FileCopies:
+    scratch: Path
+    """A copy of the bytes of a scratch file of the task, as its blocks stay on the disk after the file went."""
+    cache: Cache
+    object_id: str
+    """The cached chunk `<cache>/<object_id>/0`: left in place, as its blocks would be."""
+
+
+async def file_copies(tmp_path: Path, task_id: str, content: bytes) -> FileCopies:
+    """ADR-776 section 4 on files: `content` written as the runner writes a scratch file of the task (a checkpoint's
+    export, `bulkio.scratch_dir` and `FileSink`) and as a cached checkpoint chunk, each read back whole while the
+    task's key exists; a copy of the scratch file's bytes is kept after its directory went. Neither holds `content` in
+    plaintext."""
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    async with bulkio.scratch_dir(disk, task_id) as scratch:
+        async with bulkio.FileSink(scratch / "context.tar") as sink:
+            await sink.write(content)
+        assert b"".join([piece async for piece in bulkio.read_chunks(scratch / "context.tar")]) == content
+        copy = disk / "blocks-of-context.tar"
+        copy.write_bytes((scratch / "context.tar").read_bytes())
+    assert not scratch.exists()
+    cache = Cache(disk / "contexts")
+    object_id = str(uuid7())
+    cache.write_chunk(task_id, object_id, 0, content)
+    assert cache.read_chunk(task_id, object_id, 0) == content
+    for raw in (copy.read_bytes(), (cache.directory(object_id) / "0").read_bytes()):
+        assert content not in raw
+    return FileCopies(copy, cache, object_id)
 
 
 AUDIT = {

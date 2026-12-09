@@ -64,7 +64,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.github import (
     access,
     archives,
@@ -269,7 +269,7 @@ async def _exported(
     there instead of downloading the repository again (HOT-43); `snapshot.sweep` removes them when it never runs."""
     context, op_id = request.context, request.operation.id
     await bulkio.run(snapshot.sweep, context)
-    scratch = await bulkio.run(snapshot.fresh, context, op_id)
+    scratch = await bulkio.run(snapshot.fresh, context, op_id, request.session.task_id)
     try:
         snap = await _export(request, repo, scratch, fmt)
     except BaseException:
@@ -301,12 +301,12 @@ class Workspace:
 def save_workspace(scratch: Path, files: Mapping[str, str], modes: Mapping[str, str | None]) -> None:
     executable = sorted(path for path, mode in modes.items() if mode == gitobj.EXEC_MODE)
     data = {"files": dict(files), "executable": executable}
-    (scratch / WORKSPACE).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+    sealfile.write_bytes(scratch / WORKSPACE, json.dumps(data, sort_keys=True).encode("utf-8"))
 
 
 def load_workspace(scratch: Path) -> Workspace | None:
     try:
-        data = json.loads((scratch / WORKSPACE).read_text(encoding="utf-8"))
+        data = json.loads(sealfile.read_bytes(scratch / WORKSPACE).decode("utf-8"))
         files, executable = data["files"], data["executable"]
     except (OSError, ValueError, TypeError, KeyError):
         return None
@@ -416,25 +416,25 @@ class Store:
     def put(self, data: bytes) -> str:
         sha = gitobj.blob_sha(data, self.fmt)
         if sha not in self.known:
-            self.path(sha).write_bytes(data)
+            sealfile.write_bytes(self.path(sha), data)
             self.known.add(sha)
         return sha
 
     def read(self, sha: str) -> bytes:
-        return self.path(sha).read_bytes()
+        return sealfile.read_bytes(self.path(sha))
 
     def size(self, sha: str) -> int:
-        return self.path(sha).stat().st_size
+        return sealfile.plain_size(self.path(sha))
 
 
 def _take(store: Store, plain: Path, wanted: set[str]) -> None:
     """Store every member of a plain tar whose content has a wanted blob SHA (checked while it is copied)."""
-    with plain.open("rb") as source:
+    with sealfile.open_read(plain) as source:
         for entry in tarsafe.entries(source, limits=checkout.CONTENT_LIMITS, links="refuse", compressed=False):
             if entry.reader is None:
                 continue
             temporary = store.root / ".incoming"
-            with temporary.open("wb") as out:
+            with sealfile.open_write(temporary) as out:
                 sha = _copy(entry.reader, entry.size, out, store.fmt)
             if sha in wanted and sha not in store.known:
                 os.replace(temporary, store.path(sha))
@@ -459,7 +459,9 @@ async def _archive(
     context: Any, github: GitHubClient, repo: str, sha: str, scratch: Path, *, task_id: str | None = None
 ) -> Path:
     """The plain tar of a commit in the scratch directory (`archives.plain`: downloaded once, HOT-52)."""
-    return (await archives.plain(context, github, repo, sha, scratch / f"{sha}.tar", task_id=task_id)).path
+    return (
+        await archives.plain(context, github, repo, sha, snapshot.repository(scratch) / f"{sha}.tar", task_id=task_id)
+    ).path
 
 
 async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
@@ -546,7 +548,7 @@ def write_changes(
     deleted = sorted(set(before.files) - set(files))
     expect = {path: before.files.get(path) for path in [*written, *deleted]}
     listing = json.dumps({"expect": expect, "delete": deleted}, sort_keys=True).encode("utf-8")
-    with target.open("wb") as raw, tarfile.open(fileobj=raw, mode="w|", format=tarfile.PAX_FORMAT) as out:
+    with sealfile.open_write(target) as raw, tarfile.open(fileobj=raw, mode="w|", format=tarfile.PAX_FORMAT) as out:
         out.addfile(tarsafe.member_info(CHANGES, "file", len(listing)), io.BytesIO(listing))
         for path in written:
             data = store.read(files[path])
@@ -598,7 +600,7 @@ def write_import(
     directories = sorted(
         {"/".join(path.split("/")[:depth]) for path in files for depth in range(1, path.count("/") + 1)}
     )
-    with target.open("wb") as raw, tarfile.open(fileobj=raw, mode="w|", format=tarfile.PAX_FORMAT) as out:
+    with sealfile.open_write(target) as raw, tarfile.open(fileobj=raw, mode="w|", format=tarfile.PAX_FORMAT) as out:
         for name in directories:
             out.addfile(tarsafe.member_info(name, "dir", 0))
         for path in sorted(files):
@@ -797,7 +799,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
     # the pre-check's export, when there was one
-    await bulkio.run(scratch.mkdir, mode=0o700, parents=True, exist_ok=True)
+    await bulkio.run(snapshot.ensure, ctx.context, ctx.operation.id, ctx.session.task_id)
     store = await bulkio.run(Store, scratch / "blobs", set(), gitobj.object_format(data["head_sha"]))
     wanted = await bulkio.run(_needed, plan, o, a, b)  # a walk of the whole merged tree
     local = len(wanted & store.known)

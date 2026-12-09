@@ -56,17 +56,17 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import os
 import re
 import secrets
-import tempfile
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, records, resources, sync
@@ -182,46 +182,78 @@ def summarize(tail: str) -> dict[str, int | None] | None:  # noqa: PLR0911 - one
 # -- the host mirror of the output ------------------------------------------------------------------------------------
 
 
+SPOOL_PIECE = 4 * 1024 * 1024
+"""Output bytes the host mirror holds in memory before it writes them as one sealed piece file."""
+
+
 @dataclass
 class Spool:
-    """The run's output mirrored on the host while it runs (HOT-45): the bytes from output offset `start` to `end` in
-    the file `path`, at most about `keep` of the last ones (the front goes once twice as much is there). Bytes that do
-    not continue at `end` are not taken (the answers come from the VM, which the session controls)."""
+    """The run's output mirrored on the host while it runs (HOT-45): the bytes from output offset `start` to `end`, at
+    most about `keep` of the last ones (the front goes once twice as much is there). Bytes that do not continue at
+    `end` are not taken (the answers come from the VM, which the session controls).
+
+    The output is a result of the task, so it never reaches the disk in plaintext (ADR-776 section 4): the newest bytes
+    (at most `SPOOL_PIECE`) stay in memory, the older ones are piece files `<path>.<offset>` sealed with the task's key
+    (`sealfile`, below the run's scratch directory). A sealed file cannot be appended to, so the mirror is a list of
+    such pieces; the front goes a whole piece at a time."""
 
     path: Path
     keep: int
     start: int = 0
     end: int = 0
+    stored: list[tuple[int, Path]] = field(default_factory=list)
+    """The piece files in output order: the offset of each piece's first byte and its file."""
+    tail: bytearray = field(default_factory=bytearray)
+    """The bytes after the last piece file (from `end - len(tail)` to `end`)."""
 
     def add(self, start: int, body: bytes) -> None:
         if start != self.end or not body:
             return
-        with open(self.path, "ab") as sink:
-            sink.write(body)
+        self.tail += body
         self.end += len(body)
+        if len(self.tail) >= SPOOL_PIECE:
+            first = self.end - len(self.tail)
+            piece = self.path.with_name(f"{self.path.name}.{first}")
+            sealfile.write_bytes(piece, bytes(self.tail))
+            self.stored.append((first, piece))
+            self.tail = bytearray()
         if self.end - self.start > 2 * self.keep:
-            with open(self.path, "rb") as source:
-                source.seek(-self.keep, 2)
-                kept = source.read()
-            self.path.write_bytes(kept)
-            self.start = self.end - len(kept)
+            # whole pieces go while the rest still holds `keep` bytes; `start` never lies before `end - keep`
+            while self.stored and self.end - (self.stored[0][0] + self._length(0)) >= self.keep:
+                os.unlink(self.stored.pop(0)[1])
+            self.start = self.end - self.keep
+
+    def _length(self, index: int) -> int:
+        following = self.stored[index + 1][0] if index + 1 < len(self.stored) else self.end - len(self.tail)
+        return following - self.stored[index][0]
+
+    def _read(self, begin: int) -> Iterator[bytes]:
+        """The mirror's bytes from output offset `begin` (at least `start`) to `end`, a piece at a time."""
+        begin = max(begin, self.start)
+        for index, (first, piece) in enumerate(self.stored):
+            if first + self._length(index) <= begin:
+                continue
+            with sealfile.open_read(piece) as source:
+                source.seek(max(0, begin - first))
+                while chunk := source.read(PIECE_BYTES):
+                    yield chunk
+        tail_first = self.end - len(self.tail)
+        if self.tail:
+            yield bytes(self.tail[max(0, begin - tail_first) :])
 
     def last(self, size: int) -> bytes:
         """The last `size` bytes of the mirror (fewer when it holds fewer)."""
         if self.end == self.start:
             return b""
-        with open(self.path, "rb") as source:
-            source.seek(-min(size, self.end - self.start), 2)
-            return source.read()
+        return b"".join(self._read(self.end - size))
 
     async def pieces(self) -> AsyncIterator[bytes]:
         """The kept bytes in pieces of at most `PIECE_BYTES` (the last `keep` of them)."""
         if self.end == self.start:
             return
-        with open(self.path, "rb") as source:
-            source.seek(-min(self.keep, self.end - self.start), 2)
-            while piece := source.read(PIECE_BYTES):
-                yield piece
+        for chunk in self._read(self.end - self.keep):
+            for at in range(0, len(chunk), PIECE_BYTES):
+                yield chunk[at : at + PIECE_BYTES]
 
 
 # -- runs ------------------------------------------------------------------------------------------------------------
@@ -270,7 +302,7 @@ class TestRuns:
         session, params = ctx.session, ctx.params
         size = str(params.get("size", "standard"))
         await self.workvms.check_new(session, size=size)
-        with tempfile.TemporaryDirectory(dir=self.workvms.deps.scratch) as scratch:
+        async with bulkio.scratch_dir(self.workvms.deps.scratch, session.task_id) as scratch:
             exported = Path(scratch) / "export.tar"
             # one export and registration per session at a time: two identical requests arriving together join
             async with self.locks.setdefault(session.id, asyncio.Lock()):

@@ -57,6 +57,7 @@ from typing import IO, Any, BinaryIO, cast
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from agent_runner import sealfile
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto.kdf import hkdf
 from agent_runner.github import gitobj, tarsafe
@@ -432,12 +433,12 @@ def reduce(source: Path, target: Path, bases: Sequence[Base], blobs: Blobs, limi
     """Write the archive `source` without what git holds to `target` (module docstring); the measurement."""
     by_dir = {base.dir: base for base in bases}
     counts = Reduction()
-    with source.open("rb") as first:
+    with sealfile.open_read(source) as first:
         plan = _plan(first, by_dir, limits, counts)
     with (
         blobs.in_use(),
-        source.open("rb") as second,
-        target.open("wb") as out,
+        sealfile.open_read(source) as second,
+        sealfile.open_write(target) as out,
         tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
     ):
         for index, entry in enumerate(tarsafe.entries(second, limits=limits, links="symlinks")):
@@ -602,7 +603,7 @@ class _Unreadable(Exception):
 def expand(source: Path, target: Path, blobs: Blobs, limits: tarsafe.Limits) -> Expanded | None:
     """Write the full archive of a reduced one to `target` (module docstring); None for an archive without `git.json`
     (it is complete as it is). A repository with a blob that is missing or does not read back is left pending."""
-    with source.open("rb") as first:
+    with sealfile.open_read(source) as first:
         repos = read_git(first, limits)
     if repos is None:
         return None
@@ -631,8 +632,8 @@ def _expand(
     )
     complete = {repo["dir"]: repo for repo in repos if repo["dir"] not in waiting}
     with (
-        source.open("rb") as second,
-        target.open("wb") as out,
+        sealfile.open_read(source) as second,
+        sealfile.open_write(target) as out,
         tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
     ):
         writer = _Writer(written)
@@ -652,7 +653,7 @@ def _expand(
 def _held(source: Path, limits: tarsafe.Limits, directories: Sequence[str]) -> dict[str, set[str]]:
     """The paths (in the repository) of the non-directory members the archive holds in each repository directory."""
     found: dict[str, set[str]] = {directory: set() for directory in directories}
-    with source.open("rb") as handle:
+    with sealfile.open_read(source) as handle:
         for entry in tarsafe.entries(handle, limits=limits, links="symlinks"):
             owned = None if entry.kind == "dir" else _owner(entry.path, directories)
             if owned is not None:

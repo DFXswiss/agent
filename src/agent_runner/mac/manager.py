@@ -41,6 +41,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agent_runner import bulkio
 from agent_runner.errors import RunnerError
 from agent_runner.mac import records
 from agent_runner.mac.box import CONTROL_USER, Control, MacError, fingerprint
@@ -907,7 +908,7 @@ class Macs:
 
     async def push(self, env: Any, box: Box, mac: Mac, session: LocalSession, root: str) -> dict[str, int]:
         """Mirror the changed files of the workspace (`root` below it) into `/workspace` of the Mac."""
-        with tempfile.TemporaryDirectory(dir=self.deps.scratch) as scratch:
+        async with bulkio.scratch_dir(self.deps.scratch, session.task_id) as scratch:
             exported = Path(scratch) / "export.tar"
             await export_directory(env, session, root, exported)
             plan = sync.plan_push(
@@ -937,7 +938,7 @@ class Macs:
         if path is None:
             raise CallFailed("params_invalid", "from_vm needs path: a directory of the workspace.")
         root = str(path)
-        with tempfile.TemporaryDirectory(dir=self.deps.scratch) as scratch:
+        async with bulkio.scratch_dir(self.deps.scratch, session.task_id) as scratch:
             packed, workspace, merged = (Path(scratch) / name for name in ("mac.tar", "ws.tar", "merged.tar"))
             result = await self.deps.shell_for(box)(
                 ["sudo", "-n", jobs.HELPER, "pack", root],

@@ -80,7 +80,7 @@ TABLES = {
         "sealed",
         "created_at",
         "pushed_at",
-        "task_tag",  # 0081_sealed_results (ADR-776 section 2a): the digest of the item's task
+        "task_tag",  # 0082_sealed_results (ADR-776 section 2a): the digest of the item's task
     ],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
@@ -199,7 +199,7 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
-        # 0081_sealed_results (ADR-776 section 2a): result and answer sealed with the task's key
+        # 0082_sealed_results (ADR-776 section 2a): result and answer sealed with the task's key
         "result_ct",
         "answer_ct",
     ],
@@ -291,7 +291,7 @@ TABLES = {
         "min_epoch",
         "created_at",
         "held_at",
-        "task_tag",  # 0081_sealed_results
+        "task_tag",  # 0082_sealed_results
     ],
     # 0011 (KOR-23, ADR-052): the operator's token file a session is bound to
     "operator_binding": ["session_id", "file_name", "bound_at"],
@@ -620,12 +620,12 @@ TABLES = {
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
     "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
-    # 0079_task_wipe (ADR-776): the closed tasks whose traces the device has not wiped yet
+    # 0080_task_wipe (ADR-776): the closed tasks whose traces the device has not wiped yet
     "task_wipe": ["task_id", "closed_at", "state", "reason", "attempts", "next_at", "learned"],
     # and the tasks that used each kept GitHub archive and blob (the wipe removes the ones only its task used)
     "github_archive_use": ["name", "task_id"],
     "context_blob_use": ["sha", "task_id"],
-    # 0080_read_refetch (ADR-776): the scopes a wiped task's reads ask the hub for again
+    # 0081_read_refetch (ADR-776): the scopes a wiped task's reads ask the hub for again
     "read_refetch": ["scope_id", "task_tag", "from_seq", "upto_seq", "title_seq", "agent_name_seq"],
     "read_refetch_withdrawn": ["event_tag"],
     "schema_version": ["version", "name", "checksum", "applied_at"],

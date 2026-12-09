@@ -168,7 +168,7 @@ from urllib.parse import quote
 
 from psycopg import AsyncConnection
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import b64u_decode
@@ -688,7 +688,7 @@ async def refresh(
     """The merged files into the workspace and the clean state remembered (module docstring, step 5); False when the
     import failed. `packed`: the tar `packed_import` wrote already."""
     packed = packed if packed is not None else await packed_import(found)
-    size = (await bulkio.run(packed.stat)).st_size
+    size = await bulkio.run(sealfile.plain_size, packed)  # the content of a sealed scratch file
     try:
         guest = await snapshot.guest_for(env, session)
         async with guest, contextlib.aclosing(checkout.chunks(packed)) as stream:
@@ -1492,7 +1492,7 @@ async def _keep(
     if done:
         return outcome
     name = f"keeper-{item.session_id}-{item.number}"
-    scratch = await bulkio.run(snapshot.fresh, env.context, name)
+    scratch = await bulkio.run(snapshot.fresh, env.context, name, session.task_id)
     try:
         outcome, sha, paths, migrations = await act(
             deliverer, session, item, client=client, pull=pull, scratch=scratch, signer=about.signer, widen=about.widen

@@ -59,10 +59,10 @@ async def store_log(
             buffer += data
             while len(buffer) >= runlog.CHUNK_BYTES:
                 piece, buffer = buffer[: runlog.CHUNK_BYTES], buffer[runlog.CHUNK_BYTES :]
-                size += _seal(env, k_log, object_id, piece=piece, hashes=hashes)
+                size += _seal(env, k_log, object_id, task_id=owner.task_id, piece=piece, hashes=hashes)
                 stored += len(piece)
         if buffer:
-            size += _seal(env, k_log, object_id, piece=buffer, hashes=hashes)
+            size += _seal(env, k_log, object_id, task_id=owner.task_id, piece=buffer, hashes=hashes)
             stored += len(buffer)
     except BaseException:
         env.cache.remove(object_id)
@@ -107,9 +107,9 @@ async def store_log(
     return {"object_id": object_id, "bytes": full, "stored_bytes": stored, "truncated": stored < full}
 
 
-def _seal(env: ContextEnv, key: bytes, object_id: str, *, piece: bytes, hashes: list[bytes]) -> int:
+def _seal(env: ContextEnv, key: bytes, object_id: str, *, task_id: str, piece: bytes, hashes: list[bytes]) -> int:
     index = len(hashes)
     chunk = runlog.seal_chunk(key, object_id, index, piece)
-    env.cache.write_chunk(object_id, index, chunk)
+    env.cache.write_chunk(task_id, object_id, index, chunk)
     hashes.append(runlog.chunk_hash(chunk))
     return len(chunk)

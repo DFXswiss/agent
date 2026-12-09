@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 
+from agent_runner import sealfile
 from agent_runner.crypto.ids import uuid7
 from agent_runner.workvm.jobs import WorkVmError
 from tests.platform.runner.credentials.kit import ALICE, Env, make_record, pid
@@ -67,7 +68,8 @@ def pack(
 ) -> Path:
     """A pack tar of `workvm-job pack` holding `files` (and `extra` members its listing does not name)."""
     listing = {"files": sorted(files), "excluded": excluded or [], "executable": []}
-    with tarfile.open(path, mode="w", format=tarfile.PAX_FORMAT) as archive:
+    # sealed below a task's scratch directory, as the work VM shell writes it (`sealfile`)
+    with sealfile.open_write(path) as out, tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as archive:
         data = json.dumps(listing).encode()
         head = tarfile.TarInfo(".workvm-pack.json")
         head.size = len(data)
