@@ -3398,15 +3398,30 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner - for a
   child on another device through the hub and the inbox, below), so
   nothing ties it to its parent's VM. New sandbox,
-  `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
-  session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
-  model of the task when it has one (ADR-641 §2: `model_id_pref` of the parent's entry with `model_required`, later
-  the child's own entry; then required as below), else of the parent. A given `model_id` must be in the catalog of
-  some access kind (`model_not_allowed`) and is then required: the child takes only an access whose catalog allows it
-  (a DeepSeek model: `platform`), under the same class rules; when no allowed access serves it, the operation fails
-  before the start with `model_not_allowed` (or `budget_exceeded`) and a sentence naming the reason - the same for
-  the task's model. A resumed child keeps its requested model (HOT-31); one without a requested model takes the task's
-  model of its entry. Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
+  `depth = parent.depth + 1`, `parent_session_id` set, same task. **Model access and model are the hub's**
+  (KONZEPT E-70, ADR-818 §5 and §10; §10.1): the hub decides them in the transaction that registers the
+  `subagent.request` and names them in the registration answer - `child_access`, the child's access order, and
+  `child_model {model_id, required}`, the model that order was decided for (03-api.md §8.3) -, because the child
+  starts before a device state lists it. The runner keeps both for the child (`model.orders.remember`) and starts
+  it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
+  walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
+  the preference field of the child's start. A given `model_id` must be in the catalog of some access kind (the
+  pre-check of the operation, `model_not_allowed`); the runner sends it with the registration (`child_model`, only
+  to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
+  starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
+  it (`access_refused` `model_not_served`) and never replaces the model. A child that names no model runs the model
+  of the answer: the task's as a required model (ADR-641 §2), else the model of the binding it takes over from its
+  parent (ADR-791 §2), else the owner's default; when nothing of the answer is remembered any more (the device
+  state lists the child already, or the daemon restarted) the model of the child's own entry
+  (`controller.listed_model`), and only without either the model its parent runs, as a preference. The start then
+  fails like every session's: without an order `access_order_missing`; with an order without an access the hub's
+  reason (`model_access_unavailable`, `model_quota_exhausted` - a child never waits for a used-up access at its
+  start); with an order the runner's check refuses, after the hub's next orders (§10.1), `model_access_unavailable`;
+  and a platform start while the organization's daily budget is spent `budget_exceeded` (also the operation's
+  pre-check for a parent on platform access). The operation itself succeeds once the start ran; a child whose start
+  failed is `failed` with that reason. A resumed child keeps its requested model as a required model (HOT-31); one
+  without a requested model takes the model of its entry (the task's as a required model, or the model of its
+  binding). Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
   <task>; answer each instruction of your main agent with your last message of that turn; you keep running and
   receive further instructions until your main agent stops you; you may request further subagents only via

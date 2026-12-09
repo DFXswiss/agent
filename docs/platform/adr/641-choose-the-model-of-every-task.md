@@ -87,7 +87,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    access would offer it, but the caller's access preference `settings.model_access` does not use it: a task walks only
    the accesses of its owner's preference, `auto` all four, `subscription` the own subscription and the pool, `api_key`
    and `platform` only themselves, section 2) or `dfx_setting` (a DFX access, the pool or `platform`, that would offer
-   it but the caller's fallback settings bar, as the runner's crossing rules do, ADR-081 section 1: with an own access
+   it but the caller's fallback settings bar, as the crossing rules of the hub's decision do - `access.barred`, the
+   one implementation the list and the decision share since ADR-818 (the limits the decision reads are the hub's,
+   `hub.access_limit`); before, the runner applied them -, ADR-081 section 1: with an own access
    only with `fallback_own_to_dfx`, after a used-up pool `platform` only with `fallback_operator_to_platform`; a
    task's own consent lifts the first rule for that task, which the organization's list cannot see); per model also the
    result for a picker, computed by the hub ([E-58](../KONZEPT.md#e-58)): `state` (`available`, else `quota_used_up` with

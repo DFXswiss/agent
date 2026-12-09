@@ -14,7 +14,10 @@ organization `orgs` names and the sealed `use` of the record allows, and - a run
 only the one the session's order names (ADR-818 section 5).
 `duplicates` lists the owners whose `CK` the device holds and whose own subscription (the primary record) is an account
 that already is a subscription of one of their organizations (`accounts.duplicate_owners`, ADR-081 section 8): the
-runner skips that own subscription in the selection, so their sessions use the organization's subscription."""
+hub's walk skips that own subscription when it decides a session's access (`agent_hub.models.access.walk`,
+`duplicate`; ADR-818 section 2), so their sessions use the organization's subscription and no order names the
+duplicate. Only a runner from before ADR-818, which still chooses itself, reads the list and skips it in its own
+selection."""
 
 from __future__ import annotations
 

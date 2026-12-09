@@ -613,7 +613,7 @@
             },
             "duplicates": {
               "type": "array",
-              "description": "HOT-39, ADR-081 section 8: owners this device may serve whose own subscription (the primary record) is an account that already is a subscription of one of their organizations; the runner skips that own subscription in the selection",
+              "description": "HOT-39, ADR-081 section 8: owners this device may serve whose own subscription (the primary record) is an account that already is a subscription of one of their organizations; the hub's walk skips that own subscription when it decides a session's access (ADR-818 section 2: agent_hub.models.access.walk, duplicate), so no order names it; only a runner before ADR-818, which chooses itself, reads this list and skips it in its own selection",
               "items": {
                 "$ref": "../common.json#/$defs/uuid"
               },

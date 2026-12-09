@@ -64,11 +64,11 @@
                   "type": "null"
                 }
               ],
-              "description": "the model the hub decided the child's access for: the model the registration named (child_model), else the task's, else the owner's default; null when none of them names one"
+              "description": "the model the child runs: once the order bound the child (an order with an access, ADR-791, ADR-818 section 11) the model of its binding - the model the access was decided for (the registration's child_model, else the task's, else the model of the binding it takes over from its parent, else the owner's default) when the catalog of the ordered kind allows it, else the default of that kind (the platform default for DFX access, null for a subscription or an API key); while the order bound nothing (no access) the model the registration named, else the task's, else the owner's default, null when none of them names one"
             },
             "required": {
               "type": "boolean",
-              "description": "the model is a required model (ADR-641 section 2): the registration's or the task's; false for the owner's default, a preference"
+              "description": "the model is a required model: true for the model of the child's binding (also the owner's default or the parent's bound model, once the order bound the child to it), false when that binding names no model (model_id null); for a child the order bound nothing for (ADR-641 section 2) true for the registration's or the task's model, false for the owner's default, a preference"
             }
           },
           "required": [

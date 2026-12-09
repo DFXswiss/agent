@@ -781,8 +781,12 @@ def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
     the access of the session `session` for (`DECIDED_MODEL`, the columns `decide` reads) and whether it is required.
     The child's runner starts it on exactly that model - the access order was made for it -, as a required model
     where the hub says so, also for a child that names no model itself: the task's model is required for every
-    session of the task (ADR-641 section 2). `model_id` null: neither the request, the task nor the owner names
-    one."""
+    session of the task (ADR-641 section 2). The caller reads it after `decide`, which binds the child with an
+    order that names an access (`bind`): then it is the model of the child's binding (`bound_model`) - the decided
+    model when the catalog of the ordered kind allows it, also the owner's default, and then required; the model of
+    the binding it took over from its parent; else the default of the kind, which is no model (and not required)
+    for a subscription or an API key. `model_id` null otherwise: the order bound nothing, and neither the request,
+    the task nor the owner names a model."""
     row = connection.execute(MODEL_OF, (session,)).fetchone()
     assert row is not None  # the caller created the session in this transaction
     return {"model_id": row[0], "required": bool(row[1])}

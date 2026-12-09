@@ -180,7 +180,10 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   that names none, as a required model (ADR-641 §2, `model.policy.task_model`); so the answer also carries
   `child_model {model_id, required}` next to `child_access`, under the same condition: the model the hub decided
   the child's access for - the request's, else the task's, both required, else the owner's default - and the runner
-  starts the child on it.
+  starts the child on it. The answer is read after the order was recorded: an order with an access binds the child
+  (section 11), and `child_model` then names the model of that binding - required whenever it names a model, so
+  also the owner's default the ordered kind runs and the model of the binding taken over from the parent; no model
+  when the ordered kind (a subscription, an API key) does not run the decided one.
 - **The runner checks, and never chooses** (ADR-090 §3). For an order of `source` `shared` it opens **only the ordered
   record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the
   ordered records it opens only those its live sessions are bound to, to check their sealed use while a gateway
