@@ -1,4 +1,4 @@
-"""MIG-01 for migration 0103_github_delivery_sealed (ADR-798 A1.3a): on the schema of `0100_github_webhooks` with
+"""MIG-01 for migration 0102_github_delivery_sealed (ADR-798 A1.3a): on the schema of `0100_github_webhooks` with
 deliveries stored in the clear it drops the routed columns, keeps every delivery with its event, action and times, and
 rewrites the table, so its file on disk holds none of the values it stored before (`DROP COLUMN` alone only hides a
 column, and the append-only table is never rewritten by an update)."""
