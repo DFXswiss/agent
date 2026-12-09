@@ -1,8 +1,9 @@
 {
-  "ceiling": 14,
+  "ceiling": 19,
   "names": {
     "agent_runner.ci.area": {
-      "KEEP_S": "MQ-09"
+      "KEEP_S": "MQ-09",
+      "LOST_S": "MQ-09"
     },
     "agent_runner.ci.bounds": {
       "LINK_WAIT_S": "MQ-05"
@@ -10,7 +11,11 @@
     "agent_runner.ci.controller": {
       "ENDING_KEEP_S": "MQ-12",
       "LEFTOVER_KEEP_S": "MQ-12",
-      "TICK_S": "MQ-01"
+      "PRIORITY_OTHER": "DW-01",
+      "PRIORITY_RELEASE": "DW-01",
+      "PRIORITY_UNBLOCKS": "DW-01",
+      "TICK_S": "MQ-01",
+      "priority_of": "DW-01"
     },
     "agent_runner.ci.definition": {
       "TIMEOUT_DEFAULT": "MQ-06",

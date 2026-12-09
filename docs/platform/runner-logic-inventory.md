@@ -9,7 +9,7 @@ ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
 that existed before were checked by the guard's scan. The Telegram channel of the hosted orchestrator that `develop`
 added up to ffdd2a3 (#706, `src/agent_runner/telegram/`) was read completely and added
-([additions-telegram.md](runner-logic-inventory/additions-telegram.md), TG-01 to TG-14, package WP-34); the other device code it changed up to then is in [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) (DV-01 to DV-06, mostly the model binding of #791). Owner's decision [E-70](KONZEPT.md#e-70) (2026-12-08):
+([additions-telegram.md](runner-logic-inventory/additions-telegram.md), TG-01 to TG-14, package WP-34); the other device code it changed up to then is in [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) (DV-01 to DV-06, mostly the model binding of #791). The device code `develop` changed up to ceded4c (the GitHub webhooks of #808 and #838, the CI order of #817 and eleven more pull requests) was read as well ([additions-develop-3.md](runner-logic-inventory/additions-develop-3.md), DW-01 to DW-05, and the existing items it extends). Owner's decision [E-70](KONZEPT.md#e-70) (2026-12-08):
 a device of the platform contains no logic beyond carrying out what the hub gives it. Every choice, ranking, estimate,
 fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and
 sent as a result; the device measures and reports, executes and reports back
@@ -57,11 +57,11 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 135 | 10 | 4 | 149 |
-| medium | 189 | 21 | 13 | 223 |
-| low | 80 | 19 | 78 | 177 |
-| total | 404 | 50 | 95 | 549 |
+| medium | 190 | 22 | 13 | 225 |
+| low | 83 | 19 | 78 | 180 |
+| total | 408 | 51 | 95 | 554 |
 
-549 items in 751 modules; 311 modules decide nothing (their line in the module table names why).
+554 items in 753 modules; 312 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -91,7 +91,7 @@ are their own tasks already and only referenced here.
 | [WP-08](runner-logic-inventory/work-packages.md) | Operations: checks, settings, expiry and retry schedule arrive with the operation | 12 | WP-00, ADR-538 P1 (SE-42, SE-64), ADR-538 P4 (SE-40, SE-43, SE-44, SE-46), ADR-538 P7 (SE-41, SE-50, CR-58) | planned |
 | [WP-09](runner-logic-inventory/work-packages.md) | Rights profiles: the hub sends the effective profile, a missing one fails closed | 3 | WP-00, ADR-538 P7 (MI-32) | planned |
 | [WP-10](runner-logic-inventory/work-packages.md) | The guest takes its tools, rights, limits and rules from the session start | 15 | WP-00, WP-06, WP-09, ADR-538 P4 (GU-22, GU-24), ADR-538 P7 (GU-06, GU-07, AG-01) | planned |
-| [WP-11](runner-logic-inventory/work-packages.md) | Checkpoints and restores: the hub holds the ledger and names the object | 19 | WP-06, WP-00, ADR-538 P4 (CT-24), ADR-538 P7 (CT-07, CT-08, CT-09, CT-11, CT-17, CT-18, CT-20) | planned |
+| [WP-11](runner-logic-inventory/work-packages.md) | Checkpoints and restores: the hub holds the ledger and names the object | 20 | WP-06, WP-00, ADR-538 P4 (CT-24), ADR-538 P7 (CT-07, CT-08, CT-09, CT-11, CT-17, CT-18, CT-20) | planned |
 | [WP-12](runner-logic-inventory/work-packages.md) | Working-mode drivers and pings run at the hub | 6 | WP-00, WP-07, ADR-538 P4 (MI-26), ADR-538 P7 (MI-28) | planned |
 | [WP-13](runner-logic-inventory/work-packages.md) | Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions | 5 | WP-00, ADR-538 P4 (MI-22, MI-24) | planned |
 | [WP-14](runner-logic-inventory/work-packages.md) | Billing: the hub attributes runtime and orders every credit stop | 5 | WP-00 | planned |
@@ -100,7 +100,7 @@ are their own tasks already and only referenced here.
 | [WP-17](runner-logic-inventory/work-packages.md) | Outbox and sync: the hub orders every repair; sealing remnants leave the device | 7 | WP-00, WP-11, ADR-538 P4 and P6 (CT-32), ADR-538 P7 (CT-10, CT-29, CT-30) | planned |
 | [WP-18](runner-logic-inventory/work-packages.md) | Platform read tools: scope, projection and limits are decided centrally | 7 | WP-00, ADR-538 P7 | planned |
 | [WP-19](runner-logic-inventory/work-packages.md) | Checks of work VM content: the declared size and the test-run holds are reported as metadata | 4 | WP-00, WP-03, ADR-538 P7 | planned |
-| [WP-20](runner-logic-inventory/work-packages.md) | CI: the central side holds the open heads and hands a device single jobs | 18 | WP-00, WP-LOAD, ADR-538 P4, ADR-538 P7 (MQ-03, MQ-04, MQ-05, MQ-07) | planned |
+| [WP-20](runner-logic-inventory/work-packages.md) | CI: the central side holds the open heads and hands a device single jobs | 19 | WP-00, WP-LOAD, ADR-538 P4, ADR-538 P7 (MQ-03, MQ-04, MQ-05, MQ-07) | planned |
 | [WP-21](runner-logic-inventory/work-packages.md) | Model relay: one central table of limits, exhaustion, budget, catalogue and prices | 22 | WP-25, WP-06, WP-00, WP-22, WP-SUB, ADR-538 P3 | planned |
 | [WP-22](runner-logic-inventory/work-packages.md) | Pausing, continuing and retrying a session for model reasons is ordered by the hub | 4 | WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35) | planned |
 | [WP-23](runner-logic-inventory/work-packages.md) | DFX keys: no device elects itself issuer | 5 | WP-00, ADR-538 P3 | planned |
@@ -108,9 +108,9 @@ are their own tasks already and only referenced here.
 | [WP-25](runner-logic-inventory/work-packages.md) | Logins: program, sandbox, mailbox, time limits and checks are parameters of the request | 15 | WP-00, WP-31, ADR-538 P2, ADR-538 P6 (CR-17, CR-21, CR-26) | planned |
 | [WP-26](runner-logic-inventory/work-packages.md) | GitHub identity and connection: one resolution, made centrally | 31 | WP-00, ADR-538 P4, ADR-538 P5 (GA-34), ADR-538 P6 (GA-26, GA-33, GB-09, GB-10, GB-11) | planned |
 | [WP-27](runner-logic-inventory/work-packages.md) | GitHub workspace transfers: commit, checkout, merge preparation, push and rebase under one rule set | 36 | WP-00, WP-26, WP-28, WP-29, ADR-538 P4, ADR-538 P7 (GA-10) | planned |
-| [WP-28](runner-logic-inventory/work-packages.md) | Branch keeper, conflict watch, moved-target check, outcomes and pull-request links run centrally | 26 | WP-00, WP-07, WP-11, ADR-538 P4 | planned |
+| [WP-28](runner-logic-inventory/work-packages.md) | Branch keeper, conflict watch, moved-target check, outcomes and pull-request links run centrally | 27 | WP-00, WP-07, WP-11, ADR-538 P4 | planned |
 | [WP-29](runner-logic-inventory/work-packages.md) | Merge gate and text rules: the hub holds verdicts, criteria and the rule texts | 10 | WP-00, WP-19, WP-20, ADR-538 P4, ADR-538 P7 (GU-31) | planned |
-| [WP-30](runner-logic-inventory/work-packages.md) | GitHub request budget and answer cache are held once per account | 7 | WP-00, WP-27, ADR-538 P4, ADR-538 P6 (GA-15) | planned |
+| [WP-30](runner-logic-inventory/work-packages.md) | GitHub request budget and answer cache are held once per account | 9 | WP-00, WP-29, WP-27, ADR-538 P4, ADR-538 P6 (GA-15) | planned |
 | [WP-31](runner-logic-inventory/work-packages.md) | Mail, debug sign-in, Pages deployments and released credentials: one central release check | 11 | WP-00, ADR-538 P4, ADR-538 P7 (CR-34, CR-46) | planned |
 | [WP-32](runner-logic-inventory/work-packages.md) | Key, wrap and setting remnants that leave the device with the strip | 8 | WP-16, WP-02, WP-00, ADR-538 P5 (CR-52), ADR-538 P6, ADR-538 P7 (CR-50, CR-57, SE-61) | planned |
 | [WP-33](runner-logic-inventory/work-packages.md) | Organization skill sets: the source, the pin and the read are decided centrally | 3 | WP-00, WP-26, ADR-538 P4, ADR-538 P7 | planned |
@@ -133,13 +133,13 @@ lowers that file's `ceiling` in the same pull request.
   derived from other names (`3 * POLL_S`) or holding a schedule of them (a tuple, list, set or dict, or the `len` or
   `sum` of a name); a `min`/`max` with
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
-  664 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
+  686 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
   the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
   for the credential settings ADR-538 refuses at the strip (the four settings of MI-02 stay with `WP-LOAD.json`);
 - a listed name the scan no longer finds fails (the lists shrink), and each package file holds exactly as many entries
-  as its `ceiling` (391 together today), which only goes down: against the merge base with `origin/develop` an
+  as its `ceiling` (404 together today), which only goes down: against the merge base with `origin/develop` an
   item may have no more entries in all package files together than before (a rename, a move between packages and a
   stricter verdict for a name of `stays.json` or `not-decisions.json` keep the count; a new package file counts too),
   except for a decision the inventory had missed (an entry whose item is new). Each package edits only its own file, so
@@ -339,6 +339,7 @@ covers that.
 | CT-41 | medium | moves | policy-check, threshold, fallback | `src/agent_runner/queries/analysis_api.py` `period` (174), `checked` (238), `audit_row` (299), `_page` (317), `_groups` (326), `_fetch` (333); `src/agent_runner/queries/device_api.py` `task_row` (98), `tasks` (140), `_session` (177), `_operation` (194) | the longest period (92 days), most points and groups, which audit rows and detail values reach the model ("no free text through the audit"), that unknown error codes and model IDs become null, and that a hub `403`/`404` is shown as an empty list. | WP-18 |
 | CT-42 | medium | moves | local-state | `src/agent_runner/queries/tools/list_operations.py` `list_operations` (64-91); `src/agent_runner/queries/tools/get_operation.py` `get_operation` (33-36) | that `list_operations` and `get_operation` know only operations this device registered; one registered on another device is absent or `not_found`. | WP-18 |
 | DV-05 | medium | moves | choose, fallback, local-state | `src/agent_runner/subagents/controller.py` `inherited` (236), `Subagents` start of a child (346-348) | that a child which names no model, in a task without a required model, is bound to its parent's family and model, read from the device's row of the parent and only otherwise from the hub's binding of the parent; a child of an unbound parent is left to bind itself at its first resolution (DV-01). | WP-07 |
+| DW-01 | medium | moves | rank, schedule, policy-check | `src/agent_runner/ci/controller.py` `PRIORITY_RELEASE`, `PRIORITY_UNBLOCKS`, `PRIORITY_OTHER` (163), `UNBLOCKS_LABEL` (165), `UNBLOCKS_TITLE` (166), `priority_of` (170), `Head.order` (288), `Controller.advance` (830-856), `Controller._start` (909); `src/agent_runner/ci/github.py` title and labels of a pull request (104-106) | the order in which reviewed heads take free CI room: a release-rule head first, then a head whose title starts with "Unblocks develop" or that carries the label `unblocks-develop`, then every other head; within a rank, the head whose Review 1 comment this controller found first; once a head finds no room, no later head starts in that tick. | WP-20 |
 | GA-02 | medium | moves | admit, policy-check, fallback, local-state | `src/agent_runner/github/actions.py` `rerun_check` (288), `_own_pull` (271), `rerun` (319) | that a run may be re-run only when it belongs to a pull request of the session's own task and has finished; it looks at this device's operation records first and asks the hub's registrations only when none matches. | WP-27 |
 | GA-05 | medium | moves | choose, fallback, retry-policy, local-state, threshold | `src/agent_runner/github/app.py` `AppTokens.installation` (343), `AppTokens.first` (380), `AppTokens.every` (395), `AppTokens.grant` (407), `refusal` (461), constants (95-96) | the installation of a repository (record entry, else GitHub lookup; "first" installation for a use without repository), how long installations and granted permissions are trusted (1 h), when a token is renewed (5 min before expiry), and one retry of a refused mint with fresh data. | WP-26 |
 | GA-06 | medium | moves | local-state, threshold, schedule | `src/agent_runner/github/archives.py` `plain` (130), `trim` (111), `name_of` (67), constants (40-43) | whether a commit's tarball is downloaded or taken from the device's kept copy, which kept files are evicted (LRU above 8 GiB), and the 512 MiB / 100 000 members refusal (`size_exceeded`). | WP-27 |
@@ -500,6 +501,7 @@ covers that.
 | CT-16 | medium | removed | local-state, admit, threshold | `src/agent_runner/contexts/store.py` `restore_failures` (393), `restore_refused` (403), `mark_restore_failed` (377); `src/agent_runner/contexts/restore.py` `Restorer.restore` (558), `observe` (767) | that a checkpoint is skipped at the next start after a failed start from it and never used again after 2 such failures on this device. | WP-11 |
 | CT-30 | medium | removed | policy-check, admit | `src/agent_runner/sync/reconcile.py` `discardable` (42), `discard` (58), `step` (77) | from its own copy of the membership log that unsent events of a scope are deleted for good. | WP-17 |
 | CT-32 | medium | removed | local-state | `src/agent_runner/sync/ws.py` `features` (112), `FEATURES` (61) | which GitHub connect ways the web offers for this device, from whether `github_oauth_client_id`, `github_client_id` and `operator_github_token_file` are set locally. | WP-17 |
+| DW-02 | medium | removed | schedule, retry-policy, threshold, local-state, policy-check | `src/agent_runner/github/events.py` `PULL_S` (74), `LIVE_S` (75), `REFUSED_S` (76), `KEEPER_MIN_S` (77), `apply` (150), `opens` (209), `route` (217), `pull` (248), `run` (306), `keeper_pause` (318); `src/agent_runner/github/quota.py` `ResponseCache.set_live` (479), `ResponseCache.is_live` (484), `ResponseCache.touch` (466); `src/agent_runner/github/client.py` `GitHubClient._fresh` (577) | that the feed is read on every hint and at least every 60 s, from the feed's current end at a daemon's first read, and not for 3600 s after a `403`; that an owner's hooks count as live for 180 s after an answer, only while this device holds the key of the epoch the hub names and every event of that answer opened (then the fresh windows of GB-29 grow to 600 s); which kept answers an event ends (a `push` all of the repository, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the keeper round early, at least 15 s after the event (GB-40). | WP-30 |
 | GA-43 | medium | removed | measure-decide, schedule | `src/agent_runner/github/keeper.py` `watch` (1168), `_tell_conflict` (1189) | reads GitHub's `mergeable` each round and tells the conflict once per base tip; never merges into a fork. | WP-28 |
 | MI-21 | medium | removed | policy-check, admit | `src/agent_runner/orchestrator/scope.py` `relay_allowed` (31), `ORCHESTRATION_WRITES` (19), `AGENT_ROUTES` (28); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284) | Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, seven named writes); anything else is answered `refused` on the device. | WP-13 |
 | MI-39 | medium | removed | choose, schedule | `src/agent_runner/install/hosttools.py` `ensure` (45); called from `install/root.py` `postinstall` (249), `maintain` (561) | That the host gets the login program binary pinned in the signed manifest, fetched at installation and checked every maintenance run. | WP-32 |
@@ -550,6 +552,9 @@ covers that.
 | CR-46 | low | moves | policy-check, threshold | `src/agent_runner/cfpages/files.py` `plan` (252), `_functions` (218), `_assets` (175), `content_type` (119) | refusal of a wrangler configuration, a `_worker.js`, an incomplete pack; at most 20 000 assets of 25 MiB; which paths are skipped; each asset's content type. | WP-31 |
 | CT-20 | low | moves | policy-check | `src/agent_runner/contexts/archive.py` `_checked_place` (323), `_link_ok` (297), `inspect` (335, 377) | that an archive with a protected workspace name, a link leaving the workspace or a conversation without a complete turn (`context_incomplete`) is never sealed or restored. | WP-11 |
 | CT-43 | low | moves | fallback, policy-check | `src/agent_runner/queries/tools/get_context.py` `agent_fields` (43), `get_context` (79-123) | the agent's name (an automatic name computed from the title when the device holds no `task.agent_name` event), handles from the hub's number and paths, names shown as IDs without the organization level, and limits adapted to the guest's version. | WP-18 |
+| DW-03 | low | moves | schedule, threshold, fallback, measure-decide | `src/agent_runner/github/merge.py` `get_checks` (207-246), `_read_checks` (249), `_draining` (199); `src/agent_runner/github/events.py` `fallback_s` (327), `DRAIN_CHECK_S` (78), `wait` (357), `generation` (334), `sha_generation` (341) | that a waiting `get_checks` reads the checks again after an event of the commit or else after 600 s while the owner is live and 60 s otherwise; that one wait lasts at most 30 s, so a planned restart's drain ends it; that a branch's wait follows a new head when a later read names another commit; and that a commit without checks is `no_checks` only after one read made after the fallback time. | WP-30 |
+| DW-04 | low | moves | local-state, policy-check | `src/agent_runner/github/keeper.py` `moved` (1250), `MOVED` (1243), `watch` (1204-1240); `src/agent_runner/github/watch.py` the link round (1026-1030) | that the conflict of a pull request from a fork is no longer told (the link is reported `checking`) once this device holds a succeeded `github.create_branch` of the task in the repository itself at the pull request's head commit; a new head counts as the old pull request again. | WP-28 |
+| DW-05 | low | moves | admit, local-state, fallback | `src/agent_runner/contexts/checkpoint.py` `_object_limit` (208), `Checkpointer.upload` (490-498), `Checkpointer._send` (531-533); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63) | that after a `quota_exceeded` of scope `object` naming `detail.quota.limit`, every later checkpoint of the same session with a larger sealed size is not sent and ends `refused` (`upload_skipped`), staying only on this device; the first oversized checkpoint of every other session is still sent. | WP-11 |
 | GA-03 | low | moves | threshold, choose | `src/agent_runner/github/actions.py` `get_job_logs` (233), `_failed` (195), constants (75-80); `src/agent_runner/github/joblogs.py` `MARKERS` (64), `Excerpt` (161), constants (38-46) | which runs, jobs and log lines are shown (failure markers, window sizes, byte budgets, which jobs are skipped). | WP-27 |
 | GA-08 | low | moves | retry-policy, fallback | `src/agent_runner/github/branches.py` `create_branch` (54), `resolve` (36) | that `branch_exists` becomes success when this is attempt > 1 and the branch points at the resolved commit; how `from` is read (full SHA as is, short SHA, branch name); creation in the fork with a sync first. | WP-27 |
 | GA-09 | low | moves | fallback | `src/agent_runner/github/checkout.py` `check` (66-74); `src/agent_runner/github/bundle.py` `check` (76-84) | that an absent `ref` means the repository's default branch, and resolves branch, tag or short SHA to one commit that becomes the dedupe field. | WP-27 |
@@ -718,6 +723,7 @@ covers that.
 | VMs, Macs, screens and host | [vm-host.md](runner-logic-inventory/vm-host.md) | 57 |
 | work VMs | [workvm.md](runner-logic-inventory/workvm.md) | 45 |
 | additions for device code develop changed up to ffdd2a3 | [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) | 6 |
+| additions for device code develop changed up to ceded4c | [additions-develop-3.md](runner-logic-inventory/additions-develop-3.md) | 5 |
 | additions for device code develop brought after the inventory | [additions-develop.md](runner-logic-inventory/additions-develop.md) | 4 |
 | additions for the names the guard flags (guest) | [additions-guest.md](runner-logic-inventory/additions-guest.md) | 4 |
 | additions of Review 2 | [additions-review.md](runner-logic-inventory/additions-review.md) | 12 |
@@ -898,9 +904,9 @@ covers that.
 | `src/agent_runner/ci/area.py` | MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17 |
 | `src/agent_runner/ci/attribution.py` | MQ-03 |
 | `src/agent_runner/ci/bounds.py` | MQ-05 |
-| `src/agent_runner/ci/controller.py` | MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18 |
+| `src/agent_runner/ci/controller.py` | DW-01, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18 |
 | `src/agent_runner/ci/definition.py` | MQ-06 |
-| `src/agent_runner/ci/github.py` | MQ-01, MQ-07, MQ-13 |
+| `src/agent_runner/ci/github.py` | DW-01, MQ-01, MQ-07, MQ-13 |
 | `src/agent_runner/ci/install.py` | MQ-19, MQ-20 |
 | `src/agent_runner/ci/link.py` | none - local socket transport |
 | `src/agent_runner/ci/links.py` | MQ-04 |
@@ -913,8 +919,8 @@ covers that.
 | `src/agent_runner/contexts/__init__.py` | none - empty file |
 | `src/agent_runner/contexts/archive.py` | CT-07, CT-20 |
 | `src/agent_runner/contexts/cache.py` | none - file I/O only |
-| `src/agent_runner/contexts/checkpoint.py` | CT-01, CT-02, CT-03, CT-04, CT-05, CT-06, CT-07, CT-10, CT-12, CT-13 |
-| `src/agent_runner/contexts/env.py` | CT-01, CT-03, CT-13, CT-14 |
+| `src/agent_runner/contexts/checkpoint.py` | CT-01, CT-02, CT-03, CT-04, CT-05, CT-06, CT-07, CT-10, CT-12, CT-13, DW-05 |
+| `src/agent_runner/contexts/env.py` | CT-01, CT-03, CT-13, CT-14, DW-05 |
 | `src/agent_runner/contexts/gitpart.py` | CT-08, CT-09 |
 | `src/agent_runner/contexts/gittree.py` | CT-24 |
 | `src/agent_runner/contexts/involvement.py` | CT-22 |
@@ -1021,24 +1027,26 @@ covers that.
 | `src/agent_runner/github/branches.py` | GA-08 |
 | `src/agent_runner/github/bundle.py` | GA-09, GA-10 |
 | `src/agent_runner/github/checkout.py` | GA-09, GA-10, GA-11 |
-| `src/agent_runner/github/client.py` | GA-12, GA-13, GA-14, GA-15 |
+| `src/agent_runner/github/client.py` | DW-02, GA-12, GA-13, GA-14, GA-15 |
 | `src/agent_runner/github/comments.py` | GA-01 |
 | `src/agent_runner/github/commit.py` | GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22 |
 | `src/agent_runner/github/connect_store.py` | GA-23 |
 | `src/agent_runner/github/connection.py` | GA-24 |
 | `src/agent_runner/github/device_flow.py` | GA-25, GA-26, GA-27, GA-28 |
+| `src/agent_runner/github/events.py` | DW-02, DW-03 |
 | `src/agent_runner/github/executors.py` | none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4) |
 | `src/agent_runner/github/fork.py` | GA-29 |
 | `src/agent_runner/github/gitobj.py` | none - hashing and parsing |
 | `src/agent_runner/github/gitwire.py` | none - wire parsing only |
 | `src/agent_runner/github/heavy.py` | none - docstring only, removed |
+| `src/agent_runner/github/hints.py` | none - routes the content-free hint `github_events` to the feed task |
 | `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36 |
 | `src/agent_runner/github/issues.py` | GA-37 |
 | `src/agent_runner/github/joblogs.py` | GA-03 |
-| `src/agent_runner/github/keeper.py` | GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44 |
+| `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44 |
 | `src/agent_runner/github/keeper_migrations.py` | GA-45 |
 | `src/agent_runner/github/listing.py` | GA-46 |
-| `src/agent_runner/github/merge.py` | GA-47, GA-48, GA-49, GA-50 |
+| `src/agent_runner/github/merge.py` | DW-03, GA-47, GA-48, GA-49, GA-50 |
 | `src/agent_runner/github/merge3.py` | GA-51 |
 | `src/agent_runner/github/merge_base.py` | GA-52, GA-53, GA-54 |
 | `src/agent_runner/github/merge_commit.py` | GB-01 |
@@ -1058,7 +1066,7 @@ covers that.
 | `src/agent_runner/github/pullbatch.py` | none - batches the keeper's GitHub reads, transport |
 | `src/agent_runner/github/pulls.py` | GB-17, GB-23, GB-24, GB-25 |
 | `src/agent_runner/github/push.py` | GB-17, GB-26, GB-27 |
-| `src/agent_runner/github/quota.py` | GB-28, GB-29, GB-30 |
+| `src/agent_runner/github/quota.py` | DW-02, GB-28, GB-29, GB-30 |
 | `src/agent_runner/github/reach.py` | GB-31 |
 | `src/agent_runner/github/rebase.py` | GB-32, GB-33 |
 | `src/agent_runner/github/reconcile.py` | GB-34, GB-35 |
@@ -1073,7 +1081,7 @@ covers that.
 | `src/agent_runner/github/text_gate.py` | GB-41, GB-43 |
 | `src/agent_runner/github/text_rules.py` | GB-42 |
 | `src/agent_runner/github/vendor_names.py` | GB-43 |
-| `src/agent_runner/github/watch.py` | GB-44, GB-45, GB-46, GB-47, GB-48, GB-49 |
+| `src/agent_runner/github/watch.py` | DW-04, GB-44, GB-45, GB-46, GB-47, GB-48, GB-49 |
 | `src/agent_runner/guestlink/__init__.py` | none - docstring only |
 | `src/agent_runner/guestlink/client.py` | none - transport and parsing |
 | `src/agent_runner/guestlink/cursor.py` | none - cursor persistence only |

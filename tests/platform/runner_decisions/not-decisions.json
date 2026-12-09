@@ -134,6 +134,10 @@
       "TIMEOUT_S": "transport",
       "UPLOAD_PACK_TIMEOUT_S": "transport"
     },
+    "agent_runner.github.quota": {
+      "Meter.fallback": "format",
+      "ResponseCache.fallback": "format"
+    },
     "agent_runner.github.watch": {
       "Link.candidate_key": "format"
     },
@@ -311,7 +315,14 @@
       "CAP_S": "transport"
     },
     "agent_runner.sync.http": {
+      "BULK_DEADLINE_S": "transport",
+      "CLOSE_WAIT_S": "transport",
+      "CONTROL_DEADLINE_S": "transport",
+      "HEAL_AFTER_S": "transport",
       "KEEPALIVE_EXPIRY_S": "transport",
+      "PROBE_DEADLINE_S": "transport",
+      "PROBE_EVERY_S": "transport",
+      "QUIET_S": "transport",
       "REQUEST_TIMEOUT_S": "transport",
       "RETRY_AFTER_MAX_S": "transport",
       "TIME_WINDOW_S": "crypto",

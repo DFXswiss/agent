@@ -1,5 +1,5 @@
 {
-  "ceiling": 10,
+  "ceiling": 17,
   "names": {
     "agent_runner.github.client": {
       "DEFAULT_RETRY_AFTER_S": "GA-12",
@@ -8,9 +8,18 @@
       "RETRY_AFTER_MAX_S": "GA-12",
       "RateGate.budget": "GA-12"
     },
+    "agent_runner.github.events": {
+      "DRAIN_CHECK_S": "DW-03",
+      "KEEPER_MIN_S": "DW-02",
+      "LIVE_S": "DW-02",
+      "PULL_S": "DW-02",
+      "REFUSED_S": "DW-02",
+      "fallback_s": "DW-03"
+    },
     "agent_runner.github.quota": {
       "DEFAULT_WAIT_S": "GB-30",
       "FRESH_CHECKS_S": "GB-29",
+      "FRESH_LIVE_S": "GB-29",
       "FRESH_REPO_S": "GB-29",
       "RESERVE_SHARE": "GB-28",
       "WINDOW_S": "GB-28"
