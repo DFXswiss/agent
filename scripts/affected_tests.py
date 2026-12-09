@@ -98,17 +98,18 @@ WHOLE_READ = ("contracts", "images")
 DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh", ".in")
 """Source files besides modules that can name other files (`ORIGIN.json` names the hub files the runner copies)."""
 DATA_LIMIT = 1_000_000
-SHARD_SECONDS = 675.0
+SHARD_SECONDS = 490.0
 """The measured worker-seconds of `tests/platform/shard_seconds.json` (under coverage, `scripts/pytest_shard.py`) one
-platform shard may hold. On GitHub's runners the tests of a shard took about 112 s + 0.313 s per worker-second (fit on
-the passing shards of the push run of 8 December; 0.442 s per worker-second without the fixed part), so 675 stay under
-324 s either way: 10 % below the 360 s of tests the 9-minute job leaves after about 2.5 minutes of setup."""
-SHARDS = 19
+platform shard may hold. GitHub's runners differ in speed by up to 1.8 times: in the pull request run of 9 December
+(48185335087, nineteen shards dealt by the table of 8 December) a shard of 589 worker-seconds (by the table renewed that
+day) took 467 s of tests and ran out of its 9 minutes, one of 611 took 305 s, and one of 887 passed. 490 stay within the
+390 s of tests the 9-minute job leaves after about 2.5 minutes of setup also at the slowest rate seen, 0.793 s per
+worker-second (388 s); on the 8 December fit (112 s + 0.313 s per worker-second) they take about 265 s."""
+SHARDS = 28
 """The shards of the whole platform suite (`.github/workflows/platform-runner.yml`: a push, and every run that tests
-everything): the fewest that keep each shard of the committed table within `SHARD_SECONDS` (668 worker-seconds each,
-about 321 s of tests on GitHub's runners; eighteen would hold 705, about 333 s). It is also the most a pull request
-gets. A full run then starts more jobs than the organization's 20 concurrent GitHub jobs; the rest wait for a runner,
-which no job's time limit counts (ADR-552)."""
+everything): the fewest that keep each shard of the committed table within `SHARD_SECONDS` (483 worker-seconds each;
+twenty-seven would hold 501). It is also the most a pull request gets. A full run then starts more jobs than the
+organization's 20 concurrent GitHub jobs; the rest wait for a runner, which no job's time limit counts (ADR-552)."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (

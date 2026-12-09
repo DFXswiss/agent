@@ -104,7 +104,7 @@ def test_the_command_reads_the_change_against_the_target_branch(
         "guest_linux=true\n"
     )
     # the whole suite in as many shards as its measured seconds need (scripts/affected_tests.py, SHARD_SECONDS)
-    assert SHARDS == 19
+    assert SHARDS == 28
     # a pull request the selection cannot narrow runs everything, with the whole coverage gate
     (root / "pyproject.toml").write_text("")
     _git(root, "add", ".")
