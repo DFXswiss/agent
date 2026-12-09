@@ -5,7 +5,8 @@
 one GitHub page, `next_page` from the `Link` header (`pages.next_page`). Each entry carries number, title (cut to 1024
 characters, `truncated`), state, draft, author, the head and base branch names, the times and the URL; an entry that
 does not fit the contract (e.g. a head branch name outside the branch rules) is left out (`truncated`). The result
-stays within 200 KiB of body JSON (`pages.fit`). Read the files and comments of one with `github.get_pull_request`.
+stays within 200 KiB of body JSON (`pages.fit`). Read the files and comments of one with `github.get_pull_request`
+with `brief: false`.
 """
 
 from __future__ import annotations
