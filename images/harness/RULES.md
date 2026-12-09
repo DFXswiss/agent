@@ -182,10 +182,9 @@ Operation types and parameter examples:
   back with `workvm_sync` direction `from_vm`). Where you need real Git - a clean
   checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
   `github.bundle` (below) instead.
-- `github.get_pull_request` – read a pull request with its files and comments; with `"brief": true` (as below) only its
-  state, draft, head, base, `mergeable` and the state of the head's checks (use it to read the head or whether it
-  merges; the full answer of a large pull request is too long to read; leave `brief` out for files and comments):
-  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "brief": true}}`
+- `github.get_pull_request` – read a pull request: its state, draft, head, base, `mergeable` and the state of the head's
+  checks; `"brief": false` adds body, files and comments (long for a large pull request: only when you need them):
+  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
   `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
   When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,
@@ -422,7 +421,7 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   configuration sets `public_ci_on_github`; until then the repository's other waivers apply (for example the author's
   write access), and its GitHub checks stay required in every case.
 - Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA and
-  `wait_seconds`, or `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
+  `wait_seconds`, or `github.get_pull_request`. Their result is the evidence: name it in a review verdict as evidence of kind
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
   request from a fork wait for the repository's approval. Never run them in a work VM instead. A held run of

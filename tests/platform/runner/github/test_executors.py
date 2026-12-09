@@ -20,7 +20,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, merge, pulls, repos, text_gate
+from agent_runner.github import branches, comments, merge, pulls, quota, repos, text_gate
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -157,7 +157,7 @@ def test_list_repositories_leaves_out_entries_outside_the_contract(store_dsn: st
 
 def test_get_pull_request_returns_the_pull_request_files_and_comments(store_dsn: str, github: GitHub) -> None:
     async def body(env: Env) -> None:
-        result = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1})
+        result = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1, "brief": False})
         assert (result["number"], result["title"], result["state"], result["draft"]) == (1, "Feature", "open", False)
         assert result["head"]["ref"] == "feature"
         assert result["base"]["ref"] == "main"
@@ -217,13 +217,14 @@ def test_get_pull_request_cuts_to_the_contract_and_the_event_budget(
     monkeypatch.setattr(pulls, "RESULT_BUDGET", 600_000)
     monkeypatch.setattr(pulls, "PATCH_LIMIT", 100)
     monkeypatch.setattr(pulls, "MAX_FILES", 5)
+    full = {"repo": "o/r", "number": 5, "brief": False}
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
             env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
-            result = await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": "o/r", "number": 5}))
+            result = await EXECUTORS["github.get_pull_request"](context_for(env, full))
             result_ok("github.get_pull_request", result)
             assert len(result["title"]) == 1024
             assert len(result["body"]) == 262144
@@ -234,11 +235,11 @@ def test_get_pull_request_cuts_to_the_contract_and_the_event_budget(
             assert result["truncated"] is True
             pull.update(state="merged")
             with pytest.raises(OperationFailed) as invalid:
-                await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": "o/r", "number": 5}))
+                await EXECUTORS["github.get_pull_request"](context_for(env, full))
             assert invalid.value.code == "upstream_error"
             pull.update(state="open", head={"ref": "-bad", "sha": "a" * 40})
             with pytest.raises(OperationFailed):
-                await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": "o/r", "number": 5}))
+                await EXECUTORS["github.get_pull_request"](context_for(env, full))
 
     asyncio.run(main())
 
@@ -276,7 +277,7 @@ def test_get_pull_request_fits_a_large_pull_request_into_one_event(store_dsn: st
             env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
-            result = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9})
+            result = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9, "brief": False})
             assert len(body_json(result)) <= pulls.RESULT_BUDGET
             assert result["truncated"] is True
             assert result["comments"] == []  # newest comments go first, then files, then the body
@@ -284,14 +285,14 @@ def test_get_pull_request_fits_a_large_pull_request_into_one_event(store_dsn: st
             assert 0 < len(result["body"]) < 150000
             comments_page[:] = comments_page[:20]
             pull["body"] = "short"
-            fitted = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9})
+            fitted = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9, "brief": False})
             assert len(body_json(fitted)) <= pulls.RESULT_BUDGET
             assert len(fitted["comments"]) == 20
             assert 0 < sum("patch" in f for f in fitted["files"]) < 300
             pull["title"] = "t" * 1000
             pull["body"] = "b" * 262144
             files[:] = [{**f, "filename": "x" * 4000 + str(n)} for n, f in enumerate(files[:60])]
-            squeezed = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9})
+            squeezed = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9, "brief": False})
             assert len(body_json(squeezed)) <= pulls.RESULT_BUDGET
 
     asyncio.run(main())
@@ -682,11 +683,11 @@ def test_the_modules_expose_their_executors() -> None:
 
 
 def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store_dsn: str, github: GitHub) -> None:
-    """`brief: true` (HOT-52): no body, files or comments - the answer of any pull request stays small enough to
-    read - but the head, `mergeable` and the state of the head's checks."""
+    """Without `brief`, the default (HOT-52): no body, files or comments - the answer of any pull request stays small
+    enough to read - but the head, `mergeable` and the state of the head's checks."""
 
     async def body(env: Env) -> None:
-        result = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1, "brief": True})
+        result = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1})
         result_ok("github.get_pull_request", result)
         assert (result["brief"], result["body"], result["files"], result["comments"]) == (True, None, [], [])
         assert (result["number"], result["state"], result["draft"], result["head"]["ref"]) == (
@@ -723,6 +724,7 @@ def test_a_brief_pull_request_names_its_checks_and_goes_without_them_when_github
     async def body(env: Env) -> None:
         result = await execute(env, "github.get_pull_request", params)
         assert (result["head"]["sha"], result["checks"], result["truncated"]) == (head, {"state": "failure"}, False)
+        github.clock.now += quota.FRESH_CHECKS_S  # ADR-798: the kept checks answer ends, the next read asks GitHub
         github.faults({"route": CHECK_RUNS, "kind": "error", "status": 502, "times": 1})
         failed = await fails(env, "github.get_pull_request", params)
         assert (failed.code, failed.retryable) == ("upstream_error", True)

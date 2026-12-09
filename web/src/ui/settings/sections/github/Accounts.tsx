@@ -8,7 +8,12 @@
 // as text only.
 import { useState } from 'react';
 import { loadGithub } from '../../../../core/github/connection';
-import { type GithubIdentity, makePrimary, removeIdentity } from '../../../../core/github/identities';
+import {
+  type CompanyIdentity,
+  type GithubIdentity,
+  makePrimary,
+  removeIdentity,
+} from '../../../../core/github/identities';
 import { ReleaseNotMoved } from '../../../../core/github/release';
 import { useReleasable, WorkgroupLabel } from '../../ReleaseChoice';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -29,7 +34,11 @@ type Open =
   | { readonly kind: 'remove'; readonly identity: GithubIdentity }
   | null;
 
-function Details({ identity }: { readonly identity: GithubIdentity }) {
+/** An identity of a user: verified or not verifiable, never a company account (`loadIdentities`: those are the
+ *  organization's). */
+type OwnIdentity = Exclude<GithubIdentity, CompanyIdentity>;
+
+function Details({ identity }: { readonly identity: OwnIdentity }) {
   const { t, error } = useI18n();
   const date = useDate();
   if (identity.status === 'unverifiable') {
@@ -41,7 +50,6 @@ function Details({ identity }: { readonly identity: GithubIdentity }) {
       </p>
     );
   }
-  if (identity.status !== 'verified') return null;
   const { account } = identity;
   return (
     <ul className="flex flex-col text-sm text-gray-700">
@@ -74,7 +82,10 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
   const [notMoved, setNotMoved] = useState<readonly string[] | null>(null);
   const releasable = useReleasable();
   const userId = useStore((current) => current.me.userId, app.store);
-  const own = state.identities.filter((item) => item.ownerKind === 'user' && item.ownerId === userId);
+  // the user's own: every identity but the company accounts (only those are owned by the organization) of this user
+  const own = state.identities.filter(
+    (item): item is OwnIdentity => item.status !== 'company' && item.ownerId === userId,
+  );
   const refresh = () => {
     setOpen(null);
     reload();

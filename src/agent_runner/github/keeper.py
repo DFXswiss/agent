@@ -281,7 +281,7 @@ TEXTS = {
         " part of your work, with a signed merge commit of {base} into the branch, never with a rebase or a forced"
         " push. The platform writes no merge commit into a fork, so first move the pull request into {repo}:"
         " github.create_branch in {repo} with a new branch name (not {branch}, which the fork's pull request holds)"
-        " from the head commit of pull request #{number} (github.get_pull_request with brief: true names it),"
+        " from the head commit of pull request #{number} (github.get_pull_request names it),"
         " github.create_pull_request from that new branch as a draft whose text names #{number}, and a github.comment"
         " on #{number} that it moved (a person closes it). If the result of github.create_branch names a fork, the"
         " GitHub account of this task may not write to {repo}: ask the person with human.question to give it write"
