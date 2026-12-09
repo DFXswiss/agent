@@ -318,8 +318,8 @@ reserve, `mem_state` and `mem_alarms` stay in the raw samples only (judgements o
 `job_memory` (JOB-TIMELINE, same migration; (`device_id`, `job_id`) PK; `run_id` `tr-…` NULL, `workvm_id`,
 `session_id`, `started_at`, `ended_at`, `interval_ms`, `step_ms`, `peak_bytes` NULL, `oom_kills` NULL, `samples` jsonb
 `[[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]]` with the memory pressures in
-percent 0..100, `received_at`) is the memory and CPU timeline of one ended job of a work VM, kept (E-66: the writer may only read
-and insert; 08-monitoring.md section 4.1).
+percent 0..100, `received_at`) is the memory and CPU timeline of one ended job of a work VM, kept (E-66: the writer
+may only read and insert; 08-monitoring.md section 4.1).
 
 ### 2.9 Audit and read log
 

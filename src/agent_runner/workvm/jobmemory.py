@@ -7,9 +7,10 @@ not take in time, a last point at the exit, and the cgroup's `memory.peak` and `
 costs the job nothing the runner does: the runner reads the finished timeline once, after the job ended (`workvm-job
 memory ID`, `fetch`), never while it runs.
 
-`remember` reads it and hands the outbox item `job_memory` to `report` (the hub keeps it, E-66): the job (`job_id`), the test run it belongs to (`run_id`, `tr-...`, else null), the work VM, the session, the
-job's own start and end (`item`: the helper's times when they fit the runner's window of the job), `interval_ms`,
-`step_ms` (larger than the interval when the helper folded a long timeline), `peak_bytes`, `oom_kills` and
+`remember` reads it and hands the outbox item `job_memory` to `report` (the hub keeps it, E-66): the job (`job_id`),
+the test run it belongs to (`run_id`, `tr-...`, else null), the work VM, the session, the job's own start and end
+(`item`: the helper's times when they fit the runner's window of the job), `interval_ms`, `step_ms` (larger than the
+interval when the helper folded a long timeline), `peak_bytes`, `oom_kills` and
 `samples` = `[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` (the last one the
 job's CPU time so far, JOB-TIMELINE) with null values for a missed point - never filled in, never 0. The VM's root is
 the session, so the answer is untrusted: anything outside that format (`parse`) is no timeline. A job of an older

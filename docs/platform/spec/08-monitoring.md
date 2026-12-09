@@ -232,10 +232,10 @@ of a busy VM.
 The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,
 up to that moment - and sends it as the outbox item `job_memory`; the hub keeps it in `job_memory` and deletes no
-timeline (E-66). A job of an older work image has no timeline (logged as `runner.workvm job_memory_missing`), and so has a job
-whose work VM's alarm is raised or that did not answer for the job at its teardown (`reason=unresponsive`: its teardown
-does not ask it again, HOT-45). The job's start and end on the VM's clock anchor the timeline only as a pair, when both
-lie within the runner's window of the job widened by one minute; otherwise that window. Read it with
+timeline (E-66). A job of an older work image has no timeline (logged as `runner.workvm job_memory_missing`), and so
+has a job whose work VM's alarm is raised or that did not answer for the job at its teardown (`reason=unresponsive`:
+its teardown does not ask it again, HOT-45). The job's start and end on the VM's clock anchor the timeline only as a
+pair, when both lie within the runner's window of the job widened by one minute; otherwise that window. Read it with
 `GET /v1/monitoring/job?id=<tr-…|j-…>` (03-api.md §4.11), `agent-platform test show <tr-…|j-…>` (its `memory`, with the
 hub's summary) and in the web on the card of an ended test run and of an ended work VM job (`workvm.run`) and on the
 row of an ended CI check in the task tab "CI", with charts of the job's memory, the VM's memory pressure and the job's
