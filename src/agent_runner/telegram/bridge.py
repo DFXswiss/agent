@@ -97,7 +97,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, inbound, mirror, store
 from agent_runner.telegram.bot import Bot, Revoked
-from agent_runner.telegram.client import TelegramClient, TelegramError
+from agent_runner.telegram.client import UPDATE_LIMIT, AnswerTooLarge, TelegramClient, TelegramError
 from agent_runner.telegram.forms import COUNTER_WINDOW_S
 
 POLL_TIMEOUT_S = 25
@@ -275,7 +275,7 @@ async def _acknowledge(context: Any, owner: str, client: TelegramClient, offset:
     that no longer serves the owner never sends (module docstring). Its answer is not handled (the next long poll gets
     the same updates again); a failure is logged, and the next `getUpdates` confirms the offset again."""
     try:
-        await client.get_updates(offset, 0)
+        await client.get_updates(offset, 0, limit=1)  # its answer is not read: one update at most
     except TelegramError as error:
         inbound.log_line(context, f"acknowledge_failed owner={owner} kind={error.kind}")
 
@@ -302,10 +302,9 @@ async def _pass(
     wait = await serving(context, owner, backoff)
     if wait is not None:
         return wait
-    try:
-        answer = await client.get_updates(poll.update_offset, POLL_TIMEOUT_S)
-    except TelegramError as error:
-        return await _failed(context, owner, error, backoff)
+    answer = await _long_poll(context, owner, client, poll.update_offset, backoff)
+    if isinstance(answer, float):  # failed, or an update too large to read skipped: the wait
+        return answer
     backoff.reset()
     async with session(context.pool) as conn:
         await store.set_state(conn, owner, "ok")
@@ -333,6 +332,45 @@ async def _pass(
         # into the row since it was read above), never with the one read before it
         current = sent[0]
     return await _settle_updates(context, owner, current, found, client, updates=updates)
+
+
+async def _long_poll(
+    context: Any, owner: str, client: TelegramClient, offset: int, backoff: Backoff
+) -> list[dict[str, Any]] | float:
+    """The long poll's updates (at most `client.UPDATE_LIMIT`), or the wait after a failure (`_failed`) or after an
+    update skipped (`_skip`). An answer over `client.MAX_BODY_BYTES` all the same (updates of long texts in escaped
+    JSON, replies with the replied-to message) is asked again for one update, so the updates go on one by one; when that
+    one update alone is over the cap, it is skipped by its `update_id` (read from the answer's start), so no sender can
+    block the channel with updates too large to read. Without a readable `update_id` it stays `invalid` (the backoff of
+    an answer of the wrong form)."""
+    try:
+        try:
+            return await client.get_updates(offset, POLL_TIMEOUT_S)
+        except AnswerTooLarge:
+            inbound.log_line(context, f"updates_too_large owner={owner} limit={UPDATE_LIMIT}")
+        try:
+            return await client.get_updates(offset, 0, limit=1)
+        except AnswerTooLarge as large:
+            if large.first_update_id is None:
+                raise
+            skipped = large.first_update_id
+    except TelegramError as error:
+        return await _failed(context, owner, error, backoff)
+    return await _skip(context, owner, client, backoff, skipped)
+
+
+async def _skip(context: Any, owner: str, client: TelegramClient, backoff: Backoff, update_id: int) -> float:
+    """Confirm the update `update_id`, too large to read, without handling it (`_long_poll`), once the hub still names
+    this device's session (as for every confirmation, `serving`): the offset goes one above it, here and at Telegram
+    (`_acknowledge`). Its sender is not told: its chat is in the part of the answer that is not read."""
+    wait = await serving(context, owner, backoff)
+    if wait is not None:
+        return wait
+    inbound.log_line(context, f"update_skipped owner={owner} update_id={update_id} reason=too_large")
+    async with session(context.pool) as conn:
+        await store.confirm(conn, owner, update_id + 1)
+    await _acknowledge(context, owner, client, update_id + 1)
+    return 0.0
 
 
 def _renumbered(answer: list[dict[str, Any]], offset: int) -> bool:
@@ -662,8 +700,12 @@ class Bridge:
 
     async def align(self) -> None:
         """Start the tasks of the owners served here, stop those of the others (the reconcile step and the bridge's
-        own tick both call it; one at a time)."""
+        own tick both call it; one at a time). Once the daemon stops (`context.stopping`), nothing starts: a reconcile
+        run after `run` stopped every owner's tasks starts none again."""
         async with self.aligning:
+            stopping: asyncio.Event | None = getattr(self.context, "stopping", None)
+            if stopping is not None and stopping.is_set():
+                return
             wanted = set(await targets(self.context))
             for owner in sorted(set(self.tasks) - wanted):
                 await self.stop(owner)
@@ -729,7 +771,8 @@ class Bridge:
             await store.prune_out(conn)
 
     async def run(self) -> None:
-        """Align the owners every `TICK_S` until the daemon stops, then stop every owner's tasks."""
+        """Align the owners every `TICK_S` until the daemon stops, then stop every owner's tasks - under the lock of
+        `align`, so an alignment that runs meanwhile (the reconcile step) has ended first and none starts after it."""
         stopping: asyncio.Event = self.context.stopping
         try:
             while not stopping.is_set():
@@ -740,8 +783,9 @@ class Bridge:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stopping.wait(), timeout=TICK_S)
         finally:
-            for owner in sorted(self.tasks):
-                await self.stop(owner)
+            async with self.aligning:
+                for owner in sorted(self.tasks):
+                    await self.stop(owner)
 
 
 def bridge_for(context: Any) -> Bridge:

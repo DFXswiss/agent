@@ -19,7 +19,7 @@
   "unverifiable.action": "Verbinde den Bot neu oder trenne ihn.",
   "status.title": "Zustand",
   "status.none": "Die Plattform hat noch keinen Zustand dieses Bots gemeldet.",
-  "status.unchecked": "Wartet auf die Prüfung: das Gerät des Orchestrators prüft das Token bei Telegram.",
+  "status.unchecked": "Wartet auf die Prüfung: Das Gerät des Orchestrators prüft das Token bei Telegram.",
   "status.ok": "Verbunden: Der Bot empfängt die Nachrichten verknüpfter Konten.",
   "status.token_revoked": "Telegram akzeptiert das Token nicht mehr. Erstelle mit @BotFather ein neues Token und verbinde den Bot neu.",
   "status.conflict": "Ein anderes Programm liest die Nachrichten dieses Bots. Beende es oder erstelle einen Bot nur für den Orchestrator.",

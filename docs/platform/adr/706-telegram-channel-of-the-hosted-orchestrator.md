@@ -114,8 +114,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   -, one open request per user; the
   hosted orchestrator's agent never reaches the route (§7): `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
   the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10), sealed to that device (`04-crypto.md` §4.5) with
-  `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser or the agent tool
-  that drew it except in the deep link the user opens.
+  `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself goes to no server of the platform: the
+  browser shows it with the deep link; the agent tool gives it only in its answer, named in `secret_fields` (`code`,
+  `send`, `link`, the guide's "Secrets and codes") and never on stderr, for the user, who sends it to the bot from the
+  Telegram account to link.
 - The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
   runner compares the hash of the received code with `code_hash` in constant time; on a match it writes the record's
   next version with the account (`user_id`, `chat_id`, `linked_at`) added and answers the request. It writes that
@@ -149,7 +151,11 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   Telegram by long polling
   (`getUpdates`); it never registers a webhook (the runner has no inbound port, and a webhook to the hub would put the
   text at the hub). It takes only `message` updates with text from a private chat whose sender is a linked account
-  and not a bot, and that are not forwarded (§1).
+  and not a bot, and that are not forwarded (§1). A long poll asks for at most 20 updates (`limit`), so its answer
+  stays well below the client's 4 MiB cap even for long texts in escaped JSON and replies that carry the replied-to
+  message; an answer over the cap all the same is asked again for one update, and one update alone over the cap is
+  skipped (its `update_id` confirmed without handling it, after the hub's check; its sender is not told, as its chat
+  is in the part not read), so no stranger blocks the channel with updates too large to read.
 - The hub decides which device polls and for which session: right before every `getUpdates`, and again before it
   handles the updates a long poll returned, the runner sends its status with the session it serves (`PUT
   /v1/device/telegram/{owner}` `{session_id, ...}`, §6; an unchanged status writes nothing, and its only audit row is the request pipeline's
@@ -388,7 +394,11 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   confirmed or refused the token, two users may hold an unconfirmed row of one bot, and of two users who both hold a
   bot's real token the first confirmed claim wins (the other's report `ok` is `409 id_conflict` (`bot_in_use`)). A device that reports
   `ok` for a token it never checked is outside this rule: a device acts for its operator, as for every status it
-  reports.
+  reports. A claim is not released when the claimant's orchestrator stops running: only the claimant's disconnect
+  (the record deleted, also with a released orphaned registration), a record of another bot, or a failed check
+  (`token_revoked`, `mismatch`) releases it. Another user who holds the same bot's real token resolves it at Telegram:
+  a new token from @BotFather (`/revoke`) makes the claimant's token fail its next check, which releases the claim,
+  and the new token is then connected (until then `bot_in_use`).
 
 ## What this amends
 

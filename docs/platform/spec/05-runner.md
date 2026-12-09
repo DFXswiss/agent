@@ -2546,7 +2546,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 ### 11.1 Device request handling
 
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
-(`seq` 1..n). Expiry 15 min (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `EXPIRY_BY_KIND`); at most one active request of each kind and slot per user per device (KOR-73, ADR-100
+(`seq` 1..n). Expiry 15 min (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `EXPIRY_BY_KIND`); at most one active request of each kind and slot per user per device (the hub keeps one `telegram.link` per user on any device, `03-api.md` §4.10; KOR-73, ADR-100
 §2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
 side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 200 slots per user and kind -
 `MAX_SLOTS`, the subscriptions a user may hold -, a further root is `busy`).
@@ -3681,7 +3681,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    `telegram_update` rows (Telegram numbers updates per bot). `getMe` (after every start of the daemon and every new
    record version) must answer the record's `bot_id`, else the state is `mismatch`; `mismatch` and `token_revoked`
    stop polling and sending until the record changes; the record's bot is `ok`. Then the hub's check (item 1) and one
-   long poll `getUpdates(offset, 25 s)`.
+   long poll `getUpdates(offset, 25 s)` for at most `client.UPDATE_LIMIT` (20) updates, so its worst case (texts of
+   4096 UTF-16 code units escaped as `\uXXXX`, replies that carry the replied-to message, about 70 KiB an update)
+   stays well below the 4 MiB cap of an answer (`client.MAX_BODY_BYTES`). An answer over the cap all the same is asked
+   again for one update; one update alone over the cap is skipped - its `update_id`, read from the answer's start, is
+   confirmed without handling it (after the hub's check), its sender not told, as its chat is in the part not read -,
+   so no sender blocks the channel; an answer whose start names no update is `invalid` (the backoff).
 3. Updates are handled in order, each recorded in `telegram_update`, and its offset is confirmed (`update_offset`; the
    next `getUpdates` confirms it at Telegram) only after it is settled (`accepted`, `uncertain`, `refused` or
    `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s (after the bot's
@@ -3698,7 +3703,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    device no change notice), the pass fetches the record first and, when that fails too, waits without a `getUpdates`,
    so no text of the new account is judged with the older record. Once the cached record holds that version, is another
    record (a disconnect and a new connection) or none, the wait ends for good (both columns cleared). Right
-   after a batch that settled an update, `getUpdates(offset, 0)` confirms the new offset at Telegram before the hub is
+   after a batch that settled an update, `getUpdates(offset, 0)` (one update at most, its answer not read) confirms the
+   new offset at Telegram before the hub is
    asked again (a failure is logged; the next `getUpdates` confirms it), so a device that loses the owner hands nothing
    it settled to the next one.
    - Only a `message` with text from a person (`from.is_bot` false) in a private chat whose sender is in the record's

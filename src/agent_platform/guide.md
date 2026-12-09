@@ -59,8 +59,10 @@ user and marked "by agent" in the audit log.
 
 No command prints a token or key. A few print a secret code or link, name it in `secret_fields` and mean it for one
 person only: `org invite` and `platform invite` (`invite_link`, for the person invited), `register --remote`
-(`invite_link`, for your user), `device invite` (`code` and `enroll_command`, for the owner of the device) and
-`recovery new`, `register --own-account` and `recover` (`recovery_code`, for your user or, alone, for you to keep). The remote pairing is the one exception where your user
+(`invite_link`, for your user), `device invite` (`code` and `enroll_command`, for the owner of the device), `telegram
+link` (`code`, `send` and `link`, for your user, who sends it to the bot from the Telegram account to link; never on
+stderr) and `recovery new`, `register --own-account` and `recover` (`recovery_code`, for your user or, alone, for you
+to keep). The remote pairing is the one exception where your user
 handles codes: `pair --remote` prints the agent code (`code`) that you send your user with `connect_link`, and the
 page then shows your user a return code that they send back to you. Neither is in `secret_fields`: the agent code
 only works on the page of this one pairing and the return code only for this agent, within minutes.

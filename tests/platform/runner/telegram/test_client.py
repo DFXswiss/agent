@@ -21,12 +21,15 @@ from agent_runner.telegram import client as client_module
 from agent_runner.telegram.client import (
     ALLOWED_UPDATES,
     DEFAULT_RETRY_AFTER_S,
+    MAX_BODY_BYTES,
     MAX_DESCRIPTION_CHARS,
     MAX_RETRY_AFTER_S,
     METHODS,
     POLL_MARGIN_S,
     REDACTED,
     TEXT_MAX_UNITS,
+    UPDATE_LIMIT,
+    AnswerTooLarge,
     Bot,
     Pause,
     TelegramClient,
@@ -173,8 +176,14 @@ def test_get_updates_long_polls_after_the_offset_for_the_allowed_kinds_only() ->
     updates = [{"update_id": 8, "message": {"message_id": 1, "chat": {"id": 42}, "text": "hi"}}]
     telegram = Telegram(ok(updates))
     assert call(telegram, lambda client: client.get_updates(7, 25)) == updates
-    expected = {"timeout": 25, "allowed_updates": ["message", "edited_message", "channel_post"], "offset": 7}
+    expected = {
+        "timeout": 25,
+        "limit": UPDATE_LIMIT,
+        "allowed_updates": ["message", "edited_message", "channel_post"],
+        "offset": 7,
+    }
     assert telegram.body() == expected
+    assert UPDATE_LIMIT == 20
     assert list(ALLOWED_UPDATES) == ["message", "edited_message", "channel_post"]
     timeouts = telegram.requests[0].extensions["timeout"]
     assert timeouts == dict.fromkeys(("connect", "read", "write", "pool"), 25 + POLL_MARGIN_S)
@@ -184,7 +193,32 @@ def test_get_updates_long_polls_after_the_offset_for_the_allowed_kinds_only() ->
 def test_get_updates_without_offset_and_an_empty_list() -> None:
     telegram = Telegram(ok([]))
     assert call(telegram, poll) == []
-    assert telegram.body() == {"timeout": 0, "allowed_updates": list(ALLOWED_UPDATES)}
+    assert telegram.body() == {"timeout": 0, "limit": UPDATE_LIMIT, "allowed_updates": list(ALLOWED_UPDATES)}
+
+
+@pytest.mark.parametrize("limit", [0, UPDATE_LIMIT + 1])
+def test_get_updates_refuses_a_limit_out_of_range_before_any_request(limit: int) -> None:
+    telegram = Telegram()
+    with pytest.raises(ValueError, match="limit"):
+        call(telegram, lambda client: client.get_updates(None, 0, limit=limit))
+    assert telegram.requests == []
+
+
+def test_an_answer_of_get_updates_over_the_cap_names_its_first_update() -> None:
+    """A `2xx` of `getUpdates` above `MAX_BODY_BYTES` is `AnswerTooLarge` (kind `invalid`) with the `update_id` its
+    start names, or None; an answer that large of another method stays plain `invalid`."""
+    big = "x" * (MAX_BODY_BYTES + 1)
+    named = httpx.Response(200, json={"ok": True, "result": [{"update_id": 77, "message": {"text": big}}]})
+    error = failure(Telegram(named), lambda client: client.get_updates(None, 0, limit=1))
+    assert isinstance(error, AnswerTooLarge)
+    assert (error.kind, error.first_update_id) == ("invalid", 77)
+    nameless = httpx.Response(200, content=b'{"ok":true,"result":[' + b" " * (MAX_BODY_BYTES + 1) + b"]}")
+    error = failure(Telegram(nameless), poll)
+    assert isinstance(error, AnswerTooLarge)
+    assert error.first_update_id is None
+    other = failure(Telegram(httpx.Response(200, json={"ok": True, "result": BOT, "pad": big})), get_me)
+    assert not isinstance(other, AnswerTooLarge)
+    assert other.kind == "invalid"
 
 
 @pytest.mark.parametrize("timeout", [-1, 51])

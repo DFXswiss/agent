@@ -19,7 +19,9 @@ authorization code typed during `claude.login`). Rules:
   else `403 device_not_assigned`;
 - at most one active root per user, device, kind and `slot` (the plaintext subject of the root, e.g. the subscription a
   `claude.login` fills; KOR-73, ADR-100 section 2 - NULL is a slot of its own): a new root replaces an active one of
-  the same slot, whose chain becomes `failed`; roots of different slots run side by side;
+  the same slot, whose chain becomes `failed`; roots of different slots run side by side; the one exception is
+  `telegram.link`: one open request per user on any device (its slot is the user, below), so a new link also ends an
+  open one on another device;
 - a `github.connect` for a company identity names the organization (`org_id`, ADR-078 section 1): only an active
   admin of it may send one, and only of kind `github.connect` (`403 forbidden` otherwise); it is stored as
   `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
@@ -530,8 +532,9 @@ def authorizes_write(
 ) -> bool:
     """A device may write the owner's credential of `kind` only while answering an active request of the owner
     addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
-    device still serves the owner's Telegram channel (`_telegram_slot`, the rule of `PUT /v1/device/telegram/{owner}`),
-    so a device the orchestrator moved away from writes nothing more."""
+    device is still the device of the newest main session of the owner's hosted orchestrator
+    (`hosted.newest_main_device`, as `_telegram_slot` checks it at the request) - the device only, not the session, so a
+    device the orchestrator moved away from writes nothing more."""
     row = load(connection, request_id)
     return (
         row is not None

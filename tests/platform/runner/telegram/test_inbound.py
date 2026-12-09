@@ -76,6 +76,9 @@ def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> N
     async def body(rig: Rig) -> None:
         await ready(rig)
         delivery = guest(rig, monkeypatch)
+        # a server that sends what it was not asked for (more than `limit`, a kind outside `allowed_updates`): the
+        # bridge's own checks
+        rig.bot.strict = False
         rig.bot.updates = [
             media(1, "voice"),
             media(2, "audio"),

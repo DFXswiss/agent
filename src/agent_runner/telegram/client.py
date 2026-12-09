@@ -40,8 +40,10 @@ Answers are classified into `TelegramError` with a closed `kind`; the client nev
 A `2xx` with `ok: false` takes the kind of its `error_code` (`invalid` when it names none of the table). `retry_after`
 is the body's `parameters.retry_after`, else the `Retry-After` header (`quota.reader.retry_after`: seconds or an HTTP
 date), else `DEFAULT_RETRY_AFTER_S`, and at most `MAX_RETRY_AFTER_S`. A body larger than `MAX_BODY_BYTES` is
-`invalid`. `description` is Telegram's description with everything that looks like a bot token
-replaced, printable characters only, at most `MAX_DESCRIPTION_CHARS`.
+`invalid`; a `2xx` of `getUpdates` that large is `AnswerTooLarge` (kind `invalid`, with the `update_id` of its first
+update when its start names it), and `getUpdates` asks for at most `UPDATE_LIMIT` updates, so that stays rare.
+`description` is Telegram's description with everything that looks like a bot token replaced, printable characters
+only, at most `MAX_DESCRIPTION_CHARS`.
 
 **Pause** (ADR-706 section 6: a `429` pauses the whole bot): the clients of one bot share one `Pause`
 (`TelegramOptions.pause`). A `rate_limited` answer to any of them holds it for its `retry_after`; while it holds, every
@@ -82,7 +84,16 @@ POLL_MARGIN_S = 10.0
 MAX_POLL_TIMEOUT_S = 50
 """Upper bound of the poll timeout `get_updates` accepts."""
 MAX_BODY_BYTES = 4 * 1024 * 1024
-"""Upper bound of an answer: at most 100 updates of short texts."""
+"""Upper bound of an answer (4 MiB)."""
+UPDATE_LIMIT = 20
+"""The most updates one `getUpdates` asks for (`limit`; Telegram's default is 100), so the worst case of a long poll
+stays well below `MAX_BODY_BYTES`: a text of `TEXT_MAX_UNITS` (4096) UTF-16 code units, each escaped as `\\uXXXX`
+(6 bytes), is about 24 KiB of JSON; a reply carries the replied-to message with its own text, and the entities (at most
+100 per text, under 100 bytes each) add about 10 KiB per text - about 70 KiB per update, so 20 updates are about
+1.4 MiB. An answer over the cap all the same is `AnswerTooLarge`, which the bridge asks again for one update."""
+PREFIX_BYTES = 1024
+"""How much of an answer over `MAX_BODY_BYTES` is kept to read the `update_id` of its first update."""
+_UPDATE_ID_RE = re.compile(rb'"update_id"\s*:\s*([0-9]{1,19})')
 TEXT_MAX_UNITS = 4096
 """Telegram's bound of one message text, in UTF-16 code units."""
 DEFAULT_RETRY_AFTER_S = 30.0
@@ -130,6 +141,23 @@ class TelegramError(Exception):
         self.kind = kind
         self.retry_after = retry_after
         self.description = description
+
+
+class AnswerTooLarge(TelegramError):
+    """A `2xx` answer of `getUpdates` larger than `MAX_BODY_BYTES` (kind `invalid` for every caller that does not tell
+    it apart): `first_update_id` is the `update_id` of its first update, read from its first `PREFIX_BYTES` bytes
+    (Telegram writes `update_id` first), or None when it is not there."""
+
+    def __init__(self, first_update_id: int | None) -> None:
+        super().__init__("invalid", description="answer_too_large")
+        self.first_update_id = first_update_id
+
+
+@dataclass(frozen=True)
+class _TooLarge:
+    """The start of a body larger than `MAX_BODY_BYTES` (`_exchange`)."""
+
+    prefix: bytes
 
 
 @dataclass(frozen=True)
@@ -276,12 +304,15 @@ class TelegramClient:
             raise TelegramError("invalid")
         return Bot(id=bot_id, username=username, is_bot=is_bot)
 
-    async def get_updates(self, offset: int | None, timeout: int) -> list[dict[str, Any]]:
+    async def get_updates(self, offset: int | None, timeout: int, limit: int = UPDATE_LIMIT) -> list[dict[str, Any]]:
         """The next updates after confirming those below `offset` (`getUpdates`, long polling for `timeout` seconds,
-        only `ALLOWED_UPDATES`); every update is an object with an integer `update_id`."""
+        at most `limit` updates, only `ALLOWED_UPDATES`); every update is an object with an integer `update_id`. An
+        answer over `MAX_BODY_BYTES` is `AnswerTooLarge`."""
         if not 0 <= timeout <= MAX_POLL_TIMEOUT_S:
             raise ValueError(f"the poll timeout must be 0 to {MAX_POLL_TIMEOUT_S} seconds")
-        params: dict[str, object] = {"timeout": timeout, "allowed_updates": list(ALLOWED_UPDATES)}
+        if not 1 <= limit <= UPDATE_LIMIT:
+            raise ValueError(f"the limit must be 1 to {UPDATE_LIMIT} updates")
+        params: dict[str, object] = {"timeout": timeout, "limit": limit, "allowed_updates": list(ALLOWED_UPDATES)}
         if offset is not None:
             params["offset"] = offset
         result = await self._call("getUpdates", params, timeout + self._options.poll_margin)
@@ -324,7 +355,11 @@ class TelegramClient:
             logger.info("telegram %s: unreachable", method)
             raise TelegramError("unreachable")
         status, headers, raw = answer
-        body = _object(raw)
+        if isinstance(raw, _TooLarge) and method == "getUpdates" and 200 <= status <= 299:
+            logger.info("telegram %s: answer too large", method)
+            found = _UPDATE_ID_RE.search(raw.prefix)
+            raise AnswerTooLarge(int(found.group(1)) if found is not None else None)
+        body = _object(None if isinstance(raw, _TooLarge) else raw)
         if 200 <= status <= 299 and body is not None and body.get("ok") is True and "result" in body:
             logger.debug("telegram %s: status %s", method, status)
             return body["result"]
@@ -336,9 +371,10 @@ class TelegramClient:
 
     async def _exchange(
         self, method: str, params: Mapping[str, object] | None, timeout: float
-    ) -> tuple[int, httpx.Headers, bytes | None] | None:
-        """The status, headers and body of one request (body None: larger than `MAX_BODY_BYTES`); None when the request
-        failed in transport. The httpx exception, which holds the URL, ends inside this function."""
+    ) -> tuple[int, httpx.Headers, bytes | _TooLarge] | None:
+        """The status, headers and body of one request (`_TooLarge` with the body's start: larger than
+        `MAX_BODY_BYTES`); None when the request failed in transport. The httpx exception, which holds the URL, ends
+        inside this function."""
         content = None if params is None else dict(params)
         url = f"{API_URL}/bot{self._token}/{method}"
         request = self._client.build_request("POST", url, json=content, timeout=timeout)
@@ -349,7 +385,7 @@ class TelegramClient:
                 async for chunk in response.aiter_bytes():
                     raw += chunk
                     if len(raw) > MAX_BODY_BYTES:
-                        return response.status_code, response.headers, None
+                        return response.status_code, response.headers, _TooLarge(bytes(raw[:PREFIX_BYTES]))
                 return response.status_code, response.headers, bytes(raw)
             finally:
                 await response.aclose()

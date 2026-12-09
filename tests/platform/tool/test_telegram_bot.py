@@ -632,6 +632,8 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
     assert started["link"] == f"https://t.me/my_orchestrator_bot?start={found}"
     assert (started["state"], started["device_id"]) == ("waiting", device)
     assert started["expires_at"]
+    # the code, the line to send and the deep link are secrets of the answer (as the enrollment code of `devices`)
+    assert started["secret_fields"] == ["code", "send", "link"]
     request = started["request_id"]
     stored = relay_of(hub).requests[request]
     assert (stored["kind"], stored["device_id"]) == ("telegram.link", device)
@@ -689,16 +691,20 @@ def test_a_link_that_expired_or_failed(tool: Tool, hub: HubFake, account: User) 
         assert (code, failed["error"], failed["failure"]) == (1, "device_request_failed", failure)
 
 
-def test_link_waits_for_the_device_and_names_the_code_on_stderr(
+def test_link_waits_for_the_device_and_keeps_the_code_off_stderr(
     tool: Tool, hub: HubFake, account: User, capfd: pytest.CaptureFixture[str]
 ) -> None:
+    """The link code is a bearer secret: in the answer under `secret_fields` only, never on stderr."""
     _org, _wg, device = assign_device(tool, hub, account)
     assert connect(tool, "--confirm-notice")[0] == 0
     hosted(hub, account, device, "connecting")
     relay_of(hub).script["telegram.link"] = [[({"step": "done"}, True)]]
     code, done = tool.run("telegram", "link", "--wait", "5")
     assert (code, done["state"]) == (0, "linked")
-    assert f"send /start {done['code']} to the bot" in capfd.readouterr().err
+    err = capfd.readouterr().err
+    assert f"waiting up to 5 s for the link (request {done['request_id']})" in err
+    assert done["code"] not in err
+    assert done["secret_fields"] == ["code", "send", "link"]
     no_token_anywhere(hub, done)
 
 

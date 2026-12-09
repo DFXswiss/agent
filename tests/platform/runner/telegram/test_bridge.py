@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
+import httpx
 import pytest
 
 from agent_hub.requests import store as hub_requests
@@ -21,6 +22,7 @@ from agent_runner.requests import service
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubTransportError
 from agent_runner.telegram import bot, bridge, forms, inbound, linking, mirror, reconcile, store, tasks, texts
+from agent_runner.telegram.client import MAX_BODY_BYTES, UPDATE_LIMIT
 
 from ..credentials.kit import ALICE, BOB, make_record
 from .support import (
@@ -163,6 +165,104 @@ def test_get_me_must_name_the_records_bot(store_dsn: str, monkeypatch: pytest.Mo
         assert await poll(rig, checked=checked) == 0.0  # checked once per record version
         assert rig.bot.calls == ["getMe", "getMe", "getUpdates", "getUpdates"]
         assert (await row(rig)).state == "ok"
+
+    run(store_dsn, monkeypatch, body)
+
+
+def _reply(update_id: int, text: str, size: int) -> dict[str, Any]:
+    """A text that replies to a message of `size` characters: the replied-to message comes along in the update."""
+    quoted = {"message_id": 1, "date": 1795000000, "chat": {"id": CHAT, "type": "private"}, "text": "x" * size}
+    return message(update_id, text, extra={"reply_to_message": quoted})
+
+
+def test_the_long_poll_asks_for_a_bounded_number_of_updates(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`getUpdates` asks for at most `UPDATE_LIMIT` updates (Telegram's default is 100), and the confirmation
+    right after a batch for one, whose answer is not read: more pending updates than that are handled over passes."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(i, f"text {i}") for i in range(1, UPDATE_LIMIT + 6)]
+        assert await poll(rig) == 0.0
+        assert len(delivery.env.handed) == UPDATE_LIMIT
+        assert rig.bot.limits == [UPDATE_LIMIT, 1]
+        assert await poll(rig) == 0.0
+        assert len(delivery.env.handed) == UPDATE_LIMIT + 5
+        assert (await row(rig)).update_offset == UPDATE_LIMIT + 6
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_answer_over_the_cap_is_read_one_update_at_a_time(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Updates that are each below `MAX_BODY_BYTES` but together above it (replies with long replied-to
+    messages): the poll asks again for one update, handles it, and the rest follows - nothing blocks."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        delivery = guest(rig, monkeypatch)
+        each = MAX_BODY_BYTES * 2 // 5
+        rig.bot.updates = [_reply(1, "first", each), _reply(2, "second", each), _reply(3, "third", each)]
+        assert await poll(rig) == 0.0
+        assert "updates_too_large owner=" in rig.env.log()
+        assert [text for _session, text in delivery.env.handed] == ["first"]
+        assert rig.bot.limits[:2] == [UPDATE_LIMIT, 1]
+        assert (await row(rig)).update_offset == 2
+        assert await poll(rig) == 0.0  # two of them fit below the cap
+        assert [text for _session, text in delivery.env.handed] == ["first", "second", "third"]
+        assert (await row(rig)).state == "ok"
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_one_update_over_the_cap_is_skipped(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One update alone above `MAX_BODY_BYTES`: its `update_id`, read from the answer's start, is confirmed
+    without handling it (here and at Telegram), so a stranger cannot block the channel with it; the next update is
+    handled at the next pass. Without a readable `update_id` the answer stays `invalid` (the backoff)."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [_reply(5, "too large", MAX_BODY_BYTES + 1), message(6, "after it")]
+        assert await poll(rig) == 0.0
+        assert "update_skipped owner=" + ALICE + " update_id=5 reason=too_large" in rig.env.log()
+        assert delivery.env.handed == []
+        assert (await row(rig)).update_offset == 6
+        assert rig.bot.offsets[-1] == 6  # confirmed at Telegram too
+        assert await poll(rig) == 0.0
+        assert [text for _session, text in delivery.env.handed] == ["after it"]
+        # an answer over the cap whose start names no update: `invalid`, as any answer of the wrong form
+        huge = httpx.Response(200, content=b'{"ok":true,"result":[' + b" " * (MAX_BODY_BYTES + 1) + b"]}")
+        rig.bot.scripted["getUpdates"] = [huge, huge]
+        assert await poll(rig) > 0
+        assert "poll_failed owner=" + ALICE + " kind=invalid" in rig.env.log()
+        assert (await row(rig)).state == "unreachable"
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_update_too_large_is_not_skipped_by_a_device_that_no_longer_serves(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The skip is a confirmation: the hub is asked first, and when it names another device meanwhile (`403`), nothing
+    is confirmed - Telegram keeps the update for the device that serves."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [_reply(5, "too large", MAX_BODY_BYTES + 1)]
+        rig.hub.status_refusals = [(200, {}), (403, {"error": "device_not_assigned"})]
+        assert await poll(rig) == bridge.IDLE_S
+        assert "update_skipped owner=" not in rig.env.log()
+        assert (await row(rig)).update_offset == 0
+        assert [u["update_id"] for u in rig.bot.updates] == [5]
 
     run(store_dsn, monkeypatch, body)
 
@@ -1163,6 +1263,43 @@ def test_run_stops_the_owners_tasks_with_the_daemon(store_dsn: str, monkeypatch:
         await asyncio.wait_for(runner, 5)
         assert found.tasks == {}
         assert found.reported == set()
+        # an alignment after the daemon began to stop (a reconcile run) starts nothing again
+        await found.align()
+        assert found.tasks == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_stop_waits_for_an_alignment_that_runs(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`run` stops the owners' tasks under the lock of `align`: an alignment still running (the reconcile step) ends
+    first, and what it started is stopped with the rest."""
+
+    async def body(rig: Rig) -> None:
+        found = bridge.bridge_for(rig.context)
+
+        async def pass_(owner: str, wait: Backoff) -> float:
+            return 60.0
+
+        monkeypatch.setattr(found, "poll_pass", pass_)
+        monkeypatch.setattr(found, "mirror_pass", pass_)
+        monkeypatch.setattr(rig.context.host, "sleep", lambda _s: asyncio.Event().wait())
+        await rig.record()
+        await rig.session()
+        rig.context.stopping = asyncio.Event()
+        rig.context.stopping.set()  # the daemon stops right away: `run` only stops the tasks
+        await found.aligning.acquire()  # an alignment that is still running
+
+        async def forever() -> None:
+            await asyncio.Event().wait()
+
+        found.tasks[ALICE] = [asyncio.create_task(forever())]  # the tasks it started
+        runner = asyncio.create_task(found.run())
+        await asyncio.sleep(0.05)
+        assert not runner.done()  # waits for the alignment
+        assert ALICE in found.tasks
+        found.aligning.release()
+        await asyncio.wait_for(runner, 5)
+        assert found.tasks == {}
 
     run(store_dsn, monkeypatch, body)
 

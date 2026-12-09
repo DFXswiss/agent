@@ -94,6 +94,11 @@ class FakeBot:
     updates: list[Json] = field(default_factory=list)
     sent: list[tuple[int, str]] = field(default_factory=list)
     offsets: list[int | None] = field(default_factory=list)
+    limits: list[int | None] = field(default_factory=list)
+    """The `limit` of every `getUpdates`."""
+    strict: bool = True
+    """`getUpdates` honours `limit` and `allowed_updates`, as Telegram does; False: a server that sends every pending
+    update, for the bridge's own checks of what it was not asked for."""
     calls: list[str] = field(default_factory=list)
     scripted: dict[str, list[httpx.Response | str]] = field(default_factory=dict)
     """Per method, answers in order instead of the normal one; `"unreachable"` breaks the connection, `"timeout"` lets
@@ -143,12 +148,18 @@ class Telegram:
         if method == "getUpdates":
             offset = params.get("offset")
             found.offsets.append(offset)
+            found.limits.append(params.get("limit"))
+            # as Telegram: at most `limit` updates (100 without one), only the kinds of `allowed_updates`
+            limit = int(params.get("limit", 100)) if found.strict else len(found.updates)
+            allowed = params.get("allowed_updates") if found.strict else None
+            kept = [u for u in found.updates if allowed is None or any(kind in u for kind in allowed)]
             if found.renumbered and offset is not None and all(u["update_id"] + 1 < offset for u in found.updates):
-                return ok(list(found.updates))  # an offset of the former numbering confirms nothing
+                return ok(kept[:limit])  # an offset of the former numbering confirms nothing
             found.renumbered = False
             if offset is not None:
                 found.updates = [u for u in found.updates if u["update_id"] >= offset]
-            return ok(list(found.updates))
+                kept = [u for u in kept if u["update_id"] >= offset]
+            return ok(kept[:limit])
         assert method == "sendMessage"
         found.sent.append((params["chat_id"], params["text"]))
         return ok({"message_id": len(found.sent), "chat": {"id": params["chat_id"]}})

@@ -395,6 +395,38 @@ def test_a_link_unlinked_before_its_owed_notice_still_gets_the_notice(
     run(store_dsn, monkeypatch, body)
 
 
+def test_an_owed_notice_goes_also_after_the_bot_got_another_username(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `/start@<bot>` kept with its owed notice (`429`), then the owner gives the bot another username: the update no
+    longer reads as a `/start` of this bot (and its sender is linked, so it would read as a prompt), but it takes the
+    owed path all the same - the notice goes once, and the text is never handed to the orchestrator."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [message(1, f"/start@fake_test_bot {CODE}", user=NEW_USER, chat=NEW_USER)]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert await rig.rows("SELECT state, owed FROM runner.telegram_update") == [(store.HELD, "notice")]
+        accounts = [
+            {"user_id": USER, "chat_id": CHAT, "linked_at": LINKED_AT},
+            {"user_id": NEW_USER, "chat_id": NEW_USER, "linked_at": LINKED_AT},
+        ]
+        await rig.record({**bot_body(accounts=accounts), "bot_username": "renamed_bot"}, version=3)
+        rig.env.clock.now += 3
+        for _ in range(3):
+            await poll(rig)
+        assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
+        assert delivery.env.handed == []
+        assert (await row(rig)).update_offset == 2
+        assert await notices(rig) == [(NEW_USER,)]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_notice_that_failed_is_not_recorded_and_goes_at_the_next_link(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -74,7 +74,7 @@ import hmac
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from agent_runner.billing import pause
 from agent_runner.crypto.ids import uuid7
@@ -204,6 +204,15 @@ def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
     return Verdict(PROMPT, user_id, chat_id, text)
 
 
+def _as_start(update: Mapping[str, Any]) -> Verdict:
+    """The verdict of a `/start` kept with an owed text (`handle`): it was a `/start` of a person in a private chat when
+    it was kept (only `_start` keeps an update with `owed`), and an update never changes, so its sender and chat are
+    there."""
+    message, text = cast(tuple[Mapping[str, Any], object], _message(update))
+    user_id, chat_id = cast(tuple[int, int], _private_person(message))
+    return Verdict(START, user_id, chat_id, text if isinstance(text, str) else "")
+
+
 def log_line(context: Any, text: str) -> None:
     """One line of the bridge in the daemon log (`runner.telegram ...`; IDs, kinds and outcomes only, never a text)."""
     context.log.write(f"runner.telegram {text}\n")
@@ -298,7 +307,8 @@ async def _start(item: _Item, bot: Bot) -> str:
     did not take for a pause set meanwhile is kept (`held`, `_fixed`; no other path keeps a `/start`) with the text it
     is owed (`owed`: the notice of its link, or "link failed"), decided then: at the next pass it is not compared again
     (its request is answered) but gets that text (`_owed`) - whatever the record says by then (a link that failed for an
-    account linked before, an account unlinked after its link)."""
+    account linked before, an account unlinked after its link, a new username of the bot under which the update reads
+    as no `/start` of this bot any more, `handle`)."""
     context, owner, verdict = item.context, item.owner, item.verdict
     if item.client.paused() > 0:
         return WAIT
@@ -490,7 +500,12 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
     # the event ID of an update handed over before is the stored one, also after a new token of the same bot
     event_id = found.event_id if found is not None and found.event_id is not None else prompt_id(bot, update)
     owed = found.owed if found is not None else None
-    item = _Item(context, poll, client, update_id, attempts, classify(update, bot), event_id, unknown, owed)
+    verdict = classify(update, bot)
+    if owed is not None and verdict.action != START:
+        # a `/start` kept with the text it is owed takes that path whatever it reads as now (a new username of the bot
+        # makes it no `/start` of this bot any more, `linking.start_argument`): the owed text goes to its sender
+        verdict = _as_start(update)
+    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed)
     if item.unknown and item.verdict.action != PROMPT:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
         # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat

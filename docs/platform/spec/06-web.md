@@ -2254,7 +2254,7 @@ read names no source and says so).
 
 One settings section "Telegram" on the page Connections (`/settings/connections`), the one place of the user's
 Telegram bot of the hosted orchestrator. It is registered like every section by its `settings/sections/telegram/index.tsx`
-and loaded lazily inside the page's `ChunkBoundary`:
+and loaded lazily inside its own `ChunkBoundary` (`LazyTelegramSection`):
 
 - **Notice first.** Before a bot is connected the section shows, in English and German whatever the language of the
   interface, that Telegram bot chats are not end-to-end encrypted (Telegram sees every text of the conversation with
@@ -2279,7 +2279,8 @@ and loaded lazily inside the page's `ChunkBoundary`:
   managed, instead of asking to delete and store it again.
 - **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters) and sends `telegram.link`
   with its hash to the device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
-  also when closed) while it is running, connecting or paused (`03-api.md` §4.10); otherwise the section says that linking needs the
+  also when closed) while it is running, connecting or paused (its `status` of `GET /v1/me/orchestrator`, `03-api.md`
+  §4.6; the request `telegram.link`, §4.10); otherwise the section says that linking needs the
   orchestrator and links to the page "Orchestrator". It shows the code, the deep link `https://t.me/<bot>?start=<code>`
   (without a username: to send the code by hand) and the expiry the hub keeps for the request (`expires_at` of the
   request, once read). The request ends only when the code matches or it expires (the device counts wrong codes per

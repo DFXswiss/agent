@@ -27,7 +27,9 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   8-character Crockford-32 code (40 random bits), sends the device request `telegram.link {code_hash}` with `code_hash =
   b64u(SHA-256("telegram-link\\0" || code))` to that device (`devicereq.submit`: sealed to the device's keys from the
   verified logs) and answers the code, the deep link `https://t.me/<username>?start=<code>` (null without a username:
-  send `/start <code>` to the bot) and the request's expiry. `--request ID [--wait N]` follows a link request: `state`
+  send `/start <code>` to the bot) and the request's expiry; the code, the line to send and the deep link are named in
+  `secret_fields` and never written to stderr (`--wait` says there only that it waits, with the request ID).
+  `--request ID [--wait N]` follows a link request: `state`
   `linked` (the device wrote the record's next version with the account), `waiting` or `expired`; another failure of
   the device is `device_request_failed`. Wrong codes never end the request: the device bars a Telegram account after
   five of them, so no stranger who writes to the bot ends the user's link.
@@ -59,7 +61,7 @@ from agent_platform.credentials import (
     valid_telegram_bot,
 )
 from agent_platform.errors import PlatformError
-from agent_platform.subscriptions import _count
+from agent_platform.subscriptions import is_count
 from agent_runner.crypto.agent import crockford32
 from agent_runner.crypto.encoding import format_time
 from agent_runner.telegram.forms import BOT_KIND, LINK_KIND, STATES, code_hash
@@ -157,12 +159,12 @@ def hub_state(account: Account) -> dict[str, Any] | None:
         return None
     if (
         not isinstance(found, dict)
-        or not _count(found.get("bot_id"))
+        or not is_count(found.get("bot_id"))
         or found["bot_id"] < 1
         or found.get("state") not in STATES
         or not (found.get("state_at") is None or isinstance(found.get("state_at"), str))
-        or not _count(found.get("refused"))
-        or not _count(found.get("blocked"))
+        or not is_count(found.get("refused"))
+        or not is_count(found.get("blocked"))
     ):
         raise PlatformError("hub_refused", reason="response_invalid")
     return {key: found[key] for key in ("bot_id", "state", "state_at", "refused", "blocked")}
@@ -317,13 +319,19 @@ def link(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     expires = devicereq.read(account, prepared)["expires_at"]
     shown_link = deep_link(body["bot_username"], code)
     if args.wait:
-        print(f"agent-platform: send /start {code} to the bot ({shown_link or 'its chat'})", file=sys.stderr)
+        # the code is a bearer secret: only in the answer, under `secret_fields`, never on stderr
+        print(
+            f"agent-platform: waiting up to {args.wait} s for the link (request {prepared['id']}); the code is in the "
+            "answer only",
+            file=sys.stderr,
+        )
     return {
         **followed(account, prepared, args.wait),
         "code": code,
         "send": f"/start {code}",
         "link": shown_link,
         "expires_at": expires,
+        "secret_fields": ["code", "send", "link"],
     }
 
 
