@@ -631,6 +631,7 @@ def wake(context: Any, item: Mapping[str, Any]) -> bool:
         # most likely the suite of the gate's own check run - but agent CI posts through the same App, so the suite may
         # also have finished agent CI's checks: never dropped, it is judged once the quiet window ended (`due`)
         _keep(gate.deferred, found, quiet)
+        gate.wake.set()  # a wait that began before is ended, so the next one ends when this event is due (`pause`)
         return False
     gate.wanted.add(found)
     _keep(gate.known, repo.lower(), None)

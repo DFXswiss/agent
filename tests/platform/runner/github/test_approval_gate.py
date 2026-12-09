@@ -862,6 +862,28 @@ def test_events_wake_the_gate_with_what_they_name_but_not_its_own_check() -> Non
     assert gate.deferred == {(REPO, None, OTHER): 20.0, (REPO, 6, OTHER): 20.0}
 
 
+def test_a_suite_event_deferred_while_the_daemon_waits_ends_that_wait() -> None:
+    """The daemon may be waiting for the next sweep when the suite event arrives: the deferral wakes it, the round
+    that follows finds nothing due (no request), and the next wait ends when the event is due."""
+
+    async def main() -> None:
+        context = SimpleNamespace(host=SimpleNamespace(sleep=asyncio.sleep))
+        gate = approval_gate.gate_for(context)
+        gate.active = True
+        now = [10.0]
+        gate.clock = lambda: now[0]
+        gate.quiet[(REPO.lower(), OTHER)] = 40.0
+        waiting = asyncio.ensure_future(events.until(context, gate.wake, approval_gate.SWEEP_S))
+        await asyncio.sleep(0)
+        assert not approval_gate.wake(context, {"event": "check_suite", "repo": REPO, "head_sha": OTHER})
+        assert await asyncio.wait_for(waiting, 1.0) is True
+        gate.wake.clear()
+        assert approval_gate.targets_of(gate, POLICY, sweep=False) == ({}, {})
+        assert approval_gate.pause(gate, swept=10.0) == 30.0
+
+    asyncio.run(main())
+
+
 def test_a_deferred_suite_event_is_judged_once_its_window_ended() -> None:
     gate = approval_gate.Gate()
     now = [10.0]
