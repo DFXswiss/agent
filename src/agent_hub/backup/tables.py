@@ -189,7 +189,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("agent", USER_ROWS, columns=AGENT_EXPORT),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
     # pairings, and those of the hub's own keys
-    # (the owner the insert stored, 0102_removed_archives), live and those the replay window moved out (rule E-66)
+    # (the owner the insert stored, 0107_removed_archives), live and those the replay window moved out (rule E-66)
     TableRule("request_nonce", NONCE_ROWS),
     TableRule("request_nonce_removed", NONCE_ROWS, append_only=True),
     # the passkey ceremonies of the org's users, invitations and pairings without their secrets (rule E-66): the
@@ -346,7 +346,7 @@ RULES: tuple[TableRule, ...] = (
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),
-    # what the retention moved out of the live tables (rule E-66, migration 0102_removed_archives), scoped alike
+    # what the retention moved out of the live tables (rule E-66, migration 0107_removed_archives), scoped alike
     TableRule("context_object_removed", ORG_ROWS, append_only=True),
     TableRule("context_chunk_removed", REMOVED_CONTEXT_CHUNK_ROWS, append_only=True),
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task

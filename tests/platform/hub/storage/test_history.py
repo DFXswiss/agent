@@ -1,5 +1,5 @@
 """U-HUB-storage (E-66): what the hub deletes or overwrites is kept (`agent_hub.storage.history`, migrations
-`0101_row_history` and `0102_removed_archives`).
+`0106_row_history` and `0107_removed_archives`).
 
 - the catalog: the triggers of `hub.keep_row()` equal `HISTORY`, every archive twin equals its live table, and every
   table of the schema is in exactly one of `HISTORY`, `ARCHIVED`, `EXEMPT`, the append-only tables or the keep tables;
@@ -260,7 +260,7 @@ def test_the_coverage_rule() -> None:
     assert covered("delete", "request_nonce", "")  # archived (the replay window)
     assert covered("delete", "push_key", "")  # exempt: a secret
     # a table the hub never removes from takes no delete and no SET NULL, only its additive upsert
-    for table in ("usage_daily", "task", "ui_health_daily"):
+    for table in ("usage_daily", "operation", "ui_health_daily"):
         assert not covered("delete", table, ""), table
         assert not covered("null", table, "x"), table
         assert covered("update", table, ""), table

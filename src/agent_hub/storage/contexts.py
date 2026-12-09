@@ -13,7 +13,7 @@ it, a newer checkpoint went - stays. The closed task's row is locked for share i
 runs at the same time is waited for and then seen.
 
 A removed object and its chunks move to `hub.context_object_removed` and `hub.context_chunk_removed` (rule E-66,
-migration `0102_removed_archives`): no reader of a checkpoint finds it any more, so the bound of ADR-111 holds for what
+migration `0107_removed_archives`): no reader of a checkpoint finds it any more, so the bound of ADR-111 holds for what
 the readers load, and nothing is lost.
 """
 

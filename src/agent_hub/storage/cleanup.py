@@ -11,7 +11,7 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
    the owner has not decided on these pictures.
 
 The checkpoints, outbox receipts and raw metric samples have no phase any more (rule E-66: the hub does not delete):
-their retention jobs move the old rows into archives (`hub.<table>_removed`, migration `0102_removed_archives`), which
+their retention jobs move the old rows into archives (`hub.<table>_removed`, migration `0107_removed_archives`), which
 keeps the live tables small for their readers but frees no space, so a one-time run of the rules over a backlog would
 only move it.
 

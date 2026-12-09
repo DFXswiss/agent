@@ -5,10 +5,10 @@ database trigger into an append-only keep table before it is lost, so the rule h
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API and no reader reads a keep table: a removed passkey, credential, agent or link stays unusable.
 
-- `HISTORY` (pattern H, migration `0101_row_history`): small and medium tables. The trigger `hub.keep_row()` writes
+- `HISTORY` (pattern H, migration `0106_row_history`): small and medium tables. The trigger `hub.keep_row()` writes
   one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per update that changed a
   watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's arguments.
-- `ARCHIVED` (pattern A, migration `0102_removed_archives`): the bulk tables. Every deleted row moves to its typed twin
+- `ARCHIVED` (pattern A, migration `0107_removed_archives`): the bulk tables. Every deleted row moves to its typed twin
   `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as they are
   and are moves now: a live table stays small for its readers, nothing is lost.
 - `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
@@ -160,6 +160,17 @@ SESSION_PLACEMENT = (
     "github_wait_at",
     "not_before",
 )
+SESSION_RELEASE = (
+    "release_requested_at",
+    "release_closed_at",
+    "release_target",
+    "release_cut",
+    "release_event_id",
+    "release_outcome",
+    "release_need_mib",
+)
+"""The newest release mark of a session (0103_task_move_marks); `session_release` [AO] holds every step of it, the
+history keeps what a new request or a clearing replaces on the row itself."""
 
 HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
     {
@@ -284,10 +295,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
-        "session": (Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT),),
+        "session": (Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE),),
         "wg_placement": (Kept(WG, ("wg_id",)),),
         "wg_vm_policy": (Kept(WG, ("wg_id",)),),
         # --- tasks and pull requests ---
+        # a task is never deleted (its states are in task_transition, its field changes in the audit); the move marks
+        # of 0103_task_move_marks are replaced by the next move or cleared by a new request without an audit row
+        "task": (Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         "task_link": (Kept(ORG, ("id",)),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
@@ -374,7 +388,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "additive",
             "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",
         ),
-        "task": ("kept", "never deleted; its states are in task_transition, its field changes in the audit"),
         "operation": ("kept", "never deleted; its states are in operation_transition"),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
         "device_request": ("kept", "never deleted; its state moves forward"),
@@ -401,6 +414,23 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "child_prompt": (
+            "kept",
+            "never deleted; accepted_at or refusal is set once, the first answer wins (0104_child_prompts,"
+            " operations/remote.py); its operation and session are never deleted",
+        ),
+        "child_jobs": (
+            "kept",
+            "never deleted; a run is one row, ended_at is set once and a new run adds a row (0104_child_prompts,"
+            " operations/remote.py); its session is never deleted",
+        ),
+        "ci_handover": (
+            "kept",
+            "never deleted (ON DELETE RESTRICT); the state only moves forward (booked, running, ended or gone),"
+            " started_at, the outcome and the cancel are set once; every step of a device is audited (ci.handover,"
+            " ci.handover_reported, ci.handover_cancelled), a stale one ends as gone by handover.expire"
+            " (0105_handed_runs, handover/checks.py)",
+        ),
     }
 )
 """Tables without a copy: table -> (class, reason) (module docstring)."""

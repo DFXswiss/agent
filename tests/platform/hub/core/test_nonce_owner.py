@@ -1,4 +1,4 @@
-"""U-HUB-gate (rule E-66, migration 0102_removed_archives): every request nonce stores the owner of its key, so the
+"""U-HUB-gate (rule E-66, migration 0107_removed_archives): every request nonce stores the owner of its key, so the
 export carries a nonce only to the org of its device or of its user (`agent_hub.backup.tables.NONCE_ROWS`)."""
 
 from __future__ import annotations

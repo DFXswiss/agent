@@ -1,4 +1,4 @@
--- 0102_removed_archives: the rows the retention of the bulk tables removes move to an archive (rule E-66 of KONZEPT:
+-- 0107_removed_archives: the rows the retention of the bulk tables removes move to an archive (rule E-66 of KONZEPT:
 -- the hub does not delete; pattern A of `agent_hub.storage.history`).
 --
 -- The checkpoints and logs (`context_object`, `context_chunk`), the attachments (`attachment_object`,
@@ -111,14 +111,15 @@ CREATE TABLE hub.context_object_removed (
   created_at    timestamptz NULL,
   updated_at    timestamptz NULL,
   completed_at  timestamptz NULL,
-  kind          text        NULL
+  kind          text        NULL,
+  released_at   timestamptz NULL
 );
 CREATE INDEX context_object_removed_export ON hub.context_object_removed (org_id);
 CREATE FUNCTION hub.context_object_removed() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  INSERT INTO hub.context_object_removed (id, org_id, wg_id, task_id, session_id, author_id, state, chunks, size, epoch, digest, manifest_text, sig, created_at, updated_at, completed_at, kind)
-    VALUES (OLD.id, OLD.org_id, OLD.wg_id, OLD.task_id, OLD.session_id, OLD.author_id, OLD.state, OLD.chunks, OLD.size, OLD.epoch, OLD.digest, OLD.manifest_text, OLD.sig, OLD.created_at, OLD.updated_at, OLD.completed_at, OLD.kind);
+  INSERT INTO hub.context_object_removed (id, org_id, wg_id, task_id, session_id, author_id, state, chunks, size, epoch, digest, manifest_text, sig, created_at, updated_at, completed_at, kind, released_at)
+    VALUES (OLD.id, OLD.org_id, OLD.wg_id, OLD.task_id, OLD.session_id, OLD.author_id, OLD.state, OLD.chunks, OLD.size, OLD.epoch, OLD.digest, OLD.manifest_text, OLD.sig, OLD.created_at, OLD.updated_at, OLD.completed_at, OLD.kind, OLD.released_at);
   RETURN NULL;
 END
 $$;

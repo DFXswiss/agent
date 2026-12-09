@@ -1,4 +1,4 @@
--- 0101_row_history: what the hub deletes or overwrites is kept (rule E-66 of KONZEPT: the hub does not delete).
+-- 0106_row_history: what the hub deletes or overwrites is kept (rule E-66 of KONZEPT: the hub does not delete).
 --
 -- The live tables keep their rows, columns, indexes and readers. A trigger of `hub.keep_row()` on each table of
 -- `agent_hub.storage.history.HISTORY` copies a row into the append-only table `hub.row_history` before the hub loses
@@ -264,7 +264,7 @@ CREATE TRIGGER scope_epoch_history AFTER UPDATE OR DELETE ON hub.scope_epoch
   FOR EACH ROW
   WHEN (OLD.scope = 'cred') EXECUTE FUNCTION hub.keep_row('owner', 'scope_id', 'scope,scope_id,epoch', '', '', '');
 CREATE TRIGGER session_history AFTER UPDATE OR DELETE ON hub.session
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('session', 'id', 'id', '', 'device_id,vm_id,estimate_ms,placed_at,wait_until,wait_at,github_wait_until,github_wait_at,not_before', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('session', 'id', 'id', '', 'device_id,vm_id,estimate_ms,placed_at,wait_until,wait_at,github_wait_until,github_wait_at,not_before,release_requested_at,release_closed_at,release_target,release_cut,release_event_id,release_outcome,release_need_mib', '');
 CREATE TRIGGER subscription_account_history AFTER UPDATE OR DELETE ON hub.subscription_account
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', 'account_ref,source', '');
 CREATE TRIGGER subscription_need_history AFTER UPDATE OR DELETE ON hub.subscription_need
@@ -277,6 +277,8 @@ CREATE TRIGGER subscription_usage_history AFTER UPDATE OR DELETE ON hub.subscrip
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id,slot,user_id,session_id', '', 'owner_id,org_id', '');
 CREATE TRIGGER subscription_use_history AFTER UPDATE OR DELETE ON hub.subscription_use
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', '', '');
+CREATE TRIGGER task_history AFTER UPDATE ON hub.task
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'id', 'id', '', 'moved_at,move_after_turn', '');
 CREATE TRIGGER task_link_history AFTER UPDATE OR DELETE ON hub.task_link
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');
 CREATE TRIGGER task_mode_history AFTER UPDATE OR DELETE ON hub.task_mode
