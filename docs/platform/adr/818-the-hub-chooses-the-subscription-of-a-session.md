@@ -1,8 +1,8 @@
 # ADR-818: The hub chooses the subscription of a session – a runner device only carries the choice out
 
 Status: Accepted (2026-12-08; rule E-69 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
-ADR-091 §3b, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1 and ADR-788 §1, §3, §4 and §5; section 12 lists each part. Built in the
-six steps of section 14, all of them built.
+ADR-091 §3b, ADR-092 §5, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1 and ADR-788 §1, §3, §4 and §5; section 12 lists
+each part. Built in the six steps of section 14, all of them built.
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -343,6 +343,7 @@ them and what stays as execution.)
 | [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) | §2 to §5 | exhaustion, order, estimate, moves, pauses and waits are decided on the runner | decided in the hub with the same rules and values; the estimate is replaced by the free figure less placements in flight (sections 3, 4, 6) |
 | [ADR-090](090-every-subscription-logged-in-centrally.md) | §3 | the runner opens every listed record and chooses within the pool | it opens only the ordered record; its check of the sealed use stays (section 5) |
 | [ADR-091](091-subscriptions-at-a-glance.md) | §3b | "nothing decided on the summary": the card `quota_choice` comes from the runner's own limit, and the pool chooses among its entries itself | the hub decides on the figure of the page and writes the wait and `dfx_choice` itself; no runner limit, no pool choice (sections 3, 6) |
+| [ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) | §5 | the runner blocks a refused file, moves the session to another file of the pool, leaves a subscription that does not cover the model out of the pool's choice and writes the audit row `renewed` | the runner reports the refusal; the hub keeps the block and the refused model, orders the next access and writes the row; the runner renews only the ordered access (sections 3, 6) |
 | [ADR-538](538-a-runner-is-only-hardware.md) | §3 | the central relay picks the access | the hub decides, the relay executes (section 9) |
 | [ADR-641](641-choose-the-model-of-every-task.md) | §2, §6 | the runner resolves the access of a required model and checks the week of its family | the hub does, with `quotas.subscription_state` (sections 2, 3) |
 | [ADR-703](703-subscriptions-my-tasks-may-use.md) | §1 | "the user's model access setting decides the order", applied by the runner | applied by the hub (section 2) |
