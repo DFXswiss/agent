@@ -2034,7 +2034,8 @@ all still shown, in these places:
   attention (the hub's count of memory alarms, `summary.memory_alarms`, the count the page always showed; no sum of
   the page's own, rule E-58) and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
-  the number of its VMs, a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
+  the number of its VMs (the sum of the hub's `group_counts` over its six groups, the counts the device page shows
+  per group; a row value, not a summary figure), a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
   of the hub's shares. A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list. The sentence about memory alarms and what the hub cut stand above the rows.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
