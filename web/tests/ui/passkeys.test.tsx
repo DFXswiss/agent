@@ -85,6 +85,62 @@ describe('passkeys section', () => {
     expect(await screen.findAllByTestId('passkeys.item')).toHaveLength(2);
   });
 
+  it('says why a passkey was not added: the gesture cancelled, or the authenticator already holds one', async () => {
+    const { auth, userId, hub } = await settingsPage();
+    auth.refuse = 'NotAllowedError';
+    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    expect(await screen.findByTestId('passkeys.add.notice')).toHaveTextContent('The passkey ceremony was cancelled');
+    // `excludeCredentials` names the passkeys of the account: the browser refuses an authenticator holding one
+    auth.refuse = 'InvalidStateError';
+    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    await waitFor(() =>
+      expect(screen.getByTestId('passkeys.add.notice')).toHaveTextContent(
+        'This authenticator already holds a passkey of your account',
+      ),
+    );
+    expect(hub.users.get(userId)!.credentials.size).toBe(1);
+  });
+
+  it('asks for a roaming authenticator for a passkey on another device', async () => {
+    const { auth } = await settingsPage();
+    fireEvent.click(screen.getByTestId('passkeys.add.other-device'));
+    await waitFor(() => expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm'));
+    // the platform then offers its QR code and security keys, not the passkeys of this device
+    expect(auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
+  });
+
+  it('keeps a passkey when its removal is cancelled', async () => {
+    const { hub, userId } = await settingsPage();
+    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    fireEvent.click(await screen.findByTestId('passkeys.add.confirm'));
+    await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2));
+    fireEvent.click(screen.getAllByTestId('passkeys.remove')[0]!);
+    fireEvent.click(await screen.findByTestId('passkeys.remove.cancel'));
+    expect(screen.queryByTestId('passkeys.remove.confirm')).toBeNull();
+    expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2);
+    expect(hub.users.get(userId)!.credentials.size).toBe(2);
+  });
+
+  it('names when a passkey was last used for a sign-in', async () => {
+    const { app } = await settingsPage();
+    const used = Date.parse('2026-12-01T09:30:00.000Z');
+    act(() =>
+      app.store.update('me', (me) => ({
+        ...me,
+        profile: {
+          ...me.profile!,
+          passkeys: (me.profile!.passkeys as Record<string, unknown>[]).map((row) => ({
+            ...row,
+            last_used_at: new Date(used).toISOString(),
+          })),
+        },
+      })),
+    );
+    const item = screen.getByTestId('passkeys.item');
+    expect(item).toHaveTextContent(/Last used /);
+    expect(item).not.toHaveTextContent('Not used for a sign-in yet');
+  });
+
   it('says so when a refused passkey cannot be removed from the account', async () => {
     const { hub, auth, userId } = await settingsPage();
     auth.prf = false;

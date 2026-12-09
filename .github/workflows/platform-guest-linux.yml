@@ -38,12 +38,20 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[platform-test]"
+      # The logs of a public repository's runs need a sign-in; on a failure the job summary names each failed test for
+      # every reader. It is written in this step, so the workflow needs no step condition beyond those ADR-692 plays.
       - name: Linux-only guest tests (root)
         run: |
           if ls tests/platform/guest_linux/test_*.py >/dev/null 2>&1; then
+            status=0
             sudo -E env "PATH=$PATH" COVERAGE_FILE=.coverage.linux \
               coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
-              --confcutdir=tests/platform --import-mode=importlib -m linux tests/platform/guest_linux
+              --confcutdir=tests/platform --import-mode=importlib -m linux --junitxml=guest-linux.xml \
+              tests/platform/guest_linux || status=$?
+            if [ "$status" -ne 0 ]; then
+              python3 scripts/junit_summary.py guest-linux.xml >> "$GITHUB_STEP_SUMMARY"
+              exit "$status"
+            fi
             sudo chown "$(id -u):$(id -g)" .coverage.linux.*
           else
             echo "No Linux-only guest tests yet (SBX-02 adds them)."

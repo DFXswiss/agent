@@ -139,7 +139,9 @@ checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older
 [E-66](../KONZEPT.md#e-66) they move into `hub.context_object_removed` / `hub.context_chunk_removed`, ADR-111 §7), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
 `session.context_refused {reason, scope, limit, used, requested}`; the runner keeps the local copy and a restore on the
-same device uses it), uploads without a new
+same device uses it; after a refusal of scope `object` the runner sends no later checkpoint of the same session above
+that limit - it stays local the same way, with the log line `upload_skipped`, so the audit row names each such
+session at its first refusal), uploads without a new
 chunk for 6 h are removed by a job. Runner: workspace limit `context_workspace_bytes`
 (default 4 GiB), transcript limit `context_transcript_bytes` (default 4 GiB). Reaching a limit gives a clear message
 (audit row, metric, log line), never a silent loss of older checkpoints.

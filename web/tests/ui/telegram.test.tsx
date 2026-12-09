@@ -1,15 +1,19 @@
 // The settings section "Telegram" in jsdom: the notice on end-to-end encryption confirmed before the token form, an
 // invalid token and username refused, connecting (the token never in the DOM afterwards), another account's bot
 // (`bot_in_use`), the link of a Telegram account (done, expired, other failures with their reason, no hosted
-// orchestrator, no username, a refused start), removing a linked account (one write for a double click, busy while it
+// orchestrator, no username, a refused start; the deep link only while the state is `ok`; "Close" of an open request
+// sends its cancel), the state read again while it is `unchecked`, removing a linked account (one write for a double
+// click, busy while it
 // runs), disconnecting, every state of the bot the hub
 // reports (the token form again while it is `token_revoked` or `mismatch`, keeping the linked accounts of the same
 // bot), a record that does not open, and a failed load in German. The token canary: the fake token never appears
 // in the DOM, the console, an error text, the store, the web storage or a request body after it was typed.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { bodyJson } from '../../src/core/encoding/json';
-import { sealResponse } from '../../src/core/crypto/request';
+import { openRequest, sealResponse } from '../../src/core/crypto/request';
 import { HubError } from '../../src/core/net/signedFetch';
 import { noteResponse } from '../../src/core/store/slices/requests';
 import { section } from '../../src/ui/settings/sections/telegram';
@@ -148,6 +152,17 @@ function bilingualNotice() {
 
 const linked = (hub: TelegramHub, t: CredWorld) => hub.seed(botBody(), { author: t.device });
 
+/** The hub's state of a bot whose token the device accepted (`getMe`): only then the deep link is offered. */
+const OK = { telegram: { bot_id: BOT_ID, state: 'ok', state_at: '2026-11-21T11:00:00.000Z', refused: 0, blocked: 0 } };
+
+/** The plaintext body of the `index`th device request the browser posted (opened as the device would). */
+async function postedBody(t: CredWorld, d: ReturnType<typeof device>, index: number): Promise<unknown> {
+  const envelope = (d.sent[index]!.posted as { envelope: never }).envelope;
+  return JSON.parse(
+    fromUtf8(await openRequest(t.device.identity.kem, envelope, b64uDecode(t.me.identity.public().sig))),
+  );
+}
+
 describe('TelegramView', () => {
   it('is the settings section "Telegram" on the page "Connections"', () => {
     expect(section).toMatchObject({
@@ -266,6 +281,7 @@ describe('TelegramView', () => {
     const { t, hub, d } = await page({
       seed: async (h, w) => {
         await linked(h, w);
+        h.status = OK;
         h.hosted = orchestrator(w, 'running', w.device.id);
       },
     });
@@ -318,6 +334,7 @@ describe('TelegramView', () => {
     const { t, hub, d } = await page({
       seed: async (h, w) => {
         await h.seed(botBody({ accounts: [account(7)] }), { author: w.device });
+        h.status = OK; // no refresh of an `unchecked` state among the counted reads
         h.hosted = orchestrator(w, 'running', w.device.id);
       },
     });
@@ -461,6 +478,190 @@ describe('TelegramView', () => {
     fireEvent.click(await screen.findByTestId('telegram.link'));
     expect(await screen.findByTestId('tglink.no-username')).toBeVisible();
     expect(screen.queryByTestId('tglink.deep')).toBeNull();
+  });
+
+  it.each(['unchecked', 'unreachable', 'conflict', 'error', 'none'])(
+    'offers no deep link to the username the user typed while the state is %s',
+    async (state) => {
+      // the record's `bot_username` is what the user entered, never checked by `getMe`: only `ok` vouches for the bot
+      await page({
+        seed: async (h, w) => {
+          await linked(h, w);
+          h.status =
+            state === 'error'
+              ? new HubError('unavailable', 503)
+              : state === 'none'
+                ? { telegram: null }
+                : { telegram: { bot_id: BOT_ID, state, state_at: null, refused: 0, blocked: 0 } };
+          h.hosted = orchestrator(w, 'running', w.device.id);
+        },
+      });
+      // the username is still shown as the record names it
+      expect(await screen.findByTestId('telegram.bot.username')).toHaveTextContent('@fake_test_bot');
+      fireEvent.click(await screen.findByTestId('telegram.link'));
+      expect(await screen.findByTestId('tglink.no-username')).toHaveTextContent('send the line above');
+      expect(screen.getByTestId('tglink.code')).toHaveTextContent('/start ');
+      expect(screen.queryByTestId('tglink.deep')).toBeNull();
+    },
+  );
+
+  it('reads the state again while it is unchecked, and the deep link appears once it is ok', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { t, hub } = await page({
+        seed: async (h, w) => {
+          await linked(h, w); // the hub's first row of the bot: `unchecked`
+          h.hosted = orchestrator(w, 'running', w.device.id);
+        },
+      });
+      expect(await screen.findByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      fireEvent.click(await screen.findByTestId('telegram.link'));
+      expect(await screen.findByTestId('tglink.no-username')).toBeVisible();
+      const reads = () => t.client.of('GET /v1/me/telegram').length;
+      const records = () => t.client.of('GET /v1/me/credentials/telegram_bot').length;
+      const [before, recordReads] = [reads(), records()];
+      const tick = () => act(async () => void vi.advanceTimersByTime(5_000));
+      await tick();
+      await waitFor(() => expect(reads()).toBe(before + 1));
+      // a failed read keeps the shown state, and the next tick asks again
+      hub.status = new HubError('unavailable', 503);
+      await tick();
+      await waitFor(() => expect(reads()).toBe(before + 2));
+      expect(screen.getByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      expect(screen.queryByTestId('telegram.status.failed')).toBeNull();
+      // the device accepted the token: the state is `ok`, and the open flow offers the deep link
+      hub.status = OK;
+      await tick();
+      await waitFor(() => expect(screen.getByTestId('telegram.status')).toHaveAttribute('data-state', 'ok'));
+      const code = screen.getByTestId('tglink.code').textContent!.split('/start ')[1]!;
+      expect(screen.getByTestId('tglink.deep')).toHaveAttribute('href', `https://t.me/fake_test_bot?start=${code}`);
+      expect(screen.queryByTestId('tglink.no-username')).toBeNull();
+      // only the state was read, never the record; at `ok` the reads stop
+      expect(records()).toBe(recordReads);
+      const settled = reads();
+      await tick();
+      await tick();
+      expect(reads()).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops reading the state when the section goes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { t } = await page({ seed: (h, w) => linked(h, w) });
+      expect(await screen.findByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      const reads = () => t.client.of('GET /v1/me/telegram').length;
+      cleanup();
+      const before = reads();
+      await act(async () => void vi.advanceTimersByTime(20_000));
+      expect(reads()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads the state once at a time and drops an answer that comes after the section went', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { t } = await page({ seed: (h, w) => linked(h, w) });
+      expect(await screen.findByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let asked = 0;
+      t.client.on('GET /v1/me/telegram', async () => {
+        asked += 1;
+        await held;
+        return OK;
+      });
+      await act(async () => void vi.advanceTimersByTime(5_000));
+      await act(async () => void vi.advanceTimersByTime(5_000));
+      expect(asked).toBe(1);
+      cleanup();
+      await act(async () => release());
+      expect(asked).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a read of the state that answers while a reload of the section reads', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { t, hub } = await page({
+        seed: async (h) => {
+          await h.seed(botBody({ accounts: [account(42), account(43)] }));
+          h.status = { telegram: { ...OK.telegram, state: 'unchecked', state_at: null } };
+        },
+      });
+      expect(await screen.findByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      // the first read (the 5 s tick) and the second (the reload after a removal) each wait for their gate
+      const gates: (() => void)[] = [];
+      const answers = [{ telegram: { ...OK.telegram, state: 'unreachable' } }, OK];
+      t.client.on('GET /v1/me/telegram', async () => {
+        const answer = answers.shift();
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return answer;
+      });
+      await act(async () => void vi.advanceTimersByTime(5_000));
+      // `vi.waitFor` polls on the real timers (the fake `setInterval` would stop `waitFor` while no DOM changes)
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      fireEvent.click(screen.getByTestId('telegram.account.42.remove'));
+      await vi.waitFor(() => expect(gates).toHaveLength(2));
+      // the tick's answer comes while the reload reads: dropped, the reload's own answer is shown
+      await act(async () => gates[0]!());
+      expect(screen.getByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      await act(async () => gates[1]!());
+      await waitFor(() => expect(screen.getByTestId('telegram.status')).toHaveAttribute('data-state', 'ok'));
+      expect(screen.queryByTestId('telegram.account.42')).toBeNull();
+      expect((await hub.opened()).accounts).toEqual([account(43)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the open request with its follow-up {cancel: true} when the flow is closed', async () => {
+    const { t, d } = await page({
+      seed: async (h, w) => {
+        await linked(h, w);
+        h.status = OK;
+        h.hosted = orchestrator(w, 'running', w.device.id);
+      },
+    });
+    // closed at once, while the request is open: it is cancelled
+    fireEvent.click(await screen.findByTestId('telegram.link'));
+    fireEvent.click(await screen.findByTestId('tglink.close'));
+    expect(screen.queryByTestId('tglink')).toBeNull();
+    expect(screen.getByTestId('telegram.link')).toBeVisible();
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    expect(d.sent[1]!.posted).toMatchObject({
+      envelope: { header: { kind: 'telegram.link', device: t.device.id, follows: d.sent[0]!.id } },
+    });
+    expect(await postedBody(t, d, 1)).toEqual({ cancel: true });
+    // closed while it waits for the code; the hub refuses the cancel: ignored, the flow goes back to the button
+    fireEvent.click(screen.getByTestId('telegram.link'));
+    await screen.findByTestId('tglink.waiting');
+    expect(d.sent).toHaveLength(3);
+    d.state.refuse = new HubError('rate_limited', 429);
+    fireEvent.click(screen.getByTestId('tglink.close'));
+    expect(screen.queryByTestId('tglink')).toBeNull();
+    expect(screen.getByTestId('telegram.link')).toBeVisible();
+    await waitFor(() => expect(t.client.of('POST /v1/device-requests')).toHaveLength(4));
+    expect(d.sent).toHaveLength(3);
+    expect(screen.queryByRole('alert')).toBeNull();
+    d.state.refuse = null;
+    // an ended request is not cancelled: Close only leads back
+    fireEvent.click(screen.getByTestId('telegram.link'));
+    await screen.findByTestId('tglink.waiting');
+    await d.respond(3, { step: 'failed', code: 'busy' });
+    await screen.findByTestId('tglink.failed');
+    fireEvent.click(screen.getByTestId('tglink.close'));
+    expect(screen.getByTestId('telegram.link')).toBeVisible();
+    await act(async () => {});
+    expect(d.sent).toHaveLength(4);
   });
 
   it('removes a linked account as the next version of the record and reports a failure', async () => {

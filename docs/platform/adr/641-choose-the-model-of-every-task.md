@@ -49,6 +49,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31) - at its start, at every resume
    and when the startguard sets a stalled start up again (`prompts.resume.child_model`) -; one that names none runs on
    the task's model (its entry of the device state carries it; until it is listed, the parent's entry).
+
+   *Changed 2026-12-08 by ADR-631 section 7 (implementation step 4, #675): for a child whose parent runs on another
+   device the entry names, without a task's model, the model its parent runs on (not required), else the person's
+   default.*
 3. **From the next turn.** *Superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
    (2026-12-08): a session keeps the model and provider family it was bound to at its first resolution; a changed or
    cleared task model applies to the task's next main session, and the runner no longer suspends a session to switch
