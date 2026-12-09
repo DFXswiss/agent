@@ -80,7 +80,7 @@ the session requests the operation it hands over last, so the wake carries it: a
 | Step | What the driver does, without a model | Next |
 |---|---|---|
 | `start` | Waits, without a GitHub read, until the task has a pull request. | `observe` |
-| `observe`, `done` | Once the turn has ended, on a read after the last push: `mergeable` false → `github.merge_base` and a wake → `conflict`; a head without review run 1 → run 1 starts → `review_1`; a head whose run 2 passed → `checks` (`done` stays). | `review_1`, `checks`, `conflict`, `closed` |
+| `observe`, `done` | Once the turn has ended, on a read after the last push: `mergeable` false → `github.merge_base` and a wake → `conflict`. Otherwise the review runs of the head, run 1 then run 2: a missing run starts → `review_1` or `review_2`; a run without a verdict yet (a reopened pull request, a restart) is followed again → `review_1` or `review_2`; a rejected run (the session was woken for it and ended its turn without a push) → `fixing`, which asks the person after `FIX_WAIT`; both passed → `checks` (`done` stays, one read every `CLOSED_POLL`). | `review_1`, `review_2`, `fixing`, `checks`, `conflict`, `closed` |
 | `review_1`, `review_2` | Run *n* is a child started with the fixed review prompt (below) for exactly this head. The verdict of that child on that head: `passed` → `subagent.stop`, after run 1 run 2 starts, after run 2 → `checks`; `rejected` → `subagent.stop`, one round counted, a wake → `fixing`. A new head → `subagent.stop` → `observe`. No verdict within `REVIEW_WAIT` → the run starts once more; the second time → `subagent.stop` and `asked`. | `review_2`, `checks`, `fixing`, `observe`, `asked`, `closed` |
 | `checks` | Checks of the head: `success` → a wake → `done`; `failure` → one round counted, a wake → `fixing`; `pending`, `none` or unknown longer than `CHECKS_WAIT` → `asked`. | `done`, `fixing`, `asked`, `observe`, `closed` |
 | `fixing`, `conflict` | Waits for a head other than the one of the wake → `observe`. Once the turn has ended on the same head: a conflict that GitHub no longer reports → `observe`; checks of a head whose run 2 passed are judged again as in `checks` (a local CI report the session posted turns a guard's check green without a new head); otherwise no new head `FIX_WAIT` after the wake → `asked`. | `observe`, `checks`, `done`, `asked`, `closed` |
@@ -89,8 +89,8 @@ the session requests the operation it hands over last, so the wake carries it: a
 
 - A round that would exceed `ROUNDS` goes to `asked` instead of waking the session. A review run whose
   `subagent.request` failed goes to `asked` too.
-- Every step leaves for `closed` when the read says the pull request is closed, and for `start` when the task has no
-  pull request.
+- Every step leaves for `closed` when the read says the pull request is closed (a review step stops its child with
+  `subagent.stop` first), and for `start` when the task has no pull request.
 - **Order of the reviews and the suite**: the run-1 child posts the Review 1 comment of its head, after which the
   repository's own rules start the full suite (ADR-655, ADR-823); the driver starts nothing else and reads the checks
   that follow. In a repository whose guard waits for a local CI report, the guard's check is red until the report is
