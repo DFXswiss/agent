@@ -22,11 +22,12 @@ its fresh VM start queue holds a work start that waited longer than `agent_hub.s
 **Room** for a child (`room`): the device is at least one CPU headroom step (`CPU_STEP_PCT`) below its bound
 (`Candidate.cpu_headroom_pct`; a runner that reports no CPU load counts as on its bound and has none), is not short of
 memory, and its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers
-the child's size `CHILD_MIB` plus every child already **booked** on it (`booked_mib`): every child placed there that has
-not ended - one kept with its parent as well as one whose parent runs on another device -, until that device reported
-the child's VM and then a capacity report newer than that (ADR-631 section 7.1: a start in flight is booked on its
-device). `agent_hub.capacity.room` of implementation step 3 (#672) holds the same terms for a moving task; once it is
-merged its bookings add `booked_mib` (the booking hook of a child placement).
+the child's size `CHILD_MIB` plus everything already **booked** on it, as `agent_hub.capacity.room.booked_mib` of
+implementation step 3 (#672) counts it for a moving task: every open release mark whose target it is and every main
+session a move created there without a VM yet, and every child placed there (`booked_mib`, which that function adds
+as its `unstarted_mib`, so each kind counts the other exactly once): every child placed there that has not ended - one
+kept with its parent as well as one whose parent runs on another device -, until that device reported the child's VM
+and then a capacity report newer than that (ADR-631 section 7.1: a start in flight is booked on its device).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.capacity import room as capacity_room
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CPU_STEP_PCT, SPACE_STEP_MIB, Candidate, ranked
 from agent_hub.sessions.taskstate import TaskRow
@@ -67,12 +69,14 @@ def short(item: Candidate) -> bool:
     return (item.cpu_over or item.capacity.memory_short) and item.work_waits
 
 
-def room(connection: Connection, item: Candidate) -> bool:
-    """The candidate's device has room for one more child (module docstring)."""
+def room(connection: Connection, item: Candidate, now: datetime) -> bool:
+    """The candidate's device has room for one more child (module docstring): its free RAM covers the child's size
+    plus everything booked there (`agent_hub.capacity.room.booked_mib`: the moves booked on it and, through its
+    `unstarted_mib`, the children of `booked_mib` - each once)."""
     return (
         item.cpu_headroom_pct() >= CPU_STEP_PCT
         and not item.capacity.memory_short
-        and item.capacity.host_free_mib >= CHILD_MIB + booked_mib(connection, item.device_id)
+        and item.capacity.host_free_mib >= CHILD_MIB + capacity_room.booked_mib(connection, item.device_id, now)
     )
 
 
@@ -100,9 +104,9 @@ def device_for(connection: Connection, task: TaskRow, parent_device: UUID, now: 
     ordered = [item for item, _fit in ranked(found.candidates)]
     own = str(parent_device)
     for item in ordered:
-        if item.device_id == own and not short(item) and room(connection, item):
+        if item.device_id == own and not short(item) and room(connection, item, now):
             return parent_device
     for item in ordered:
-        if item.device_id != own and room(connection, item):
+        if item.device_id != own and room(connection, item, now):
             return UUID(item.device_id)
     return parent_device
