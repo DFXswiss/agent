@@ -123,8 +123,9 @@ def test_the_fault_keeps_reads_unknown_for_n_reads(start_github: Callable[..., A
 
 
 def test_the_stale_fault_answers_the_base_computed_last_for_n_reads(start_github: Callable[..., Any]) -> None:
-    """c92f3ca0: GitHub answers the mergeability and `base.sha` of the base it computed last while it computes for a
-    base that moved; the reads after the fault start the computation for the current tip as without it."""
+    """c92f3ca0: GitHub answers the mergeability of the base it computed last while it computes for a base that moved;
+    `base.sha` is not that base and stays as without the fault; the reads after the fault start the computation for
+    the current tip as without it."""
     gh = start_github(seed())
     gh.control("POST", "faults", {"faults": [{"route": PULL_ROUTE, "kind": "mergeable_stale"}]})
     assert mergeable(gh) == (None, "unknown")  # never computed: as without the fault
@@ -132,26 +133,23 @@ def test_the_stale_fault_answers_the_base_computed_last_for_n_reads(start_github
     advance(gh, "main", {"src/app.py": "x = 3\n"})
     assert mergeable(gh) == (None, "unknown")
     assert mergeable(gh) == (False, "dirty")  # computed for the conflicting tip
-    old_tip = head(gh, "main")
     advance(gh, "main", {"src/app.py": "x = 2\n", "docs/b.md": "b\n"})  # the base takes the head's change: clean now
     gh.control("POST", "faults", {"faults": [{"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 2}]})
     for _ in range(2):
         pull = gh.get(f"{REPO}/pulls/1")
-        assert (pull["mergeable"], pull["mergeable_state"], pull["base"]["sha"]) == (False, "dirty", old_tip)
+        assert (pull["mergeable"], pull["mergeable_state"], pull["base"]["sha"]) == (False, "dirty", head(gh, "main"))
     assert mergeable(gh) == (None, "unknown")  # the computation for the current tip starts
     pull = gh.get(f"{REPO}/pulls/1")
     assert (pull["mergeable"], pull["base"]["sha"]) == (True, head(gh, "main"))
     assert gh.state()["done"] is True
-    # the background rounds' GraphQL query answers the same way (ADR-809): `mergeable` and `baseRefOid` of the base
-    # computed last; the next query, without the fault, the current tip
-    current = head(gh, "main")
+    # the background rounds' GraphQL query answers the same way (ADR-809): `mergeable` of the base computed last,
+    # `baseRefOid` as without the fault; the next query, without the fault, the current tip
     advance(gh, "main", {"src/app.py": "x = 5\n"})  # conflicting again, not computed yet
     gh.control("POST", "faults", {"faults": [{"route": "POST /graphql", "kind": "mergeable_stale"}]})
     stale = background(gh)
-    assert (stale["mergeable"], stale["baseRefOid"]) == ("MERGEABLE", current)
+    assert (stale["mergeable"], stale["baseRefOid"]) == ("MERGEABLE", head(gh, "main"))
     assert background(gh)["mergeable"] == "UNKNOWN"
-    fresh = background(gh)
-    assert (fresh["mergeable"], fresh["baseRefOid"]) == ("CONFLICTING", head(gh, "main"))
+    assert background(gh)["mergeable"] == "CONFLICTING"
     wrong = {"route": "GET /repos/{owner}/{repo}/git/trees/{tree}", "kind": "mergeable_stale"}
     refused = gh.control("POST", "faults", {"faults": [wrong]})
     assert refused.status == 400

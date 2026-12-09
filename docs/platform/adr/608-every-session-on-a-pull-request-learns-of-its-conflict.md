@@ -85,7 +85,7 @@ nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported to
 head are the same conflict and are not told again - unless the pull request was read `clean` in between: a fixed
 conflict that comes back is a new one). Files the keeper's merge cannot name are not computed here - a
 merge that needs too many file contents, a tree GitHub lists truncated, or a conflict GitHub reports in two rounds
-on the same base tip and head, computed against that tip (the `base.sha` of its answer, c92f3ca0), although that
+of the watch on the same base tip and head (the keeper's round counts none, c92f3ca0) although that
 merge finds none (a rename on both sides, which it does not detect; a
 single round of disagreement is GitHub's older base and stays `checking`): such a conflict is told without its file
 list. It is told:

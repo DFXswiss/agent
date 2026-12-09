@@ -26,10 +26,11 @@ A fault rule (``POST /_double/faults`` with ``{"faults": [...]}`` or ``"faults"`
     ``mergeable: null`` and ``mergeable_state: "unknown"`` although its mergeability is computed (GitHub still
     computing); ``times`` reads stay unknown, so a client's re-reads can be tested up to "being checked".
   - ``mergeable_stale`` (only ``GET /repos/{owner}/{repo}/pulls/{number}`` and ``POST /graphql``, c92f3ca0): the pull
-    request answers the ``mergeable``, ``mergeable_state`` and ``base.sha`` of the base commit its mergeability was last
-    computed for, not of the base branch's tip now (GitHub still computing for a base that moved); ``times`` reads stay
-    so. On ``POST /graphql`` it applies to every pull request of the background rounds' query (``mergeable`` and
-    ``baseRefOid``; ADR-809). A pull request whose mergeability was never computed answers as without the fault.
+    request answers the ``mergeable`` and ``mergeable_state`` of the base commit its mergeability was last computed
+    for, not of the base branch's tip now (GitHub still computing for a base that moved); ``times`` reads stay so.
+    ``base.sha`` stays as without the fault: GitHub's says nothing about the base it computed against. On ``POST
+    /graphql`` it applies to the ``mergeable`` of every pull request of the background rounds' query (ADR-809). A pull
+    request whose mergeability was never computed answers as without the fault.
 
 Faults on API routes are applied after the header checks, so a retried request is still checked; their answers carry
 the rate-limit headers like every API answer.

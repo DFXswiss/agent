@@ -561,14 +561,13 @@ def pull(
     base_sha: str | None = None,
 ) -> dict[str, Any]:
     """A pull request (`listed`: the shorter form of ``GET …/pulls``; `known`: its mergeability is computed;
-    `base_sha`: the base commit it was computed for and that ``base.sha`` names, when that is not the tip of the base
-    branch - the fault ``mergeable_stale``)."""
+    `base_sha`: the base commit its mergeability was computed for, when that is not the tip of the base branch - the
+    fault ``mergeable_stale``; ``base.sha`` is not changed by it)."""
     api = f"{urls.api}/repos/{repo.full_name}"
     mergeable, mergeable_state = mergeability(repo, item, known, base_sha)
     web = f"{urls.web}/{repo.full_name}"
     number = item.number
     head, base, changes, commits = pull_changes(repo, item)
-    base = base_sha or base
     stamp = iso(item.created)
     owner = simple_user(urls, repo.owner, repo.owner_id, repo.owner_type)
     source = item.source or repo

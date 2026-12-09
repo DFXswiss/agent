@@ -340,9 +340,9 @@ GRAPHQL_ROUTE = "POST /graphql"
 def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """c92f3ca0: GitHub answers the `mergeable` false and `base.sha` of a base tip it computed before while it computes
-    for the current one (the double's fault `mergeable_stale`); that is no conflict of the current base: the link is
-    `checking`, nothing is told and no row is written for the current tip, until GitHub reports the current tip."""
+    """c92f3ca0: GitHub answers the `mergeable` false of a base tip it computed before while it computes for the current
+    one (the double's fault `mergeable_stale`); the merge of the current tip finds no conflict: the link is `checking`,
+    nothing is told and no row is written for the current tip, until GitHub reports the current tip."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -357,12 +357,10 @@ def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
         assert (hub.reports[-1]["state"], len(files.prompts)) == ("conflict", 1)
         await taken(r)
         advance(github, "main", {APP: "x = 2\n"})  # the base takes the branch's line: it merges cleanly now
-        # GitHub stays at the older tip for two ticks (the round's one batched query each, ADR-809): the second tick is
-        # no second report of a conflict on this tip - its answer names the older base
-        github.faults({"route": GRAPHQL_ROUTE, "kind": "mergeable_stale", "times": 2})
-        for _ in range(2):
-            await watch.run_once(deliverer)
-            assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("checking", None)
+        # GitHub stays at the older tip for one tick (the round's one batched query, ADR-809)
+        github.faults({"route": GRAPHQL_ROUTE, "kind": "mergeable_stale", "times": 1})
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("checking", None)
         assert len(files.prompts) == 1
         assert len(await rows(r)) == 1  # only the row of the older tip
         await watch.run_once(deliverer)

@@ -87,10 +87,10 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
    longer merges (`mergeable` false; null with an older `mergeable_state` `dirty` is no conflict yet), confirms it as
    the central watch does (`watch._paths`, c92f3ca0): the merge of the current base tip into the head, read in the
-   repository, which holds the head commit of every pull request (`read` with `forks`) - GitHub keeps `mergeable` and
-   `base.sha` of an older base tip until it recomputed, which told conflicts git and GitHub did not find on the
-   current base. The keeper's round tells only what that merge finds: a disagreement with GitHub is counted by the
-   central watch alone, once per tick (`watch._paths`), so a stale answer read by both in one tick is never taken for
+   repository, which holds the head commit of every pull request (`read` with `forks`) - GitHub keeps `mergeable` of
+   an older base tip until it recomputed, which told conflicts git and GitHub did not find on the current base. The
+   keeper's round tells only what that merge finds: a disagreement with GitHub is counted by the central watch alone,
+   once per tick (`watch._paths`), so a stale answer read by both in one tick is never taken for
    GitHub's second report; and a base tip whose row is told already, or that the watch wrote a row for, costs no merge
    (review 1 of c92f3ca0). A confirmed conflict gets the row `conflict` for the base tip with its files and the notice
    (`FORKED`), which names the way the rules allow: the pull request moved into the repository with a new branch
@@ -352,9 +352,6 @@ class Pull:
     base_ref: str
     base_sha: str
     merge_base_sha: str
-    reported_base: str = ""
-    """The `base.sha` of GitHub's answer (`read`): the base commit GitHub last computed the pull request against, which
-    lags behind the tip until GitHub recomputed (c92f3ca0); empty where unknown."""
 
 
 @dataclass
@@ -493,7 +490,7 @@ async def read(client: GitHubClient, repo: str, number: int, *, forks: bool = Fa
         common = await merge_base._merge_base(client, repo, tip, ref["sha"])
     except CheckFailed:
         return None
-    return Pull(ref["ref"], ref["sha"], str(base_ref), tip, common, str(base.get("sha") or ""))
+    return Pull(ref["ref"], ref["sha"], str(base_ref), tip, common)
 
 
 async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:
@@ -1216,7 +1213,7 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
         return None
     from agent_runner.github import watch as central  # noqa: PLC0415 - the central watch builds on this module
 
-    # GitHub's answer may be of an older base tip (it keeps `mergeable` and `base.sha` until it recomputed): the
+    # GitHub's answer may be of an older base tip (it keeps `mergeable` until it recomputed): the
     # conflict is the merge of the current base tip into the head, as the central watch confirms it (c92f3ca0)
     env: SessionEnv = deliverer.env
     pull = await read(client, item.repo, item.number, forks=True)

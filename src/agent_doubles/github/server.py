@@ -111,8 +111,8 @@ Control routes (not journaled, not counted): ``GET /_double/state``, ``GET /_dou
 ``GET …/pulls/{number}`` answers ``mergeable`` and ``mergeable_state`` as GitHub computes them, asynchronously: the
 first read after the head or the base moved is ``null``/``"unknown"`` and starts the computation (KOR-48,
 `agent_doubles.github.repos`); the fault ``mergeable_unknown`` keeps reads unknown, the fault ``mergeable_stale``
-answers the value and ``base.sha`` of the base commit computed last while the base moved on (c92f3ca0), also in the
-background rounds' GraphQL query (``mergeable``, ``baseRefOid``). The list and
+answers the value of the base commit computed last while the base moved on (c92f3ca0), also in the background rounds'
+GraphQL query. The list and
 the create answer
 carry no computed value (the list omits the fields).
 """
@@ -1940,13 +1940,11 @@ class _Handler(DoubleHandler):
 
     def _pull_node(self, repo: Repo, pull: Pull, *, stale: bool = False) -> dict[str, Any]:
         """One pull request of `_background_pulls` in GraphQL's form; `stale` (the fault ``mergeable_stale``): the
-        ``mergeable`` and ``baseRefOid`` of the base commit computed last, when there is one (c92f3ca0)."""
+        ``mergeable`` of the base commit computed last, when there is one (c92f3ca0)."""
         earlier = pull.mergeable_for if stale else None
         known = True if earlier is not None else repo.read_mergeability(pull)
-        base_sha = None if earlier is None else earlier[1]
-        mergeable, _state = render.mergeability(repo, pull, known, base_sha)
+        mergeable, _state = render.mergeability(repo, pull, known, None if earlier is None else earlier[1])
         head, base, _changes, _commits = render.pull_changes(repo, pull)
-        base = base_sha or base
         source = pull.source or repo
         head_tip, base_tip = source.branch(pull.head), repo.branch(pull.base)
         merged = pull.merged_at is not None
