@@ -101,7 +101,7 @@ reconciles when any of these workflows completes (`workflow_run`).
   gate and the quick web checks. A shard takes whole test files, dealt out by their measured seconds (the committed
   table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
   path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time). Even
-  balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 360 s the 9-minute
+  balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 390 s the 9-minute
   job leaves after its setup. GitHub's runners also differ in speed: on 9 December they took between about 0.48 and
   0.745 s per measured worker-second, and nine of nineteen shards of 675 worker-seconds ran out. The platform suite
   therefore runs in the fewest shards that keep each within 490 measured worker-seconds, about 365 s on the slowest
