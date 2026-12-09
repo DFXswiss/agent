@@ -158,7 +158,8 @@ ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"conte
 """What `github.get_job_logs` also reads for the commit whose runs it lists (`scope_of`): the head of pull request
 `number` (`GET /pulls/{n}`) or the commit `ref` names (`GET /commits/{ref}`); a `run_id` adds nothing."""
 BRIEF = frozenset({"checks", "statuses"})
-"""What a `brief` `github.get_pull_request` also reads (the head's check runs and status, `scope_of`)."""
+"""What a brief `github.get_pull_request` (`brief` true or absent) also reads (the head's check runs and status,
+`scope_of`)."""
 TEXT = frozenset({"contents"})
 """What a pull request's body also reads: the base's `CONTRIBUTING.md` of the comment gate (`scope_of`)."""
 REVIEW = frozenset({"contents", "pull_requests"})
@@ -267,7 +268,7 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     `ACTIONS_HEAD` for the commit of `github.get_job_logs`."""
     from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
 
-    if op_type == "github.get_pull_request" and params.get("brief") is True:
+    if op_type == "github.get_pull_request" and params.get("brief") is not False:
         return BRIEF
     if op_type == "github.get_job_logs":
         return frozenset().union(*(reads for name, reads in ACTIONS_HEAD.items() if name in params))
