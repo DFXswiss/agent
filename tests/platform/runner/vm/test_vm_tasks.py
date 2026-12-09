@@ -10,7 +10,7 @@ import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -20,7 +20,8 @@ from agent_runner.errors import RunnerError
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import extensions, outbox
 from agent_runner.sync.runtime import ATTRIBUTE, SyncRuntime
-from agent_runner.vm import heartbeat, records, tasks, uninstall
+from agent_runner.vm import capacity as capacity_module
+from agent_runner.vm import heartbeat, hostload, records, tasks, uninstall
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
@@ -208,6 +209,12 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert manager.env.admission is admission.of(ctx)  # the device's one admission, shared with the work VMs
     assert manager.env.admission.cpu_load_max == 0.8
     assert manager.env.cpus() == os.cpu_count()
+    # the load measurement of the heartbeat (ADR-819): one `HostLoad` per runner process, which keeps the previous CPU
+    # reading, and the memory reading that is never a stand-in
+    measure = cast(Any, manager.env.host_load)
+    assert isinstance(measure.__self__, hostload.HostLoad)
+    assert measure.__func__ is hostload.HostLoad.measure
+    assert manager.env.measured_now_mib is capacity_module.fresh_used_mib
     assert manager.golden_cleanup.records == manager.env.golden_records == tmp_path / "home" / "golden"
 
     async def usage() -> Usage:
@@ -405,9 +412,10 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
                         "vm_slots_total": capacity["vm_slots_total"], "vm_slots_free": capacity["vm_slots_total"] - 1,
                         "pool_ready": 0, "cpus": os.cpu_count(), "memory_total_mib": 32768 + 4 * 8400,
                         "vms_running": 1, "sessions_active": 0, "work_vms_running": 0,
-                        # the inputs of the capacity warning (DEVICE-CPU): the room beside the VM, an idle CPU and
-                        # the bound of the device's setting (`cpu_load_max_percent` 85)
-                        "memory_free_mib": 4 * 8400 - 8400, "cpu_load_pct": 0, "cpu_load_max_pct": 85,
+                        # the input of the capacity warning (DEVICE-CPU): the room beside the VM. The first
+                        # heartbeat of a runner has no previous CPU reading, so it carries no load measurement, and
+                        # the load average and its bound are no longer reported (ADR-819)
+                        "memory_free_mib": 4 * 8400 - 8400,
                         # its inputs on their own (CAPACITY-STATE): no measurement here, so the promise is the use
                         "memory_measured_free_mib": 4 * 8400 - 8400, "memory_promised_mib": 8400,
                         "memory_promise_max_mib": 2 * 4 * 8400, "memory_queued_mib": 0, "vms_queued": 0,

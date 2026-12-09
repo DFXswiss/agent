@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import inspect
 import subprocess
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -54,18 +56,19 @@ def test_in_flight_clones_count_and_free_never_negative() -> None:
 
 
 def test_capacity_low_is_true_only_when_the_host_is_really_short() -> None:
-    """ADR-364: the warning follows the really free memory (under 10 % of the RAM above the reserve) and the CPU, not a
-    share of VM slots."""
+    """ADR-364: the warning follows the really free memory (under 10 % of the RAM above the reserve), not a share of
+    VM slots - and not the CPU: the runner compares its CPU with no bound for the report (ADR-819 section 8)."""
 
-    def low(room: int, budget: int = 100_000, *, cpu_short: bool = False) -> bool:
+    def low(room: int, budget: int = 100_000) -> bool:
         return capacity.Capacity(
-            budget_mib=budget, used_mib=0, slots_total=0, slots_free=0, pool_ready=0, room_mib=room, cpu_short=cpu_short
+            budget_mib=budget, used_mib=0, slots_total=0, slots_free=0, pool_ready=0, room_mib=room
         ).capacity_low
 
     assert low(10_000) is False
     assert low(9_999) is True
     assert low(0, 0) is True  # a device without memory for VMs
-    assert low(50_000, cpu_short=True) is True
+    assert "cpu_short" not in {item.name for item in dataclasses.fields(capacity.Capacity)}
+    assert not hasattr(capacity.Capacity, "measured_short")
 
 
 PRODUCTION_MIB = 512 * 1024
@@ -116,10 +119,8 @@ def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
         physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=10 * VM
     )
     assert (tight.room_now_mib, tight.room_mib, tight.slots_free, tight.slots_free_now) == (0, 2 * VM, 2, 0)
-    busy = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], cpu_short=True)
-    assert (busy.room_mib, busy.slots_free, busy.balance_mib, busy.capacity_low) == (0, 0, 10 * VM, True)
-    # the heartbeat still says how much memory is free: the warning names the CPU, not the memory (DEVICE-CPU)
-    assert busy.memory_free_mib == 10 * VM
+    # the free slots say only what the RAM holds: `compute` takes no CPU verdict any more (ADR-819 section 8)
+    assert "cpu_short" not in inspect.signature(compute).parameters
     assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, VM)
     # idle work VMs that really use nothing yet still give back what they were promised: the room may pass the RAM
     # above the reserve, the free memory the heartbeat reports does not
@@ -130,7 +131,7 @@ def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
     assert (over.measured_free_mib, over.memory_free_mib, over.promise_max_mib) == (10 * VM, 0, 20 * VM)
     assert over.promised_mib == 20 * VM
     assert (full.measured_free_mib, full.memory_free_mib) == (0, 0)
-    assert (busy.measured_free_mib, tight.measured_free_mib, empty.measured_free_mib) == (10 * VM, 2 * VM, 10 * VM)
+    assert (tight.measured_free_mib, empty.measured_free_mib) == (2 * VM, 10 * VM)
     assert cloning.measured_free_mib == 8 * VM
 
 
@@ -198,9 +199,14 @@ def test_a_failed_probe_holds_the_last_reading_for_a_while() -> None:
         raise subprocess.TimeoutExpired("vm_stat", 2.0)
 
     assert capacity.measured_used_mib(failing, lambda: 0.0) is None  # nothing read yet
+    assert capacity.fresh_used_mib() is None
     assert capacity.measured_used_mib(good, lambda: 1000.0) == 16
+    assert capacity.fresh_used_mib() == 16
     assert capacity.measured_used_mib(failing, lambda: 1000.0 + capacity.VM_STAT_HOLD_S) == 16
+    # ADR-819 section 2: the load measurement never takes that stand-in - an old figure is no measurement
+    assert capacity.fresh_used_mib() is None
     assert capacity.measured_used_mib(failing, lambda: 1001.0 + capacity.VM_STAT_HOLD_S) is None
+    assert capacity.fresh_used_mib() is None
 
 
 def test_an_implausible_reading_never_refuses_every_vm() -> None:
@@ -293,24 +299,10 @@ def test_cpu_load_per_core() -> None:
     assert capacity.cpu_load_per_core() >= 0.0
 
 
-def test_the_cpu_load_and_its_bound_in_whole_percent_keep_the_admissions_verdict() -> None:
-    """DEVICE-CPU: the heartbeat reports the load per core and the admission's bound in whole percent; whoever compares
-    the two integers (`cpu_load_pct > cpu_load_max_pct`) comes to the admission's verdict (`load > bound`)."""
-    bound = capacity.host_cpu_ratio(36)  # 34 of 36 cores: 94.4 %
-    # the finding of 2026-12-02: load 60 on 36 cores
-    assert capacity.cpu_percents(60 / 36, bound) == {"cpu_load_pct": 167, "cpu_load_max_pct": 94}
-    assert capacity.cpu_percents(0.25, bound) == {"cpu_load_pct": 25, "cpu_load_max_pct": 94}
-    # just over the bound rounds to the bound: one more, so the integers say "over" as the admission does
-    assert capacity.cpu_percents(0.9445, bound) == {"cpu_load_pct": 95, "cpu_load_max_pct": 94}
-    assert bound < 0.9445
-    # on the bound or under it: rounding never passes the rounded bound (it keeps the order), so the load stays
-    assert capacity.cpu_percents(bound, bound) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
-    assert capacity.cpu_percents(0.703, 0.704) == {"cpu_load_pct": 70, "cpu_load_max_pct": 70}
-    assert capacity.cpu_percents(0.0, 1.0) == {"cpu_load_pct": 0, "cpu_load_max_pct": 100}
-    # the verdict of the idle cores (Release 44) decides the side, whatever the load
-    assert capacity.cpu_percents(60 / 36, bound, short=False) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
-    assert capacity.cpu_percents(0.25, bound, short=True) == {"cpu_load_pct": 95, "cpu_load_max_pct": 94}
-    assert capacity.cpu_percents(0.25, bound, short=False) == {"cpu_load_pct": 25, "cpu_load_max_pct": 94}
+def test_the_report_carries_no_cpu_verdict_of_the_runner() -> None:
+    """ADR-819 section 8: the load average per core and the admission's bound left the heartbeat (`cpu_percents`); the
+    load per core stays for the queue of the work and CI VMs and for `agent-runner doctor`."""
+    assert not hasattr(capacity, "cpu_percents")
 
 
 def test_the_host_reserve_is_a_base_need_plus_a_share_per_vm() -> None:

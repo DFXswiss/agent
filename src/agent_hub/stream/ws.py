@@ -38,7 +38,7 @@ from uuid import UUID
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from agent_hub.scheduler.core import LOAD_KEYS, LOAD_FULL_PCT
+from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
 
 LOG = logging.getLogger("agent_hub.stream")
 HINT_BUFFER = 256

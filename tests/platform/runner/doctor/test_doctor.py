@@ -1156,10 +1156,12 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     )
     [found] = lines(case.cli("status")[1], "runner.status.workvm")
     oldest = int(found.pop("oldest_wait_s"))
-    load = int(found.pop("cpu_load_pct"))  # of the machine running the test
+    # the load average per core and the bound of the work and CI VM queue: no longer the heartbeat's two counters
+    # (`cpu_load_pct`, `cpu_load_max_pct`, removed by ADR-819), so the fact does not carry their names
+    load = int(found.pop("load_pct"))  # of the machine running the test
     cpu_max = str(round(admission.cpu_load_max(None) * 100))  # about 1-2 cores of the test machine stay free
     assert found == {"slots": "7", "held": "2", "free": "5", "stopped": "2", "waiting": "2",
-                     "memory_free_mib": str(32768 - 2 * (8192 + 208)), "cpu_load_max_pct": cpu_max,
+                     "memory_free_mib": str(32768 - 2 * (8192 + 208)), "load_max_pct": cpu_max,
                      "disk_used_gib": "200", "disk_quota_gib": "500"}  # fmt: skip
     assert 90 <= oldest < 150
     assert load >= 0

@@ -39,7 +39,6 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from agent_runner.crypto.ids import is_uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir, write_new_file
 from agent_runner.vm.capacity import Candidate

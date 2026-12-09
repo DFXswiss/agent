@@ -259,8 +259,7 @@ def test_the_capacity_report(harness: Harness) -> None:
         "vms_running": 1,
         "sessions_active": 1,
         "work_vms_running": 1,
-        # the inputs of the capacity warning (DEVICE-CPU): the room as far as the memory goes, an idle CPU and the
-        # default bound of the test admission (every core)
+        # the input of the capacity warning (DEVICE-CPU): the room as far as the memory goes
         "memory_free_mib": 4 * 8400 - 8400 - 4096 - 208,
         # its inputs on their own (CAPACITY-STATE): measured free (the promise without a measurement), the promise of
         # the VM and the work VM with their host shares, its bound, and no queue
@@ -269,57 +268,50 @@ def test_the_capacity_report(harness: Harness) -> None:
         "memory_promise_max_mib": 2 * 4 * 8400,
         "memory_queued_mib": 0,
         "vms_queued": 0,
-        "cpu_load_pct": 0,
-        "cpu_load_max_pct": 100,
+        # no load measurement in this harness (`VmEnv.host_load` measures nothing by default), and neither the load
+        # average nor the admission's bound: `cpu_load_pct` and `cpu_load_max_pct` left the heartbeat (ADR-819)
     }
     assert report == {**without_disk, "disk_free_mib": 51200}
 
 
-def test_a_busy_cpu_is_reported_with_the_memory_that_is_free(harness: Harness) -> None:
-    """DEVICE-CPU (finding of 2026-12-02): the CPU over the admission's bound leaves no VM slot free, but the heartbeat
-    still says how much memory is free and how high the load is, so the warning names the CPU and not the memory."""
+def test_a_busy_cpu_is_measured_and_reported_and_takes_no_slot(harness: Harness) -> None:
+    """ADR-819 sections 2 and 8 (the finding of 2026-12-02 was a load of 60 on 36 cores): the runner reports the CPU
+    and RAM use it measured and compares neither with a bound. With the load average over the bound of the work VM
+    queue and no core idle, the free slots still say only what the RAM holds, and the heartbeat carries neither the
+    load average nor that bound."""
     harness.add_golden()
+    asked: list[tuple[int, int | None]] = []
 
     async def body(manager: VmManager) -> Any:
         async def load() -> float:
             return 60 / 36
 
-        manager.env.admission.cpu_load = load
-        manager.env.admission.cpu_load_max = 34 / 36
-        return await manager.report()
-
-    report = harness.run(rows_only(body), reconcile=False)
-    assert (report["vm_slots_free"], report["cpu_load_pct"], report["cpu_load_max_pct"]) == (0, 167, 94)
-    assert report["memory_free_mib"] == report["vm_memory_budget_mib"] > 0
-
-
-def test_the_heartbeat_follows_the_idle_cores_not_the_load_average(harness: Harness) -> None:
-    """Release 44 with DEVICE-CPU: the load average over its bound does not make the device short while the
-    admission still finds idle cores for a session (02:18 UTC: load 38.1 on 36 cores, 6.5 idle), so the hub keeps
-    placing there and the warning stays off; with no core idle the device reports no slot and the CPU over its
-    bound."""
-    harness.add_golden()
-    idle = [6.5]
-
-    async def body(manager: VmManager) -> Any:
-        async def load() -> float:
-            return 38.1 / 36
-
         async def sample() -> CpuSample:
-            return CpuSample(idle[0], 36, "top")
+            return CpuSample(0.0, 36, "top")
+
+        def measure(physical_mib: int, used_mib: int | None) -> dict[str, int]:
+            asked.append((physical_mib, used_mib))
+            return {"cpu_use_pct": 100, "memory_use_pct": 37}
 
         manager.env.admission.cpu_load = load
         manager.env.admission.cpu_load_max = 34 / 36
         manager.env.admission.cpu_sample = sample
         manager.env.admission.sample = None
-        return await manager.report()
+        calm = await manager.report()
+        manager.env.host_load = measure
+        manager.env.measured_now_mib = lambda: 4096
+        return calm, await manager.report(), manager.env.physical_mib()
 
-    admits = harness.run(rows_only(body), reconcile=False)
-    assert admits["vm_slots_free"] > 0
-    assert (admits["cpu_load_pct"], admits["cpu_load_max_pct"]) == (94, 94)  # not over: no warning
-    idle[0] = 0.5
-    short = harness.run(rows_only(body), reconcile=False)
-    assert (short["vm_slots_free"], short["cpu_load_pct"], short["cpu_load_max_pct"]) == (0, 106, 94)
+    calm, report, physical = harness.run(rows_only(body), reconcile=False)
+    assert (report["cpu_use_pct"], report["memory_use_pct"]) == (100, 37)
+    # the measurement is taken from the installed RAM and the reading of this heartbeat's own memory probe
+    assert asked == [(physical, 4096)]
+    assert report["vm_slots_free"] == report["vm_slots_total"] > 0
+    assert report["memory_free_mib"] == report["vm_memory_budget_mib"] > 0
+    assert not {"cpu_load_pct", "cpu_load_max_pct"} & set(report)
+    # a heartbeat without a measurement carries neither figure (both or neither)
+    assert not {"cpu_use_pct", "memory_use_pct"} & set(calm)
+    assert {key: value for key, value in report.items() if key not in ("cpu_use_pct", "memory_use_pct")} == calm
 
 
 def test_a_device_with_waiting_work_vms_reports_their_ram_beside_the_free_ram(harness: Harness) -> None:

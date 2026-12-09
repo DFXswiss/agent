@@ -32,8 +32,9 @@ Running work is never ended by the admission. The verdict names the first reason
 `refusals`); the caller waits in its queue or answers `capacity_exhausted` (the hub places the session's next
 attempt). A session the hub placed is refused only for what is physically impossible - `memory`, `disk`, `macos`,
 `turn` - never for the CPU (ADR-819 section 8: `vm.lifecycle.VmManager._take_slot` asks no CPU question; the runner
-measures and reports its CPU use, it does not send a session back because it finds itself busy). The waiting requests are mirrored in `runner.workvm_wait` with their kind for `agent-runner
-status` (`mirror`, display only); `oldest_wait` gives the longest wait per kind (metric and alert).
+measures and reports its CPU use, it does not send a session back because it finds itself busy). The waiting requests
+are mirrored in `runner.workvm_wait` with their kind for `agent-runner status` (`mirror`, display only); `oldest_wait`
+gives the longest wait per kind (metric and alert).
 
 **CPU** (Release 44, 2026-12-02): the admission decides by the CPU time that is really free, not by the load average.
 At 02:18 UTC the 1-minute load of a 36-core host was 38.1 (over the bound of 34) while `top` showed 18 % idle - macOS

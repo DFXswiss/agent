@@ -48,8 +48,8 @@ from agent_runner.vm.capacity import (
     measured_used_mib,
     physical_memory_mib,
 )
-from agent_runner.vm.hostload import HostLoad
 from agent_runner.vm.extensions import Retire, retire_hooks
+from agent_runner.vm.hostload import HostLoad
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import VmEnv, VmSettings

@@ -1,8 +1,9 @@
 """The load of the runner device for the hub's load score (ADR-819 section 2, rule E-69; 05-runner.md section 3.4).
 
-The runner measures two figures of the whole device and reports them in every heartbeat (`vm.lifecycle.VmManager.report`,
-`cpu_use_pct` and `memory_use_pct` of the capacity). It only measures and reports (E-62): the hub computes the score
-from them, stores it and orders the devices by it; the runner compares the figures with nothing.
+The runner measures two figures of the whole device and reports them in every heartbeat
+(`vm.lifecycle.VmManager.report`, `cpu_use_pct` and `memory_use_pct` of the capacity). It only measures and reports
+(E-62): the hub computes the score from them, stores it and orders the devices by it; the runner compares the figures
+with nothing.
 
 - **CPU use**: the busy share of all cores over the time since the previous measurement - about 15 seconds, the
   heartbeat interval: `100 x (1 - idle_delta / total_delta)` of the kernel's cumulative CPU time counters. Not the
