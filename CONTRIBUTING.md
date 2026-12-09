@@ -60,7 +60,7 @@ pytest -m timing
 
 ## Heavy test suites (on request)
 
-Only lean checks run automatically ([ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md)): `platform-static` and `platform-web` on every push, and the jobs `scope` and `review 1` that decide whether a pull request's heavy jobs start. Every other suite runs only when someone asks for it. On a pull request, also a release pull request, the request is the label `CI` (`gh pr edit <number> --add-label CI`, or Labels -> `CI` on the pull request); the defect-free Review 1 comment of the head sets it too, and ready for review starts the suites as well. On any branch, the request is a manual run: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch.
+Only lean checks run automatically ([ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md)): `platform-static` and `platform-web` on every push, and the jobs `scope` and `review 1` that decide whether a pull request's heavy jobs start. Every other suite runs only when someone asks for it. On a pull request, also a release pull request, the request is the label `CI` (`gh pr edit <number> --add-label CI`, or Labels -> `CI` on the pull request); the defect-free Review 1 comment of the head sets it too, and ready for review starts the suites as well - except on a release pull request, which only the label starts, since it must be ready to be merged. On any branch, the request is a manual run: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch.
 
 | Suite | What it is | Start by hand |
 | --- | --- | --- |

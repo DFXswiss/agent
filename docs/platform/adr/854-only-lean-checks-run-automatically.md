@@ -7,7 +7,7 @@ Status: Accepted (2026-12-09); amends [ADR-823](823-heavy-ci-only-with-the-label
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: An automatic run of this repository's CI keeps only lean checks, each job at most nine minutes: `platform-static` (lint, format, types) and, newly, `platform-web` (lint, types, Vitest, build) on every push. The heavy suites (`test`, `platform-runner` with the Linux guest tests, `platform-web-e2e`) run only on request: the label `CI` on a pull request (as ADR-823 builds it, also set by the release after the defect-free Review 1 comment) or a manual run (`gh workflow run <workflow>.yml --ref <branch>`). A push to `develop`, `staging` or `main` and the night start no heavy suite any more, and the release pull requests wait for the label `CI` or ready for review like every other pull request.
+- Summary: An automatic run of this repository's CI keeps only lean checks, each job at most nine minutes: `platform-static` (lint, format, types) and, newly, `platform-web` (lint, types, Vitest, build) on every push. The heavy suites (`test`, `platform-runner` with the Linux guest tests, `platform-web-e2e`) run only on request: the label `CI` on a pull request (as ADR-823 builds it, also set by the release after the defect-free Review 1 comment) or a manual run (`gh workflow run <workflow>.yml --ref <branch>`). A push to `develop`, `staging` or `main` and the night start no heavy suite any more, and the release pull requests wait for the label `CI` (ready for review is no request for them).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -48,17 +48,21 @@ the shared runners adds more the more jobs every merge starts.
    `platform-review-hold.yml` set the label - the request of the agent that posted it. The command and the UI path of
    each suite are in `CONTRIBUTING.md`, "Heavy test suites (on request)".
 3. **Release pull requests** (`develop` -> `staging`, `staging` -> `main`) are no longer released without a trigger:
-   the gate holds them until they carry the label `CI` or are ready for review. They have no Review 1, so a comment
-   never releases them, and they are still never delegated to the platform CI (ADR-817) - neither by the gate nor by
-   the release or its sweep. The release automation opens them with the workflow token, which starts no workflow run,
-   and until now the push to their head branch ran the suites on their head. So when the label or ready is set,
+   the gate holds them until they carry the label `CI`. Ready for review is no request for them: a release pull
+   request must be ready to be merged, and it stays open across every merge into its head branch, so a ready one
+   (#826 was) would run the heavy suites on each of them. They have no Review 1, so a comment never releases them,
+   and they are still never delegated to the platform CI (ADR-817) - neither by the gate nor by the release or its
+   sweep. The release automation opens them with the workflow token, which starts no workflow run, and until now the
+   push to their head branch ran the suites on their head. So when the label is set,
    `platform-review-hold.yml` re-runs their held runs and starts every held workflow that has no run at all for the
    head by hand on the head branch (`workflow_dispatch`, with its `actions: write`), but only while that branch's tip
    is still the head; the check runs of such a manual run land on the head. Whether a workflow ran is GitHub's count of
    that workflow's runs for the head, never one page of all runs (the default branch's tip carries every comment,
-   schedule and status run). The sweep names a triggered release pull request of which a held workflow never ran on
-   the head, so a start that failed is tried again. Two releases that start the same suite at once start it twice;
-   the concurrency group of the branch cancels the older run.
+   schedule and status run). The sweep names a labelled release pull request of which a held workflow never ran on
+   the head, before it reads anything for the held drafts, so a start that failed is tried again also when the drafts
+   spend its read budget. Two releases that start the same suite at once start it twice; the concurrency group of the
+   branch cancels the older run. A suite started by hand runs in the branch's concurrency group, so a later head of the
+   pull request does not cancel it.
 4. **Transition:** a head pushed before this change still has a `platform-web` run whose job `web` the gate skipped.
    `CONFIG.former_workflows` names `platform-web.yml`, so the release and the sweep re-run such a held run like the
    others once the trigger is met; it is never started by hand. The entry goes once no open pull request has such a

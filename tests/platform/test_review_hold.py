@@ -368,10 +368,11 @@ def test_a_head_the_pull_request_moved_past_waits_for_its_own_comment() -> None:
     assert decide(github, head=OLD) == (False, hold.HELD)
 
 
-def test_a_release_pull_request_starts_its_suites_only_with_the_label_ci_or_ready_for_review() -> None:
+def test_a_release_pull_request_starts_its_suites_only_with_the_label_ci() -> None:
     """ADR-758: `develop` -> `staging` and `staging` -> `main` are the release pull requests. ADR-854: their heavy
-    suites run only on request - the label `CI` or ready for review -, never because of a comment, which is not even
-    read."""
+    suites run only on request - the label `CI` -, never because of a comment, which is not even read, and never
+    because they are ready for review: a release pull request must be ready to be merged and stays open across every
+    merge into its head branch (Review 2 of #854: #826 was ready)."""
     assert hold.CONFIG.release_pairs == (("staging", "develop"), ("main", "staging"))
     for base_ref, head_ref in hold.CONFIG.release_pairs:
         github = GitHub(comments=[comment(review_body())])
@@ -380,7 +381,7 @@ def test_a_release_pull_request_starts_its_suites_only_with_the_label_ci_or_read
         github.pull["labels"] = [{"name": "CI"}]
         assert decide(github, base_ref=base_ref, head_ref=head_ref) == (True, hold.LABELLED)
         ready = GitHub(draft=False)
-        assert decide(ready, base_ref=base_ref, head_ref=head_ref) == (True, hold.READY)
+        assert decide(ready, base_ref=base_ref, head_ref=head_ref) == (False, hold.RELEASE_HELD)
     github = GitHub()
     # The same branch names from a fork, or another pair of branches, wait: `develop` -> `main` skips an environment.
     assert decide(github, base_ref="staging", head_ref="develop", head_repo=FORK) == (False, hold.HELD)
@@ -901,18 +902,20 @@ def release_github(*, runs: list[dict[str, Any]] | None = None, tip: str = HEAD,
     return github
 
 
-def test_a_release_pull_request_without_the_label_or_ready_is_left_as_it_is() -> None:
-    """No Review 1 releases a release pull request, so its comments are not even read, and nothing starts."""
-    github = release_github(comments=[comment(review_body())])
+@pytest.mark.parametrize("changes", [{}, {"draft": False}])
+def test_a_release_pull_request_without_the_label_is_left_as_it_is(changes: dict[str, Any]) -> None:
+    """No Review 1 releases a release pull request, so its comments are not even read, and ready for review is no
+    request for it either: nothing starts."""
+    github = release_github(comments=[comment(review_body())], **changes)
     assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER, review=True) == []
     assert github.posts == []
     assert not any("/comments" in call or "/actions/runs" in call for call in github.calls)
 
 
-@pytest.mark.parametrize("changes", [{"labels": CI_LABEL}, {"draft": False}])
+@pytest.mark.parametrize("changes", [{"labels": CI_LABEL}, {"labels": CI_LABEL, "draft": False}])
 def test_a_release_pull_request_without_any_run_is_started_by_hand_on_its_branch(changes: dict[str, Any]) -> None:
-    """The release automation opens it with the workflow token, which starts no run: the label `CI` or ready for review
-    start every held workflow by hand on `develop`, whose tip is the head; a run of another head does not count."""
+    """The release automation opens it with the workflow token, which starts no run: the label `CI` starts every held
+    workflow by hand on `develop`, whose tip is the head; a run of another head does not count."""
     github = release_github(runs=[run(9, TEST, sha=OLD) | {"event": "workflow_dispatch"}], **changes)
     assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == [
         "dispatch:test.yml",
@@ -1005,7 +1008,7 @@ def test_the_release_of_a_release_pull_request_never_reads_the_platforms_status(
 RELEASE_HEAD = "2" * 40
 
 
-def release_sweep(labels: list[Any]) -> GitHub:
+def release_sweep(labels: list[Any], *, draft: bool = True) -> GitHub:
     """One open pull request: the release pull request 20 (`develop` -> `staging`, opened by the release automation)
     with a held run of `test` and the platform's `agent/ci` success on its head."""
     github = GitHub()
@@ -1018,7 +1021,7 @@ def release_sweep(labels: list[Any]) -> GitHub:
                 "head": {"sha": RELEASE_HEAD, "ref": "develop", "repo": {"full_name": REPO}},
                 "base": {"ref": "staging"},
                 "user": {"id": GITHUB_ACTIONS_BOT_ID},
-                "draft": True,
+                "draft": draft,
                 "labels": labels,
             }
         ],
@@ -1039,9 +1042,10 @@ def release_count(path: str) -> str:
 
 @pytest.mark.parametrize("config", [hold.CONFIG, DELEGATING])
 def test_the_sweep_names_a_held_release_pull_request_only_with_its_trigger(config: Any) -> None:
-    """Neither a comment nor the platform's status releases it (ADR-854, ADR-817): neither is read."""
-    for labels, numbers in (([], []), (CI_LABEL, [20])):
-        github = release_sweep(labels)
+    """Neither a comment nor the platform's status releases it (ADR-854, ADR-817): neither is read; nor does ready for
+    review."""
+    for labels, draft, numbers in (([], True, []), ([], False, []), (CI_LABEL, True, [20])):
+        github = release_sweep(labels, draft=draft)
         assert hold.sweep_numbers(github.api(), config, REPO) == numbers
         assert not any("/statuses" in call or "/comments" in call for call in github.calls)
 
@@ -1070,6 +1074,19 @@ def test_the_sweep_checks_the_release_pull_requests_within_its_budget(monkeypatc
     monkeypatch.setattr(hold, "SWEEP_READS", 1)
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
     assert f"GET {release_count(RUNNER)}" not in github.calls
+    # Review 2 of #854: the release pull requests are checked before the held drafts spend the reads
+    drafts = release_sweep(CI_LABEL)
+    drafts.set(release_count(RUNNER), 200, {"total_count": 0, "workflow_runs": []})
+    route = drafts.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"]
+    assert isinstance(route, tuple)
+    pulls = route[1]
+    pulls.append({"number": 30, "head": {"sha": OLD}, "user": {"id": AUTHOR}, "draft": True, "labels": []})
+    newer = run(31, TEST, sha=OLD, conclusion="success", at="2026-12-07T12:00:00Z")
+    drafts.set(completed_route(TEST), 200, {"workflow_runs": [newer]})
+    drafts.set(jobs_route(31), 200, jobs("skipped"))
+    monkeypatch.setattr(hold, "SWEEP_READS", 2)
+    assert hold.sweep_numbers(drafts.api(), hold.CONFIG, REPO) == [20]
+    assert jobs_route(31) not in " ".join(drafts.calls)
     monkeypatch.setattr(hold, "SWEEP_PULLS", 0)
     monkeypatch.setattr(hold, "SWEEP_READS", 10)
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
@@ -1681,6 +1698,23 @@ def test_the_gate_command_names_a_delegated_head_in_its_output(
     assert hold.main(["gate"], env=gate_env(tmp_path), api_factory=factory, config=DELEGATING) == 0
     assert f"review 1: {hold.DELEGATED}" in capsys.readouterr().out
     assert output.read_text(encoding="utf-8") == "released=true\ndelegated=true\n"
+
+
+def test_the_gate_command_tells_how_a_held_release_pull_request_starts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review 2 of #854: a held release pull request is never delegated; its step summary names the label `CI`, the one
+    request that starts it (ADR-854), not the platform CI."""
+    github = GitHub(draft=False)
+    factory = lambda token: GitHubApi(token, request_fn=github.request)  # noqa: E731
+    output = tmp_path / "output"
+    env = gate_env(tmp_path, HOLD_BASE_REF="staging", HOLD_HEAD_REF="develop")
+    assert hold.main(["gate", "--output", str(output)], env=env, api_factory=factory) == 0
+    assert output.read_text(encoding="utf-8") == "released=false\n"
+    assert f"CI trigger: {hold.RELEASE_HELD} ({HEAD[:12]}): heavy CI held" in capsys.readouterr().out
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert f"{hold.RELEASE_HELD} (`{HEAD}`): the heavy jobs are skipped. Set the label `CI`;" in summary
+    assert "platform CI" not in summary
 
 
 @pytest.mark.parametrize(
