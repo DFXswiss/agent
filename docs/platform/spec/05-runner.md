@@ -2167,7 +2167,7 @@ settings and the task's consent (§10.7, ADR-081).
 **One model and provider family per session** (ADR-791): the first resolution of a session binds it to the family of
 the access it chose - `claude` (the owner's own subscription and API key, the operator's pool and the shared
 subscriptions) or `openrouter` (`platform`) - and to its model (`runner.session.bound_family`/`bound_model_id`,
-runner migration `0077_session_model_binding`; the hub stores the same from the first transition, `binding` of the
+runner migration `0078_session_model_binding`; the hub stores the same from the first transition, `binding` of the
 device state). Every later resolution of the session - a resume, a move after a used-up access, a probe of the
 reconcile step `model_fallback`, a successor after a failure on another device (the hub's `binding`) - walks only the
 kinds of that family (those of the preference, else all of the family in the order of `auto`) and runs the bound model
