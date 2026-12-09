@@ -89,6 +89,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity, ed25519_private, ed25519_sign
 from agent_hub.device.keys import key_id_of
 from agent_hub.log.entries import entry_hash, sign_platform_entry
+from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions.transitions import apply
 from agent_hub.stream.bus import STREAM_CHANNEL, encode
@@ -340,8 +341,12 @@ class Director:
         return dict(self.http.get(self.hub + "/v1/config").json()["hub_key"])
 
     def set_capacity(self, device_id: str, capacity: Json) -> None:
+        """Store the capacity a heartbeat reported as the hub's device socket stores it
+        (`agent_hub.stream.presence.heartbeat`): without the load measurement (`LOAD_KEYS`), which the history and the
+        device's two load columns hold (`heartbeat` here, through `record_load`)."""
+        kept = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
         with self.pool.connection() as connection, connection.transaction():
-            connection.execute("UPDATE hub.device SET capacity = %s WHERE id = %s", (Jsonb(capacity), device_id))
+            connection.execute("UPDATE hub.device SET capacity = %s WHERE id = %s", (Jsonb(kept), device_id))
 
     def heartbeat(self, device_id: str) -> None:
         """A heartbeat of the device as the hub's device socket stores it: the presence and, in the same transaction,
