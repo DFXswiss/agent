@@ -204,7 +204,8 @@ async def on_start(
     link.taken = True
     try:
         await add_account(context, link.flow, user_id, chat_id, bot_id=bot_id)
-    except BaseException as exc:  # any end of the write (also a cancellation) gives the request back as failed
+    except (Exception, asyncio.CancelledError) as exc:  # any end of the write, also a cancellation: answered failed
+        # (never `KeyboardInterrupt` or `SystemExit`, which end the process without an answer to the hub)
         code = exc.code if isinstance(exc, LinkFailed) else type(exc).__name__
         context.log.write(f"runner.telegram link_failed owner={owner} code={code}\n")
         context.log.flush()

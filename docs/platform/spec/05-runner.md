@@ -3776,8 +3776,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      lock, with the session read again under that lock: resumed only while it is still resumable there
      (`deliver.RESUMABLE`), never a second time after a delivery or a wake resumed it, never while its backoff after a
      `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
-     it - its organization's credit used up or a model pause, as a prompt delivery and a wake, §6.3: it stays paused)
-     and the update `held`; starting or resuming (after a resume that went through), running while its
+     it - its organization's credit used up or a model pause, as a prompt delivery and a wake, §10.7: it stays paused)
+     and the update `held`. The resume carries the reason `telegram_wake` (`records.TELEGRAM_WAKE`, kept as the
+     session's `resume_reason`): no prompt of the runner's queue follows it, so - as for a session woken for a
+     terminal (`terminal_wake`) - the journal makes the session `idle` once its guest reports the resumed agent ready
+     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; starting or resuming (after a
+     resume that went through, until its agent is ready), running while its
      orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
      `guest_features.Change("ADR-706")`) → `held`; running → the
      update is stored `delivering` with its event ID and handed to the guest (`POST

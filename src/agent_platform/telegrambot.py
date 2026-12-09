@@ -22,13 +22,14 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   the stored record, another bot - or a record that does not open - starts without accounts (`kept_accounts`, the web
   client's rule); a record that changed meanwhile is read again. Another user's bot is `bot_in_use` (the hub's
   `409 id_conflict` with reason `bot_in_use`).
-- `telegram link [--wait N]`: needs the stored bot and the user's hosted orchestrator running, connecting or paused
+- `telegram link`: needs the stored bot and the user's hosted orchestrator running, connecting or paused
   with a device (`GET /v1/me/orchestrator`; otherwise `no_device` with reason `no_orchestrator`); draws the
   8-character Crockford-32 code (40 random bits), sends the device request `telegram.link {code_hash}` with `code_hash =
   b64u(SHA-256("telegram-link\\0" || code))` to that device (`devicereq.submit`: sealed to the device's keys from the
   verified logs) and answers the code, the deep link `https://t.me/<username>?start=<code>` (null without a username:
   send `/start <code>` to the bot) and the request's expiry; the code, the line to send and the deep link are named in
-  `secret_fields` and never written to stderr (`--wait` says there only that it waits, with the request ID).
+  `secret_fields` and never written to stderr. It answers at once: a wait before the answer would hold back the code
+  the user must send, so `--wait` without `--request` is `invalid_argument` (`wait_needs_request`).
   `--request ID [--wait N]` follows a link request: `state`
   `linked` (the device wrote the record's next version with the account), `waiting` or `expired`; another failure of
   the device is `device_request_failed`. Wrong codes never end the request: the device bars a Telegram account after
@@ -43,7 +44,6 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
 from __future__ import annotations
 
 import os
-import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -182,7 +182,8 @@ def hub_state(account: Account) -> dict[str, Any] | None:
         or not is_count(found.get("bot_id"))
         or not 1 <= found["bot_id"] <= MAX_BOT_ID  # `$defs/positive`
         or found.get("state") not in STATES
-        or not _time_or_none(found.get("state_at"))
+        or "state_at" not in found  # required (null before the first report): never a `KeyError` below
+        or not _time_or_none(found["state_at"])
         or not _counter(found.get("refused"))
         or not _counter(found.get("blocked"))
     ):
@@ -329,6 +330,10 @@ def link(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     devicereq.check_wait(args.wait)
     if args.request is not None:
         return followed(account, devicereq.resume(account, args.request, (LINK_KIND,)), args.wait)
+    if args.wait:
+        # a wait here would hold back the code the user must send to the bot until it ended: a new link answers at
+        # once with the code, and `--request <id> --wait N` follows it afterwards
+        raise PlatformError("invalid_argument", reason="wait_needs_request")
     _record, body, _reason = _read(account)
     if body is None:
         raise PlatformError("not_found", reason="no_telegram_bot")
@@ -342,15 +347,9 @@ def link(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     prepared = devicereq.submit(account, (device, keys), LINK_KIND, {"code_hash": code_hash(code)})
     expires = devicereq.read(account, prepared)["expires_at"]
     shown_link = deep_link(body["bot_username"], code)
-    if args.wait:
-        # the code is a bearer secret: only in the answer, under `secret_fields`, never on stderr
-        print(
-            f"agent-platform: waiting up to {args.wait} s for the link (request {prepared['id']}); the code is in the "
-            "answer only",
-            file=sys.stderr,
-        )
+    # the code is a bearer secret: only in the answer, under `secret_fields`, never on stderr
     return {
-        **followed(account, prepared, args.wait),
+        **followed(account, prepared, 0),
         "code": code,
         "send": f"/start {code}",
         "link": shown_link,
@@ -403,12 +402,17 @@ def register(tree: Tree) -> None:
         link,
         "link a Telegram account to the bot with a one-time code (telegram.link to the orchestrator's device)",
         writes=True,
-        example="agent-platform telegram link [--request <request_id>] [--wait 60]",
+        example="agent-platform telegram link",
         words="telegram verknüpfen konto code koppeln link account pair code",
         then="agent-platform telegram link --request <request_id> --wait 60",
     )
     sub.add_argument("--request", help="follow this link request instead of starting one")
-    sub.add_argument("--wait", type=int, default=0, help="seconds to wait for the bot to receive the code (0-600)")
+    sub.add_argument(
+        "--wait",
+        type=int,
+        default=0,
+        help="with --request: seconds to wait for the bot to receive the code (0-600); a new link answers at once",
+    )
     sub = tree.command(
         group,
         "unlink",

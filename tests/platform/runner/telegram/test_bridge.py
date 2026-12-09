@@ -42,6 +42,7 @@ from .support import (
     bot_body,
     guest,
     message,
+    ok,
     refusal,
     run,
 )
@@ -327,6 +328,98 @@ def test_every_answer_of_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatc
         for kind in ("conflict", "rate_limited", "server", "unreachable", "bad_request", "invalid", "unauthorized"):
             assert f"kind={kind}" in rig.env.log()
         assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+WEBHOOK = "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first"
+
+
+def test_a_webhook_of_the_bot_is_deleted_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `409` that names a webhook set for the bot elsewhere: the bridge deletes it once (`deleteWebhook`, the pending
+    updates kept) and polls again at once; a webhook set again stays `conflict` with the backoff, and a delete that
+    fails is logged and is `conflict` as well. Another conflict (a second poller) never deletes anything."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        wait = backoff()
+        rig.bot.scripted["getUpdates"] = [refusal(409, "Conflict: terminated by other getUpdates request")]
+        assert await poll(rig, wait=wait) == 1.0
+        assert "deleteWebhook" not in rig.bot.calls
+        rig.bot.scripted["getUpdates"] = [refusal(409, WEBHOOK), refusal(409, WEBHOOK)]
+        assert await poll(rig, wait=wait) == 0.0
+        assert rig.bot.calls.count("deleteWebhook") == 1
+        assert "webhook_deleted owner=" in rig.env.log()
+        assert await poll(rig, wait=wait) == 2.0  # set again: deleted only once per daemon start
+        assert rig.bot.calls.count("deleteWebhook") == 1
+        assert (await row(rig)).state == "conflict"
+        bridge._webhooks(rig.context).clear()  # a new start of the daemon
+        rig.bot.scripted["getUpdates"] = [refusal(409, WEBHOOK)]
+        rig.bot.scripted["deleteWebhook"] = [refusal(500, "Internal Server Error")]
+        assert await poll(rig, wait=wait) == 4.0
+        assert "webhook_delete_failed owner=" in rig.env.log()
+        rig.bot.scripted["getUpdates"] = [refusal(409, WEBHOOK)]
+        rig.bot.scripted["deleteWebhook"] = [ok(False)]  # `result` false: the delete did not happen
+        bridge._webhooks(rig.context).clear()
+        assert await poll(rig, wait=wait) == 8.0
+        assert await poll(rig, wait=wait) == 0.0
+        assert (await row(rig)).state == "ok"
+        assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_passing_refusal_of_the_hub_keeps_the_row_served(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `5xx` or `429` of the hub to the status says nothing about who serves the owner: the poller waits its backoff,
+    as for an unreachable hub, and the mirror keeps sending (the row stays `served`); another refusal unserves it."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        await rig.served()
+        wait = backoff()
+        rig.hub.status_refusals = [(503, {"error": "unavailable"}), (429, {"error": "rate_limited"})]
+        assert await poll(rig, wait=wait) == 1.0
+        assert (await row(rig)).served
+        assert await poll(rig, wait=wait) == 2.0
+        assert (await row(rig)).served
+        assert rig.bot.offsets == []  # nothing polled without the hub's word
+        rig.hub.status_refusals = [(400, {"error": "request_invalid"})]
+        assert await poll(rig, wait=wait) == bridge.IDLE_S
+        assert not (await row(rig)).served
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_first_alignment_and_a_stop_end_the_service(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub took the statuses of a former daemon (or of a stopped owner's tasks) and may name another device's
+    session since: the first `align` of a daemon and `stop` take `served`, so the mirror sends nothing before the hub
+    took a status again; a later `align` keeps it."""
+
+    async def body(rig: Rig) -> None:
+        found = bridge.Bridge(rig.context)
+
+        async def idle(_owner: str, _wait: Backoff) -> float:
+            await asyncio.Event().wait()
+            return 0.0
+
+        monkeypatch.setattr(found, "poll_pass", idle)
+        monkeypatch.setattr(found, "mirror_pass", idle)
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        await rig.served()
+        await found.align()
+        assert sorted(found.tasks) == [ALICE]
+        assert not (await row(rig)).served
+        await rig.served()
+        await found.align()
+        assert (await row(rig)).served
+        await found.stop(ALICE)
+        assert not (await row(rig)).served
 
     run(store_dsn, monkeypatch, body)
 

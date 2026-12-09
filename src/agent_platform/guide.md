@@ -1247,7 +1247,8 @@ are yours):
 agent-platform telegram status
 read -rs TOKEN   # your user's own terminal (or the own command line of an account that is only an agent), never a chat
 printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
-agent-platform telegram link [--request <request_id>] [--wait 60]
+agent-platform telegram link   # answers the code at once (`--wait` only with `--request`)
+agent-platform telegram link --request <request_id> --wait 60
 agent-platform telegram unlink <telegram_user_id>
 agent-platform telegram disconnect
 ```

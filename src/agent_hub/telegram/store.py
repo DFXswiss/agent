@@ -189,7 +189,9 @@ class Outcome:
     reported: Mapping[str, Any] | None = None
 
 
-def report(connection: Connection, owner: UUID, device: UUID, found: Report, now: datetime) -> Outcome | None:
+def report(
+    connection: Connection, owner: UUID, device: UUID, found: Report, now: datetime, *, may_claim: bool = True
+) -> Outcome | None:
     """Store a report of the owner's bot (module docstring); None without a `telegram_bot` record. A report (of any
     state) checked with another record or another version of it than the stored one (`found.record`: a new token, a
     link, a `CK` rotation or a record connected again came after the device's check; a higher version is a former
@@ -205,9 +207,15 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
     owner takes before it touches a record or this row), so the version it compares is the committed one: a write of a
     new version that runs at the same time either ends before the report reads it (`record_outdated`) or waits until
     the report ended. The row lock alone would not do: a report that waited for the write's row would still compare the
-    version of its own snapshot and overwrite the `unchecked` of the new version."""
+    version of its own snapshot and overwrite the `unchecked` of the new version.
+
+    `ok` names the confirmed `bot_id` (`400 request_invalid` `/bot_id` without one, whoever calls this). `may_claim`
+    False (the newest main session has ended: its device still answers the chat "not running", `routes.put_status`)
+    takes the state but claims no bot: a claim is taken or renewed only by the device of a running orchestrator."""
     from agent_hub.credentials import records  # noqa: PLC0415 - records imports this module (`mirror`)
 
+    if found.state == "ok" and found.bot_id is None:
+        raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
     records.lock_owner(connection, owner)
     row = connection.execute(
         "SELECT u.state, u.refused, u.blocked, u.state_at, u.device_id, u.claimed, u.bot_id, u.credential_id, c.version"
@@ -225,7 +233,7 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
         ("mismatch", refused, blocked) if mismatch else (found.state, found.refused, found.blocked)
     )
     moved = state_at is None or state != new_state
-    claim = new_state in CLAIMING or (bool(claimed) and new_state not in RELEASING)
+    claim = (new_state in CLAIMING and may_claim) or (bool(claimed) and new_state not in RELEASING)
     counted = (new_refused, new_blocked) != (refused, blocked)
     # unchanged only with the same claim too: a correct `ok` after a released claim (a mismatch) claims again
     if not moved and not counted and (reporter, claim) == (device, bool(claimed)):

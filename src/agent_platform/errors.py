@@ -479,6 +479,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The bot has the most linked Telegram accounts a bot may have: remove one with `agent-platform telegram "
         'unlink <telegram_user_id>` (or in the web, settings "Telegram"), then link again.'
     ),
+    ("invalid_argument", "wait_needs_request"): (
+        "`telegram link` answers the code at once, so the user can send it to the bot; nothing was sent. Run "
+        "`agent-platform telegram link` without `--wait`, give the user the code, then follow the request with "
+        "`agent-platform telegram link --request <request_id> --wait 60`."
+    ),
     ("not_found", "no_telegram_bot"): (
         "No Telegram bot is connected, or the stored one cannot be opened: your user connects one in the web "
         '(settings "Telegram") or runs `agent-platform telegram connect` in their own terminal (token on stdin, never '

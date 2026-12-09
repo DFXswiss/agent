@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from datetime import timedelta
-from typing import get_args
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast, get_args
+
+import pytest
 
 from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.telegram import routes, store
 from agent_platform import telegrambot
@@ -277,6 +280,29 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     assert owner_of_v.put(owner_of_v.record(), 0).status_code == 200
     assert owner_of_v.status("ok").status_code == 200
     assert owner_of_v.claimed()
+
+
+def test_the_store_itself_refuses_ok_without_a_bot() -> None:
+    """`store.report` refuses an `ok` without the confirmed `bot_id` before it reads anything, whoever calls it (the
+    route checks it too)."""
+    found = store.Report("ok", 0, 0, (uuid.uuid4(), 1))
+    with pytest.raises(HubError) as refused:
+        store.report(cast(Any, None), uuid.uuid4(), uuid.uuid4(), found, datetime.now(UTC))
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/bot_id"]})
+
+
+def test_the_device_of_an_ended_orchestrator_claims_no_bot(bot: Bot) -> None:
+    """The newest main session ended (`stopped`, `failed`): its device still reports (it answers the chat "not
+    running"), but an `ok` takes or renews no claim; once a running main session reports `ok`, the bot is claimed."""
+    bot.created()
+    bot.rows("UPDATE hub.session SET state = 'stopped' WHERE id = %s RETURNING 1", bot.scene.session)
+    assert bot.status("ok").status_code == 200
+    assert bot.stored()[0][2] == "ok"
+    assert not bot.claimed()
+    bot.rows("UPDATE hub.session SET state = 'idle' WHERE id = %s RETURNING 1", bot.scene.session)
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 1, 0).status_code == 200
+    assert bot.claimed()
 
 
 def test_a_first_report_naming_another_bot(bot: Bot) -> None:
