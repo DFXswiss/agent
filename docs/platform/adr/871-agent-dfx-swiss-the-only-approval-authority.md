@@ -126,11 +126,12 @@ the repository's owner it does nothing (`no_app`).
   and #6776) and posts agent CI's results. It becomes the platform's one GitHub App: the CI controller's results (section
   10), the approval gate, and the company identity of ADR-681 for every `github.*` operation. Today it holds Contents
   read, Metadata read, Pull requests write, Commit statuses write and no events; section 10 lists what it is raised to.
-- **Permissions** after the change (repository): Checks read and write, Contents read and write, Pull requests read
-  and write, Issues read and write, Actions read and write, Workflows read and write, Commit statuses read and write,
-  Metadata read; the webhook active with the events of ADR-798 A1. Every token is narrowed per use (ADR-681 section 2):
-  the gate's token holds `contents`, `pull_requests` and `statuses` read, `checks` and `actions` write
-  (`app.WANTED["github.approval_gate"]`); the CI controller's token is not narrowed and holds what the installation
+- **Permissions** after the change (the table of section 10): repository Checks read and write, Contents read and
+  write, Pull requests read and write, Issues read and write, Actions read and write, Workflows read and write, Commit
+  statuses read and write, Variables read, Metadata read; organization Variables read; the webhook active with the
+  events of ADR-798 A1. Every token is narrowed per use (ADR-681 section 2): the gate's token holds `contents`,
+  `pull_requests`, `statuses`, `actions_variables` and `organization_actions_variables` read, `checks` and `actions`
+  write (`app.WANTED["github.approval_gate"]`); the CI controller's token is not narrowed and holds what the installation
   grants.
 - **The private key** lives in the platform's credential vault: the organization's company record of the App, sealed
   under the organization's `cred` scope (ADR-681 section 1, E-50), opened by the central executor for one use; never a
@@ -227,9 +228,10 @@ no session can ask for an approval, and a person or session influences it only t
   device and no second executor opens the App's key for it or judges twice (E-62).
 - **When.** Every `pull_request`, `pull_request_review`, `issue_comment`, `check_suite`, `workflow_run` and `status`
   event of the webhook feed (ADR-798 addendum 1) names the pull request or commit to judge; `check_run` events are left
-  out (the suite's event follows them), and so is a `check_suite` event of a commit the gate published on in the last
-  minute - the suite of its own check run, whether or not GitHub names the pull request in it; a `status` or
-  `workflow_run` event always wakes it. A burst is judged together after 10 s. A sweep every 10 minutes reads the
+  out (the suite's event follows them). A `check_suite` event of a commit the gate published on in the last minute is
+  most likely the suite of its own check run - but agent CI posts through the same App and shares that suite, so the
+  event is never dropped: it is judged once that minute is over (the daemon wakes for it), whether or not GitHub
+  names the pull request in it; a `status` or `workflow_run` event always wakes it at once. A burst is judged together after 10 s. A sweep every 10 minutes reads the
   list of open pull requests of each repository an event named before (one request, `304` while unchanged) and judges
   those whose head it has not judged, or not within an hour, so a lost delivery costs at most 10 minutes for a new head
   and an hour for a changed fact of a known head. Nothing polls while nothing changes.

@@ -14,11 +14,11 @@ for the environment of the device's hub (`approval_policy.environment_of`).
 
 **When it judges**: the webhook feed (`events.route` hands every `pull_request`, `pull_request_review`,
 `issue_comment`, `check_suite`, `workflow_run` and `status` event to `wake`; `check_run` events are left out, the
-suite's event follows them, and so is a `check_suite` event that names only a commit the gate published on within
-`QUIET_S`, which is the suite of its own check run - a `status` or `workflow_run` event always wakes it) names the
-pull request or the commit; a slow sweep (`SWEEP_S`) reads the list of open pull
-requests of every repository an event named before and judges those whose head it has not judged, or not within
-`REJUDGE_S`. Nothing polls while nothing changes.
+suite's event follows them; a `check_suite` event of a commit the gate published on within `QUIET_S` - most likely
+the suite of its own check run, but agent CI posts through the same App - is not dropped but judged when that window
+ends (`Gate.deferred`); a `status` or `workflow_run` event always wakes it) names the pull request or the commit; a
+slow sweep (`SWEEP_S`) reads the list of open pull requests of every repository an event named before and judges
+those whose head it has not judged, or not within `REJUDGE_S`. Nothing polls while nothing changes.
 
 **What it judges** (`evaluate`, a pure function of `Facts`): the pull request is open and no draft; its base is a base
 of the policy and its head may target it (the release rule `develop` -> `staging` -> `main`, a listed head only from
@@ -586,6 +586,8 @@ class Gate:
     """Repositories an event named, for the sweep."""
     wanted: set[tuple[str, int | None, str | None]] = field(default_factory=set)
     """(repository, number, head) the events named since the last round."""
+    deferred: dict[tuple[str, int | None, str | None], float] = field(default_factory=dict)
+    """Suite events inside a commit's quiet window (`wake`) -> when that window ends: judged then (`targets_of`)."""
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     active: bool = False
     """Set by `run` once the gate runs on this device: before, events are not queued."""
@@ -624,8 +626,12 @@ def wake(context: Any, item: Mapping[str, Any]) -> bool:
     # GitHub names the pull requests of a same-repository head in a suite's event too, so the number says nothing about
     # whose suite it is; the commit the gate just published on does
     own = event == "check_suite" and found[2] is not None
-    if own and gate.quiet.get((repo.lower(), str(found[2])), 0.0) > gate.clock():
-        return False  # the suite event of the gate's own check run; a status or workflow run always wakes
+    quiet = gate.quiet.get((repo.lower(), str(found[2])), 0.0)
+    if own and quiet > gate.clock():
+        # most likely the suite of the gate's own check run - but agent CI posts through the same App, so the suite may
+        # also have finished agent CI's checks: never dropped, it is judged once the quiet window ended (`due`)
+        _keep(gate.deferred, found, quiet)
+        return False
     gate.wanted.add(found)
     _keep(gate.known, repo.lower(), None)
     gate.wake.set()
@@ -825,6 +831,11 @@ def targets_of(
 ) -> tuple[dict[str, set[int]], dict[str, set[str]]]:
     """The pull requests (by number) and commits (by head) of the round, per repository the policy serves: what the
     events named since the last round, and for a sweep every repository an event named before."""
+    now = gate.clock()
+    for found, until in list(gate.deferred.items()):
+        if until <= now:
+            del gate.deferred[found]
+            gate.wanted.add(found)
     wanted, gate.wanted = gate.wanted, set()
     numbers: dict[str, set[int]] = {}
     commits: dict[str, set[str]] = {}
@@ -934,6 +945,16 @@ async def run_once(context: Any, policy: approval_policy.Policy, *, sweep: bool)
     return judged
 
 
+def pause(gate: Gate, swept: float) -> float:
+    """How long the daemon waits for an event: until the next sweep (`SWEEP_S` after the last one) or until a deferred
+    event is due, whichever comes first."""
+    now = gate.clock()
+    wait = SWEEP_S - (now - swept)
+    if gate.deferred:
+        wait = min(wait, min(gate.deferred.values()) - now)
+    return max(wait, 0.0)
+
+
 def placed(context: Any) -> bool:
     """Whether this device runs the gate: switched on by its operator (`APPROVAL_GATE`) on a platform device."""
     identity = getattr(context, "identity", None)
@@ -961,12 +982,16 @@ async def run(context: Any) -> None:
     _line(context, f"on environment={environment}")
     gate = gate_for(context)
     gate.active = True
+    swept = gate.clock()
     while not context.stopping.is_set():
-        woke = await events.until(context, gate.wake, SWEEP_S)
+        woke = await events.until(context, gate.wake, pause(gate, swept))
         if woke:
             await context.host.sleep(EVENT_MIN_S)
         gate.wake.clear()
+        sweep = gate.clock() - swept >= SWEEP_S
+        if sweep:
+            swept = gate.clock()
         try:
-            await run_once(context, policy, sweep=not woke)
+            await run_once(context, policy, sweep=sweep)
         except Exception as exc:  # a failing round is logged and the loop goes on, as the keeper's
             _line(context, f"round_crashed error={type(exc).__name__}")

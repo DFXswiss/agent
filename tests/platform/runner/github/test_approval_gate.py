@@ -857,6 +857,26 @@ def test_events_wake_the_gate_with_what_they_name_but_not_its_own_check() -> Non
     assert gate.wanted == {(REPO, 5, None), (REPO, None, HEAD), (REPO, 6, OTHER), (REPO, None, OTHER)}
     assert gate.known == {REPO.lower(): None}
     assert gate.wake.is_set()
+    # the suite events inside the window were not dropped: agent CI shares the App's suite, so they are judged once
+    # the window ended
+    assert gate.deferred == {(REPO, None, OTHER): 20.0, (REPO, 6, OTHER): 20.0}
+
+
+def test_a_deferred_suite_event_is_judged_once_its_window_ended() -> None:
+    gate = approval_gate.Gate()
+    now = [10.0]
+    gate.clock = lambda: now[0]
+    gate.deferred = {(REPO, 6, OTHER): 20.0, (REPO, None, HEAD): 70.0}
+    assert approval_gate.pause(gate, swept=10.0) == 10.0  # the daemon wakes when the first window ends
+    assert approval_gate.targets_of(gate, POLICY, sweep=False) == ({}, {})  # nothing is due yet
+    now[0] = 20.0
+    numbers, _commits = approval_gate.targets_of(gate, POLICY, sweep=False)
+    assert numbers == {REPO.lower(): {6}}
+    assert gate.deferred == {(REPO, None, HEAD): 70.0}
+    gate.deferred = {}
+    assert approval_gate.pause(gate, swept=0.0) == approval_gate.SWEEP_S - 20.0
+    now[0] = 2_000.0
+    assert approval_gate.pause(gate, swept=0.0) == 0.0
 
 
 def test_the_queue_of_named_pull_requests_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1148,14 +1168,18 @@ def test_the_task_runs_rounds_on_events_and_sweeps_in_dev(monkeypatch: pytest.Mo
         return 0
 
     woke = iter([True, False])
+    now = [0.0]
 
     async def until(context: Any, event: Any, seconds: float) -> bool:
-        assert seconds == approval_gate.SWEEP_S
-        return next(woke)
+        assert seconds == approval_gate.SWEEP_S - now[0]
+        found = next(woke)
+        now[0] += 1.0 if found else approval_gate.SWEEP_S  # an event soon; then nothing until the sweep is due
+        return found
 
     monkeypatch.setattr(approval_gate, "run_once", run_once)
     monkeypatch.setattr(events, "until", until)
     context = daemon("https://dev-agent.dfx.swiss", 2)
+    approval_gate.gate_for(context).clock = lambda: now[0]
     asyncio.run(approval_gate.run(context))
     assert sweeps == [False, True]
     assert approval_gate.gate_for(context).active is True
