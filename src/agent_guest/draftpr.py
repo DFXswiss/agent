@@ -32,7 +32,8 @@ A **subagent** (a session whose identity has a parent, ``depth`` above 0) is nev
 draft and names it in the subagent's instruction (the harness rules). The subagent usually runs on another VM, whose
 guest knows no pull request of the task, so the text sent it to open a second draft or to request
 ``github.create_pull_request`` again (693 ``duplicate`` answers in 2026-12-02..09). Its first change is journaled as
-before, so the hub's "no PR" mark of the task is unchanged.
+before (still once per task and repository), so the hub's "no PR" mark of the task is unchanged; it does not settle
+the repository for the task, so a main session of the task on this VM is still told on its own first change.
 
 A pull request is **known** for a repository after a ``github.create_pull_request`` of the task that ``succeeded`` or
 was a ``duplicate`` (``event`` ``kind`` ``opened``, from ``request_operation``); repository names compare
@@ -44,11 +45,12 @@ links stay the only source of the "no PR" mark, so a pull request this guest doe
 finished after a ``pending`` answer, linked by a person - never marks a task; ``INSTRUCTION`` says how the session
 teaches the guest such a pull request (``github.create_pull_request`` again answers ``duplicate``, ``github.pulls``).
 
-The state is kept per task in ``guest_meta`` (key ``draft_pr:<task_id>``: ``{repos: [...], prs: [...], notices:
-{session: text}}``), so every session of the task on this VM shares it and a restart of the control process keeps it.
-The hook path stays cheap: a path outside a checkout is decided without the database, a repository already told or
-known is remembered in the control process (``settled``, a cache of what ``guest_meta`` holds), and the state is
-written only when it changes.
+The state is kept per task in ``guest_meta`` (key ``draft_pr:<task_id>``: ``{repos: [...], prs: [...], journaled:
+[...], notices: {session: text}}``; ``repos`` the repositories a main session was told of, ``journaled`` those with a
+``session.pr_missing`` record), so every session of the task on this VM shares it and a restart of the control process
+keeps it. The hook path stays cheap: a path outside a checkout is decided without the database, a repository already
+told or known is remembered in the control process (``settled``, a cache of what ``guest_meta`` holds: ``(task_id,
+repo)``, or ``(session_id, repo)`` for a subagent's journaled change), and the state is written only when it changes.
 """
 
 from __future__ import annotations
@@ -101,8 +103,9 @@ def checkout_repo(workspace: str, path: str) -> str | None:
 
 
 def settled(context: ControlContext) -> set[tuple[str, str]]:
-    """``(task_id, repo)`` pairs already told or with a known pull request in this control process (module
-    docstring): a later write of such a repository needs no transaction."""
+    """``(task_id, repo)`` pairs already told or with a known pull request, and ``(session_id, repo)`` pairs of a
+    subagent's journaled change, in this control process (module docstring): a later write of such a repository (by
+    that subagent) needs no transaction."""
     with _settled_lock:
         found = vars(context).get(_SETTLED)
         if not isinstance(found, set):
@@ -117,6 +120,7 @@ def _load(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     return {
         "repos": list(state.get("repos", [])),
         "prs": list(state.get("prs", [])),
+        "journaled": list(state.get("journaled", [])),
         "notices": dict(state.get("notices", {})),
     }
 
@@ -132,7 +136,12 @@ def _save(db: sqlite3.Connection, task_id: str, state: dict[str, Any], before: d
 
 
 def _copy(state: dict[str, Any]) -> dict[str, Any]:
-    return {"repos": list(state["repos"]), "prs": list(state["prs"]), "notices": dict(state["notices"])}
+    return {
+        "repos": list(state["repos"]),
+        "prs": list(state["prs"]),
+        "journaled": list(state["journaled"]),
+        "notices": dict(state["notices"]),
+    }
 
 
 def _task(context: ControlContext, session_id: str) -> tuple[str, str] | None:
@@ -147,14 +156,26 @@ def _task(context: ControlContext, session_id: str) -> tuple[str, str] | None:
 def _first(
     db: sqlite3.Connection, context: ControlContext, *, session_id: str, task_id: str, state: dict[str, Any], repo: str
 ) -> str | None:
-    """The instruction of a change of ``repo`` when it is the first one without a known pull request (module
-    docstring), recorded and journaled; None otherwise. The caller settles the pair once its transaction committed."""
+    """The instruction of a main session's change of ``repo`` when it is the first one without a known pull request
+    (module docstring), recorded; None otherwise. The task's first change of ``repo`` is journaled once, also a
+    subagent's, which records nothing else. The caller settles the pair once its transaction committed (``_settle``)."""
     if repo in state["prs"] or repo in state["repos"]:
         return None
+    if repo not in state["journaled"]:
+        state["journaled"].append(repo)
+        at = iso_ms(context.journal.clock.now())
+        context.journal.insert(db, JOURNAL_KIND, {"since": at, "at": at}, session_id)
+    if subagent(context, session_id):
+        return None
     state["repos"].append(repo)
-    at = iso_ms(context.journal.clock.now())
-    context.journal.insert(db, JOURNAL_KIND, {"since": at, "at": at}, session_id)
-    return None if subagent(context, session_id) else INSTRUCTION.format(repo=repo)
+    return INSTRUCTION.format(repo=repo)
+
+
+def _settle(context: ControlContext, state: dict[str, Any], *, task_id: str, session_id: str, repo: str) -> None:
+    """Remember a committed decision in ``settled``: for the task when a main session was told or a pull request is
+    known, else (a subagent's journaled change) for that session only, so a main session is still told."""
+    told = repo in state["prs"] or repo in state["repos"]
+    settled(context).add((task_id, repo) if told else (session_id, repo))
 
 
 def subagent(context: ControlContext, session_id: str) -> bool:
@@ -173,7 +194,7 @@ def observe(context: ControlContext, session_id: str, path: str | None) -> str |
         return None
     task_id, workspace = found
     repo = None if path is None else checkout_repo(workspace, path)
-    if path is not None and (repo is None or (task_id, repo) in settled(context)):
+    if path is not None and (repo is None or not settled(context).isdisjoint({(task_id, repo), (session_id, repo)})):
         return None
     with context.journal.transaction() as db:
         state = _load(db, task_id)
@@ -184,7 +205,7 @@ def observe(context: ControlContext, session_id: str, path: str | None) -> str |
             text = _first(db, context, session_id=session_id, task_id=task_id, state=state, repo=repo)
         _save(db, task_id, state, before)
     if repo is not None:  # only a committed record settles the pair: a rollback leaves it to the next write
-        settled(context).add((task_id, repo))
+        _settle(context, state, task_id=task_id, session_id=session_id, repo=repo)
     return text if isinstance(text, str) else None
 
 
@@ -206,4 +227,4 @@ def event(context: ControlContext, session_id: str, kind: str, repo: str) -> Non
             if text is not None:
                 state["notices"][session_id] = text
         _save(db, task_id, state, before)
-    settled(context).add((task_id, key))
+    _settle(context, state, task_id=task_id, session_id=session_id, repo=key)

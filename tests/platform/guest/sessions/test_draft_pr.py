@@ -220,13 +220,49 @@ def test_a_subagent_is_never_told_but_its_first_change_is_journaled(
     event(api_client, draftpr.COMMIT, repo="o/committed")
     assert observe(api_client, None) is None  # no notice was left for the commit's hook answer
     assert len(bodies(context, draftpr.JOURNAL_KIND)) == 2
-    assert {(TASK, REPO), (TASK, "o/committed")} <= draftpr.settled(context)
+    # settled for the subagent only, never for the task
+    assert draftpr.settled(context) == {(SESSION, REPO), (SESSION, "o/committed")}
     # the main session of a task (depth 0) and a session whose depth is unknown are told
     known(manager, depth=0)
     assert not draftpr.subagent(context, SESSION)
     assert observe(api_client, f"{WORK}/repos/o/main/a.py") == draftpr.INSTRUCTION.format(repo="o/main")
     known(manager)
     assert not draftpr.subagent(context, SESSION)
+
+
+def test_a_main_session_is_told_after_its_subagent_changed_the_repository_first(
+    api_client: ApiClient,
+    manager: sessions.SessionManager,
+    session: Session,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The subagent's change is journaled for the task but settles the repository only for the subagent: the main
+    session of the same task on this VM is still told on its own first change, and the record stays one."""
+    known(manager, depth=1)
+    context.state.save_session(make_session(OTHER, token=OTHER_TOKEN))
+    known(manager, OTHER, depth=0)
+    assert observe(api_client, CODE) is None
+    assert len(bodies(context, draftpr.JOURNAL_KIND)) == 1
+    with context.journal.transaction() as db:
+        assert draftpr._load(db, TASK) == {"repos": [], "prs": [], "journaled": [REPO], "notices": {}}
+    original = context.journal.transaction
+
+    def refused() -> Any:
+        raise AssertionError("no transaction on the hook path")
+
+    monkeypatch.setattr(context.journal, "transaction", refused)
+    assert observe(api_client, CODE) is None  # the subagent's later writes need no transaction
+    monkeypatch.setattr(context.journal, "transaction", original)
+    main = CODE.replace(SESSION, OTHER)
+    assert observe(api_client, main, session_id=OTHER) == TOLD
+    assert observe(api_client, main, session_id=OTHER) is None
+    # a commit of the main session in a repository only its subagent journaled leaves the notice, no second record
+    event(api_client, draftpr.COMMIT, repo="o/sub", session_id=SESSION)
+    event(api_client, draftpr.COMMIT, repo="o/sub", session_id=OTHER)
+    assert observe(api_client, None, session_id=OTHER) == draftpr.INSTRUCTION.format(repo="o/sub")
+    assert len(bodies(context, draftpr.JOURNAL_KIND)) == 2
+    assert {(TASK, REPO), (TASK, "o/sub")} <= draftpr.settled(context)
 
 
 @pytest.mark.parametrize(
