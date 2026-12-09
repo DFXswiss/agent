@@ -187,6 +187,10 @@ class FakeGitHub:
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
         raise AssertionError("nothing is ahead: `ahead` answers 0")
 
+    async def branch_head(self, repository: Repository, branch: str) -> str | None:
+        """No build rule here: the image builds of ADR-865 are tested in `test_builds.py`."""
+        raise AssertionError("no build rule")
+
 
 def _controller(tmp_path: Path, **changes: Any) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
     spool = tmp_path / "spool"

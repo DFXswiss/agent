@@ -2,15 +2,17 @@
 repository (section 18.5).
 
 The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci install` of the operator writes
-`socket`, `gid` and `spool`, spec 16 section 18.7):
+`socket`, `gid`, `spool` and `images`, spec 16 section 18.7):
 
 ```json
 {"socket": "/var/agent-ci/run/ci.sock", "gid": 601, "spool": "/var/agent-ci/spool",
- "merge_gate": ["example-org/example-repo"]}
+ "images": "/var/agent-ci/images", "merge_gate": ["example-org/example-repo"]}
 ```
 
 - `socket`, `gid`: the socket the controller reaches and the group of the controller's account;
 - `spool`: the directory of the controller's head archives (optional; without it the area runs no checks);
+- `images`: the directory where the area puts the image archive of a build (optional; without it the area runs no
+  builds, ADR-865; `agent-ci install` writes it next to `spool`);
 - `merge_gate`: the repositories whose `github.merge` needs green checks (`gated`, optional, default none). The gate
   is switched on per repository by the operator by hand (install never writes it) only once the checks carry it
   (stage R3); until then one review is enough and green checks are not required (rule of the owner).
@@ -55,6 +57,7 @@ class AreaSettings:
     gid: int
     spool: Path | None = None
     merge_gate: tuple[str, ...] = ()
+    images: Path | None = None
 
 
 def _read(home: Path) -> dict[str, Any] | None:
@@ -79,17 +82,28 @@ def settings(home: Path) -> AreaSettings | None:
     data = _read(home)
     if data is None:
         return None
-    socket, gid, spool = data.get("socket"), data.get("gid"), data.get("spool")
+    socket, gid, spool, images = data.get("socket"), data.get("gid"), data.get("spool"), data.get("images")
     if not isinstance(socket, str) or not socket.startswith("/") or "\x00" in socket:
         return None
     if not isinstance(gid, int) or isinstance(gid, bool) or gid < 0:
         return None
-    if spool is not None and (not isinstance(spool, str) or not spool.startswith("/") or "\x00" in spool):
+    if any(value is not None and not _absolute(value) for value in (spool, images)):
         return None
     gate = _gate(data.get("merge_gate"))
     if gate is None:
         return None
-    return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate)
+    return AreaSettings(
+        Path(socket),
+        gid,
+        None if spool is None else Path(spool),
+        gate,
+        None if images is None else Path(images),
+    )
+
+
+def _absolute(value: object) -> bool:
+    """An absolute path without a NUL character."""
+    return isinstance(value, str) and value.startswith("/") and "\x00" not in value
 
 
 def gated(home: Path, repo: str) -> bool:
@@ -161,6 +175,7 @@ async def run_ci(context: Any) -> None:
         enqueue_audit,
         lambda text: _line(context, text),
         spool=found.spool,
+        images=found.images,
         capture=Capturer(context, workvms.deps.shell_for),
         browsers=browsers_of(context, workvms),
         env=env,

@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agent_runner.ci.build import COPY_SCRIPT
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
@@ -262,7 +263,7 @@ class FakeHelper:
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
 
-    async def __call__(  # noqa: PLR0911 - one branch per helper command
+    async def __call__(  # noqa: PLR0911, PLR0912 - one branch per helper command
         self,
         vm: WorkVm,
         argv: Sequence[str],
@@ -272,6 +273,8 @@ class FakeHelper:
         limit: int,
         out: Path | None = None,
     ) -> ShellResult:
+        if list(argv[:5]) == ["sudo", "-n", "/bin/sh", "-c", COPY_SCRIPT]:
+            return await self._copy(vm, argv, limit, out)
         if list(argv[:3]) in (["sudo", "-n", browser_helper.HELPER], ["sudo", "-n", "/bin/sh"]):
             return await self.world.browser(vm, argv, stdin=stdin)
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
@@ -337,6 +340,20 @@ class FakeHelper:
         else:
             out.write_bytes(self.pack)
         return ShellResult(0, b"", False)
+
+    async def _copy(self, vm: WorkVm, argv: Sequence[str], limit: int, out: Path | None) -> ShellResult:
+        """`cat` of a build's image archive (`World.built`) into `out`, at most `limit` bytes."""
+        assert out is not None
+        self.world.shell_calls.append((vm.id, "copy " + argv[-1]))
+        if self.world.on_copy is not None:
+            await self.world.on_copy()
+        found = self.world.built
+        if isinstance(found, ShellResult):
+            return found
+        if found is None:
+            return ShellResult(1, b"", False)
+        out.write_bytes(found[:limit])
+        return ShellResult(0, b"", len(found) > limit)
 
 
 def export_tar(
@@ -548,6 +565,12 @@ class World:
     """VM paths `workvm-job packfile` brought out of a VM."""
     packfile: bytes | None = None
     """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
+    built: bytes | ShellResult | None = None
+    """What the copy of a build's image archive out of its VM finds (`ci.build.COPY_SCRIPT`, ADR-865): the archive's
+    bytes, written to the caller's file up to its limit (the rest cut, as the real shell does); a `ShellResult`; None:
+    no archive (`cat` fails)."""
+    on_copy: Callable[[], Awaitable[None]] | None = None
+    """Awaited before that copy answers (a copy that is still running)."""
     helper: FakeHelper = field(init=False)
     browser: FakeBrowser = field(init=False)
 

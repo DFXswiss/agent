@@ -294,7 +294,8 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   "127.0.0.1", proto: any, ignore: true}]`, no `param`, no credential.
 - Provisioning (`images/workvm/provision.sh`, once at image build, guard `/var/lib/workvm-image.done`): sshd on vsock
   port 22 (`sshd-vsock.socket`), `build-essential git curl wget ca-certificates unzip zip jq python3 python3-venv
-  python3-pip pipx docker.io docker-compose-v2 sqlite3 ripgrep fd-find tmux htop`, Node LTS from the pinned tarball,
+  python3-pip pipx docker.io docker-compose-v2 docker-buildx sqlite3 ripgrep fd-find tmux htop` (`docker-buildx` for the
+  image builds of ADR-865), Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
   `/workspace` (root 0755). Nothing is restricted for root. No automatic package update (HOT-60): `apt-daily*` and
   `unattended-upgrades.service` masked, `APT::Periodic` 0, `unattended-upgrades` and `needrestart` removed (a
