@@ -1,5 +1,5 @@
 {
-  "ceiling": 16,
+  "ceiling": 17,
   "names": {
     "agent_runner.credentials.cache": {
       "PUT_ATTEMPTS": "CR-06"
@@ -13,6 +13,9 @@
     },
     "agent_runner.quota.need": {
       "EXPIRING_S": "MQ-49"
+    },
+    "agent_runner.quota.openrouter": {
+      "STALE_S": "MQ-47"
     },
     "agent_runner.quota.operator": {
       "POLL_S": "MQ-48"

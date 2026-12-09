@@ -324,7 +324,7 @@
 
 ### GA-23  Into which record a new GitHub connection is stored
 - where: `src/agent_runner/github/connect_store.py` `store` (205), `_carry` (118), `put_identity` (138), `_again` (57)
-- names: `agent_runner.github.connect_store:store`, `agent_runner.github.connect_store:_carry`, `agent_runner.github.connect_store:put_identity`, `agent_runner.github.connect_store:_again`, `agent_runner.credentials.cache:PUT_ATTEMPTS`, `agent_runner.requests.service:RESPOND_DELAYS`
+- names: `agent_runner.github.connect_store:store`, `agent_runner.github.connect_store:_carry`, `agent_runner.github.connect_store:put_identity`, `agent_runner.github.connect_store:_again`, `agent_runner.credentials.cache:PUT_ATTEMPTS`
 - kind: choose, fallback, retry-policy
 - decides: update the named record, replace the primary record (same account, or it cannot be opened on this device, or operator copy), or create a new record; whether the old signing key is carried over; the retry counts for hub writes.
 - inputs: the user's primary record as this device can open it, the new account ID, hub answers.

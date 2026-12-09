@@ -1,11 +1,12 @@
 {
-  "ceiling": 28,
+  "ceiling": 29,
   "names": {
     "agent_runner.catchup.plan": {
       "RETRY_AFTER_S": "SE-61"
     },
     "agent_runner.config": {
-      "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "CR-28"
+      "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "CR-28",
+      "_MAX_DFX_KEY_HEADROOM_MICRO_USD": "CR-28"
     }
   },
   "settings": {

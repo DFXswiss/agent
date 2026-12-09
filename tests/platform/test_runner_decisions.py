@@ -7,8 +7,9 @@ that picture true for every later pull request:
 - every module of the device (`PACKAGES` and `LEGACY_MODULES`) has a line in the inventory's module table;
 - a scan of the source finds the shapes a decision takes (a function named after a choice, a ranking, an estimate, a
   fallback, a retry, an admission, a schedule, an election or a policy; a numeric module or class constant named after
-  a timeout, an interval, a retry, a hold, a window, a share or another threshold, also one bound by tuple unpacking
-  and one holding a schedule of numbers (a tuple, list, set or dict of them, or the `len` or `sum` of a name); a
+  a timeout, an interval, a retry, a hold, a window, a share or another threshold (also in the plural), also one bound
+  by tuple unpacking, one derived from other names (`3 * POLL_S`) and one holding a schedule of them (a tuple, list,
+  set or dict, or the `len` or `sum` of a name); a
   `min`/`max` with `key=`; a call of `random`) and every name it finds must be listed in an allow-list file of
   `runner_decisions/` - with the inventory item that judges it or with the reason why it decides nothing;
 - every listed name must still be found (a stale entry fails, so the lists shrink when a decision moves to the hub);
@@ -92,11 +93,15 @@ FUNCTION_WORDS = re.compile(
 """A function or method whose name says that it decides."""
 
 CONSTANT_WORDS = re.compile(
-    r"(^|_)(TIMEOUT|INTERVAL|PERIOD|THRESHOLD|RETRY|RETRIES|ATTEMPTS|BACKOFF|DELAY|TTL|BUDGET|WINDOW|RATIO|SHARE|"
+    r"(^|_)(TIMEOUTS?|INTERVALS?|PERIODS?|THRESHOLDS?|RETRY|RETRIES|ATTEMPTS|BACKOFFS?|DELAYS?|TTL|BUDGET|WINDOWS?|"
+    r"RATIO|SHARE|"
     r"PERCENT|FACTOR|MARGIN|HEADROOM|GRACE|STALE|QUOTA|PRIORITY|WEIGHT|SCORE|RESERVE|KEEP|HOLD|POLL|TICK|EVERY|LEEWAY|"
     r"SLACK|S|MS|SECONDS|MINUTES|HOURS|DAYS)($|_)"
 )
 """A numeric constant whose name says that it is a time, a count of tries or a threshold."""
+
+NUMBER_CALLS = frozenset({"timedelta", "float", "int", "round", "ceil", "floor", "min", "max", "len", "sum"})
+"""Calls whose result is a number when their arguments are numbers or names."""
 
 SIZE_WORDS = re.compile(r"(^|_)(BYTES|CHARS|LEN|LENGTH|SIZE|KIB|MIB|GIB|LINES|ITEMS|DEPTH)($|_)")
 """A constant named after a size: a memory or buffer bound, not a decision (it is not flagged)."""
@@ -116,10 +121,13 @@ class Hit:
 
 
 def _numeric(node: ast.expr) -> bool:
-    """A number, or a schedule of numbers: a tuple, list or set of them, a dict whose values are numbers, or the
-    `len` or `sum` of a name (`MAX_ATTEMPTS = len(BACKOFF_S)`)."""
+    """A number, a value derived from names (`3 * POLL_S`, `LINK_WAIT_S`, `math.ceil(…)`), or a schedule of them: a
+    tuple, list or set, a dict whose values are such, or the `len` or `sum` of a name (`len(BACKOFF_S)`). A name
+    counts as a number because the scan cannot know its value; a name that is no number is listed with its reason."""
     if isinstance(node, ast.Constant):
         return isinstance(node.value, int | float) and not isinstance(node.value, bool)
+    if isinstance(node, ast.Name | ast.Attribute):
+        return True
     parts: list[ast.expr] | None = None
     if isinstance(node, ast.BinOp):
         parts = [node.left, node.right]
@@ -131,9 +139,7 @@ def _numeric(node: ast.expr) -> bool:
         parts = node.values
     elif isinstance(node, ast.Call):
         callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-        if callee in {"len", "sum"}:
-            return len(node.args) == 1 and isinstance(node.args[0], ast.Name | ast.Attribute)
-        if callee in {"timedelta", "float", "int"}:
+        if callee in NUMBER_CALLS:
             parts = [*node.args, *(keyword.value for keyword in node.keywords)]
     return bool(parts) and all(_numeric(part) for part in parts or [])
 
@@ -596,12 +602,21 @@ def test_the_scan_finds_a_seeded_decision(tmp_path: Path) -> None:
         ("X_TIMEOUT = -5", {"X_TIMEOUT"}),
         ("X_TIMEOUT = timedelta(seconds=5)", {"X_TIMEOUT"}),
         ("X_TIMEOUT = dt.timedelta(minutes=5)", {"X_TIMEOUT"}),
-        ("X_TIMEOUT = timedelta(seconds=other)", set()),
+        ("X_TIMEOUT = timedelta(seconds=other)", {"X_TIMEOUT"}),
+        ("X_TIMEOUT = timedelta(seconds='x')", set()),
+        ("X_TIMEOUT = build(1)", set()),
+        ("STALE_S = 3 * POLL_S", {"STALE_S"}),
+        ("ADOPTED_WAIT_S = LINK_WAIT_S", {"ADOPTED_WAIT_S"}),
+        ("DEFAULT_RETRY_AFTER_S = quota.DEFAULT_WAIT_S", {"DEFAULT_RETRY_AFTER_S"}),
+        ("LIMIT_ATTEMPTS = MAX_ATTEMPTS + math.ceil(A_S / B_S)", {"LIMIT_ATTEMPTS"}),
+        ("START_DELAYS = (1, 5, 30)", {"START_DELAYS"}),
+        ("READY_TIMEOUTS = [1, 2]", {"READY_TIMEOUTS"}),
         ("X_TIMEOUT: float = 5.0", {"X_TIMEOUT"}),
         ("X_TIMEOUT: float", set()),
         ("A_S, B_S = 1, 2", {"A_S", "B_S"}),
         ("A_S, NAME = 1, 'x'", {"A_S"}),
-        ("A_S, B_S = PAIR", set()),
+        ("A_S, B_S = PAIR", {"A_S", "B_S"}),
+        ("A_S, B_S = pair()", set()),
         ("(A_S, (B_S, C_S)) = (1, (2, 3))", {"A_S", "B_S", "C_S"}),
         ("A_S, B_S = 1, 2, 'x'", set()),
         ("RETRY_DELAYS_S = (5, 20)", {"RETRY_DELAYS_S"}),
@@ -615,7 +630,7 @@ def test_the_scan_finds_a_seeded_decision(tmp_path: Path) -> None:
         ("MAX_ATTEMPTS = len(BACKOFF_S)", {"MAX_ATTEMPTS"}),
         ("BUDGET_S = sum(mod.TURN_S)", {"BUDGET_S"}),
         ("MAX_ATTEMPTS = len('abc')", set()),
-        ("MAX_ATTEMPTS = len(A, B)", set()),
+        ("MAX_ATTEMPTS = len()", set()),
         ("[A_S, B_S] = [1, 2]", {"A_S", "B_S"}),
         ("A_S = B_S = 5", {"A_S", "B_S"}),
         ("x.A_S = 5", set()),

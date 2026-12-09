@@ -1,5 +1,5 @@
 {
-  "ceiling": 7,
+  "ceiling": 8,
   "names": {
     "agent_runner.contexts.involvement": {
       "RESOLVE_WINDOW": "CT-22",
@@ -10,6 +10,9 @@
     },
     "agent_runner.contexts.prlinks": {
       "_retry": "CT-21"
+    },
+    "agent_runner.contexts.store": {
+      "ADOPTED_WAIT_S": "CT-21"
     },
     "agent_runner.github.keeper": {
       "TICK_S": "GA-38",

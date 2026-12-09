@@ -41,6 +41,7 @@
       "ANSWER_MARGIN_SECONDS": "GU-19",
       "DECISION_SECONDS": "GU-19",
       "LATE_MARGIN_SECONDS": "GU-19",
+      "ROUTER_SECONDS": "GU-19",
       "TURN_RETRY_BUDGET_SECONDS": "GU-19",
       "TURN_RETRY_SECONDS": "GU-19",
       "_decide": "GU-19"

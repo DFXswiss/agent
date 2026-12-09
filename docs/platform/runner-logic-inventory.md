@@ -129,16 +129,17 @@ lowers that file's `ceiling` in the same pull request.
   the module table below, and that line names every item the allow-list gives the module's names;
 - every name of the device code with the shape of a decision (a function named after a choice, ranking, estimate,
   fallback, retry, admission, schedule, election or policy; a numeric module or class constant named after a time
-  limit, interval, retry, hold, window, share or threshold, also one bound by tuple unpacking or holding a schedule of
-  numbers (a tuple, list, set or dict of them, or the `len` or `sum` of a name); a `min`/`max` with
+  limit, interval, retry, hold, window, share or threshold (also in the plural), also one bound by tuple unpacking,
+  derived from other names (`3 * POLL_S`) or holding a schedule of them (a tuple, list, set or dict, or the `len` or
+  `sum` of a name); a `min`/`max` with
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
-  646 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
+  662 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
   the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
   for the credential settings ADR-538 refuses at the strip (the four settings of MI-02 stay with `WP-LOAD.json`);
 - a listed name the scan no longer finds fails (the lists shrink), and each package file holds exactly as many entries
-  as its `ceiling` (382 together today), which only goes down: against the merge base with `origin/develop` a
+  as its `ceiling` (390 together today), which only goes down: against the merge base with `origin/develop` an
   item may have no more entries in all package files together than before (a rename, a move between packages and a
   stricter verdict for a name of `stays.json` or `not-decisions.json` keep the count; a new package file counts too),
   except for a decision the inventory had missed (an entry whose item is new). Each package edits only its own file, so
@@ -1309,7 +1310,7 @@ covers that.
 | `src/agent_runner/requests/__init__.py` | none - empty |
 | `src/agent_runner/requests/hints.py` | none - parsing hub hint |
 | `src/agent_runner/requests/reconcile.py` | none - step wiring only |
-| `src/agent_runner/requests/service.py` | SE-42, SE-62, SE-64 |
+| `src/agent_runner/requests/service.py` | GA-23, SE-42, SE-62, SE-64 |
 | `src/agent_runner/requests/tasks.py` | none - task wiring only |
 | `src/agent_runner/retention/__init__.py` | none - empty file |
 | `src/agent_runner/retention/tasks.py` | MI-19 |

@@ -1,5 +1,5 @@
 {
-  "ceiling": 9,
+  "ceiling": 10,
   "names": {
     "agent_runner.github.app": {
       "INSTALLATION_TTL_S": "GA-05",
@@ -7,6 +7,7 @@
     },
     "agent_runner.github.device_flow": {
       "DEFAULT_INTERVAL": "GA-27",
+      "DEVICE_CODE_DELAYS": "GA-27",
       "MAX_INTERVAL": "GA-27"
     },
     "agent_runner.github.identity": {

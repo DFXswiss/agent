@@ -1,7 +1,8 @@
 {
-  "ceiling": 9,
+  "ceiling": 10,
   "names": {
     "agent_runner.github.client": {
+      "DEFAULT_RETRY_AFTER_S": "GA-12",
       "GitHubClient._admit": "GA-12",
       "RATE_WAIT_MAX_S": "GA-12",
       "RETRY_AFTER_MAX_S": "GA-12",

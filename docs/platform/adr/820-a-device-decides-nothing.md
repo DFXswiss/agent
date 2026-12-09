@@ -104,8 +104,9 @@ be carried out.
 - `tests/platform/test_runner_decisions.py` scans the code of section 1 - `src/agent_runner`, `src/agent_guest` and
   the nine legacy modules of section 1 - for the shapes a decision takes: a function named after a choice,
   ranking, estimate, fallback, retry, admission, schedule, election or policy; a numeric module or class constant named
-  after a time limit, interval, retry, hold, window, share or threshold, also one bound by tuple unpacking, and one
-  that holds a schedule of numbers (a tuple, list, set or dict of them, or the `len` or `sum` of a name); a `min` or
+  after a time limit, interval, retry, hold, window, share or threshold (also in the plural), also one bound by tuple
+  unpacking, one derived from other names (`3 * POLL_S`, `LINK_WAIT_S`, `math.ceil(...)`) and one that holds a
+  schedule of them (a tuple, list, set or dict, or the `len` or `sum` of a name); a `min` or
   `max` with `key=`; a call of `random`, also through an alias or a function imported from it. It checks every runner
   setting (`agent_runner.config.NAMES`) as well.
 - Every name it finds is listed in one file of `tests/platform/runner_decisions/`: `not-decisions.json` with one of

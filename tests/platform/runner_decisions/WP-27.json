@@ -1,9 +1,12 @@
 {
-  "ceiling": 8,
+  "ceiling": 10,
   "names": {
     "agent_runner.github.app_form": {
       "JWT_AHEAD_S": "GA-22",
       "JWT_BACK_S": "GA-22"
+    },
+    "agent_runner.github.fork": {
+      "READY_DELAYS": "GA-29"
     },
     "agent_runner.github.merge_base": {
       "LIMIT_S": "GA-53"
@@ -16,6 +19,7 @@
     },
     "agent_runner.github.pulls": {
       "OWN_SKEW_S": "GB-24",
+      "REREAD_DELAYS": "GB-23",
       "RESULT_BUDGET": "GB-17"
     },
     "agent_runner.github.snapshot": {

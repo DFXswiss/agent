@@ -144,8 +144,10 @@
       "JOURNAL_MARGIN_S": "transport",
       "JOURNAL_WAIT_MAX_S": "transport",
       "ORCHESTRATOR_TIMEOUT_S": "transport",
+      "PROFILE_MARGIN_S": "transport",
       "RESTORE_CREATE_TIMEOUT_S": "transport",
-      "TELEGRAM_MARGIN_S": "transport"
+      "TELEGRAM_MARGIN_S": "transport",
+      "TELEGRAM_TIMEOUT_S": "transport"
     },
     "agent_runner.hardware": {
       "PROFILER_TIMEOUT_S": "transport"
@@ -203,6 +205,7 @@
       "TIMEOUT_SECONDS": "transport"
     },
     "agent_runner.metrics.loopwatch": {
+      "ALERT_S": "bound",
       "CHECK_S": "bound",
       "MEMORY_EVERY_S": "bound",
       "MEMORY_WINDOW_S": "bound",
@@ -241,16 +244,21 @@
       "STOP_SECONDS": "transport"
     },
     "agent_runner.quota.operator": {
+      "MAX_WINDOWS": "bound",
       "REPORT_S": "bound"
     },
     "agent_runner.quota.parsers": {
-      "MAX_PERCENT": "format"
+      "MAX_PERCENT": "format",
+      "MAX_WINDOWS": "bound"
     },
     "agent_runner.quota.reader": {
       "TIMEOUT_S": "transport"
     },
     "agent_runner.quota.renewal": {
       "TIMEOUT_S": "transport"
+    },
+    "agent_runner.requests.service": {
+      "RESPOND_DELAYS": "transport"
     },
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
@@ -307,6 +315,7 @@
       "REQUEST_TIMEOUT_S": "transport",
       "RETRY_AFTER_MAX_S": "transport",
       "TIME_WINDOW_S": "crypto",
+      "_STALE_ERRORS": "transport",
       "_retry_after": "format"
     },
     "agent_runner.sync.tasks": {
