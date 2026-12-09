@@ -189,7 +189,10 @@ no session can ask for an approval, and a person or session influences it only t
   (`agent_cli.a38_review.evaluate_review_gate` with the trusted `pr-guard.json`: Review 1 on the head, Review 2 unless
   `one_review_authors` waives it, no blocking second run, no open review thread), Review 2 also waived by the owner's
   line. The A38 status of the head is a required check, so the repository's A38 policy is met only when it is present
-  and green. Any failure of the guard's code is a reason, never a pass.
+  and green. Any failure of the guard's code is a reason, never a pass. The files and the reviews are read by pull
+  request, not by commit, so the facts count only when the guard judged the same head and the pull request still has
+  it after every read; otherwise nothing is published or released and the next round judges the new head. A pull
+  request that only contains the head commit (a branch stacked on it) does not count as sharing it.
 - **Publication.** The verdict is a check run `agent/approval` on the head commit: `success` with "Approved by
   agent.dfx.swiss", or `failure` naming each open condition. An unchanged verdict on the same head is not posted again.
 - **Dismissal.** A check run belongs to one commit: a push leaves the new head without `agent/approval`, so the merge

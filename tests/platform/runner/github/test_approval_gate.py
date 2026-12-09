@@ -35,6 +35,8 @@ POLICY = approval_policy.load()
 RULE = replace(POLICY.rule, release_held_runs=True)
 """The shipped rule with the release of held runs switched on, as after ADR-871 section 8 step 5."""
 A38 = "A38 / report (develop)"
+ANSWERS = object()
+"""`[ANSWERS, [a, b, ...]]` as a route: GitHub answers a, then b, ...; the last answer stays."""
 
 
 class Answer:
@@ -59,6 +61,8 @@ class FakeClient:
 
     def _found(self, key: tuple[str, str]) -> Any:
         found = self.routes.get(key)
+        if isinstance(found, list) and found and found[0] is ANSWERS:
+            found = found[1].pop(0) if len(found[1]) > 1 else found[1][0]  # answers in turn, the last one stays
         if isinstance(found, BaseException):
             raise found
         return found
@@ -323,7 +327,7 @@ def guard_helpers(
 def test_the_review_rule_is_the_guards_and_any_failure_of_it_never_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = guard_helpers(monkeypatch, reasons=[approval_gate.SECOND_REVIEW_MISSING])
     api: Any = object()
-    assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == ((approval_gate.SECOND_REVIEW_MISSING,), True)
+    assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == ((approval_gate.SECOND_REVIEW_MISSING,), True, HEAD)
     assert seen[0]["head"] == HEAD
     assert seen[0]["base_sha"] == OTHER
     assert seen[0]["one_review_author"] is False
@@ -331,6 +335,7 @@ def test_the_review_rule_is_the_guards_and_any_failure_of_it_never_passes(monkey
     assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == (
         ("review rule unreadable: GuardError: pull request unavailable",),
         False,
+        None,
     )
     guard_helpers(monkeypatch, reasons=[], fail=KeyError("head"))
     assert approval_gate.reviews_sync(api, WAIVING, REPO, 5)[0][0].startswith("review rule unreadable: KeyError")
@@ -344,7 +349,7 @@ def test_the_review_rule_is_the_guards_and_any_failure_of_it_never_passes(monkey
 
 
 def test_facts_read_required_checks_forks_and_shared_heads(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: (("x",), False))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: (("x",), False, HEAD))
     rules = [
         {"type": "pull_request", "parameters": {}},
         {
@@ -366,7 +371,14 @@ def test_facts_read_required_checks_forks_and_shared_heads(monkeypatch: pytest.M
         [run("build"), run("agent/approval", "failure"), run("lint", "cancelled")],
         [{"context": A38, "state": "error"}, {"context": "agent/approval", "state": "error"}],
         rules=rules,
-        sharing=[listed(5), listed(6), listed(7, state="closed"), listed(True), {"number": 8, "state": "open"}],
+        sharing=[
+            listed(5),
+            listed(6),
+            listed(9, head=OTHER),
+            listed(7, state="closed"),
+            listed(True),
+            {"number": 8, "state": "open"},
+        ],
     )
     client = FakeClient(routes)
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
@@ -390,7 +402,9 @@ def test_facts_of_a_release_base_read_no_reviews_and_a_transient_failure_is_rais
     monkeypatch.setattr(approval_gate, "reviews_sync", never)
     data = pull(base="staging")
     data["head"]["repo"] = None  # a deleted fork
-    client = FakeClient(routes_of(data, [run("build")], [{"context": "A38 / report (staging)", "state": "success"}]))
+    status = [{"context": "A38 / report (staging)", "state": "success"}]
+    stacked = [listed(5), listed(9, head=OTHER)]  # a pull request that only contains the head commit
+    client = FakeClient(routes_of(data, [run("build")], status, sharing=stacked))
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
     assert (found.checks, found.review_reasons, found.base_ref, found.missing) == ("success", (), "staging", ())
     assert found.same_repo is False
@@ -409,12 +423,35 @@ def test_facts_of_a_release_base_read_no_reviews_and_a_transient_failure_is_rais
 
 
 def test_facts_of_a_list_of_checks_read_only_in_part_are_marked(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
     many = [run(f"job {index}") for index in range(1001)] + [run(A38)]
     client = FakeClient(routes_of(pull(), many))
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
     assert found.truncated is True
     assert approval_gate.TRUNCATED in approval_gate.evaluate(RULE, found).reasons
+
+
+def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    status = [{"context": A38, "state": "success"}]
+    moved = pull()
+    moved["head"] = {**moved["head"], "sha": OTHER}
+    # the pull request moves between the first read and the read after the facts
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    routes = routes_of(pull(), [run("build")], status)
+    routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull(), moved]]
+    client: Any = FakeClient(routes)
+    with pytest.raises(approval_gate.HeadMoved):
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))
+    # the guard judged another head than the commit whose checks were read
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, OTHER))
+    client = FakeClient(routes_of(pull(), [run("build")], status))
+    with pytest.raises(approval_gate.HeadMoved):
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))
+    # a guard that could not read any head gives its reason and no head: the facts stay the commit's
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: (("unreadable",), False, None))
+    client = FakeClient(routes_of(pull(), [run("build")], status))
+    found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))
+    assert found.review_reasons == ("unreadable",)
 
 
 @pytest.mark.parametrize(
@@ -434,7 +471,7 @@ def test_a_change_of_ci_workflows_is_found_and_a_cut_list_is_unread(files: list[
 
 
 def test_facts_of_a_reviewed_base_read_the_workflow_change(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
     workflows = [{"filename": ".github/workflows/ci.yml"}]
     status = [{"context": A38, "state": "success"}]
     client: Any = FakeClient(routes_of(pull(), [run("build")], status, files=workflows))
@@ -445,7 +482,7 @@ def test_facts_of_a_reviewed_base_read_the_workflow_change(monkeypatch: pytest.M
 
 def test_a_policy_check_counts_only_as_a_commit_status(monkeypatch: pytest.MonkeyPatch) -> None:
     """A workflow of the pull request can name a check run like the A38 guard's report; only its status counts."""
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
     named = FakeClient(routes_of(pull(), [run("build"), run(A38)]))
     found = asyncio.run(approval_gate.read_facts(named, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
     assert found.missing == (A38,)
@@ -714,6 +751,8 @@ def test_judge_repo_finds_pull_requests_of_commits_and_of_a_sweep(monkeypatch: p
         judged.append(number)
         if number in (9, 10):
             raise GitHubError("server_error", status=502, retryable=True)
+        if number == 12:
+            raise approval_gate.HeadMoved
         return approval_gate.Decision(number == 5, (), False, "agent")
 
     async def withdraw(client: Any, gate: Any, check: str, *, repo: str, number: int, why: str) -> bool:
@@ -742,8 +781,10 @@ def test_judge_repo_finds_pull_requests_of_commits_and_of_a_sweep(monkeypatch: p
         approval_gate.judge_repo(context, client, POLICY, REPO, numbers={5}, commits={HEAD, OTHER}, sweep=True)  # type: ignore[arg-type]
     )
     assert sorted(judged) == [4, 5, 6, 9, 10, 12]
-    assert count == 4
+    assert count == 3
     assert withdrawn == [9, 10]
+    assert (REPO, 12, None) in gate.wanted  # a head that moved is judged again in the next round
+    assert f"head_moved repo={REPO} number=12" in context.log.getvalue()
     log = context.log.getvalue()
     assert f"judged repo={REPO} number=5 approve=true" in log
     assert "judge_failed" in log

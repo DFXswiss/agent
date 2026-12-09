@@ -34,7 +34,9 @@ the A38 guard's own review rule (`agent_cli.a38_review.evaluate_review_gate`: Re
 repository's trusted `one_review_authors` waive it, no blocking second run, no open review thread), Review 2 also
 waived by the owner's line (`review2_waiver`: a comment of a listed account whose first line starts with the prefix
 and names the head commit, at least its first `SHA_MIN` digits). Any failure to read the guard's facts is a reason,
-never a pass.
+never a pass. The files and the reviews are read by pull request, not by commit, so the facts count only when the guard
+judged the same head and the pull request still has it after every read (`HeadMoved` otherwise: nothing is published
+or released, and the next round judges the new head).
 
 **Dismissal**: a check run belongs to one commit. A new head has no `agent/approval` until the gate judged it, so a
 push takes the approval away at once, without any request. A verdict that changes on the same head (a check turned
@@ -128,6 +130,11 @@ class Facts:
     """Whether the pull request changes CI workflows (`changes_ci`, read for reviewed bases only); None: unread."""
     review_reasons: tuple[str, ...] = ()
     waiver: bool = False
+
+
+class HeadMoved(Exception):
+    """The head of the pull request moved while its facts were read: nothing is judged on mixed facts, the pull
+    request is judged again in the next round."""
 
 
 @dataclass(frozen=True)
@@ -275,10 +282,12 @@ def waived(rule: approval_policy.Rule, comments: Iterable[Mapping[str, Any]], he
     return False
 
 
-def reviews_sync(api: GateApi, rule: approval_policy.Rule, repo: str, number: int) -> tuple[tuple[str, ...], bool]:
+def reviews_sync(
+    api: GateApi, rule: approval_policy.Rule, repo: str, number: int
+) -> tuple[tuple[str, ...], bool, str | None]:
     """The A38 guard's review rule on the pull request's head and the owner's waiver, as the guard reads them
-    (synchronous: in a worker thread). Any failure of the guard's code is a reason, never a pass; only a transient
-    GitHub failure is raised, so the round tries again."""
+    (synchronous: in a worker thread), and the head the guard judged (None when it could not read one). Any failure of
+    the guard's code is a reason, never a pass; only a transient GitHub failure is raised, so the round tries again."""
     from agent_cli.a38_guard import collect_comments, fetch_pull, resolve_trusted_guard_config  # noqa: PLC0415
     from agent_cli.a38_review import evaluate_review_gate  # noqa: PLC0415
     from agent_cli.pr_guard_config import one_review_for  # noqa: PLC0415
@@ -304,8 +313,8 @@ def reviews_sync(api: GateApi, rule: approval_policy.Rule, repo: str, number: in
     except Transient:
         raise
     except Exception as error:  # fail closed: the guard's code may raise anything on an answer it does not expect
-        return (f"review rule unreadable: {type(error).__name__}: {str(error)[:200]}",), False
-    return tuple(str(reason) for reason in reasons), waived(rule, comments, snap.head_sha)
+        return (f"review rule unreadable: {type(error).__name__}: {str(error)[:200]}",), False, None
+    return tuple(str(reason) for reason in reasons), waived(rule, comments, snap.head_sha), snap.head_sha
 
 
 async def required_of(client: GitHubClient, repo: str, base_ref: str, check_name: str) -> tuple[str, ...]:
@@ -388,9 +397,16 @@ async def read_facts(
         ci_changed = await changes_ci(client, repo, number)
         api = GateApi(client, asyncio.get_running_loop())
         try:
-            reasons, waiver = await asyncio.to_thread(reviews_sync, api, rule, repo, number)
+            reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number)
         except Transient as transient:
             raise transient.error from None
+        if judged is not None and judged != head_sha:
+            raise HeadMoved
+    # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
+    # while it is still the head after all of them
+    again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
+    if ops.obj(again.get("head")).get("sha") != head_sha:
+        raise HeadMoved
     mergeable = data.get("mergeable")
     return Facts(
         repo=repo,
@@ -407,7 +423,7 @@ async def read_facts(
         truncated=found["truncated"] is True,
         same_repo=isinstance(head_repo, str) and isinstance(base_repo, str) and head_repo.lower() == base_repo.lower(),
         ci_changed=ci_changed,
-        shared=any(other != number for other in sharing),
+        shared=any(other != number and sha == head_sha for other, sha in sharing.items()),
         review_reasons=reasons,
         waiver=waiver,
     )
@@ -707,6 +723,11 @@ async def judge_repo(
     for number in sorted(targets):
         try:
             decision = await judge(client, gate, policy, rule, repo=repo, number=number)
+        except HeadMoved:
+            _line(context, f"head_moved repo={repo} number={number}")
+            gate.wanted.add((repo, number, None))  # the next round judges the new head on consistent facts
+            gate.wake.set()
+            continue
         except GitHubError as error:
             _line(context, f"judge_failed repo={repo} number={number} error={error.kind}")
             try:
