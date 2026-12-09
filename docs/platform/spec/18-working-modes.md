@@ -128,9 +128,6 @@ as acting user:
 - A guest feature flag for `task.mode` on older goldens (they refuse the unknown type locally).
 - Sealed driver events beside the metadata state – with the first driver that needs content.
 - D7 and D9 of ADR-098 §7 stay open decisions of the owner; nothing of this package depends on them.
-- The refusal of a replacement pull request while the mode `coordinator` is on (ADR-840 section 5): a pre-check of
-  `github.create_pull_request`, built separately (https://github.com/DFXswiss/agent/pull/843); until it is merged
-  only the brief tells the session.
 - The rest of the mode `coordinator` (ADR-840, section "Open"): pickup of issues, mentions and orders, preconditions,
   the duplicate check across tasks, the assessment before the round limit, conflict mandates, leaving draft without a
   guard.

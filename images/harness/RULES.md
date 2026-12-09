@@ -659,9 +659,6 @@ end your turn after each push. When the driver has work for you it wakes you wit
   branch. When it is refused with `merge_unsupported` because the head is in a fork, bring your own fork branch up to
   date with `github.rebase`; when that is refused too, ask the person with `human.question` and name the refusal.
 
-The pull request of the task is updated, never replaced: never open another pull request for the same change, also
-not for a conflict. A person who wants a new one switches the mode off.
-
 ## Process analysis
 
 When the context of this session says that it is the process analysis of its task, you analyse how the
