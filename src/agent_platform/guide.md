@@ -59,8 +59,10 @@ user and marked "by agent" in the audit log.
 
 No command prints a token or key. A few print a secret code or link, name it in `secret_fields` and mean it for one
 person only: `org invite` and `platform invite` (`invite_link`, for the person invited), `register --remote`
-(`invite_link`, for your user), `device invite` (`code` and `enroll_command`, for the owner of the device) and
-`recovery new`, `register --own-account` and `recover` (`recovery_code`, for your user or, alone, for you to keep). The remote pairing is the one exception where your user
+(`invite_link`, for your user), `device invite` (`code` and `enroll_command`, for the owner of the device), `telegram
+link` (`code`, `send` and `link`, for your user, who sends it to the bot from the Telegram account to link; never on
+stderr) and `recovery new`, `register --own-account` and `recover` (`recovery_code`, for your user or, alone, for you
+to keep). The remote pairing is the one exception where your user
 handles codes: `pair --remote` prints the agent code (`code`) that you send your user with `connect_link`, and the
 page then shows your user a return code that they send back to you. Neither is in `secret_fields`: the agent code
 only works on the page of this one pairing and the return code only for this agent, within minutes.
@@ -94,6 +96,16 @@ item); a cut list is named with its full length under `limited`, and `task follo
 the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`). A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
 code (`search no_device`) also gives that error's next step.
+
+The hub allows an agent 600 requests a minute, all commands of this computer together (a `task wait` alone reads
+about 60 a minute). The tool waits out a refusal for the rate (`429 rate_limited`, up to 30 s per request) and sends
+the request again; only after that does a command fail with `hub_error` `rate_limited`. `task create`, `task capture`,
+`subscriptions add` and `subscriptions login` say so when they fail after they already did something, or may have (a
+write whose answer was lost): `task_id` (repeat with `--id <task_id>`), `topic_id` (the topic of `--new-topic`:
+first `topic create --org <org_id> --name <name> --topic <topic_id>`, then repeat with `--topic <topic_id>` instead),
+`subscription_id`, `request_id`, and `resume`, the command that goes on. Go on with that, do not run the command again
+as it was, or you create a second task, topic or subscription. After a failed `task prompt` read `task show` first: a
+repetition may post the prompt twice.
 
 The tool has a virtual environment of its own and only `agent-platform` is linked: the package also contains other
 programs (for example `agent`), and `uv tool install` or `pipx install` of it would replace an `agent` tool that is
@@ -321,6 +333,8 @@ alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `s
 agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id and title
 # an admin's task in a workgroup without a computer assigns one first (assigned_device); a task that failed for want
 # of model access goes on by itself once `claude connect` stored the subscription
+# a failed create names its task_id: repeat the same command with `--id <task_id>`, never without it - the task may
+# exist already (its answer was lost), and the repetition then answers it (`existing: true`) instead of a second one
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
@@ -348,11 +362,12 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
-The main session and every subagent that names no model of its own run on the task's model; a change applies from
-the main session's next turn (a working turn finishes on its model; an orchestrator's session, or one a terminal
-window is attached to, gets it at its next start or resume). The task is never run on another model: when no
+The main session and every subagent that names no model of its own run on the task's model. Every session is bound to
+its model and provider family for its whole lifetime (ADR-791): a change applies to the task's next session, never to
+a running one (`session show` names the binding). The task is never run on another model: when no
 access of your user offers it, the start fails `model_access_unavailable`. `task show` names the task's `model_id`
-(null: the default) and the model its main session runs on (`main_session.model_id`); `task list` the task's.
+(null: the default), the model its main session runs on (`main_session.model_id`) and that session's binding
+(`main_session.binding`); `task list` the task's.
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
 task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
 with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
@@ -834,6 +849,9 @@ agent-platform github default set --org <org_id> --identity <identity_id>   # or
 agent-platform github enable --identity <identity_id> --wg <wg_id>      # the workgroups of a company account (admins); --none: none
 agent-platform task create --wg <wg_id> --text "…" --github-identity <identity_id>   # the task acts as that account
 agent-platform task github-identity --task <task_id> --identity <identity_id>        # or --none: automatic
+agent-platform github webhook create --owner example-org   # a webhook of a GitHub owner: URL, secret (shown once), events (operators)
+agent-platform github webhook list                        # every GitHub webhook with its deliveries, never a secret (admins)
+agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 ```
 
 **GitHub with an existing token.** Instead of the device page, `github connect --from-gh` stores the GitHub CLI login
@@ -1096,7 +1114,7 @@ agent-platform platform invite [--expires-hours 72]              # a platform in
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list
-agent-platform platform revoke --id <invite_id>
+agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest
 ```
 
@@ -1205,6 +1223,57 @@ user has exactly one hosted orchestrator, always the same one (ADR-763): the hub
 (`orchestrator_unavailable`, reason `exists`), so never try to create another.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
+
+**Telegram channel of the hosted orchestrator (ADR-706).** Your user may connect their own Telegram bot and link
+Telegram accounts in the web (settings, "Telegram"); through you they read its state, link and unlink accounts and
+disconnect the bot (`telegram status`, `link`, `unlink`, `disconnect` below). Connecting the bot is your user's own
+step: in the web, or with `telegram connect` run in their own terminal. An agent never runs `telegram connect`
+through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is
+only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the token on stdin,
+never in a conversation. Such an account's linking still needs a hosted orchestrator, whose session
+only a person's browser approves (the hub refuses an agent, ADR-082 §6.4): without one, `telegram link` answers
+`no_device` with the reason `no_orchestrator`. The hosted orchestrator's
+conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
+becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end encrypted: what is
+written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user this; they pass
+`--confirm-notice` only after they agreed. The bot's token (from @BotFather) goes on stdin, never on the command line,
+and the tool never prints it. Never ask your user for the token in the chat and never take one written there: your
+user enters it in the web (settings, "Telegram") or runs the command in their own terminal, which reads it without
+echo (`read -rs TOKEN`, as below). A bot serves one account only (`bot_in_use`). A new token of the same
+bot (after `token_revoked`) keeps the linked accounts; another bot starts without them. Linking an account needs the
+hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code and the link to the bot; the
+Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
+60` tells whether it was linked (`linked`, `waiting`, `expired`); a Telegram account that sent five wrong codes is
+barred from that request, which stays open for the others. A Telegram text reaches the
+orchestrator only while it is running, connecting or paused; a paused one is resumed for it, except while the
+organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept like the one of
+a starting orchestrator below. A text sent while it is `starting` or `waiting` is kept by
+the device that serves its session for about five minutes and handed over once it runs, after that the chat is told it
+was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
+reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again. Otherwise the chat
+gets a fixed text that it is not running, and nothing restarts it: the hub itself refuses a Telegram prompt that would
+start a new main session or reopen the closed task, also when the orchestrator ended just before the text came.
+The commands (the two lines that read the token and connect the bot, `read -rs TOKEN` and `telegram connect`, are
+your user's, in their own terminal; an agent never runs them through the connector, and only the agent of an account
+that is only an agent runs them, on its own command line with the token on stdin, never in a conversation; the others
+are yours):
+
+```sh
+agent-platform telegram status
+read -rs TOKEN   # your user's own terminal (or the own command line of an account that is only an agent), never a chat
+printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
+agent-platform telegram link [--request <request_id>] [--wait 60]
+agent-platform telegram unlink <telegram_user_id>
+agent-platform telegram disconnect
+```
+
+The guest of the orchestrator's session turns a Telegram text into the prompt with one command of its own, which only
+the guest runs and which is not available to you or the model (neither on a command line nor through `run`); the
+hosted orchestrator itself runs none of the commands above:
+
+```sh
+agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text, prompt_id}
+```
 
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool
 does the same around its commands, so you never need to ask for it:

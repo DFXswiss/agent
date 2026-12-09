@@ -14,12 +14,22 @@ hub's code (`hub_error`, a code of the closed list `agent_runner.sync.codes`) an
 error (not printed); a `409 peer_outdated` also names the devices that must update first (`devices`, when the hub's
 `detail.devices` lists UUIDs, ADR-078 section 3); an answer that does not verify `hub_refused` with `reason` (a closed
 code of the signed client).
+
+The limit of the key (`429 rate_limited`, 03-api.md section 1) is waited out: a request the hub refuses for the rate
+was not processed (`agent_hub.http.pipeline`), so `AgentClient.call` sends the same body again, signed anew, after the
+hub's `Retry-After` (`RATE_FALLBACK_S` without one), as long as the waits of the call stay within `RATE_WAIT_MAX_S`;
+then the refusal is the call's failure (with `retry_after`). The same body again is also what makes a write safe whose
+first send may have reached the hub with its answer lost (the signed client's one repeat on a reused connection): the
+hub answers the repeat of an identical body as a repeat (tasks by `task_id`, device requests by their ID), never with a
+second record. A caller that handles the refusal itself (a route's own limit, such as community posts, or a loop that
+paces its reads) runs within `Account.rate_refusals`, which turns `AgentClient.wait_rate` off.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
@@ -36,6 +46,12 @@ from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError, enc
 
 ANON_TIMEOUT_S = 30.0
 MAX_ANON_BYTES = 4 * 1024 * 1024
+RATE_WAIT_MAX_S = 30.0
+"""The waits for the key's limit within one call at most (module docstring): the bucket of an agent refills 10
+requests a second (`agent_hub.http.limits`), so a refusal names one second; 30 s outlast a burst of the user's other
+commands, and a call still refused after them fails as before."""
+RATE_FALLBACK_S = 1.0
+"""The wait after a `429 rate_limited` without a usable `Retry-After` (the refill of one request of the bucket)."""
 
 
 def key_id(agent_id: str) -> str:
@@ -61,6 +77,26 @@ def refused(
     error = PlatformError("hub_refused", hub_error=code, status=status, **extra)
     error.detail = dict(found)
     return error
+
+
+def rate_pause(error: PlatformError) -> float | None:
+    """The seconds to wait before the same request again when `error` is the hub's `429 rate_limited` (its
+    `retry_after`, else `RATE_FALLBACK_S`); None for every other failure."""
+    if error.code != "hub_refused" or error.fields.get("hub_error") != "rate_limited":
+        return None
+    wait = error.fields.get("retry_after")
+    return float(wait) if isinstance(wait, int) else RATE_FALLBACK_S
+
+
+def may_have_taken_effect(error: PlatformError) -> bool:
+    """Whether a write that failed with `error` may have been carried out all the same: its answer was lost or did not
+    verify, or the hub refused a repeat for the rate (the signed client's repeat after a send whose answer was lost);
+    any other verified refusal of the hub, a key the hub does not accept, and every failure of the tool itself before
+    a send (`invalid_argument` and the other codes) mean the hub did nothing."""
+    if error.code == "hub_unreachable":
+        return True
+    hub_error = error.fields.get("hub_error")
+    return error.code == "hub_refused" and (not isinstance(hub_error, str) or hub_error == "rate_limited")
 
 
 def lookup_body(secrets: InviteSecrets) -> dict[str, str]:
@@ -115,6 +151,8 @@ class AgentClient:
             transport=relay.transport(),
         )
         self._on_revoked = on_revoked
+        self.wait_rate = True
+        """Whether `call` waits out the key's limit (module docstring); `Account.rate_refusals` turns it off."""
 
     def close(self) -> None:
         """Close the client and its event loop (once; a second call does nothing); asynchronous generators still open
@@ -135,7 +173,21 @@ class AgentClient:
         return self._client.origin.ws_base_url + path, dict(signed.headers)
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
-        """The verified JSON object of a 2xx answer; `PlatformError` otherwise (`key_revoked` runs `on_revoked`)."""
+        """The verified JSON object of a 2xx answer; `PlatformError` otherwise (`key_revoked` runs `on_revoked`). A
+        `429 rate_limited` is waited out and the request sent again (module docstring) while `wait_rate` is on."""
+        waited = 0.0
+        while True:
+            try:
+                return self._request(method, path, body)
+            except PlatformError as error:
+                pause = rate_pause(error) if self.wait_rate else None
+                if pause is None or waited + pause > RATE_WAIT_MAX_S:
+                    raise
+                time.sleep(pause)
+                waited += pause
+
+    def _request(self, method: str, path: str, body: object | None) -> dict[str, Any]:
+        """One request (with the signed client's one repeat on a reused connection); its failure as `PlatformError`."""
         try:
             return self._loop.run_until_complete(self._client.request(method, path, body))
         except HubRefusal as refusal:

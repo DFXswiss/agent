@@ -17,6 +17,8 @@ from typing import Any
 ASSETS = Path(__file__).resolve().parents[1]
 PLACEHOLDER = "<runner-device>"
 ALERT_FILE = ASSETS / "alerting" / "agent-platform.yaml"
+CI_ALERT_FILE = ASSETS / "alerting" / "ci-queue.yaml"
+"""The CI queue rules (ADR-817 section 5); no device placeholder, copied as it is."""
 DASHBOARD_DIR = ASSETS / "dashboards"
 DASHBOARD_FOLDER = "Agent platform"
 DASHBOARD_UIDS = ("agent-platform-devices", "agent-platform-vms", "agent-platform-sessions")

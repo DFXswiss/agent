@@ -3,6 +3,7 @@
 // a built-in role in the catalog's words, an own profile by its name; nothing for a session without a profile. A
 // main agent of the start page (no session row) shows its task's profile (`task_row.agent_profile`), the profile its
 // main sessions work with.
+import '../../core/i18n/lazy/profiles';
 import { profileOf, ROLES } from '../../core/profiles/profiles';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';

@@ -183,7 +183,8 @@ chunk for 6 h are removed by a job. Runner: workspace limit `context_workspace_b
   a restore never produces `session.file` events for restored files.
 - **Emergency path only:** when no checkpoint exists for a task that had an earlier session (`context_missing`), or
   the checkpoint cannot be used (`context_invalid`, `context_unavailable` - hub/cache unreachable after retries,
-  `version_incompatible`, `restore_failed` - the guest refused the stage or the start with `--resume` failed), the
+  `version_incompatible`, `restore_failed` - the guest refused the stage or the start with `--resume` failed;
+  `model_family_changed`, ADR-791 - the checkpoint's session was served across provider families), the
   session starts fresh with the earlier harness line telling it to read the task's messages, and the runner sends
   the audit row `session.context_fallback {reason}`; the hub stores it on the session (`context_restore=fallback`,
   `context_reason`), counts it (`agent_hub_session_context_total{result,reason}`) and the web shows "This task was

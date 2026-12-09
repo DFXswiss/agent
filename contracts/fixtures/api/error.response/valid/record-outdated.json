@@ -1,0 +1,7 @@
+{
+  "error": "version_conflict",
+  "detail": {
+    "expected": 4,
+    "reason": "record_outdated"
+  }
+}

@@ -37,6 +37,9 @@ makes by hand; what is new here:
   as it is and derive nothing themselves, so a suspended session is never shown as starting (2026-12-04: the page said
   "Orchestrator wird gestartet" for two days while the session was paused for model quota). `orchestrators` names it
   once more while its task is not closed, for the web client of ADR-432 section 7 during a rollout.
+- **`newest_main`** and **`newest_main_device`**: the Telegram channel runs in the newest main session of the user's
+  hosted orchestrator - the row of `view` (`orchestrator`) - on its device (`agent_hub.telegram`, the
+  device request `telegram.link`).
 """
 
 from __future__ import annotations
@@ -75,6 +78,21 @@ so the order decides only for a user whose second one is a row only the table of
 section 4: nothing is closed or deleted automatically)."""
 
 
+_HOSTED = f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
+"""The user's hosted orchestrators with their tasks (`h`, `t`), the rows `view` and `newest_main` choose from."""
+_NEWEST_MAIN = (
+    " FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
+)
+"""The newest main session of the task `t` (the end of a lateral subquery whose select list the caller names)."""
+_THE_ONE = f" WHERE h.user_id = %s ORDER BY {THE_ONE_ORDER} LIMIT 1"
+"""The one hosted orchestrator of the user `view` names."""
+_NEWEST_MAIN_SQL = (
+    f"SELECT s.id, s.device_id{_HOSTED} LEFT JOIN LATERAL (SELECT s.id, s.device_id{_NEWEST_MAIN}) s ON true{_THE_ONE}"
+)
+"""`newest_main`: the session and device of the row of `view` (`_view_sql`), built from the same parts, without the
+columns only `status` judges."""
+
+
 def _view_sql() -> str:
     """The row of `view`: the user's hosted orchestrator (`THE_ONE_ORDER`) with its task, the task's newest main session
     (with what `status` judges) and that session's newest orchestrator agent."""
@@ -85,13 +103,12 @@ def _view_sql() -> str:
         "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, t.state_reason, t.state_at,"
         " s.id, s.state, s.device_id, s.state_reason, s.wait_until, s.since, s.interrupted,"
         " a.id, a.state, a.expires_at, a.last_used_at"
-        f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
+        f"{_HOSTED}"
         " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
-        f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted FROM hub.session s"
-        " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
+        f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted{_NEWEST_MAIN}) s ON true"
         " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
         " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
-        f" WHERE h.user_id = %s ORDER BY {THE_ONE_ORDER} LIMIT 1"
+        f"{_THE_ONE}"
     )
 
 
@@ -128,6 +145,26 @@ def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> No
         " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
         (user, task_id, now),
     )
+
+
+def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] | None:
+    """`(session, device)` of the newest main session of the user's hosted orchestrator (the row of `view`, which
+    `GET /v1/me/orchestrator` names as `orchestrator`, `THE_ONE_ORDER`; the device None before the session has one),
+    None without a hosted orchestrator or without a main session. The Telegram channel runs in
+    that session (its status, `agent_hub.telegram`). It reads only the session and its device (`_NEWEST_MAIN_SQL`, the
+    same parts as `_view_sql`), since every status report of a device asks it."""
+    row = connection.execute(_NEWEST_MAIN_SQL, (user,)).fetchone()
+    if row is None:
+        return None
+    session_id, device = row
+    return None if session_id is None else (cast(UUID, session_id), cast(UUID | None, device))
+
+
+def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
+    """The device of `newest_main`, None without one: the Telegram channel runs there (also the link request
+    `telegram.link`, `agent_hub.requests.store`)."""
+    found = newest_main(connection, user)
+    return None if found is None else found[1]
 
 
 def is_hosted_task(connection: Connection, task_id: UUID) -> bool:

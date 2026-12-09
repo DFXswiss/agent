@@ -143,7 +143,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/orchestrator` | the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal. It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
-| `/settings/connections` | GitHub, mailboxes (§8.1) | user |
+| `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
@@ -1065,7 +1065,7 @@ Below the task header, `ContextNotice` reads `context_restore`/`context_reason` 
 | `restored` / null | muted line "Continued with the full context of the original session" / "Fortgesetzt mit vollem Kontext der ursprünglichen Sitzung" |
 | `restored` / `workspace_partial` | amber line "Continued with the full conversation; the workspace was only partly restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand wurde nur teilweise wiederhergestellt." |
 | `restored` / `workspace_omitted` | amber line "Continued with the full conversation; the workspace was too large and was not restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt." |
-| `fallback` / reason | warning box (`role="status"`) "This task was continued by a new AI because {reason}." / "Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil {reason}." with the reason texts of `catalog/resume.*.json` (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`; an unknown code gets the generic text) |
+| `fallback` / reason | warning box (`role="status"`) "This task was continued by a new AI because {reason}." / "Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil {reason}." with the reason texts of `catalog/resume.*.json` (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` (ADR-791); an unknown code gets the generic text) |
 
 A restored row with a reason the client does not know counts as a full restore (the conversation is complete). The
 error catalog has texts for `quota_exceeded` (a checkpoint over its quota; shown only where a device error reaches a
@@ -1244,13 +1244,16 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
   task (`task_row.model_id`; "Default (settings)" when none is chosen), for the task's owner with its reason when no
   access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
-  of the conversation (rule E-61, ADR-642), not here. Labels come from `GET /v1/orgs/{org}/models`; a
+  of the conversation (rule E-61, ADR-642), not here - for a bound session (`session_row.binding`, ADR-791) the model
+  it is bound to with its provider family ("Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
+  words `session show` uses; "default model" for a
+  binding without a model), else the model it runs on (`core/sessions/binding.ts`). Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8"). Only the task's owner
   (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
   `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`): the list describes the caller's own accesses and
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). The form says that
-  a change applies from the agent's next turn, that a running turn ends on its model and that an orchestrator or an
-  agent with an open terminal window gets it when it next starts or resumes (ADR-641 §3). A list that cannot be read is
+  a change applies to the task's next session and that a session keeps the model it was started on until it ends
+  (ADR-791). A list that cannot be read is
   an alert with "Reload"; a refused change is an alert in the words of the error catalog. Everyone but the owner sees
   the value read-only, without a picker. Nowhere else on the page shows the task's model.
 - **Custom fields and labels** ([ADR-455](../adr/455-jira-like-tickets.md) §2, §3; `TaskCustomFields`, inside the
@@ -1410,7 +1413,11 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
   `(ts, scope_seq)`:
   - `prompt` – right-aligned bubble with author name; plain text (not Markdown) whose bare `http(s):`/`mailto:` URLs
-    are links (§2.1 rules); below it the prompt's attachments (ATT-01, ADR-109): an image
+    are links (§2.1 rules); a prompt whose body carries `channel: "telegram"` is marked "via Telegram" next to the
+    author (ADR-706, §8.4) only when its verified author is an agent (the author kind the reader's event check,
+    `checkEvent`, determines); a prompt a person signed is never marked, whatever its body says - the rule of the
+    runner's sender line (`via_agent`), kept in one place (`web/src/core/chat/channel.ts`) for both looks of the chat;
+    below it the prompt's attachments (ATT-01, ADR-109): an image
     (PNG, JPEG, GIF, WebP) fetched, checked against the reference and opened at once and shown as a picture
     (`data:` URL, the CSP stays `img-src 'self' data:`), a click toggles full size; every other file as a named entry
     with its size that fetches, opens and saves the file when clicked; a file that cannot be opened says so.
@@ -1860,6 +1867,22 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 
 ### 7.3 Devices (`/o/:org/devices`)
 
+- **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
+  and nowhere else in the organization's pages. Besides what the next point lists, the card shows what the monitoring
+  overview (§9.1) measured: the age of the newest value (greyed when stale), "Unreachable", a stopped synchronisation
+  (`sync_fatal`), the disk as a third bar of the same style ("10 GiB of 100 GiB disk space in use"; its share is the hub's
+  `disk_share`, the client computes none, so without it there is no disk bar), network ("Network:
+  ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …") and the prepared VMs ("Prepared VMs: 1"), and the
+  buttons "VMs of your workgroups (n)" – its VM, session and work VM rows follow the card in the same windowed list, as
+  §9.1 describes them – and "Charts". Beside the memory bar stands the installed RAM the runner reports (`memory_total_mib`)
+  with the words that the bar counts the memory above the reserve the system keeps ("32 GiB installed; the bar counts
+  the memory above the reserve the system keeps for itself"; the client computes no reserve, E-58), so the bar's "18 of
+  28 GiB" is never read as a second figure of the same memory; the sample's own CPU and memory figures are not shown
+  (the bars carry the hub's, the charts both series), and the details leave out what a bar names (the installed memory is
+  never a detail, it always stands beside the memory bar; the free disk only while there is no disk bar). R-7.2 stays met on the card: CPU and RAM by their bars, storage by the
+  disk bar or the free disk, network, runtime as uptime, reachability as presence and "Unreachable", state as presence
+  and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
+  the history of each in its charts.
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
@@ -1877,10 +1900,11 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   and both bars take their red from the same reasons) and its (i): the rule with the device's load, bound, really free
   memory, promise, queue and threshold, each with the hub's verdict (the load per core in percent when the runner does
   not report its cores; a hub that names no reasons is said to be older instead; an (i) still open when a poll ends the
-  warning stays and says that the warning has ended); the monitoring and fleet pages name the same reasons in their
-  badge, the queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
-  VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
-  Research · 3 of 16 sessions", the limit the hub's `session_limit`) (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
+  warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
+  queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs
+  (only while there is no CPU bar, which names the cores; §12.3b), free disk (only while there is no disk bar), running
+  VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
+  "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -1910,8 +1934,8 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
-  host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
-  default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  host name). Wherever a hub list names the device – this list (the one card of a device, ADR-760; the monitoring pages name
+  no device), the "Device" choice of the composer and the default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
@@ -2123,7 +2147,8 @@ there).
   spend is in monitoring (§9).
 - Credentials list with version and "Delete". A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
-  (an expired one highlighted).
+  (an expired one highlighted). A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
+  instead of "Delete".
 
 **Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).** Settings section
 "Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
@@ -2228,19 +2253,74 @@ read names no source and says so).
 - "Security activity" (`GET /v1/me/audit`) is a windowed list like §9.2 (100 rows at first, 50 per move or page, at
   most 200 rendered, "Load more" with the hub's cursor).
 
+### 8.4 Telegram (ADR-706)
+
+One settings section "Telegram" on the page Connections (`/settings/connections`), the one place of the user's
+Telegram bot of the hosted orchestrator. It is registered like every section by its `settings/sections/telegram/index.tsx`
+and loaded lazily inside its own `ChunkBoundary` (`LazyTelegramSection`):
+
+- **Notice first.** Before a bot is connected the section shows, in English and German whatever the language of the
+  interface, that Telegram bot chats are not end-to-end encrypted (Telegram sees every text of the conversation with
+  the orchestrator), with the confirmation and its button ("Continue / Weiter") in both languages; the token form appears only after the user confirms it,
+  and the time is kept in the record (`notice_confirmed_at`).
+- **Token.** A password-type field for the token BotFather gave and an optional bot username for the deep link; the
+  browser takes `bot_id` from the token's numeric prefix, seals the record `telegram_bot` under the user's `CK` and
+  stores it with `PUT /v1/me/credentials/telegram_bot` (`bot_id` in plaintext beside it). The hub's `409 id_conflict`
+  with `detail.reason` `bot_in_use` (a reason, not an error code of its own) means the bot is connected to another
+  account; the section shows it in the credential views' failure line of a write (`credentials.save-failed`, "Saving
+  failed: {reason}") with its own reason sentence, as every other failed write. The field is cleared after every attempt and the token is never shown again. A new token of the same bot
+  (the same `bot_id`) keeps the linked accounts of the stored record when it opens; another bot, or a record that does
+  not open, starts without accounts (the agent tool's `telegram connect` applies the same rule).
+- **Bot.** A connected bot shows its ID, its username and when the notice was confirmed. "Disconnect the bot" (disabled
+  while the section reads again, as "Remove") asks one
+  confirmation and deletes the record (`deleteCredential`, `DELETE /v1/me/credentials/telegram_bot`). A record that
+  does not open is shown as not verifiable with its code, in the text the list of credentials shows for it
+  (`credentials.unverifiable.why`; for `author_not_writer` the repair of the error catalog; for every other code the
+  sentence `telegram-bot.unverifiable.action` follows, to connect the bot again or disconnect it), next to the form to connect the bot again and "Disconnect
+  the bot"; the same form is shown while the status is `token_revoked` or `mismatch`, whose texts ask to connect the
+  bot again. In the list of credentials an unverifiable `telegram_bot` record points to this section, where it is
+  managed, instead of asking to delete and store it again.
+- **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters) and sends `telegram.link`
+  with its hash to the device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
+  also when closed) while it is running, connecting or paused (its `status` of `GET /v1/me/orchestrator`, `03-api.md`
+  §4.6; the request `telegram.link`, §4.10); otherwise the section says that linking needs the
+  orchestrator and links to the page "Orchestrator". It shows the code, the deep link `https://t.me/<bot>?start=<code>`
+  (without a username: to send the code by hand) and the expiry the hub keeps for the request (`expires_at` of the
+  request, once read). The request ends only when the code matches or it expires (the device counts wrong codes per
+  Telegram sender); its answer says whether the account was linked, the code expired (the countdown's own text
+  `countdown.code.expired`, §12.3), or another failure with its reason.
+- **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
+  the record's next version without it (nothing when the stored record no longer names it; not while the section
+  reads the record again). At most 10 accounts; then "Link a Telegram account" is not offered.
+- **Status.** `GET /v1/me/telegram`: the state the device reports (`unchecked`, `ok`, `token_revoked`, `conflict`,
+  `unreachable`, `mismatch`) with its time and the counters of refused messages and of answers refused because an
+  account blocked the bot, each state in the words of the catalogs (English and German; `unchecked` reads "waiting for
+  the check", also right after a new token of the same bot, which the hub sets `unchecked`); the client derives
+  nothing.
+
+The chat marks prompts that came over Telegram (§5.2). The stored credentials (§8.2) name the bot only, with a link to
+this section instead of "Delete". Nothing else of the app shows the bot. The user's agent does the same with
+`agent-platform telegram status|link|unlink|disconnect`; `telegram connect` is the user's own command in their own
+terminal: an agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason
+`users_own_command`); the only exception is an account that is only an agent, whose agent runs `agent-platform
+telegram connect` on its own command line with the token on stdin, never in a conversation (11-agent-access.md §8.4).
+
 ## 9. Monitoring and audit
 
 ### 9.1 Monitoring (`/o/:org/monitoring`)
 
-- Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
-  uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
-  tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
-  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
-  memory is then labelled "Host (VM process)". Above the tree a warning gives the hub's count of the VMs and work VMs
-  with a memory alarm in a sample that is not stale, also while their device is closed (`summary.memory_alarms` of the
-  overview, refreshed with every read of it), and one the hub's count of the devices with low capacity
-  (`summary.capacity_low`). The network shows the hub's rates of the newest sample (`net_rx_rate`/`net_tx_rate`),
+- Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`). The devices are not shown here
+  (ADR-760): each device is shown once, as its card on the page "Devices" (§7.3), which holds its measured values,
+  the drill-down to the VMs of own workgroups, then sessions (CPU, memory, tasks, workspace size, state, usage: tokens,
+  cost, context %), below a session its work VMs (KOR-29: CPU, memory, disk, network, runtime, charts), and the charts
+  of each. The page shows a warning with the hub's count of the VMs and work VMs with a memory alarm in a sample that
+  is not stale, also while their device is closed (`summary.memory_alarms` of the overview, refreshed with every read
+  of it), one with the hub's count of the devices with low capacity (`summary.capacity_low`; the badge of each device
+  on "Devices" names what is short), "No warnings: …" while both are 0, and a link to "Devices". A workgroup VM and a
+  work VM show the memory inside them like §7.6 (light with reasons, available memory and share, reserve, pressure,
+  OOM kills, swap; `08-monitoring.md` §1.1); their host memory is then labelled "Host (VM process)"; a VM of a device
+  names the hub's session limit of the device in its toggle ("Sessions (3 of 16)"). The network shows the hub's rates
+  of the newest sample (`net_rx_rate`/`net_tx_rate`),
   else the totals; memory and disk the hub's shares of the sample (`mem_share`, `disk_share`), the context % the hub's
   `context_share` of the session; the cost is the hub's `cost_micro_usd` shown in USD (presentation only). A value is
   greyed with its age once the client clock is past the hub's `stale_at` of its sample.
@@ -2251,14 +2331,16 @@ read names no source and says so).
   link back. The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0. View type of the UI health report:
   `monitoring.unassigned`.
-- Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
-  session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
+- Volume (ADR-086 §1): the tree is flattened into rows. On "Devices" the VMs of an open card and their sessions while
+  opened, each session's work VM rows right after it, follow the card in the device list `devices` (§7.3; its labels
+  count entries, a card and each row below it, and while older pages of devices exist its total is every device of the
+  log plus the rows of the open cards). On the subpage the unassigned VMs and sessions are shown the same way as the
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered. Rows are memoized on their
   content. The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
-  `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
-  devices at 10 000 (`devices_truncated`) it says "Showing the first N devices; the hub has more".
+  `truncated`, ADR-086 §2) "Devices" and the subpage say "Showing the 2,000 most recently active of N sessions"; when it
+  cut the devices at 10 000 (`devices_truncated`) they say "Showing the first N devices; the hub has more".
 - Charts (uPlot) via `GET /v1/monitoring/series?range=`: ranges 15 min, 1 h, 6 h, 24 h, 7 d, 30 d, 90 d; the hub
   answers each range's window and whether it read raw samples or rollups, which the line under the range switch names
   once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)
@@ -2474,7 +2556,10 @@ which brings it to 223.9 KiB. The slot rules of the sign-in methods in the ident
 (AUTH-02, #615), which every sign-in runs, took it to 225.1 KiB (measured with `npm run build:check` on fe0dbd2c); the
 area `platform-fleet`, which only the lazily loaded platform overview uses, is lazily added as well (the label of its
 navigation entry is the area `platform-fleetnav`), which brings it to 224.0 KiB (measured on develop f212b33 with this
-change).
+change). The texts of the one device card (ADR-760: its memory line, disk, network, uptime, prepared VMs, the toggle of
+its VMs, the session limit of a VM row and the monitoring page's sentences around it) are the lazily added area
+`device-card`, used only by the lazily loaded device and monitoring screens: 223.8 KiB (measured with
+
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-events.response.json",
+  "title": "GET /v1/device/github-events response",
+  "description": "The routed fields of GitHub's webhook deliveries after `after`, oldest first, at most 500 (more: ask again after next), and the GitHub owners whose hooks are active with their last delivery (03-api.md section 6.1, ADR-798 addendum 1). Platform devices only.",
+  "type": "object",
+  "properties": {
+    "events": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "event": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "action": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 140
+          },
+          "head_sha": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "received_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "seq",
+          "event",
+          "received_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "next": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "more": {
+      "type": "boolean"
+    },
+    "hooks": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "last_delivery_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "events",
+    "next",
+    "more",
+    "hooks"
+  ],
+  "additionalProperties": false
+}

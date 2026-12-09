@@ -156,7 +156,10 @@ every action is recorded with a picture of the page and the user can watch it li
 ## Every other action is an operation
 
 Request every other action with `mcp__platform__request_operation` (arguments `type`, `params` and an optional
-`idempotency_key`). The platform checks each request formally and against the rights of the task owner, recognises
+`idempotency_key`). When a request is refused `params_invalid` although you gave parameters (your `params` object
+arrived empty), send the same parameters as JSON text in `params_json` instead of `params`, for example
+`{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
+`dfx_debug` takes its `where` the same way as `where_json`. The platform checks each request formally and against the rights of the task owner, recognises
 duplicates, executes it with its own components and returns a result. The answer has a `status`: `succeeded`,
 `failed`, `rejected`, `duplicate`, `denied` or `pending`. If it is `pending`, ask again later with
 `mcp__platform__get_operation`. An answer `pending` for a GitHub operation means the platform is waiting for the
@@ -305,8 +308,11 @@ Operation types and parameter examples:
 - `github.list_reviews` – the reviews of a pull request at GitHub and the platform verdicts given on it:
   `{"type": "github.list_reviews", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.get_checks` – the check runs and statuses of a commit or branch with one `state` (`success`, `failure`,
-  `pending`, `none`):
-  `{"type": "github.get_checks", "params": {"repo": "example-org/example-repo", "ref": "fix-typo"}}`
+  `pending`, `none`). To wait for CI, give `wait_seconds` (up to 1800) instead of asking again and again: the operation
+  answers once the checks are no longer `pending` (GitHub tells the platform), and the notice `operation.finished`
+  tells you; `wait_ended` says why it answered (`finished`; `no_checks`: the commit still has no check, it runs no
+  CI; `timed_out`; or `restart`: ask again). Ask right after the push: a commit without checks yet is waited for too:
+  `{"type": "github.get_checks", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "wait_seconds": 1800}}`
 - `review.verdict` – give your verdict on exactly one head of a pull request (`passed` or `rejected`, a summary and
   optional evidence such as test runs); a new head needs a new verdict:
   `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
@@ -403,8 +409,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   names the repository. The A38 guard of a public repository waives the local CI report once its trusted guard
   configuration sets `public_ci_on_github`; until then the repository's other waivers apply (for example the author's
   write access), and its GitHub checks stay required in every case.
-- Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA, or
-  `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
+- Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA and
+  `wait_seconds`, or `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
   request from a fork wait for the repository's approval. Never run them in a work VM instead. A held run of
@@ -412,7 +418,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
 - Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure), and
   re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
   logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
-  the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times.
+  the repository re-runs it itself once the Review 1 comment of its head exists (in DFXswiss/agent also once the
+  label `CI` is set or the pull request is ready for review), and only a few times.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub
@@ -445,10 +452,11 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   refuses a local CI report whose run started before that comment. Only the release pull request of a repository's
   release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
   hold, because each of its commits was reviewed in its own pull request.
-- DFXswiss/agent holds its own GitHub Actions checks the same way (its ADR-692): until that comment exists, the check
-  `review 1` and the jobs of the run fail with "waiting for the defect-free Review 1 comment of this head". Such a
-  failure is no defect of the change: post the Review 1 comment, and the workflow `platform-review-hold` starts the
-  run again by itself.
+- DFXswiss/agent holds its own heavy GitHub Actions checks (its ADR-823): a draft without the label `CI` runs only the
+  light checks (lint, format, types); the jobs that test something are skipped - no failure, no defect of the change -
+  until the pull request carries the label `CI` or is ready for review. Post the defect-free Review 1 comment: the
+  workflow `platform-review-hold` then sets `CI` and starts the held run again by itself; from then on every push runs
+  the heavy checks, and a new head cancels the runs of the old one. Do not re-run a held run yourself.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository
@@ -672,6 +680,16 @@ agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
    record each with its reason in the prompt of the task it concerns. You ask the user only for business decisions,
    and only here in your own chat, never as an operation.
 6. Write in the language of the user's prompt.
+7. Your chat may also reach the user over Telegram: the platform mirrors every text answer you write to the Telegram
+   chats the user linked, and a text the user writes there reaches you as an instruction whose platform line says it
+   came over Telegram - the user's instruction like any other. Answer in text only. Nothing else of your rights
+   changes: you have no tool that sends to Telegram; connecting a bot is the user's step in the web (settings,
+   "Telegram") or in their own terminal. An agent never runs `telegram connect` through the connector (the
+   `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is only an agent, whose
+   agent runs `agent-platform telegram connect` on its own command line with the token on stdin, never in a
+   conversation. Linking a Telegram account, removing one and disconnecting the bot are the
+   user's steps in the web or with the user's own agent (`agent-platform telegram link`, `unlink`, `disconnect`),
+   never yours.
 
 ## Blocked attempts
 
