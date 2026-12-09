@@ -38,9 +38,11 @@ the **current tip** of the base, with the same function as the status (`migratio
   rename it to 0103_x.sql"), the closing sentence of a branch or of a repair, then the way to make the change
   (`github.merge_base`, commit with `merge: true`, push, merge the new head), cut to the 1024 printable ASCII characters
   of an operation's message - `keeper_migrations.merge_refusal`;
-- a repair of a duplicate on the base (ADR-504 §7) whose `released.txt` cannot be trusted yet - the status says "the
-  review decides which files are unreleased" - does not block: the review decides it. A repair that leaves a version
-  twice or a gap, or moves a released file, blocks as it makes the status red;
+- a repair of a duplicate on the base (ADR-504 §7) whose `released.txt` cannot be trusted yet does not block when its
+  renames keep the files' bytes (in an ID series: change only `-- requires:` lines): the status `agent/migrations`
+  stays red for it ("the review decides which files are unreleased"), and the merge, which comes after that review,
+  leaves the decision to it - otherwise no repair of today's duplicates on develop could be merged through the
+  platform. A repair that also edits a migration, leaves a version twice or a gap, or moves a released file blocks;
 - it holds whether or not any CI runs and whatever the workgroup's merge criteria say. No new error code: the head is
   outdated against its base, which `merge_outdated` already tells sessions and auto-merge (ADR-695).
 
@@ -67,8 +69,13 @@ of the executor that runs the operation; merges of two executors with separate s
 until D-538-1) are not serialised against each other.
 
 What remains: GitHub has no merge call that is conditional on the base's tip. Between the executor's read and the
-merge call (one request) a merge by another path - GitHub's page, or an executor with another store - can still land.
-The window shrinks from the time between two polls of the status to the time of one request.
+merge call (one request, for a company account's App a few more: `_app_widens` reads the base and compares) a merge by
+another path - GitHub's page, or an executor with another store - can still land. The window shrinks from the time
+between two polls of the status to the time of those requests.
+
+The merge call's own token never holds what the gates read: it runs under the lock, inside the gates' reading scope,
+and its clients are opened outside that scope (`merge._own_permissions`), so a company App's widened token holds only
+`contents` and `workflows` (ADR-681 §2).
 
 ### 2. Merges on GitHub's page
 

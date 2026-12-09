@@ -18,7 +18,7 @@ import httpx
 import psycopg
 import pytest
 
-from agent_doubles.github.repos import Review
+from agent_doubles.github.repos import CheckRun, Review
 from agent_runner.github import app, merge, ops
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.keeper_migrations import MERGE_STEPS, MESSAGE_MAX, merge_refusal
@@ -124,6 +124,24 @@ def test_a_repair_the_review_decides_does_not_block() -> None:
     assert "hub bad.sql: the name is not NNNN_<name>.sql" in found
     assert "This branch repairs a duplicate on develop: move only unreleased migrations" in found
     assert "repair of a duplicate: the review decides" not in found
+
+
+def test_a_repair_that_changes_the_file_blocks() -> None:
+    """ADR-504 section 7 moves a file with its bytes: a rename that also edits the migration blocks, also while the
+    review decides which files are unreleased."""
+    edited = Change("db/0003_b.sql", "renamed", "db/0002_b.sql", changes=7)
+    found = refusal([edited], ["0001_a.sql", "0002_a.sql", "0002_b.sql"], released={"hub": Released()})
+    assert found is not None
+    assert "hub 0002_b.sql: repair of a duplicate: the review decides which files are unreleased" in found
+
+
+def test_an_id_repair_that_rewrites_only_its_requirements_does_not_block() -> None:
+    """In an ID series the restamp of a repair may rewrite `-- requires:` lines (`Change.requirements_only`)."""
+    rewritten = Change(f"db/{ID + 1}_b.sql", "renamed", f"db/{ID}_b.sql", changes=2, requirements_only=True)
+    base = [f"{ID}_a.sql", f"{ID}_b.sql"]
+    assert refusal([rewritten], base, IDS, released={"hub": Released()}) is None
+    edited = Change(f"db/{ID + 1}_b.sql", "renamed", f"db/{ID}_b.sql", changes=2)
+    assert refusal([edited], base, IDS, released={"hub": Released()}) is not None
 
 
 def test_a_repair_that_leaves_a_duplicate_blocks() -> None:
@@ -389,6 +407,67 @@ def test_the_base_changes_while_the_merge_waits(
         await r.ok.settings([REPO], protected=[])
         assert failed(await r.run(await r.session(), "github.merge", merge_params(github))) == merge.RETARGETED
         assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_failed_unlock_keeps_the_refusal(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The base took the number after the pre-check and the unlock fails: the operation answers the refusal with the
+    number to take, not the store's error."""
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
+    declaring(github)
+    real = merge._decide
+
+    async def racing(client: Any, **kw: Any) -> str:
+        if kw["failure"] is OperationFailed:
+            advance(github, "main", {"db/0002_other.sql": "z"})
+        return await real(client, **kw)
+
+    monkeypatch.setattr(merge, "_decide", racing)
+    monkeypatch.setattr(merge, "UNLOCK", "SELECT no_such_function(%s)")
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        op = await r.run(await r.session(), "github.merge", merge_params(github))
+        assert "rename it to 0003_mine.sql" in failed(op)
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_the_merge_call_reads_nothing_the_gates_read(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declared: bool
+) -> None:
+    """A company account's App merging a workflow change widens its token by `workflows` (ADR-681 section 2); the merge
+    call runs while the gates' reading scope is open, and its token still holds nothing the gates read."""
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
+    if declared:
+        declaring(github)
+    head = str(repo(github).refs["refs/heads/feature"])
+    repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
+    seen: list[frozenset[str]] = []
+    real = ops.data_client
+
+    @contextlib.asynccontextmanager
+    async def widened(context: Any, operation: Any, data: Any, *_names: str) -> AsyncIterator[Any]:
+        seen.append(app.READING.get())
+        async with real(context, operation, data) as client:
+            yield client
+
+    async def widens(*_args: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(merge, "_app_widens", widens)
+    monkeypatch.setattr(ops, "widened_client", widened)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[], merge_criteria={"checks_green": True})
+        op = await r.run(await r.session(), "github.merge", merge_params(github))
+        assert op.state == "succeeded", op.answer
+        assert seen == [frozenset()]
 
     run10(store_dsn, github, tmp_path, body)
 

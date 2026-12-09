@@ -62,7 +62,8 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   rename (beyond `NAMED_MAX` as "and N more"), so it has its own wording.
 - **Merge refusal** (`merge_refusal`, ADR-855): `github.merge` refuses a pull request whose migrations do not fit the
   current tip of its base with the same note, its renames computed from the pull request's files, cut to the length of
-  an operation's message; a repair the review decides (`REPAIR_TEXT`) does not block.
+  an operation's message; a byte-keeping rename of a repair the review decides (`REPAIR_TEXT`) does not block there,
+  while the status stays red for it.
 """
 
 from __future__ import annotations
@@ -777,8 +778,22 @@ def merge_refusal(found: Inputs, assessment: Assessment, base_ref: str) -> str |
     way to make the change (`MERGE_STEPS`), cut to `MESSAGE_MAX` printable ASCII characters.
 
     A rename of a repair whose `released.txt` cannot be trusted yet (`REPAIR_TEXT`: "the review decides which files
-    are unreleased", ADR-504 section 7) does not block: the review decides it, as the status leaves it to the review."""
-    blocking = tuple(item for item in assessment.findings if item.repair != REPAIR_TEXT)
+    are unreleased", ADR-504 section 7) does not block when it keeps the file's bytes (in an ID series: changes only
+    its `-- requires:` lines) - which files are unreleased is the review's decision there. The status
+    `agent/migrations` stays red for it; the merge, which a person or a session asks for after the review, does not
+    refuse it. A rename that also changes the migration blocks."""
+    moved = {
+        (entry.name, change.previous.rpartition("/")[2])
+        for entry in found.series
+        for change in found.changes
+        if change.status == "renamed"
+        and change.previous is not None
+        and change.previous.rpartition("/")[0] == entry.dir
+        and (change.changes == 0 or (entry.ids and change.requirements_only))
+    }
+    blocking = tuple(
+        item for item in assessment.findings if item.repair != REPAIR_TEXT or (item.series, item.file) not in moved
+    )
     if not blocking:
         return None
     judged = replace(assessment, findings=blocking)

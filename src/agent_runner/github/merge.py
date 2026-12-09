@@ -49,7 +49,7 @@ import asyncio
 import contextlib
 import re
 import weakref
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -529,10 +529,10 @@ def _busy(base_ref: str) -> OperationFailed:
 async def serialised(pool: Any, key: str, base_ref: str) -> AsyncIterator[None]:
     """One merge of this executor at a time per repository and base (`lock_key`; ADR-855 section 1): the in-process
     lock (`here`), then the store's session advisory lock (`TRY_LOCK`), polled - each wait bounded by `LOCK_WAIT_S`,
-    then a retryable `timeout` (`BUSY`). Only the merge that holds both uses a store connection, and no store
-    transaction stays open across GitHub's calls. When the unlock fails, the connection is closed, which releases the
-    lock; a failure while the lock is let go after the merge call does not fail the merge (`merge`). Merges of
-    executors with separate stores are not serialised against each other."""
+    then a retryable `timeout` (`BUSY`). Only the merge that holds both uses a store connection (autocommit), and no
+    store transaction stays open across GitHub's calls. Letting go never raises (`_let_go`): the block's own outcome -
+    a refusal, GitHub's answer or the merge - is what the operation answers; when the unlock fails, the connection is
+    closed, which releases the lock. Merges of executors with separate stores are not serialised against each other."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + LOCK_WAIT_S
     lock = here(key)
@@ -541,21 +541,32 @@ async def serialised(pool: Any, key: str, base_ref: str) -> AsyncIterator[None]:
     except TimeoutError:
         raise _busy(base_ref) from None
     try:
-        async with store_session(pool) as conn:
-            while not await _try(conn, key):
-                if loop.time() >= deadline:
-                    raise _busy(base_ref)
-                await asyncio.sleep(LOCK_POLL_S)
+        async with pool.connection() as conn:
+            await conn.set_autocommit(True)
+            held = False
             try:
+                while not await _try(conn, key):
+                    if loop.time() >= deadline:
+                        raise _busy(base_ref)
+                    await asyncio.sleep(LOCK_POLL_S)
+                held = True
                 yield
             finally:
-                try:
-                    await conn.execute(UNLOCK, (key,))
-                except Exception:  # the lock would stay with the pooled connection: closing it lets it go
-                    with contextlib.suppress(Exception):
-                        await conn.close()
+                await _let_go(conn, key, held)
     finally:
         lock.release()
+
+
+async def _let_go(conn: Any, key: str, held: bool) -> None:
+    """Unlock `key` (when `held`) and give the connection back as the store hands it out (autocommit off); on any
+    failure close it instead - a closed connection holds no lock and the pool drops it. Never raises."""
+    try:
+        if held:
+            await conn.execute(UNLOCK, (key,))
+        await conn.set_autocommit(False)
+    except Exception:
+        with contextlib.suppress(Exception):
+            await conn.close()
 
 
 async def _declares(github: GitHubClient, repo: str, base_ref: str) -> bool:
@@ -703,9 +714,21 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         except Exception:
             if done is None:
                 raise
-            # merged: a failure while the lock is let go (the store) does not make a merge that happened a failure
+            # merged: a failure while the lock is let go (the pool) does not make a merge that happened a failure
         assert done is not None
         return done
+
+
+@contextlib.contextmanager
+def _own_permissions() -> Iterator[None]:
+    """Clients opened in the block read nothing of what the gates read (`app.READING` empty): the merge call runs while
+    the gates' reading scope is open (under the lock of `serialised`), and its widened token holds only the type's
+    permissions and `workflows` (ADR-681 section 2)."""
+    token = app.READING.set(frozenset())
+    try:
+        yield
+    finally:
+        app.READING.reset(token)
 
 
 async def _put(ctx: OperationContext, github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
@@ -714,8 +737,9 @@ async def _put(ctx: OperationContext, github: GitHubClient, repo: str, number: i
     path = f"/repos/{repo}/pulls/{number}/merge"
     try:
         if await _app_widens(github, repo, number, body["sha"]):  # a company account's App: `workflows` (ADR-681)
-            async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
-                answer = await wide.request("PUT", path, body=body)
+            with _own_permissions():
+                async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+                    answer = await wide.request("PUT", path, body=body)
         else:
             answer = await github.request("PUT", path, body=body)
     except GitHubError as error:
