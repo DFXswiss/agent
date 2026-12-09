@@ -59,8 +59,10 @@ user and marked "by agent" in the audit log.
 
 No command prints a token or key. A few print a secret code or link, name it in `secret_fields` and mean it for one
 person only: `org invite` and `platform invite` (`invite_link`, for the person invited), `register --remote`
-(`invite_link`, for your user), `device invite` (`code` and `enroll_command`, for the owner of the device) and
-`recovery new`, `register --own-account` and `recover` (`recovery_code`, for your user or, alone, for you to keep). The remote pairing is the one exception where your user
+(`invite_link`, for your user), `device invite` (`code` and `enroll_command`, for the owner of the device), `telegram
+link` (`code`, `send` and `link`, for your user, who sends it to the bot from the Telegram account to link; never on
+stderr) and `recovery new`, `register --own-account` and `recover` (`recovery_code`, for your user or, alone, for you
+to keep). The remote pairing is the one exception where your user
 handles codes: `pair --remote` prints the agent code (`code`) that you send your user with `connect_link`, and the
 page then shows your user a return code that they send back to you. Neither is in `secret_fields`: the agent code
 only works on the page of this one pairing and the return code only for this agent, within minutes.
@@ -348,11 +350,12 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
-The main session and every subagent that names no model of its own run on the task's model; a change applies from
-the main session's next turn (a working turn finishes on its model; an orchestrator's session, or one a terminal
-window is attached to, gets it at its next start or resume). The task is never run on another model: when no
+The main session and every subagent that names no model of its own run on the task's model. Every session is bound to
+its model and provider family for its whole lifetime (ADR-791): a change applies to the task's next session, never to
+a running one (`session show` names the binding). The task is never run on another model: when no
 access of your user offers it, the start fails `model_access_unavailable`. `task show` names the task's `model_id`
-(null: the default) and the model its main session runs on (`main_session.model_id`); `task list` the task's.
+(null: the default), the model its main session runs on (`main_session.model_id`) and that session's binding
+(`main_session.binding`); `task list` the task's.
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
 task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
 with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
@@ -457,7 +460,7 @@ Saved views keep the dashboard's filters, columns and sort on the hub (private, 
 ```sh
 agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id> --sort number:asc
 # --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
-# or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
+# or field:<field_id>; --mode list|table|board, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
 # --search <text> (stored as filters.search: the view's one title filter, the web's search field and title column
 # alike; an older view's title filter is read as the search when it has none), --not-unique, --number-range 10:250, --created 2026-01-01: and --activity :2026-11-30 (either
@@ -894,6 +897,24 @@ them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), w
 every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
 A running session keeps the rules it started with.
 
+**Organization skills**
+
+```sh
+agent-platform org skills show --org <org_id> [--wg <wg_id>]     # the source a session uses and the newest starts
+agent-platform org skills set --org <org_id> [--wg <wg_id>] --repo example-org/team-skills --ref main --manifest skills.json
+agent-platform org skills clear --org <org_id> [--wg <wg_id>]    # admins; --wg removes only that workgroup's override
+```
+
+Organization skills (ADR-433, rule E-68): an admin names a GitHub repository of the team's Claude Code skills, a branch
+or a full commit SHA and the path of its manifest `{"version": 1, "skills": ["<dir>", ...]}`; `--wg` sets an override
+for one workgroup. There is no default: without a setting no session gets skills. Every session of the organization -
+main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
+GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
+platform writes (the sender line, a session or ping notice). The session's chat and the org audit
+(`session.skills`) name the commit; a source that cannot be read fails the session `skills_unavailable` and notifies
+the admins - a session never starts without the skills. `show` lists the newest starts with their commit or error.
+
 **Mailboxes**
 
 ```sh
@@ -1187,6 +1208,57 @@ user has exactly one hosted orchestrator, always the same one (ADR-763): the hub
 (`orchestrator_unavailable`, reason `exists`), so never try to create another.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
+
+**Telegram channel of the hosted orchestrator (ADR-706).** Your user may connect their own Telegram bot and link
+Telegram accounts in the web (settings, "Telegram"); through you they read its state, link and unlink accounts and
+disconnect the bot (`telegram status`, `link`, `unlink`, `disconnect` below). Connecting the bot is your user's own
+step: in the web, or with `telegram connect` run in their own terminal. An agent never runs `telegram connect`
+through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is
+only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the token on stdin,
+never in a conversation. Such an account's linking still needs a hosted orchestrator, whose session
+only a person's browser approves (the hub refuses an agent, ADR-082 §6.4): without one, `telegram link` answers
+`no_device` with the reason `no_orchestrator`. The hosted orchestrator's
+conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
+becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end encrypted: what is
+written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user this; they pass
+`--confirm-notice` only after they agreed. The bot's token (from @BotFather) goes on stdin, never on the command line,
+and the tool never prints it. Never ask your user for the token in the chat and never take one written there: your
+user enters it in the web (settings, "Telegram") or runs the command in their own terminal, which reads it without
+echo (`read -rs TOKEN`, as below). A bot serves one account only (`bot_in_use`). A new token of the same
+bot (after `token_revoked`) keeps the linked accounts; another bot starts without them. Linking an account needs the
+hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code and the link to the bot; the
+Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
+60` tells whether it was linked (`linked`, `waiting`, `expired`); a Telegram account that sent five wrong codes is
+barred from that request, which stays open for the others. A Telegram text reaches the
+orchestrator only while it is running, connecting or paused; a paused one is resumed for it, except while the
+organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept like the one of
+a starting orchestrator below. A text sent while it is `starting` or `waiting` is kept by
+the device that serves its session for about five minutes and handed over once it runs, after that the chat is told it
+was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
+reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again. Otherwise the chat
+gets a fixed text that it is not running, and nothing restarts it: the hub itself refuses a Telegram prompt that would
+start a new main session or reopen the closed task, also when the orchestrator ended just before the text came.
+The commands (the two lines that read the token and connect the bot, `read -rs TOKEN` and `telegram connect`, are
+your user's, in their own terminal; an agent never runs them through the connector, and only the agent of an account
+that is only an agent runs them, on its own command line with the token on stdin, never in a conversation; the others
+are yours):
+
+```sh
+agent-platform telegram status
+read -rs TOKEN   # your user's own terminal (or the own command line of an account that is only an agent), never a chat
+printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
+agent-platform telegram link [--request <request_id>] [--wait 60]
+agent-platform telegram unlink <telegram_user_id>
+agent-platform telegram disconnect
+```
+
+The guest of the orchestrator's session turns a Telegram text into the prompt with one command of its own, which only
+the guest runs and which is not available to you or the model (neither on a command line nor through `run`); the
+hosted orchestrator itself runs none of the commands above:
+
+```sh
+agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text, prompt_id}
+```
 
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool
 does the same around its commands, so you never need to ask for it:

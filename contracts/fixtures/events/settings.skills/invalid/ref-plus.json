@@ -1,0 +1,7 @@
+{
+  "source": {
+    "repo": "example-org/team-skills",
+    "ref": "v1+2",
+    "manifest": "skills.json"
+  }
+}

@@ -2,9 +2,11 @@
 # runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
 # the job `pytest` combines their coverage and checks `fail_under`. Every job stays under ten minutes (shards and timing
 # 7, review 1 3, scope and pytest 2).
-# On a pull request the tests wait for the job `review 1` (ADR-692): it passes only once the defect-free Review 1
-# comment of the head exists, and platform-review-hold re-runs a held run then; the required job `pytest` fails while
-# the run is held, it is never skipped.
+# On a pull request the tests wait for the job `review 1` (ADR-823, amending ADR-692): they start only when the pull
+# request carries the label `CI`, is ready for review, or has the defect-free Review 1 comment of its head (which sets
+# the label); otherwise the shards, `timing` and the required job `pytest` are skipped - not started, so never failed or
+# cancelled by the hold - and platform-review-hold re-runs the held run once the trigger is met. A skipped `pytest` is
+# never green (.github/pr-guard.json requires it).
 name: test
 
 on:
@@ -76,11 +78,14 @@ jobs:
           echo "legacy suite runs: $legacy"
 
   review-1:
-    # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
-    # develop or main skips both steps and passes
+    # ADR-823: the decision runs from the sources of the default branch, never from the pull request, and answers the
+    # output `released`; the step `review 1` runs only in a released run, so platform-review-hold finds a held run by
+    # its skipped step. A push to develop, staging or main is released without a decision.
     name: review 1
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    outputs:
+      released: ${{ steps.gate.outputs.released }}
     steps:
       - name: Sources of the review hold (default branch)
         if: github.event_name == 'pull_request'
@@ -92,9 +97,8 @@ jobs:
           sparse-checkout: |
             scripts
             src/agent_cli
-      - name: review 1
-        if: github.event_name == 'pull_request'
-        working-directory: .review-hold
+      - name: CI trigger
+        id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           HOLD_REPO: ${{ github.repository }}
@@ -104,13 +108,28 @@ jobs:
           HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
-          PYTHONPATH=src python3 -P scripts/review_hold.py gate
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ ! -f .review-hold/scripts/review_hold.py ]; then
+            echo "CI trigger: not a pull request, or the default branch holds no pull request CI"
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cd .review-hold
+          if grep -q -- '--output' scripts/review_hold.py; then
+            PYTHONPATH=src python3 -P scripts/review_hold.py gate --output "$GITHUB_OUTPUT"
+          else
+            # the default branch's gate before ADR-823 answers with its exit code: 0 starts the run, 1 holds it
+            released=false
+            if PYTHONPATH=src python3 -P scripts/review_hold.py gate; then released=true; fi
+            echo "released=$released" >> "$GITHUB_OUTPUT"
+          fi
+      - name: review 1
+        if: steps.gate.outputs.released == 'true'
+        run: echo "CI trigger met, the heavy jobs of this run start"
 
   shard:
-    # a run held for Review 1 or a pull request without a legacy change skips the shards
+    # a held run or a pull request without a legacy change skips the shards
     needs: [review-1, scope]
-    if: needs.scope.outputs.legacy != 'false'
+    if: needs.review-1.outputs.released == 'true' && needs.scope.outputs.legacy != 'false'
     # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes (about three times a 16-CPU machine);
     # four keep every job well within its 7.
     name: pytest ${{ matrix.shard }}/4
@@ -177,10 +196,9 @@ jobs:
 
   timing:
     # wall-clock bounds run without coverage tracing, which slows the measured code
-    # A run held for Review 1 (ADR-692) still starts this job when the legacy suite is in scope, which then fails at
-    # once: a check of this name is never skipped while the tests it would run did not run.
+    # A held run skips it (ADR-823); when the job `review 1` could not decide, it runs and fails at once.
     needs: [review-1, scope]
-    if: ${{ !cancelled() && needs.scope.outputs.legacy != 'false' }}
+    if: ${{ !cancelled() && needs.review-1.outputs.released != 'false' && needs.scope.outputs.legacy != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 7
     services:
@@ -201,10 +219,10 @@ jobs:
     env:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
     steps:
-      - name: The run is not held for Review 1
+      - name: The CI trigger was decided
         if: needs.review-1.result != 'success'
         run: |
-          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
+          echo "::error title=review 1::the job review 1 could not decide whether the heavy CI starts"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -219,18 +237,18 @@ jobs:
 
   pytest:
     # the check the pull-request lifecycle requires (.github/pr-guard.json): every shard and the coverage floor
-    # a pull request that changes no file of the legacy side passes without the suite (scope above); a run held for
-    # Review 1 (ADR-692) still runs this job, which then fails, so the required check is never skipped; a run a newer
-    # head or push cancelled starts no job here, so it takes no runner and leaves no failed check
+    # a pull request that changes no file of the legacy side passes without the suite (scope above); a held run skips
+    # it (ADR-823), and a skipped required check is never green; when the job `review 1` could not decide, it runs and
+    # fails; a run a newer head or push cancelled starts no job here, so it takes no runner and leaves no failed check
     needs: [review-1, scope, shard, timing]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.review-1.outputs.released != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: The run is not held for Review 1
+      - name: The CI trigger was decided
         if: needs.review-1.result != 'success'
         run: |
-          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
+          echo "::error title=review 1::the job review 1 could not decide whether the heavy CI starts"
           exit 1
       - name: The scope of the change is known
         if: needs.scope.result != 'success'

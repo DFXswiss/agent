@@ -1,6 +1,6 @@
 // Volume gate (ADR-086 §4): the pages of the settings registry (ADR-642: the category "Account", the pages "Manage
-// subscriptions" and "Model access" of the category "AI subscriptions", "Credit and usage" of the organization) and
-// every settings section on its page, for a member of a large org (the security activity of the agents section reads
+// subscriptions" and "Model access" of the category "AI subscriptions", "Organization skills" (ADR-433) and
+// "Credit and usage" of the organization) and every settings section on its page, for a member of a large org (the security activity of the agents section reads
 // the user's audit).
 import type { Locator, Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
@@ -21,7 +21,10 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   'model-quotas': (page) => page.getByTestId('settings.model-quotas'),
   'subscription-logins': (page) => page.getByTestId('submanage.add'),
   'personal-rules': (page) => page.getByTestId('rules.section'),
+  'org-skills': (page) => page.getByTestId('skills.org-source'),
   push: (page) => page.locator('[data-testid="push.section"]:not(:has([data-testid="push.devices.loading"]))'),
+  // a member without a bot: the section read the record and offers the notice before the token form (ADR-706)
+  telegram: (page) => page.getByTestId('telegram.notice.confirm'),
 };
 
 /** The pages: their route, their address, the control that shows each loaded, and their sections. */
@@ -47,7 +50,7 @@ const PAGES: readonly {
     route: '/settings/connections',
     path: () => '/settings/connections',
     primary: (page) => page.getByTestId('github.state'),
-    sections: ['github', 'mailboxes'],
+    sections: ['github', 'mailboxes', 'telegram'],
   },
   {
     route: '/subscriptions/manage',
@@ -60,6 +63,12 @@ const PAGES: readonly {
     path: () => '/subscriptions/access',
     primary: (page) => page.getByTestId('model.save'),
     sections: ['model', 'credentials', 'model-quotas'],
+  },
+  {
+    route: '/o/:org/skills',
+    path: (data) => orgPath(data, '/skills'),
+    primary: (page) => page.getByTestId('skills.org-source'),
+    sections: ['org-skills'],
   },
   {
     route: '/o/:org/billing',
@@ -76,6 +85,7 @@ export const COVERS = [
   'route:/settings/connections',
   'route:/subscriptions/manage',
   'route:/subscriptions/access',
+  'route:/o/:org/skills',
   'route:/o/:org/billing',
   'settings:account',
   'settings:agents',
@@ -86,10 +96,12 @@ export const COVERS = [
   'settings:mailboxes',
   'settings:model',
   'settings:model-quotas',
+  'settings:org-skills',
   'settings:passkeys',
   'settings:personal-rules',
   'settings:push',
   'settings:subscription-logins',
+  'settings:telegram',
   'list:settings.agents.activity',
 ];
 
