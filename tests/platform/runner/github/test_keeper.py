@@ -727,8 +727,8 @@ def test_a_fork_conflict_github_computed_against_an_older_base_tip_is_not_told(
         fork_advance(github, REPO, "main", {APP: "x = 4\n"})
         read_pull = pulls.read_pull
 
-        async def unknown(client: Any, repo_name: str, number: int) -> dict[str, Any]:
-            found: dict[str, Any] = await read_pull(client, repo_name, number)
+        async def unknown(client: Any, repo_name: str, number: int, **kwargs: Any) -> dict[str, Any]:
+            found: dict[str, Any] = await read_pull(client, repo_name, number, **kwargs)
             return {**found, "mergeable": None, "mergeable_state": "dirty"}
 
         pulls_read = pytest.MonkeyPatch()
@@ -794,7 +794,7 @@ def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_sess
             await keeper.keep(deliverer, watched)
         monkeypatch.undo()
 
-        async def bad_base(*_args: Any) -> dict[str, Any]:
+        async def bad_base(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
             head = {"ref": "work", "sha": "a" * 40}
             return {"state": "open", "mergeable": False, "head": head, "base": {"ref": "bad..ref"}}
 

@@ -25,10 +25,11 @@ A fault rule (``POST /_double/faults`` with ``{"faults": [...]}`` or ``"faults"`
   - ``mergeable_unknown`` (only ``GET /repos/{owner}/{repo}/pulls/{number}``, KOR-48): the pull request answers
     ``mergeable: null`` and ``mergeable_state: "unknown"`` although its mergeability is computed (GitHub still
     computing); ``times`` reads stay unknown, so a client's re-reads can be tested up to "being checked".
-  - ``mergeable_stale`` (only ``GET /repos/{owner}/{repo}/pulls/{number}``, c92f3ca0): the pull request answers the
-    ``mergeable``, ``mergeable_state`` and ``base.sha`` of the base commit its mergeability was last computed for, not
-    of the base branch's tip now (GitHub still computing for a base that moved); ``times`` reads stay so. A pull request
-    whose mergeability was never computed answers as without the fault.
+  - ``mergeable_stale`` (only ``GET /repos/{owner}/{repo}/pulls/{number}`` and ``POST /graphql``, c92f3ca0): the pull
+    request answers the ``mergeable``, ``mergeable_state`` and ``base.sha`` of the base commit its mergeability was last
+    computed for, not of the base branch's tip now (GitHub still computing for a base that moved); ``times`` reads stay
+    so. On ``POST /graphql`` it applies to every pull request of the background rounds' query (``mergeable`` and
+    ``baseRefOid``; ADR-809). A pull request whose mergeability was never computed answers as without the fault.
 
 Faults on API routes are applied after the header checks, so a retried request is still checked; their answers carry
 the rate-limit headers like every API answer.
@@ -64,12 +65,13 @@ KINDS = frozenset(
     }
 )
 # Kinds that change the normal answer of one route instead of replacing it.
-ROUTE_BOUND = {
-    "tree_mismatch": "POST /repos/{owner}/{repo}/git/trees",
-    "truncated": "GET /repos/{owner}/{repo}/git/trees/{tree}",
-    "mergeable_unknown": "GET /repos/{owner}/{repo}/pulls/{number}",
-    "mergeable_stale": "GET /repos/{owner}/{repo}/pulls/{number}",
+ROUTE_BOUND: dict[str, tuple[str, ...]] = {
+    "tree_mismatch": ("POST /repos/{owner}/{repo}/git/trees",),
+    "truncated": ("GET /repos/{owner}/{repo}/git/trees/{tree}",),
+    "mergeable_unknown": ("GET /repos/{owner}/{repo}/pulls/{number}",),
+    "mergeable_stale": ("GET /repos/{owner}/{repo}/pulls/{number}", "POST /graphql"),
 }
+"""The routes a kind applies to."""
 # Kinds after which the request is answered normally (possibly altered).
 CONTINUING = frozenset({"slow", "exhaust", "tree_mismatch", "truncated", "mergeable_unknown", "mergeable_stale"})
 ERROR_STATUSES = frozenset({500, 502, 503, 504})
@@ -144,8 +146,9 @@ def parse_fault(raw: Any, routes: frozenset[str]) -> Fault:
     kind = raw.get("kind")
     if kind not in KINDS:
         raise FaultError(f"kind must be one of {sorted(KINDS)}")
-    if kind in ROUTE_BOUND and route != ROUTE_BOUND[kind]:
-        raise FaultError(f"a {kind} fault applies to {ROUTE_BOUND[kind]} only")
+    bound = ROUTE_BOUND.get(str(kind))
+    if bound is not None and route not in bound:
+        raise FaultError(f"a {kind} fault applies to {' or '.join(bound)} only")
     defaults = {"error": 502, "retry_after": 429, "secondary_rate_limit": 403, "primary_rate_limit": 403}
     status = _int(raw, "status", defaults.get(kind, 200), 100)
     if kind == "error" and status not in ERROR_STATUSES:

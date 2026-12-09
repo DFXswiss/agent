@@ -332,7 +332,9 @@ def test_a_new_head_is_a_new_conflict_only_with_other_files(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-PULL_ROUTE = "GET /repos/{owner}/{repo}/pulls/{number}"
+GRAPHQL_ROUTE = "POST /graphql"
+"""The route of the rounds' batched read of their pull requests (ADR-809 section 3), which the fault
+`mergeable_stale` makes answer an older base."""
 
 
 def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
@@ -355,9 +357,9 @@ def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
         assert (hub.reports[-1]["state"], len(files.prompts)) == ("conflict", 1)
         await taken(r)
         advance(github, "main", {APP: "x = 2\n"})  # the base takes the branch's line: it merges cleanly now
-        # GitHub stays at the older tip for two ticks (two reads each: the state, the pull request the merge reads):
-        # the second tick is no second report of a conflict on this tip - its answer names the older base
-        github.faults({"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 4})
+        # GitHub stays at the older tip for two ticks (the round's one batched query each, ADR-809): the second tick is
+        # no second report of a conflict on this tip - its answer names the older base
+        github.faults({"route": GRAPHQL_ROUTE, "kind": "mergeable_stale", "times": 2})
         for _ in range(2):
             await watch.run_once(deliverer)
             assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("checking", None)
@@ -383,8 +385,8 @@ def test_a_stale_answer_of_a_fork_in_one_tick_of_watch_and_keeper_is_never_told(
     conflicting(github)
     read_pull = pulls.read_pull
 
-    async def from_fork(client: Any, repo_name: str, number: int) -> dict[str, Any]:
-        pull: dict[str, Any] = await read_pull(client, repo_name, number)
+    async def from_fork(client: Any, repo_name: str, number: int, **kwargs: Any) -> dict[str, Any]:
+        pull: dict[str, Any] = await read_pull(client, repo_name, number, **kwargs)
         pull["head"]["repo"] = {**pull["head"]["repo"], "full_name": "someone/hello"}
         return pull
 
@@ -405,8 +407,8 @@ def test_a_stale_answer_of_a_fork_in_one_tick_of_watch_and_keeper_is_never_told(
         await tick(deliverer)  # told for this tip: the keeper computes no merge again
         assert len([path for path in github.paths() if "/git/trees/" in path]) == trees
         advance(github, "main", {APP: "x = 2\n"})  # the base takes the branch's line: it merges cleanly now
-        # every read of the pull request in this tick - the watch's two, the keeper's two - answers the older tip
-        github.faults({"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 4})
+        # both rounds of this tick (one batched query each, ADR-809) read the answer of the older tip
+        github.faults({"route": GRAPHQL_ROUTE, "kind": "mergeable_stale", "times": 2})
         await tick(deliverer)
         assert hub.reports[-1]["state"] == "checking"
         await tick(deliverer)
@@ -476,8 +478,8 @@ def test_a_pull_request_from_a_fork_is_told_with_its_files_once_per_conflict(
     conflicting(github)
     read_pull = pulls.read_pull
 
-    async def from_fork(client: Any, repo_name: str, number: int) -> dict[str, Any]:
-        pull: dict[str, Any] = await read_pull(client, repo_name, number)
+    async def from_fork(client: Any, repo_name: str, number: int, **kwargs: Any) -> dict[str, Any]:
+        pull: dict[str, Any] = await read_pull(client, repo_name, number, **kwargs)
         pull["head"]["repo"] = None if head is None else {**pull["head"]["repo"], "full_name": head}
         return pull
 

@@ -137,6 +137,15 @@ KIND_RULES: tuple[KindRule, ...] = (
         )
     ),
     KindRule("settings.workgroup", "wg", (USER,), WG_WRITE, {"wg": "scope_id"}),
+    # the organization's skill source or a workgroup's override, an admin's decision (ADR-433 section 1)
+    KindRule(
+        "settings.skills",
+        "org",
+        (USER,),
+        ORG_ADMIN,
+        {"wg": "empty", "task": "empty", "ref": "set"},
+        "ref = the organization ID (its skill source) or a workgroup ID (that workgroup's override), ADR-433",
+    ),
     # the rules of the organization and of the workgroup for every new session there (ADR-478 section 2)
     KindRule("rules.org", "org", (USER,), ORG_ADMIN, {"wg": "empty", **_LEVEL_RULES}),
     KindRule("rules.workgroup", "wg", (USER,), WG_WRITE, {"wg": "scope_id", **_LEVEL_RULES}),

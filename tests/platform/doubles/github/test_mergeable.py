@@ -16,6 +16,7 @@ import pytest
 
 from agent_doubles.github.objects import EXEC_MODE
 from agent_doubles.github.repos import SeedError, World
+from agent_runner.github import pullbatch
 
 REPO = "/repos/octo-org/hello"
 PULL_ROUTE = "GET /repos/{owner}/{repo}/pulls/{number}"
@@ -141,6 +142,30 @@ def test_the_stale_fault_answers_the_base_computed_last_for_n_reads(start_github
     pull = gh.get(f"{REPO}/pulls/1")
     assert (pull["mergeable"], pull["base"]["sha"]) == (True, head(gh, "main"))
     assert gh.state()["done"] is True
+    # the background rounds' GraphQL query answers the same way (ADR-809): `mergeable` and `baseRefOid` of the base
+    # computed last; the next query, without the fault, the current tip
+    current = head(gh, "main")
+    advance(gh, "main", {"src/app.py": "x = 5\n"})  # conflicting again, not computed yet
+    gh.control("POST", "faults", {"faults": [{"route": "POST /graphql", "kind": "mergeable_stale"}]})
+    stale = background(gh)
+    assert (stale["mergeable"], stale["baseRefOid"]) == ("MERGEABLE", current)
+    assert background(gh)["mergeable"] == "UNKNOWN"
+    fresh = background(gh)
+    assert (fresh["mergeable"], fresh["baseRefOid"]) == ("CONFLICTING", head(gh, "main"))
+    wrong = {"route": "GET /repos/{owner}/{repo}/git/trees/{tree}", "kind": "mergeable_stale"}
+    refused = gh.control("POST", "faults", {"faults": [wrong]})
+    assert refused.status == 400
+    assert f"applies to {PULL_ROUTE} or POST /graphql only" in refused.json()["error"]
+    assert gh.state()["done"] is True
+
+
+def background(gh: Any) -> dict[str, Any]:
+    """Pull request #1 as the background rounds' GraphQL query answers it."""
+    variables = {"owner": "octo-org", "name": "hello", "n0": 1}
+    answer = gh.api("POST", "/graphql", {"query": pullbatch.query(1), "variables": variables})
+    assert answer.status == 200, answer.body
+    node: dict[str, Any] = answer.json()["data"]["repository"]["p0"]
+    return node
 
 
 def test_the_commit_control_route_refuses_what_it_cannot_apply(start_github: Callable[..., Any]) -> None:

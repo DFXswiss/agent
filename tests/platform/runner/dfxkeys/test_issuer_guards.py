@@ -300,6 +300,43 @@ def test_a_raise_counts_before_the_change_and_once(store_dsn: str, tmp_path: Pat
     asyncio.run(main())
 
 
+def test_a_new_key_lowered_and_raised_back_counts_once(store_dsn: str, tmp_path: Path) -> None:
+    """The limit a new key was issued with counts as its highest counted limit: lowered and raised back to it, the key
+    takes no further room of the day; a raise above it counts only the difference."""
+
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                found = issuer(issuing)
+                await found.observe(issuer_state([request_entry(headroom_usd=1000.0)]))
+                await found.tick(NOW)
+                [ref] = await issued_refs(issuing)
+                day = time_text(NOW)[:10]
+                assert limit_of(issuing, ref) == 5.0
+                assert await granted_rows(issuing) == [(f"{day} 5000000",)]
+                # lowered
+                await found.observe(issuer_state([], [key_entry(ref, headroom=1.0)]))
+                await found.tick(NOW + 61)
+                assert limit_of(issuing, ref) == 1.0
+                # raised back to the limit it was issued with: nothing more counts
+                await found.observe(issuer_state([], [key_entry(ref, headroom=1000.0)]))
+                await found.tick(NOW + 122)
+                assert limit_of(issuing, ref) == 5.0
+                assert await granted_rows(issuing) == [(f"{day} 5000000",)]
+                # spent and raised above it: only the difference counts
+                key = started.keys.get(ref)
+                assert key is not None
+                started.keys.charge(key, 2.0)
+                await found.tick(NOW + 183)
+                assert limit_of(issuing, ref) == 7.0
+                assert await granted_rows(issuing) == [(f"{day} 7000000",)]
+                # the key's row goes: so does its counted limit
+                await found.forget(ref)
+                assert ref not in found.counted
+
+    asyncio.run(main())
+
+
 def test_an_unreadable_record_of_the_day_grants_no_room(store_dsn: str, tmp_path: Path) -> None:
     async def main() -> None:
         with double() as started:

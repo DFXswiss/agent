@@ -74,6 +74,7 @@ from agent_runner.github import (
     merge3,
     merge_prep,
     ops,
+    pullbatch,
     snapshot,
     tarsafe,
 )
@@ -164,6 +165,11 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
 
 
 async def _tip(github: GitHubClient, repo: str, branch: str) -> str:
+    """The tip of `branch` (`not_found` when it is missing); in a background round from the round's GraphQL query when
+    it holds it (`pullbatch.ref`, ADR-809 section 3)."""
+    batched = await pullbatch.ref(github, repo, branch)
+    if batched is not None:
+        return batched
     try:
         answer = await github.request("GET", f"/repos/{repo}/git/ref/heads/{quote(branch, safe='/')}")
     except GitHubError as error:

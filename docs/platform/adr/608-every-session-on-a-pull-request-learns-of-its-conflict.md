@@ -184,8 +184,8 @@ link whose pull request has an outcome (`pr_link.outcome`, `POST /v1/device/pr-o
 shows that outcome as its state, not its last report.
 `current` is the hub's decision, on its own clock, whether the stored state may be shown as it is: `merged` always (it
 never changes), `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old
-(`watch.CURRENT_S`), `checking` never. The rule lives in the hub alone (KONZEPT E-58: no client computes a state
-rule; the tool compares no time).
+(`watch.CURRENT_S`), `checking` never. The rule lives in the hub alone ([KONZEPT E-58](../KONZEPT.md#e-58): no client
+computes a state rule; the tool compares no time).
 `agent-platform pr list`/`pr show` use a state while `current` is true (`state_source: platform`) and read through a
 device only the other links, or all with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
 kept conflict fresh, because whether "Fix conflicts" applies needs the pull request.
@@ -225,7 +225,7 @@ whose device takes the watch over at its next read. It is visible: the link's `w
 ## Alternatives
 
 - **GitHub webhooks to the hub**: the hub cannot read which pull request a link names and holds no GitHub credential
-  of the workgroup (KONZEPT E-50 keeps credentials central but sealed); a webhook would have to name repositories in
+  of the workgroup ([KONZEPT E-50](../KONZEPT.md#e-50) keeps credentials central but sealed); a webhook would have to name repositories in
   clear. Rejected for now; a device-side webhook could shorten the poll later without changing the hub's part.
 - **The hub polls through device requests** (`github.pull_status`, as `pr list` did): one request per 50 links, with
   timeouts that blank every link; it also needs a person's session. Rejected.
