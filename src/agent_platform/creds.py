@@ -49,7 +49,9 @@
   a device (`agent_platform.githubapp`); `--private-key`, `--client-id` and `--installation` only go with `--app-id`.
 - `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
   the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
-  subscription record itself.
+  subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
+  chooses it; `devicereq.serving_device`): a device whose login program is missing is never chosen, and without
+  another one the answer is `no_device` with `login_cli_missing`.
 """
 
 from __future__ import annotations
@@ -60,7 +62,7 @@ import subprocess
 from collections.abc import Mapping
 from typing import Any, cast
 
-from agent_platform import devicereq, githubapp, identities
+from agent_platform import githubapp, identities
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -68,6 +70,7 @@ from agent_platform.credentials import (
     MAX_RELEASES,
     PRINTABLE_RE,
     SOURCES,
+    author_key,
     put_record,
     read_record,
     revocable,
@@ -81,9 +84,11 @@ from agent_platform.devicereq import (
     GITHUB_OAUTH_APP,
     GITHUB_SIGN_IN,
     REQUEST,
+    SUBSCRIPTION_LOGIN,
     choose_device,
     finish,
     resume,
+    serving_device,
     show_in_browser,
     submit,
     wait,
@@ -141,16 +146,11 @@ class Unverifiable(Exception):
 def _author_key(account: Account, author: object) -> bytes:
     """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor, any other active
     agent of the user that no verified log revokes (ADR-432) or an entitled device; a record of a replaced agent is
-    re-signed by the rotation of `CK` (`credkey`)."""
-    if isinstance(author, str) and author in (account.user_id, account.actor):
-        return account.key_of(author)
-    sibling = account.sibling_key(author)
-    if sibling is not None:  # any other active agent of the user (ADR-432)
-        return sibling
-    found = devicereq.device_keys(account, author) if isinstance(author, str) else None
+    re-signed by the rotation of `CK` (`credkey`). The rule is `credentials.author_key`."""
+    found = author_key(account, author)
     if found is None:
         raise Unverifiable("author_not_writer")
-    return found[1]
+    return found
 
 
 def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
@@ -480,7 +480,9 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
         return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
     if args.code:
         raise PlatformError("invalid_argument")
-    prepared = submit(account, choose_device(account, args.device), "claude.login", {"mode": args.mode})
+    # only a device whose login program is there (`subscription_login`, as the web chooses it), never any device
+    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True)
+    prepared = submit(account, (device, keys), "claude.login", {"mode": args.mode})
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], "authorize the Claude login at")

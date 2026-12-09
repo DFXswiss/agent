@@ -1,26 +1,24 @@
 // Monitoring of an organization (06-web.md section 9.1, route `/o/:org/monitoring`, right org:member; 08-monitoring.md
-// section 6): the org's devices with CPU, RAM, disk, network, uptime, reachability, state, free capacity and the
-// `capacity_low` badge; a drill-down to the VMs of the workgroups the user reads, then to their sessions (CPU, memory,
-// task, workspace, state, tokens, cost, context share) and below a session its work VMs (KOR-29: CPU, memory, disk,
-// network, runtime). Every level opens its charts. The hub decides what is visible
-// (a shared platform device shows only its device totals, never another org's VMs or sessions).
-//
-// The entries not assigned to a listed device or VM are not shown here: one quiet link with their number leads to
-// their subpage (`UnassignedScreen`), and it is absent while there are none. The numbers of the warnings and of that
-// link are the hub's (`summary` of the overview, counted before the session cap). Live values, reads and the windowed
-// list: `view.tsx`.
+// section 6): the warnings over everything the member sees – the hub's count of the devices with low capacity and of
+// the VMs and work VMs with a memory alarm –, the quiet link to the entries not assigned to a listed device or VM
+// (`UnassignedScreen`, absent while there are none) and the link to the devices. The devices themselves, with their
+// measured values, their VMs, sessions and work VMs and the charts of each, are shown once, on the page "Devices"
+// (`devices/DeviceCard.tsx`, ADR-760, ADR-642): this page repeats none of them. The numbers of the warnings and of the
+// link are the hub's (`summary` of the overview, counted before the session cap). Live values and reads: `view.tsx`.
+import '../../../core/i18n/lazy/device-card';
 import '../../../core/i18n/lazy/vm-memory';
 import { Link } from 'react-router-dom';
 import { hostShort } from '../../../core/org/capacity';
 import { useI18n } from '../../i18n';
 import { useUnits } from './units';
-import { OverviewNotes, TreeList, useMonitoringView } from './view';
+import { OverviewError, useOverview } from './view';
 
 export function MonitoringScreen() {
   const { t } = useI18n();
   const units = useUnits();
-  const view = useMonitoringView('assigned');
-  const { org, overview } = view;
+  // the overview alone: this page shows no session, so it reads no task titles (`useOverview`)
+  const view = useOverview();
+  const { org, overview, entry } = view;
   const summary = overview?.summary ?? null;
   const low = summary?.capacity_low ?? 0;
   // red while a host itself is short; amber while every listed low device only has its RAM promised or queued for (the
@@ -30,6 +28,7 @@ export function MonitoringScreen() {
   // section 1.1)
   const pressed = summary?.memory_alarms ?? 0;
   const unassigned = summary?.unassigned ?? 0;
+  const devices = `/o/${encodeURIComponent(org)}/devices`;
   return (
     <section className="flex flex-col gap-4 p-4" data-testid="monitoring.screen">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -47,6 +46,12 @@ export function MonitoringScreen() {
           </Link>
         )}
       </div>
+      {overview === null && entry.status === 'loading' && (
+        <p className="text-gray-600" role="status" data-testid="monitoring.loading">
+          {t('monitoring.loading')}
+        </p>
+      )}
+      <OverviewError view={view} />
       {low > 0 && (
         <p
           className={`rounded p-3 ${red ? 'bg-red-50 text-red-900' : 'bg-amber-50 text-amber-900'}`}
@@ -62,16 +67,20 @@ export function MonitoringScreen() {
           {t('vm-memory.warning', { count: units.number(pressed) })}
         </p>
       )}
-      <OverviewNotes view={view} />
-      <TreeList
-        view={view}
-        testId="monitoring.devices"
-        empty={
-          <p className="text-gray-600" data-testid="monitoring.empty">
-            {t('monitoring.empty')}
-          </p>
-        }
-      />
+      {overview !== null && low === 0 && pressed === 0 && (
+        <p className="text-gray-700" data-testid="monitoring.calm">
+          {t('device-card.calm')}
+        </p>
+      )}
+      <p className="text-sm text-gray-700">
+        <Link
+          className="inline-flex min-h-11 items-center underline"
+          to={devices}
+          data-testid="monitoring.devices.link"
+        >
+          {t('device-card.monitoring-link')}
+        </Link>
+      </p>
     </section>
   );
 }

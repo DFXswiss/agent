@@ -276,11 +276,12 @@ class PlatformHub(FakeHub):
         )
         cursors = dict(item.split(":") for item in query.get("cursor", []))
         limit = min(int(query.get("limit", ["200"])[0]), self.world.pull_page)
+        kinds = set(query["kinds"][0].split(",")) if "kinds" in query else None
         found = [
             (scope_id, seq, sealed)
             for scope_id, after in cursors.items()
             for seq, sealed in self.world.events.get(scope_id, [])
-            if seq > int(after)
+            if seq > int(after) and (kinds is None or sealed["header"]["kind"] in kinds)
         ]
         chosen = found[:limit]
         answer = {

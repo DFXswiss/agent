@@ -29,8 +29,8 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(rows).toHaveCount(2);
   const firstRow = rows.filter({ hasText: 'First question' });
   const secondRow = rows.filter({ hasText: 'Second question' });
-  await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Starting');
-  await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Agent is working');
+  await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Running');
+  await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Running');
   await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Ada Lovelace', 'Ada Lovelace']);
   await expect(secondRow.getByTestId('tasks.row.activity')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
   await page.getByTestId('tasks.filter').selectOption('working');
@@ -38,7 +38,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await page.getByTestId('tasks.filter').selectOption('closed');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
   await page.getByTestId('tasks.filter').selectOption('');
-  await secondRow.click();
+  await secondRow.getByRole('link').click();
   await expect(page.getByTestId('task.title')).toHaveText('Second question');
 });
 

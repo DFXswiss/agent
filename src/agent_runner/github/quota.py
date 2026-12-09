@@ -14,8 +14,9 @@ background work (the branch keeper) waits then, so steps a person waits for keep
 `keeper` or `outcomes`, else `other`), its endpoint (`endpoint_of`: the path with names, numbers and SHAs replaced, a
 bounded set) and its outcome - `counted` (GitHub counted it), `not_modified` (a conditional request answered `304`,
 which GitHub does not count), `cached` (an object named by its SHA, answered from `ResponseCache` without a request),
-`fresh` (a fresh answer, below) or `coalesced` (the answer of the same read on its way, below) - and the counted
-requests per session. The
+`fresh` (a fresh answer, below), `coalesced` (the answer of the same read on its way, below) or `batched` (a read of a
+background round answered from the round's GraphQL query, endpoint `POST /graphql`; `pullbatch`, ADR-809 section 3) -
+and the counted requests per session. The
 monitoring textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
 `agent_runner_github_rate_remaining`, `agent_runner_github_rate_limit`,
 `agent_runner_github_rate_reset_timestamp_seconds`).
@@ -24,7 +25,12 @@ monitoring textfile shows them (`agent_runner_github_requests_total`, `agent_run
 of `GET` requests by token and URL. An answer of an object named by its SHA (`git/blobs`, `git/trees`, `git/commits`,
 `commits/<sha>`) never changes and is answered from the cache without a request; any other answer with an `ETag` is
 asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered with the cached data. The key is a
-digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to.
+digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to - except that the
+installation tokens of a GitHub App share one key per installation, repository and permission set
+(`installation_key`, ADR-809 section 1): GitHub renews them every hour, and each new token reaches exactly what the
+one before reached. What carries over to the next token is what needs no request - objects named by their SHA, fresh
+answers, reads on their way and kept archives; GitHub's `ETag` follows the token, so the first conditional read of a
+new token is counted (`200`) and keeps the new `ETag`.
 
 **Budget scheduler** (ADR-798 section 3, `Budget.hold`, asked by the client before every request): every request
 has a lane - `write` (every write method, and every further request of a step that sent a write to a repository or a
@@ -93,17 +99,24 @@ UNFRESH_KINDS = frozenset({"github.merge"})
 """Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now."""
 FRESH_REPO_S = 300.0
 FRESH_CHECKS_S = 60.0
+FRESH_LIVE_S = 600.0
+"""The fresh window of the repository and of the checks of a commit while GitHub's webhooks of the repository's owner
+are live (ADR-798 A1.4): every event that can change such an answer ends it (a push the repository's, a check run,
+check suite, workflow run or status of the commit its checks), so the window is only the slow fallback for a delivery
+that never came."""
 CACHE_BYTES = 256 * 1024 * 1024
 CACHE_ENTRY_BYTES = 32 * 1024 * 1024
+EVENT_KEYS = 100_000
+"""Repositories and scopes whose event generation the response cache counts (`ResponseCache.touch`)."""
 SESSIONS_KEPT = 2000
 """Sessions the meter keeps counts of (the oldest are dropped beyond)."""
-OUTCOMES = ("counted", "not_modified", "cached", "fresh", "coalesced")
+OUTCOMES = ("counted", "not_modified", "cached", "fresh", "coalesced", "batched")
 RESOURCES = ("core", "graphql", "search", "code_search")
 SHA_RE = gitobj.OID_RE
 _IMMUTABLE_RE = re.compile(rf"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/{gitobj.OID}$")
 _REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
 _REPO_ONLY_RE = re.compile(r"^/repos/[^/]+/[^/]+$")
-_CHECKS_RE = re.compile(rf"^/repos/[^/]+/[^/]+/commits/{gitobj.OID}/(check-runs|status)$")
+_CHECKS_RE = re.compile(rf"^/repos/[^/]+/[^/]+/commits/({gitobj.OID})/(check-runs|status)$")
 WORDS = frozenset(
     {
         "blobs",
@@ -157,6 +170,20 @@ def token_key(token: str | None) -> str:
     return "" if token is None else hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def installation_key(app_id: int, installation: int, repository: str | None, permissions: Mapping[str, str]) -> str:
+    """The digest that stands for every installation token of one App installation narrowed to the same repository
+    and permissions (module docstring, "Response cache"; ADR-809 section 1): GitHub renews such a token every hour and
+    the daemon mints a new one after a `401`, yet each of them reaches exactly what the others reached, so their kept
+    answers are one cache. `repository` is the name without owner (None: not narrowed); its case is GitHub's own
+    business, so it is compared in lower case. A token digest (`token_key`) is 64 hexadecimal digits, so the prefix
+    keeps both kinds of key apart."""
+    seed = json.dumps(
+        [app_id, installation, None if repository is None else repository.lower(), sorted(permissions.items())],
+        separators=(",", ":"),
+    )
+    return "installation:" + hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+
 def lane_of(method: str, kind: str) -> str:
     """The lane of a request (module docstring, "Budget scheduler"): `write` for every write method and for every
     request of a step that already sent a write to a repository or a GraphQL mutation (`Note.wrote`, set by the client;
@@ -175,15 +202,26 @@ def repo_of(path: str) -> str | None:
     return None if match is None else match.group(0).lower()
 
 
-def fresh_for(method: str, path: str, kind: str) -> float:
+def fresh_for(method: str, path: str, kind: str, *, live: bool = False) -> float:
     """How long a kept answer of this read is given again without asking GitHub (module docstring, "Fresh answers"):
     `FRESH_REPO_S` for the repository itself, `FRESH_CHECKS_S` for the check runs and the combined status of a commit
-    named by its SHA; 0 for everything else, for writes and for the types of `UNFRESH_KINDS`."""
+    named by its SHA, both `FRESH_LIVE_S` while the webhooks of the repository's owner are `live` (ADR-798 A1); 0 for
+    everything else - a pull request too, whose `mergeable_state` changes with every check or status of its head and
+    no event names it reliably -, for writes and for the types of `UNFRESH_KINDS`."""
     if method.upper() != "GET" or kind in UNFRESH_KINDS:
         return 0.0
     if _REPO_ONLY_RE.match(path):
-        return FRESH_REPO_S
-    return FRESH_CHECKS_S if _CHECKS_RE.match(path) else 0.0
+        return FRESH_LIVE_S if live else FRESH_REPO_S
+    if _CHECKS_RE.match(path):
+        return FRESH_LIVE_S if live else FRESH_CHECKS_S
+    return 0.0
+
+
+def scope_of(path: str) -> str | None:
+    """What an event ends of a kept answer beside its whole repository (ADR-798 A1.4): `sha:<sha>` for the check
+    runs and the status of a commit, None for anything else."""
+    found = _CHECKS_RE.match(path)
+    return None if found is None else f"sha:{found.group(1).lower()}"
 
 
 def keeps(path: str, raw: bytes) -> bool:
@@ -323,6 +361,19 @@ class Meter:
 
     calls: dict[tuple[str, str, str], int] = field(default_factory=dict)
     sessions: OrderedDict[str, int] = field(default_factory=OrderedDict)
+    fallbacks: dict[str, int] = field(default_factory=dict)
+    """Reads by endpoint that asked GitHub again only because a fresh window ran out while the webhooks of the
+    repository's owner were live (ADR-798 A1: the slow fallback poll; no event ended the answer)."""
+
+    webhooks: dict[str, int] = field(default_factory=dict)
+    """What GitHub's webhooks did on this daemon (ADR-798 A1, `github.events`): `events` applied from the hub's feed,
+    `woken_event` and `woken_poll` - waits for checks that read again after an event or after their fallback time."""
+
+    def fallback(self, endpoint: str) -> None:
+        self.fallbacks[endpoint] = self.fallbacks.get(endpoint, 0) + 1
+
+    def webhook(self, what: str, count: int = 1) -> None:
+        self.webhooks[what] = self.webhooks.get(what, 0) + count
 
     def count(self, endpoint: str, outcome: str) -> None:
         kind, session = CALLER.get()
@@ -343,6 +394,8 @@ class Sample:
     calls: tuple[tuple[str, str, str, int], ...]
     sessions: tuple[tuple[str, int], ...]
     budgets: tuple[tuple[str, str, int, int, float | None], ...]
+    fallbacks: tuple[tuple[str, int], ...] = ()
+    webhooks: tuple[tuple[str, int], ...] = ()
 
 
 def sample(meter: Meter, budgets: Mapping[str, Mapping[str, Budget]]) -> Sample:
@@ -358,6 +411,8 @@ def sample(meter: Meter, budgets: Mapping[str, Mapping[str, Budget]]) -> Sample:
         calls=tuple((*key, value) for key, value in sorted(meter.calls.items())),
         sessions=tuple(sorted(meter.sessions.items())),
         budgets=tuple((a, r, int(limit), int(left), reset) for a, r, limit, left, reset in found),
+        fallbacks=tuple(sorted(meter.fallbacks.items())),
+        webhooks=tuple(sorted(meter.webhooks.items())),
     )
 
 
@@ -375,6 +430,10 @@ class Cached:
     repo: str | None = None
     generation: int = 0
     """The repository of the request (`repo_of`) and its write generation at that time (`ResponseCache.written`)."""
+    scope: str | None = None
+    touched: tuple[int, int] = (0, 0)
+    """What of the repository the answer is (`scope_of`) and the event generation of the repository and that scope at
+    the time of the request (`ResponseCache.touched`, ADR-798 A1)."""
 
     @property
     def size(self) -> int:
@@ -383,13 +442,51 @@ class Cached:
 
 @dataclass
 class ResponseCache:
-    """`GET` answers by token digest and URL, at most `limit` bytes (module docstring), and the write generation of
-    every repository this daemon wrote to (`generations`, "Fresh answers")."""
+    """`GET` answers by token digest and URL, at most `limit` bytes (module docstring), the write generation of every
+    repository this daemon wrote to (`generations`, "Fresh answers"), the event generations of GitHub's webhooks
+    (`events`, per repository and per scope of `scope_of`) and the GitHub owners whose webhooks are live until a time
+    (`live`, ADR-798 A1)."""
 
     limit: int = CACHE_BYTES
     entries: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
     size: int = 0
     generations: dict[str, int] = field(default_factory=dict)
+    repo_events: dict[str, int] = field(default_factory=dict)
+    events: OrderedDict[tuple[str, str], int] = field(default_factory=OrderedDict)
+    live: dict[str, float] = field(default_factory=dict)
+
+    def touched(self, repo: str | None, scope: str | None) -> tuple[int, int]:
+        """The event generation of an answer of `repo` and `scope`: the events of the whole repository and those of
+        the scope."""
+        if repo is None:
+            return (0, 0)
+        whole = self.repo_events.get(repo, 0)
+        return (whole, 0 if scope is None else self.events.get((repo, scope), 0))
+
+    def touch(self, repo: str, scope: str | None = None) -> None:
+        """An event changed `scope` of `repo` (the whole repository for None): no answer of it kept before is fresh.
+        At most `EVENT_KEYS` scopes are counted; the one touched least recently goes first, and its repository counts
+        an event for it, so no answer kept before it went is fresh again."""
+        if scope is None:
+            self.repo_events[repo] = self.repo_events.get(repo, 0) + 1
+            return
+        key = (repo, scope)
+        self.events[key] = self.events.pop(key, 0) + 1
+        while len(self.events) > EVENT_KEYS:
+            (dropped, _), _ = self.events.popitem(last=False)
+            self.repo_events[dropped] = self.repo_events.get(dropped, 0) + 1
+
+    def set_live(self, owners: list[str], until: float) -> None:
+        """The webhooks of `owners` (lower case) are live until `until` (the feed's last answer named them)."""
+        for owner in owners:
+            self.live[owner] = until
+
+    def is_live(self, repo: str | None, now: float) -> bool:
+        """Whether the webhooks of `repo`'s owner are live at `now` (`repo` as `repo_of` names it)."""
+        if repo is None:
+            return False
+        parts = repo.split("/")
+        return len(parts) > 2 and self.live.get(parts[2], 0.0) > now
 
     def get(self, key: tuple[str, str]) -> Cached | None:
         found = self.entries.get(key)
@@ -412,9 +509,22 @@ class ResponseCache:
             self.generations[repo] = self.generations.get(repo, 0) + 1
 
     def fresh(self, entry: Cached, window: float, now: float) -> bool:
-        """Whether `entry` is given again without asking GitHub: younger than `window` and no write of this daemon to
-        its repository since."""
-        return window > 0 and now - entry.at < window and entry.generation == self.generation(entry.repo)
+        """Whether `entry` is given again without asking GitHub: younger than `window`, no write of this daemon to its
+        repository since and no event of GitHub's webhooks that changed it (ADR-798 A1)."""
+        return (
+            window > 0
+            and now - entry.at < window
+            and entry.generation == self.generation(entry.repo)
+            and entry.touched == self.touched(entry.repo, entry.scope)
+        )
+
+    def fallback(self, entry: Cached, window: float, now: float) -> bool:
+        """Whether only the age of `entry` keeps it from being fresh (`fresh`): no write and no event changed it."""
+        return (
+            now - entry.at >= window
+            and entry.generation == self.generation(entry.repo)
+            and entry.touched == self.touched(entry.repo, entry.scope)
+        )
 
     def put(self, key: tuple[str, str], entry: Cached) -> None:
         old = self.entries.pop(key, None)

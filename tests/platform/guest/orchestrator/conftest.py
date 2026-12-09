@@ -44,6 +44,8 @@ class FakeTool:
     on_claim: Callable[[], None] | None = None
     files: dict[str, str] = field(default_factory=lambda: {"state.json": "e30"})
     """The tool's state directory (``export_state``/``import_state``)."""
+    answers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """The result of a command other than the pairing's, by its command line (``telegram-prompt --session``)."""
 
     def run(self, args: list[str], stdin: Mapping[str, Any]) -> dict[str, Any]:
         name = " ".join(args)
@@ -53,6 +55,8 @@ class FakeTool:
             self.on_claim()
         if name in self.fail:
             raise ToolFailed(self.fail[name])
+        if name in self.answers:
+            return dict(self.answers[name])
         if args == ["pair", "--session"]:
             return dict(self.keys)
         return {"ok": True, "state": "connected", "agent_id": PAIRING_ID, "user_id": USER_ID}

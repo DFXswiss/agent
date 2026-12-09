@@ -44,6 +44,7 @@
   "text.operator.platform_access_required": "Organization {org} waits for access to the platform's computers",
   "text.operator.unknown": "Organization {org} needs you",
   "text.device.needed": "Workgroup “{wg}” in “{org}” needs a computer – assign one",
+  "text.skills.failed": "The skills of “{org}” could not be loaded for “{task}” ({error}) – check the source",
   "text.model.switched": "Task “{task}”: model switched",
   "text.subscription.login": "A subscription needs a login – log in now",
   "text.subscription.check": "A subscription needs a check for humans – pass it now",

@@ -177,6 +177,7 @@ def _limits(context: HubContext) -> store.Limits:
         org_bytes=config.context_org_bytes,
         keep=config.context_keep,
         log_org_bytes=config.log_org_bytes,
+        log_max_object_bytes=config.log_max_object_bytes,
     )
 
 

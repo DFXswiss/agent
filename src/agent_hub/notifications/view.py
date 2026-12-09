@@ -22,11 +22,14 @@ values and split nothing themselves.
 | `support.access` | the support person | `{person}` |
 | `support.people` | `joined:<user>`, `left:<user>` | `{change, user}` |
 | `subscription.attention` | `<blocker>:<subscription>:<cause>` | `{blocker, subscription, cause}` |
+| `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
 
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
-`members`, `devices`, `workgroups` (`org`) and `workgroup_settings` (`org`, `wg`). Only the viewer's own check stays in
+`members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`) and `org_skills` (`org`: the page
+"Organization skills" of that organization, whose section shows the active organization, so the client makes `org` the
+active one first, ADR-433 section 6). Only the viewer's own check stays in
 the client: a support person who is no member of the row's organization opens the support area instead (the client
 verifies membership from the signed log, which the hub does not take over).
 """
@@ -71,6 +74,8 @@ RELEASES = {"grant:read": "read", "grant:write": "write", "revoke": "revoke"}
 PEOPLE_CHANGES = frozenset({"joined", "left"})
 COMPLETED = "completed"
 WG_OCCASION = "wg"
+SKILLS_PREFIX = "skills"
+"""The first part of a `skills.failed` reference (`agent_hub.notifications.skills.reference`)."""
 
 
 def _split(ref: str | None, count: int) -> list[str] | None:
@@ -165,6 +170,16 @@ def _subscription(ref: str | None) -> Detail | None:
     return {"blocker": blocker, "subscription": subscription, "cause": cause}
 
 
+def _skills(ref: str | None) -> Detail | None:
+    parts = _split(ref, 3)
+    if parts is None:
+        return None
+    prefix, setting, error = parts
+    if prefix != SKILLS_PREFIX or not (setting == "" or is_uuid7(setting)) or not WORD_RE.fullmatch(error):
+        return None
+    return {"setting": setting or None, "error": error}
+
+
 DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "whiteboard.entry": _id("entry"),
     "task.idle": _none,
@@ -183,6 +198,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "support.access": _id("person"),
     "support.people": _people,
     "subscription.attention": _subscription,
+    "skills.failed": _skills,
 }
 
 
@@ -230,6 +246,8 @@ ORG_PAGES = {
     "invite.accepted": "members",
     "rotation.required": "members",
     "device.needed": "devices",
+    # the source is set on the page "Organization skills" of this organization (ADR-433, ADR-642)
+    "skills.failed": "org_skills",
 }
 """Kinds that open a page of the organization; every other kind opens the org's home (`org`)."""
 
