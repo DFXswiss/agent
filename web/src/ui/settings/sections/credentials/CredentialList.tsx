@@ -17,6 +17,7 @@ import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
 import { section as telegram } from '../telegram';
 import { BUTTON } from './DevicePicker';
+import { useUnverifiable } from './unverifiable';
 
 /** The one place of the Telegram bot: the section "Telegram" on its page (a page without an organization). */
 const TELEGRAM_PLACE = `${pagePath(telegram.page, null)}#${sectionAnchor(telegram.id)}`;
@@ -100,21 +101,18 @@ export function CredentialList({
   readonly onChanged: () => void;
 }) {
   const { app } = useAppEnv();
-  const { t, locale, error } = useI18n();
+  const { t, locale } = useI18n();
   const reason = useReason();
   const detail = useDetail();
-  // "nicht prüfbar" with the code; for a record whose author is no writer any more the error catalog's text, which
-  // names the repair (ADR-082 §9.14) - deleting it would lose what `credentials rotate --force` re-signs; any other
-  // code keeps the plain instruction, except for the Telegram bot: its row has no "Delete", so its text only says that
-  // the record is not used - the link next to it already points to its one place, the section "Telegram", which
-  // connects it again or disconnects it (the row names that place once)
-  const unverifiable = (kind: CredentialKind, code: string): string => {
-    if (code === 'author_not_writer')
-      return t('credentials.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` });
-    return kind === 'telegram_bot'
-      ? t('credentials.unverifiable.why', { code, why: t('credentials.list.unused') })
+  const why = useUnverifiable();
+  // "nicht prüfbar" with the code (`useUnverifiable`: for a record whose author is no writer any more the repair of the
+  // error catalog); any other code keeps the plain instruction, except for the Telegram bot: its row has no "Delete",
+  // so its text only says that the record is not used - the link next to it already points to its one place, the
+  // section "Telegram", which connects it again or disconnects it (the row names that place once)
+  const unverifiable = (kind: CredentialKind, code: string): string =>
+    code === 'author_not_writer' || kind === 'telegram_bot'
+      ? why(code, t('credentials.list.unused'))
       : t('credentials.list.unverifiable', { code });
-  };
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);

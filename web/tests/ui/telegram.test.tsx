@@ -25,6 +25,7 @@ import {
   telegramWorld,
   TOKEN,
 } from '../core/credentials/telegram-hub';
+import { actor } from '../core/log/world';
 import { mount } from './chat-world';
 
 const SECRET = TOKEN.split(':')[1]!;
@@ -496,7 +497,7 @@ describe('TelegramView', () => {
   });
 
   it('disconnects after one confirmation and reports a failure', async () => {
-    const { hub } = await page({ seed: (h) => h.seed(botBody()) });
+    const { t, hub } = await page({ seed: (h) => h.seed(botBody()) });
     fireEvent.click(await screen.findByTestId('telegram.disconnect'));
     // the modal dialog of the web (`Dialog`), as "Delete" of the stored credentials
     const dialog = screen.getByRole('dialog', { name: 'Disconnect the bot' });
@@ -515,9 +516,22 @@ describe('TelegramView', () => {
     // the stored credentials' own text for a failed delete (`credentials.delete.failed`)
     expect(failed).toHaveTextContent('Deleting failed: ');
     hub.failDelete = null;
+    // the reload after the delete waits for its read until the test lets it go: the section stays on screen meanwhile
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on('GET /v1/me/credentials/telegram_bot', async () => {
+      await held;
+      throw new HubError('not_found', 404);
+    });
     fireEvent.click(screen.getByTestId('telegram.disconnect.yes'));
+    await waitFor(() => expect(hub.stored).toBeNull());
+    // the confirmation closed with the delete that went through: no second "Disconnect" while the section reads
+    await waitFor(() => expect(screen.queryByTestId('telegram.disconnect.confirm')).toBeNull());
+    expect(screen.getByTestId('telegram.disconnect')).toBeVisible();
+    release();
     expect(await screen.findByTestId('telegram.notice')).toBeVisible();
-    expect(hub.stored).toBeNull();
     // the hub marks the row removed: its status reads `null` again, as without a record
     expect(hub.status).toEqual({ telegram: null });
   });
@@ -639,6 +653,17 @@ describe('TelegramView', () => {
     fireEvent.click(screen.getByTestId('telegram.connect'));
     expect(await screen.findByTestId('telegram.bot')).toBeVisible();
     expect(hub.puts[0]).toMatchObject({ expected_version: 1 });
+  });
+
+  it('names the repair for a bot record whose author is no writer any more, as the credential list does', async () => {
+    // ADR-082 §9.14: the catalog's text (`credentials rotate --force`), never "connect again or disconnect", which
+    // would replace or delete what the rotation re-signs (`useUnverifiable`, shared with the credential list)
+    await page({ seed: async (h) => h.seed(botBody(), { author: await actor('replaced agent') }) });
+    const shown = await screen.findByTestId('telegram.unverifiable');
+    expect(shown).toHaveAttribute('data-code', 'author_not_writer');
+    expect(shown).toHaveTextContent('Not verifiable (author_not_writer):');
+    expect(shown).toHaveTextContent('credentials rotate --force');
+    expect(shown).not.toHaveTextContent('Connect the bot again or disconnect it.');
   });
 
   it('reports a failed load and loads again, in German', async () => {

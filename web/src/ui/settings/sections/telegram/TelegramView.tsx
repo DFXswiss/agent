@@ -33,6 +33,7 @@ import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
+import { useUnverifiable } from '../credentials/unverifiable';
 import { useReason } from '../github/reason';
 import { TelegramLink } from './TelegramLink';
 
@@ -330,6 +331,9 @@ function Disconnect({ onDone }: { readonly onDone: () => void }) {
     setFailure(null);
     try {
       await deleteCredential(app.tasks, KIND);
+      // closed before the reload, which keeps the section (and this dialog) on screen while it reads, as "Delete" of
+      // the stored credentials does: no second confirmation of a delete that went through
+      setAsking(false);
       onDone();
     } catch (error) {
       setFailure(requestErrorCode(error));
@@ -388,6 +392,8 @@ export function TelegramView() {
   const { t } = useI18n();
   const reason = useReason();
   const time = useTime();
+  // the text the credential list shows for the same record (`author_not_writer` names its repair)
+  const unverifiable = useUnverifiable();
   const [state, setState] = useState<State>({ kind: 'loading', previous: null });
   // a reload while one still reads keeps the section it shows (its flows and outcomes stay mounted)
   const reload = useCallback(
@@ -445,10 +451,7 @@ export function TelegramView() {
       {record?.status === 'unverifiable' && status !== null && (
         <>
           <p role="alert" className="text-red-800" data-testid="telegram.unverifiable" data-code={record.code}>
-            {t('credentials.unverifiable.why', {
-              code: record.code,
-              why: `${t('credentials.list.unused')} ${t('telegram-bot.unverifiable.action')}`,
-            })}
+            {unverifiable(record.code, `${t('credentials.list.unused')} ${t('telegram-bot.unverifiable.action')}`)}
           </p>
           <StatusLine status={status} />
           <ConnectForm onConnected={reload} />
