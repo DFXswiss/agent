@@ -3,7 +3,8 @@
 
 The owner's rule of 2026-12-08: a draft without the label `CI` gets no heavy CI on a push; the heavy suites start when
 the pull request carries the label `CI` or is ready for review, and an agent sets `CI` once the defect-free Review 1
-comment of the head is posted. Light checks (`platform-static`: lint, format, types) run on every push. A run whose
+comment of the head is posted. Light checks (`platform-static`: lint, format, types; `platform-web`: lint, types,
+Vitest, build, ADR-854) run on every push; the heavy suites never start on a push to a branch (ADR-854). A run whose
 trigger is not met starts no heavy job: its jobs are skipped, never started only to fail or to be cancelled. This
 script brings that rule to the suites of `CONFIG.workflows` in two halves; the Review 1 comment is judged with the
 guard's own function, `agent_cli.a38_review.first_review_on_head_at` (the guard's record `first_on_head_at`: the oldest
@@ -13,10 +14,11 @@ only with `defects` 0):
 - **gate** (`python3 -P scripts/review_hold.py gate --output "$GITHUB_OUTPUT"`): the step `CI trigger` of the job
   `review 1` of every held workflow, run on `pull_request` from a checkout of the default branch (never the pull
   request's code) with the workflow's read-only token. It answers `released=true` when `CONFIG` of the default branch
-  is off, for a release pull request (`develop` -> `staging` or `staging` -> `main` from this repository itself,
-  ADR-758), while the release workflow is not active (then nothing would start a held run again), when the pull
+  is off, while the release workflow is not active (then nothing would start a held run again), when the pull
   request carries the label `CI`, when it is ready for review (not a draft), and when the defect-free Review 1 comment
-  of exactly the event's head exists; otherwise `released=false`, and the heavy jobs of the run are skipped. A fact it
+  of exactly the event's head exists - except for a release pull request (`develop` -> `staging` or `staging` ->
+  `main` from this repository itself, ADR-758), which only the label or ready for review starts (ADR-854); otherwise
+  `released=false`, and the heavy jobs of the run are skipped. A fact it
   cannot read fails the step, and the deciding jobs fail with it. Without `--output` it answers with its exit code as
   before ADR-823 (0 starts the run, 1 holds it), for workflow files that still call it that way.
 - **release** (`python3 -P scripts/review_hold.py release`): the release workflow (`platform-review-hold.yml`), which
@@ -36,7 +38,7 @@ request cannot change it for itself. A new head is a new event, and the concurre
 runs of the older head (the owner's correction of 2026-12-08: superseded runs on GitHub are cancelled).
 
 **Delegated to the platform CI** (ADR-817): for a pull request from this repository's own branches that is not a
-release pull request (those are neither held nor delegated, and run their suites here as before), and while the
+release pull request (those are never delegated and run their suites here on request), and while the
 release workflow is active (else nothing would release a held run, and every run starts as before), the gate reads
 the commit statuses of the head (`platform_state`) before it looks at the label `CI`, ready for review or the Review 1
 comment. When the newest `agent/ci` status of the head was created by an app `CONFIG.platform_ci` names (the bot
@@ -97,7 +99,7 @@ RELEASED = "the defect-free Review 1 comment of this head exists"
 LABELLED = "the pull request carries the label CI"
 READY = "the pull request is ready for review"
 OFF = "the default branch holds no pull request CI"
-RELEASE_PULL = "the release pull request is not held"
+RELEASE_HELD = "a release pull request without the label CI that is not ready for review"
 NO_RELEASE = "the release workflow is not active, so nothing would start a held run again"
 DELEGATED = "the platform CI passed this head (agent/ci success); its suites do not run here"
 PLATFORM = "the platform CI checks this head and has not passed it yet (agent/ci {state})"
@@ -136,8 +138,9 @@ class HoldError(Exception):
 
 @dataclass(frozen=True)
 class HoldConfig:
-    """Which workflows wait for their trigger, the workflow that releases them, and the release pull requests that
-    never wait (ADR-655 section 4): `release_pairs` names each as (base, head) of this repository's own branches.
+    """Which workflows wait for their trigger, the workflow that releases them, and the release pull requests (ADR-655
+    section 4), which are never delegated and wait only for the label `CI` or ready for review, never for a Review 1
+    (ADR-854): `release_pairs` names each as (base, head) of this repository's own branches.
     `platform_ci` names the bot accounts (`<slug>[bot]`) of the app "agent CI" whose `agent/ci` status on a head
     delegates its suites to the platform CI (ADR-817); empty: nothing is delegated."""
 
@@ -154,14 +157,15 @@ class HoldConfig:
 
 CONFIG = HoldConfig(
     enabled=True,
-    # platform-static (lint, format, types) is a light check and runs on every push (ADR-823)
+    # platform-static (lint, format, types, ADR-823) and platform-web (lint, types, Vitest, build, ADR-854) are light
+    # checks and run on every push
     workflows=(
         ".github/workflows/test.yml",
-        ".github/workflows/platform-web.yml",
         ".github/workflows/platform-runner.yml",
     ),
     release_workflow=".github/workflows/platform-review-hold.yml",
-    # develop -> staging -> main (ADR-758): each commit of both was reviewed in its own pull request to develop
+    # develop -> staging -> main (ADR-758): each commit of both was reviewed in its own pull request to develop; they
+    # are never delegated and start their suites only with the label CI or ready for review (ADR-854)
     release_pairs=(("staging", "develop"), ("main", "staging")),
     event_workflow=".github/workflows/a38-pr-event.yml",
 )
@@ -281,16 +285,20 @@ def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[
     needed."""
     if not config.enabled:
         return True, OFF
-    if event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs:
-        return True, RELEASE_PULL  # never held and never delegated: its suites run here (ADR-817)
+    # a release pull request (ADR-758) is never delegated and has no Review 1: only the label `CI` or ready for review
+    # starts its suites (ADR-854; each of its commits was tested on request in its own pull request)
+    release_pull = event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs
     client = api()
     if not release_active(client, event.repo, config):
         return True, NO_RELEASE  # nothing would release a held run: also a delegated head runs its suites here
     # a head the platform CI checks is decided by its `agent/ci` alone, before the label, ready and Review 1 (ADR-817)
-    decided = _delegation(client, config, event) if config.platform_ci and event.head_repo == event.repo else None
+    own = event.head_repo == event.repo and not release_pull
+    decided = _delegation(client, config, event) if config.platform_ci and own else None
     if decided is not None:
         return decided
     pull = _pull(client, event.repo, event.number)
+    if release_pull:
+        return (True, triggered(pull)) if triggered(pull) else (False, RELEASE_HELD)
     # the label and ready need no comment read; only a draft without the label looks for its Review 1
     reason = triggered(pull) or (
         RELEASED if review_1_at(client, repo=event.repo, number=event.number, head=event.head, pull=pull) else ""
