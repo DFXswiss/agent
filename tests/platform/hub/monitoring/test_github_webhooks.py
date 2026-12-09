@@ -18,6 +18,8 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
+from agent_hub.crypto import platformkey
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.http.limits import WEBHOOK_PER_MINUTE
 from agent_hub.http.routing import make_spec
 from agent_hub.storage import textfile
@@ -50,7 +52,25 @@ def repo(owner: str = "DFX-Org", name: str = "Agent") -> Repo:
     return found
 
 
-def create(user: Actor, owner: str = "DFX-Org") -> dict[str, Any]:
+PLATFORM_KEY = platformkey.derive_platform_key(b"\x09" * 32, 1)
+NOTHING: dict[str, object] = {"head_sha": None, "number": None, "repo": None, "state": None}
+
+
+def certify(watch: Watch) -> None:
+    """The hub holds the certificate of epoch 1 of the platform key (only its public `kem`; the root's signature is
+    checked where certificates arrive, `platformkey.store`, not here)."""
+    kem = b64u_decode(platformkey.platform_kem_public(PLATFORM_KEY), 32)
+    watch.desk.execute(
+        "INSERT INTO hub.platform_key (epoch, kem, seq, sig, created_at) VALUES (1, %s, 0, %s, now())"
+        " ON CONFLICT (epoch) DO NOTHING",
+        kem,
+        b"\x00" * 64,
+    )
+
+
+def create(user: Actor, owner: str = "DFX-Org", watch: Watch | None = None) -> dict[str, Any]:
+    if watch is not None:
+        certify(watch)
     response = user.browser.post("/v1/platform/github-hooks", json={"owner": owner})
     assert response.status_code == 200, response.text
     return dict(response.json())
@@ -62,10 +82,28 @@ def send(watch: Watch, delivery: gh.Delivery, *, checked: bool = True, **headers
     return watch.hub.anon.post(PATH, content=delivery.body, headers=sent, **options)
 
 
+def opened(epoch: Any, seq: int, sealed: Any) -> dict[str, object]:
+    if sealed is None:
+        return NOTHING
+    return platformkey.open_github_delivery(PLATFORM_KEY, epoch=int(epoch), seq=seq, sealed=str(sealed))
+
+
 def stored(watch: Watch) -> list[tuple[Any, ...]]:
-    return watch.desk.rows(
-        "SELECT delivery_id, event, action, repo, head_sha, number, state FROM hub.github_delivery ORDER BY seq"
+    """`(delivery_id, event, action, repo, head_sha, number, state)` of each stored delivery, the routed fields as a
+    platform device opens them; the row itself holds none of them in the clear."""
+    rows = watch.desk.rows(
+        "SELECT seq, delivery_id, event, action, epoch, sealed, row_to_json(d)::text FROM hub.github_delivery d"
+        " ORDER BY seq"
     )
+    found = []
+    for seq, delivery_id, event, action, epoch, sealed, text in rows:
+        fields = opened(epoch, int(seq), sealed)
+        for value in (fields["repo"], fields["head_sha"]):
+            assert value is None or str(value) not in text  # never in the clear
+        found.append(
+            (delivery_id, event, action, fields["repo"], fields["head_sha"], fields["number"], fields["state"])
+        )
+    return found
 
 
 def counts(watch: Watch) -> dict[tuple[str, str], int]:
@@ -85,7 +123,7 @@ def test_a_signed_delivery_is_stored_once_and_hints_the_platform_devices(
     watch: Watch, published: publish.MemoryPublisher
 ) -> None:
     operator = admin(watch)
-    hook = create(operator)
+    hook = create(operator, watch=watch)
     assert hook["owner"] == "dfx-org"
     assert hook["url"].endswith(PATH)
     assert hook["content_type"] == "application/json"
@@ -190,12 +228,24 @@ def test_a_hook_speaks_only_for_its_own_owner(watch: Watch) -> None:
 
 
 def test_a_user_account_s_hook_takes_its_own_repositories(watch: Watch) -> None:
-    hook = create(admin(watch), "some-user")
+    hook = create(admin(watch), "some-user", watch)
     found = Repo("some-user", "tools", 8, 80, "User", False, "main", None, 0)
     payload = gh.push(found, "refs/heads/main", "0" * 40, SHA, 1000)
     assert "organization" not in payload
     assert send(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
     assert [row[1:4] for row in stored(watch)] == [("push", None, "some-user/tools")]
+
+
+def test_without_a_certified_platform_key_nothing_routed_is_kept(watch: Watch) -> None:
+    """The hub seals the routed fields for the platform key; before its first epoch is certified it keeps none."""
+    hook = create(admin(watch))
+    payload = gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000)
+    assert send(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
+    assert watch.desk.rows("SELECT event, epoch, sealed FROM hub.github_delivery") == [("push", None, None)]
+    assert [row[1:] for row in stored(watch)] == [("push", None, None, None, None, None)]
+    # Review 2: the feed names no epoch, so no device counts the hook as live while nothing can be routed
+    with watch.hub.pool.connection() as connection:
+        assert "epoch" not in store.feed(connection, 0, watch.now())
 
 
 def test_the_textfile_job_writes_the_delivery_figures(watch: Watch, tmp_path: Any) -> None:
@@ -216,7 +266,7 @@ def test_ping_and_events_outside_the_subscription(watch: Watch) -> None:
 
 
 def test_every_event_keeps_only_its_routed_fields(watch: Watch) -> None:
-    hook = create(admin(watch))
+    hook = create(admin(watch), watch=watch)
     secret, found = secret_of(hook), repo()
     pull = found.pulls[12]
     payloads = [
@@ -252,14 +302,15 @@ def test_every_event_keeps_only_its_routed_fields(watch: Watch) -> None:
 
 
 def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
-    hook = create(admin(watch))
+    hook = create(admin(watch), watch=watch)
     platform, org_device = watch.world.device("platform"), watch.own
     # the scene's org device as its organization's own device (it is a member of `mine`)
     watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", watch.mine.id, org_device.id)
     reader = watch.fleet.client(platform)
     start = reader.get("/v1/device/github-events")
     assert start.status_code == 200, start.text
-    assert start.json() == {"events": [], "next": 0, "more": False, "hooks": [{"owner": "dfx-org"}]}
+    # `epoch`: the certified epoch new deliveries are sealed for
+    assert start.json() == {"events": [], "next": 0, "more": False, "epoch": 1, "hooks": [{"owner": "dfx-org"}]}
     secret = secret_of(hook)
     for n in range(3):
         sha = f"{n + 1:x}" * 40
@@ -273,16 +324,20 @@ def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
     assert [item["seq"] for item in answer["events"]] == [1, 2, 3]
     assert answer["next"] == 3
     assert answer["more"] is False
-    assert answer["events"][0] == {
-        "seq": 1,
-        "event": "status",
-        "repo": "dfx-org/agent",
+    first = answer["events"][0]
+    assert set(first) == {"seq", "event", "epoch", "sealed", "received_at"}  # nothing routed in the clear
+    assert (first["seq"], first["event"], first["epoch"]) == (1, "status", 1)
+    assert opened(first["epoch"], 1, first["sealed"]) == {
         "head_sha": "1" * 40,
+        "number": None,
+        "repo": "dfx-org/agent",
         "state": "success",
-        "received_at": answer["events"][0]["received_at"],
     }
     assert answer["hooks"][0]["owner"] == "dfx-org"
-    assert "last_delivery_at" in answer["hooks"][0]
+    assert "delivered_at" in answer["hooks"][0]
+    # Review 1: a runner of before the sealing goes live on `last_delivery_at`; the hub, updated first, never names it,
+    # so such a runner keeps ADR-798's windows instead of waiting on events it cannot route
+    assert "last_delivery_at" not in answer["hooks"][0]
     assert reader.get("/v1/device/github-events", params={"after": "3"}).json()["events"] == []
     with watch.hub.pool.connection() as connection:
         page = store.feed(connection, 0, watch.now(), limit=2)
