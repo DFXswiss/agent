@@ -348,7 +348,7 @@ def test_the_source_takes_exactly_the_result_the_hub_attested(rig: Rig) -> None:
 
 def test_a_result_another_device_forged_first_withholds_nothing(rig: Rig) -> None:
     """Another device of the workgroup writes a result for the handed run before the target does: both are kept (one
-    row per event, migration `0079_operation_result_per_event`), and the source takes the target's."""
+    row per event, migration `0080_operation_result_per_event`), and the source takes the target's."""
 
     async def body(env: Any) -> None:
         found, ran = await handed_kit(env)
