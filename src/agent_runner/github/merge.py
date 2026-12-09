@@ -29,9 +29,11 @@
   the pull request's migrations are checked against the current tip of the base, in the pre-check and again right
   before the merge call (`migration_refusal`, ADR-855): a number the base took meanwhile, a number twice, a gap or a
   changed base migration is `merge_outdated` with the number to take, worded as the branch keeper's note
-  (`keeper_migrations.merge_refusal`; a repair the review decides does not block) - also while no CI runs. The
-  executor holds a lock per repository and base (`LOCK`) from that check through the merge call, so two merges of the
-  platform never pass it against the same tip. GitHub's refusals are passed on: `405` (not
+  (`keeper_migrations.merge_refusal`; a repair the review decides does not block) - also while no CI runs. On such a
+  base the executor merges one pull request at a time per repository and base (`serialised`, a bounded wait, then a
+  retryable `merge_outdated`) and reads the gates and the migrations only once it holds that lock, so two merges of
+  this executor's store never pass the check against the same tip (executors with separate stores are not
+  serialised, ADR-855 section 1). GitHub's refusals are passed on: `405` (not
   mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's
   message, `409` (the head moved) `merge_outdated`. A company account's GitHub App merges a pull request whose changes
   reach below `.github/workflows/` with a token that holds `workflows: write` (`_app_widens`, `ops.widened_client`,
@@ -42,9 +44,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import re
-from collections.abc import Callable
+import weakref
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,6 +81,7 @@ NAME_LENGTH = 1024
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 BAD_STATUSES = frozenset({"failure", "error"})
 OUTDATED = "The head of the pull request is no longer head_sha; read it again and decide on the new head."
+RETARGETED = "The base branch of the pull request changed while the merge waited; read it again and merge again."
 NOT_OPEN = "The pull request is not open, or it is a draft."
 REFUSED = (
     "GitHub refused the merge by its own rules (branch protection, required reviews or checks, or a conflict); read the"
@@ -486,13 +491,79 @@ MIGRATION_READS = frozenset({"pull_requests"})
 the base's declaration and directories are `contents`, which every merge token holds."""
 
 
-LOCK = "SELECT pg_advisory_xact_lock(hashtext('runner.github.merge'), hashtext(%s))"
-"""Held by the executor from its migration check through the merge call, per repository and base (`lock_key`): two
-merges of the platform onto the same base never both pass the check against the same tip (ADR-855 section 1)."""
+TRY_LOCK = "SELECT pg_try_advisory_lock(hashtext('runner.github.merge'), hashtext(%s))"
+UNLOCK = "SELECT pg_advisory_unlock(hashtext('runner.github.merge'), hashtext(%s))"
+LOCK_WAIT_S = 120.0
+"""How long a merge waits for the merge before it on the same base (`serialised`) before it gives up, retryable."""
+LOCK_POLL_S = 0.5
+BUSY = (
+    "Another merge onto {base} is still running after two minutes; the platform tries again, and you may request the"
+    " merge again later."
+)
+_HERE: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = weakref.WeakKeyDictionary()
+"""The in-process lock per key and event loop, in front of the store's lock: a merge waiting for another one holds no
+store connection."""
 
 
 def lock_key(repo: str, base_ref: str) -> str:
     return f"{repo.lower()}\n{base_ref}"
+
+
+def here(key: str) -> asyncio.Lock:
+    """The in-process lock of `key` in the running event loop."""
+    return _HERE.setdefault(asyncio.get_running_loop(), {}).setdefault(key, asyncio.Lock())
+
+
+async def _try(conn: Any, key: str) -> bool:
+    found = await (await conn.execute(TRY_LOCK, (key,))).fetchone()
+    return bool(found and found[0])
+
+
+def _busy(base_ref: str) -> OperationFailed:
+    return OperationFailed(
+        "merge_outdated", retryable=True, retry_after=LOCK_POLL_S, message=BUSY.format(base=base_ref)
+    )
+
+
+@contextlib.asynccontextmanager
+async def serialised(pool: Any, key: str, base_ref: str) -> AsyncIterator[None]:
+    """One merge of this executor at a time per repository and base (`lock_key`; ADR-855 section 1): the in-process
+    lock (`here`), then the store's session advisory lock (`TRY_LOCK`), polled - each wait bounded by `LOCK_WAIT_S`,
+    then a retryable `merge_outdated` (`BUSY`). Only the merge that holds both uses a store connection, and no store
+    transaction stays open across GitHub's calls. When the unlock fails, the connection is closed, which releases the
+    lock; a failure while the lock is let go after the merge call does not fail the merge (`merge`). Merges of
+    executors with separate stores are not serialised against each other."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LOCK_WAIT_S
+    lock = here(key)
+    try:
+        await asyncio.wait_for(lock.acquire(), timeout=LOCK_WAIT_S)
+    except TimeoutError:
+        raise _busy(base_ref) from None
+    try:
+        async with store_session(pool) as conn:
+            while not await _try(conn, key):
+                if loop.time() >= deadline:
+                    raise _busy(base_ref)
+                await asyncio.sleep(LOCK_POLL_S)
+            try:
+                yield
+            finally:
+                try:
+                    await conn.execute(UNLOCK, (key,))
+                except Exception:  # the lock would stay with the pooled connection: closing it lets it go
+                    with contextlib.suppress(Exception):
+                        await conn.close()
+    finally:
+        lock.release()
+
+
+async def _declares(github: GitHubClient, repo: str, base_ref: str) -> bool:
+    """The base declares migration series that fit (`migration_refusal` checks nothing otherwise)."""
+    try:
+        return bool(await migration_numbers.read_series(github, repo, base_ref))
+    except migration_numbers.SeriesError:
+        return False
 
 
 async def _assessed(github: GitHubClient, repo: str, number: int, base_ref: str, series: Any) -> str | None:
@@ -594,30 +665,46 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         if reads:
             stack.enter_context(app.reading(*reads))
             reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
-        base_ref = await _decide(
-            reader,
-            pool=ctx.context.pool,
-            session=ctx.session,
-            settings=current,
-            params=ctx.params,
-            failure=OperationFailed,
-            gate=gate,
-        )
-        # from the migration check through the merge call no other merge of this executor lands on this base
-        conn = await stack.enter_async_context(store_session(ctx.context.pool))
-        await stack.enter_async_context(conn.transaction())
-        await conn.execute(LOCK, (lock_key(repo, base_ref),))
-        refused = await migration_refusal(
-            reader,
-            lambda: ops.data_client(ctx.context, ctx.operation, ctx.data),
-            repo=repo,
-            number=number,
-            base_ref=base_ref,
-            reads=reads,
-        )
-        if refused is not None:  # the base took a number since the pre-check (another merge): refused before ours
-            raise OperationFailed("merge_outdated", message=refused)
-        return await _put(ctx, github, repo, number)
+
+        async def decide() -> str:
+            return await _decide(
+                reader,
+                pool=ctx.context.pool,
+                session=ctx.session,
+                settings=current,
+                params=ctx.params,
+                failure=OperationFailed,
+                gate=gate,
+            )
+
+        base_ref = str((await _pull(reader, repo, number))["base_ref"])
+        if not await _declares(reader, repo, base_ref):
+            await decide()
+            return await _put(ctx, github, repo, number)
+        done: dict[str, Any] | None = None
+        try:
+            # one merge onto this base at a time: the gates and the migration check are read once the lock is held,
+            # so neither a verdict nor a number another merge brought while this one waited is missed
+            async with serialised(ctx.context.pool, lock_key(repo, base_ref), base_ref):
+                if await decide() != base_ref:
+                    raise OperationFailed("merge_outdated", message=RETARGETED)
+                refused = await migration_refusal(
+                    reader,
+                    lambda: ops.data_client(ctx.context, ctx.operation, ctx.data),
+                    repo=repo,
+                    number=number,
+                    base_ref=base_ref,
+                    reads=reads,
+                )
+                if refused is not None:  # the base took a number since the pre-check (another merge)
+                    raise OperationFailed("merge_outdated", message=refused)
+                done = await _put(ctx, github, repo, number)
+        except Exception:
+            if done is None:
+                raise
+            # merged: a failure while the lock is let go (the store) does not make a merge that happened a failure
+        assert done is not None
+        return done
 
 
 async def _put(ctx: OperationContext, github: GitHubClient, repo: str, number: int) -> dict[str, Any]:

@@ -53,11 +53,16 @@ request's files need `pull_requests: read`. A company account's App token gets i
 when no gate reads it already (`merge.MIGRATION_READS`), so a repository without series is merged with exactly the
 permissions as before.
 
-Two merges of the platform at once: the executor holds a transaction-scoped advisory lock of its store per repository
-and base (`merge.LOCK`, `hashtext('runner.github.merge')` with the repository and the base) from its migration read
-through the merge call. A second merge onto the same base waits, then reads the tip the first one left and refuses a
-number it took. The lock lives in the store of the executor that runs the operation; merges of two executors with
-separate stores (devices of an organization until D-538-1) are not serialised against each other.
+Two merges of the platform at once: on a declaring base the executor merges one pull request at a time per
+repository and base (`merge.serialised`): an in-process lock first, so a waiting merge holds no store connection, then
+a session advisory lock of its store (`merge.TRY_LOCK`, `hashtext('runner.github.merge')` with the repository and the
+base), polled. Each wait is bounded (`LOCK_WAIT_S`, two minutes), then the merge ends with a retryable
+`merge_outdated`. Only once it holds the lock does the executor read the gates (head, criteria, verdicts, checks) and
+the migrations, so neither a verdict nor a number that arrived while it waited is missed; no store transaction stays
+open across GitHub's calls. A failed unlock closes the connection, which releases the lock, and a failure while the
+lock is let go after the merge call does not turn a merge that happened into a failure. A base without series takes
+no lock. The lock lives in the store of the executor that runs the operation; merges of two executors with separate
+stores (devices of an organization until D-538-1) are not serialised against each other.
 
 What remains: GitHub has no merge call that is conditional on the base's tip. Between the executor's read and the
 merge call (one request) a merge by another path - GitHub's page, or an executor with another store - can still land.
@@ -89,8 +94,9 @@ GitHub's page are checked only after the fact, by the static job on the push to 
 
 - A task, an orchestrator or auto-merge can no longer merge a pull request whose migration number develop already has,
   that doubles one, leaves a gap or changes a merged migration; the refusal names the number to take.
-- Merges of one executor onto the same base run one after the other from the migration check through the merge call;
-  each holds a store connection for that time.
+- Merges of one executor onto the same declaring base run one after the other, from the gates through the merge
+  call; the running one holds one store connection for that time, a waiting one none, and a wait of more than two
+  minutes ends retryable.
 - A declaring base costs a merge two to four more `GET`s (declaration, the pull request's files, one listing per
   series; through the response cache, ADR-370) and, for a company account's App without a gate that reads the pull
   request, one more token.

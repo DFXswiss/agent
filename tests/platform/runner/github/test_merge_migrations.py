@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -256,39 +257,170 @@ def test_the_base_moves_between_the_pre_check_and_the_merge(
     run10(store_dsn, github, tmp_path, body)
 
 
+KEY = merge.lock_key(REPO, "main")
+
+
+@contextlib.asynccontextmanager
+async def other_merge(store_dsn: str) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
+    """Another merge of the platform onto `main` holds the store's lock (`merge.TRY_LOCK`) until the block ends."""
+    async with await psycopg.AsyncConnection.connect(store_dsn, autocommit=True) as conn:
+        await conn.execute("SELECT pg_advisory_lock(hashtext('runner.github.merge'), hashtext(%s))", (KEY,))
+        yield conn
+        await conn.execute("SELECT pg_advisory_unlock_all()")
+
+
+def waits(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """Set once the executor found the store's lock taken (`merge._try`)."""
+    event = asyncio.Event()
+    real = merge._try
+
+    async def trying(conn: Any, key: str) -> bool:
+        got = await real(conn, key)
+        if not got:
+            event.set()
+        return got
+
+    monkeypatch.setattr(merge, "_try", trying)
+    monkeypatch.setattr(merge, "LOCK_POLL_S", 0.01)
+    return event
+
+
+def failed(op: records.Operation, code: str = "merge_outdated") -> str:
+    assert op.state == "failed", op.answer
+    assert op.answer is not None
+    assert op.answer["error"]["code"] == code
+    return message(op)
+
+
 def test_a_merge_waits_for_the_merge_before_it_on_the_same_base(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another merge of the platform onto `main` holds the lock (`merge.LOCK`): the executor waits for it, reads the
-    base once it is free - with the number the other merge took - and refuses instead of doubling it."""
+    """The executor waits for the other merge, reads the base once it is free - with the number the other merge took
+    - and refuses instead of doubling it."""
     github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
     declaring(github)
 
     async def body(r: R10) -> None:
+        waiting = waits(monkeypatch)
         await r.ok.settings([REPO], protected=[])
         sid = await r.session()
-        async with await psycopg.AsyncConnection.connect(store_dsn, autocommit=True) as other:
-            await other.execute(
-                "SELECT pg_advisory_lock(hashtext('runner.github.merge'), hashtext(%s))",
-                (merge.lock_key(REPO, "main"),),
-            )
+        async with other_merge(store_dsn):
             running = asyncio.create_task(r.run(sid, "github.merge", merge_params(github)))
-            for _ in range(200):  # until the executor waits for the lock
-                found = await other.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
-                row = await found.fetchone()
-                if row is not None and row[0] > 0:
-                    break
-                await asyncio.sleep(0.05)
-            else:
-                pytest.fail("the merge did not wait for the lock")
+            await asyncio.wait_for(waiting.wait(), 20)
             advance(github, "main", {"db/0002_other.sql": "z"})  # the other merge lands
-            await other.execute("SELECT pg_advisory_unlock_all()")
-        op = await running
-        assert op.state == "failed", op.answer
-        assert op.answer is not None
-        assert op.answer["error"]["code"] == "merge_outdated"
-        assert "rename it to 0003_mine.sql" in message(op)
+        assert "rename it to 0003_mine.sql" in failed(await running)
         assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_gates_are_read_after_the_wait(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The head moves while the merge waits for the lock: the gates are read once it holds the lock, so the moved head
+    is not merged."""
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
+    declaring(github)
+
+    async def body(r: R10) -> None:
+        waiting = waits(monkeypatch)
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        async with other_merge(store_dsn):
+            running = asyncio.create_task(r.run(sid, "github.merge", merge_params(github)))
+            await asyncio.wait_for(waiting.wait(), 20)
+            advance(github, "feature", {"docs/late.md": "late\n"})
+        assert failed(await running) == merge.OUTDATED
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("held", ["store", "here"])
+def test_a_merge_waits_a_bounded_time(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    """The other merge keeps the lock - in the store, or in this process (`merge.here`): after `LOCK_WAIT_S` the merge
+    gives up with a retryable `merge_outdated` (`BUSY`), retried by the pipeline and then answered; nothing merged."""
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
+    declaring(github)
+    monkeypatch.setattr(merge, "LOCK_WAIT_S", 0.2)
+    monkeypatch.setattr(merge, "LOCK_POLL_S", 0.01)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        if held == "store":
+            async with other_merge(store_dsn):
+                op = await r.run(sid, "github.merge", merge_params(github))
+        else:
+            lock = merge.here(KEY)
+            await lock.acquire()
+            try:
+                op = await r.run(sid, "github.merge", merge_params(github))
+            finally:
+                lock.release()
+        assert failed(op) == merge.BUSY.format(base="main")
+        assert op.answer is not None
+        assert op.answer["error"]["retryable"] is True
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_base_changes_while_the_merge_waits(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pull request was retargeted while the merge waited: the lock it holds is the old base's, so it refuses."""
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
+    declaring(github)
+    real = merge._decide
+
+    async def retargeted(client: Any, **kw: Any) -> str:
+        found = await real(client, **kw)
+        return "other" if kw["failure"] is OperationFailed else found
+
+    monkeypatch.setattr(merge, "_decide", retargeted)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        assert failed(await r.run(await r.session(), "github.merge", merge_params(github))) == merge.RETARGETED
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("where", ["unlock", "release"])
+def test_a_failure_after_the_merge_call_keeps_the_merge(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """The store fails while the lock is let go after GitHub merged (the unlock, or anything after it): the merge that
+    happened is answered as merged, never as a failure."""
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
+    declaring(github)
+    if where == "unlock":
+        monkeypatch.setattr(merge, "UNLOCK", "SELECT no_such_function(%s)")
+    else:
+        real = merge.serialised
+
+        @contextlib.asynccontextmanager
+        async def failing(pool: Any, key: str, base_ref: str) -> AsyncIterator[None]:
+            async with real(pool, key, base_ref):
+                yield
+            raise RuntimeError("the store went away")
+
+        monkeypatch.setattr(merge, "serialised", failing)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        op = await r.run(sid, "github.merge", merge_params(github))
+        assert op.state == "succeeded", op.answer
+        assert repo(github).pulls[1].state == "closed"
+        if where == "unlock":  # the failed unlock left nothing behind: the connection was closed, its lock went
+            async with await psycopg.AsyncConnection.connect(store_dsn, autocommit=True) as conn:
+                found = await (await conn.execute(merge.TRY_LOCK, (KEY,))).fetchone()
+                assert found == (True,)
 
     run10(store_dsn, github, tmp_path, body)
 

@@ -222,7 +222,7 @@ device and shows the field as before.
 ## Amendment (2026-12-09, ADR-855)
 
 Section 1, "collisions are refused at the merge": besides the required check, `github.merge` assesses the pull request
-against the current tip of its base in its pre-check and again right before the merge call, under a lock per
+against the current tip of its base in its pre-check and again right before the merge call, one merge at a time per
 repository and base, and refuses a finding with `merge_outdated` and the keeper's note - also while no CI runs. A
 merge on GitHub's page stays guarded only by the required check; whether `agent/migrations` becomes one is open
 decision D-855-1 of [ADR-855](855-the-merge-checks-migration-numbers-itself.md).
