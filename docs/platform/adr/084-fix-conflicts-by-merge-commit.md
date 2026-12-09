@@ -113,8 +113,11 @@ write prompts to the task may press the button (`task:write`); a reader sees the
 ### 4. Controlled operations: merge into the workspace, merge commit, fast-forward push
 **`github.merge_base`** `{repo, number, discard?, github_identity?}` (new type, no dedupe slot: every call prepares
 anew).
-- Pre-check: identity (ADR-078) and write access; `GET /pulls/{n}`: open and its head in the same repository (a fork,
-  a closed or merged pull request is `merge_unsupported`); the branch rules of `github.push` on the head branch
+- Pre-check: identity (ADR-078) and write access; `GET /pulls/{n}`: open and its head in the same repository or, for
+  an identity that writes through its fork (HOT-33), on the task's own branch of that fork (a head the task created,
+  the bound of `github.rebase`; the merge commit and the push then go to that branch, owner decision of 2026-12-09:
+  conflicts are solved in the fork); another repository's head, a closed or merged pull request is
+  `merge_unsupported`; the branch rules of `github.push` on the head branch
   (repository list, protected branches: `repo_not_allowed`, `branch_protected` – a merge that could never be pushed
   does not replace the workspace). The **base tip** is read from `GET /git/ref/heads/{base_ref}` (GitHub's
   `base.sha` of the pull request can lag behind), the merge base from `GET /compare/{base_tip}...{head_sha}`

@@ -336,6 +336,77 @@ def test_a_conflict_of_a_pull_request_from_the_own_fork_is_merged_on_the_fork_br
         assert refused(refusal) == "merge_unsupported"
         assert refusal.answer is not None
         assert refusal.answer["error"]["message"] == merge_base.fork_refusal(merge_base.OTHER_FORK, number, FORK)
+        assert (
+            f"is in {FORK}, where the writes of this task's GitHub account do not go"
+            in refusal.answer["error"]["message"]
+        )
+
+    run10(store_dsn, github, tmp_path, body, token=READER)
+
+
+def test_the_merge_of_a_fork_head_checks_and_writes_in_the_fork(
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
+) -> None:
+    """The workspace protection of a fork's head reads the task's commits and branches in the fork: a commit on another
+    fork branch makes the workspace dirty until it is pushed there, then safe to replace. A protected file both sides
+    changed is merged at blob level and its blob is written to the fork, where the merge commit goes - nothing is
+    written to the repository."""
+    rules = "one\ntwo\nthree\nfour\nfive\n"
+    github = start_github(world=reader_world())
+    advance(github, REPO, "main", {"CLAUDE.md": rules})
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        ok(
+            await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"}),
+            "github.create_branch",
+        )
+        # an earlier commit of the fork branch changed the protected file (a session never writes it)
+        advance(github, FORK, "work", {"CLAUDE.md": rules.replace("five", "five by head")})
+        root = await checked_out(r, sid)
+        (root / README).write_text("changed in the fork\n")
+        made = ok(
+            await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."}), "github.commit"
+        )
+        sha = made["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha}), "github.push")
+        params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": SUMMARY}
+        number = ok(await r.run(sid, "github.create_pull_request", params), "github.create_pull_request")["number"]
+
+        # a commit on another branch of the fork, not pushed yet
+        ok(
+            await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "side", "from": sha}),
+            "github.create_branch",
+        )
+        (root / "side.txt").write_text("side\n")
+        side = ok(
+            await r.run(sid, "github.commit", {"repo": REPO, "branch": "side", "message": "Side."}), "github.commit"
+        )
+        assert side["fork"] == FORK
+        advance(github, REPO, "main", {"CLAUDE.md": rules.replace("one", "one by base")})
+        refusal = await r.run(sid, "github.merge_base", {"repo": REPO, "number": number})
+        assert refused(refusal) == "workspace_dirty"
+        assert refusal.answer is not None
+        assert refusal.answer["error"]["message"] == merge_base.UNPUSHED
+        pushed = {"repo": REPO, "branch": "side", "commit_sha": side["commit_sha"]}
+        assert ok(await r.run(sid, "github.push", pushed), "github.push")["fork"] == FORK
+
+        # pushed to the fork's side branch: safe to replace; the merged protected file is a blob of the fork
+        prepared = ok(await r.run(sid, "github.merge_base", {"repo": REPO, "number": number}), "github.merge_base")
+        assert (prepared["head_sha"], prepared["conflicts"]) == (sha, [])
+        assert f"POST /repos/{FORK}/git/blobs" in writes(github)
+        assert not [path for path in writes(github) if path.startswith(f"POST /repos/{REPO}/git")]
+        merge = {"repo": REPO, "branch": "work", "message": "Merge main.", "merge": True}
+        commit = ok(await r.run(sid, "github.commit", merge), "github.commit")
+        mine = github.double.world.repo("octo-user", "hello-mine")
+        assert mine is not None
+        stored = mine.objects.commit(commit["commit_sha"])
+        assert stored.parents == (sha, refs(github, REPO)["refs/heads/main"])
+        rules_entry = mine.objects.files(stored.tree)["CLAUDE.md"]
+        assert (
+            mine.objects.blob(rules_entry.sha)
+            == rules.replace("one", "one by base").replace("five", "five by head").encode()
+        )
 
     run10(store_dsn, github, tmp_path, body, token=READER)
 

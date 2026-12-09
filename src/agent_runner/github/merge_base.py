@@ -111,8 +111,8 @@ TIMED_OUT = (
 )
 NOT_OPEN = "The pull request is not open."
 OTHER_FORK = (
-    "The head branch of pull request #{number} is in {fork}, not in the fork of this task's GitHub account: the"
-    " platform merges the base only into a branch it may write."
+    "The head branch of pull request #{number} is in {fork}, where the writes of this task's GitHub account do not"
+    " go: the platform merges the base only into a branch it writes."
 )
 NOT_OWN = (
     "The head of pull request #{number} in the fork {fork} was not created by this task: the platform merges the base"

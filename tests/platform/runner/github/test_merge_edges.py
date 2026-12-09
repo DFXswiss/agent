@@ -117,7 +117,7 @@ def test_a_fork_the_task_may_not_write_is_refused_with_a_short_reason(
         assert op.answer is not None
         message = op.answer["error"]["message"]
         assert message == merge_base.fork_refusal(merge_base.OTHER_FORK, 1, None if head_repo is None else named)
-        assert f"#1 is in {named}, not in the fork of this task's GitHub account" in message
+        assert f"#1 is in {named}, where the writes of this task's GitHub account do not go" in message
         assert "write access" not in message
         assert "create_branch" not in message
 
