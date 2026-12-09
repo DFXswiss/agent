@@ -916,6 +916,35 @@ def test_a_subagent_is_moved_between_the_kinds_of_one_upstream_in_place(store_ds
     case(store_dsn, tmp_path, body)
 
 
+def test_an_order_of_another_kind_that_would_run_another_model_binds_no_entry(store_dsn: str, tmp_path: Path) -> None:
+    """`gateways._other_kind` checks the model before it provisions: `ordered.provide` binds the session to the
+    ordered entry of the organization's subscriptions, so a subagent on the own API key whose order names a token
+    file that would run another model is refused without a binding to that file. Red before: the model was compared
+    after `provide`, and the refused session stayed bound to the file."""
+
+    async def body(found: FKit) -> None:
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        parent = await started(found, 1, on_file("a"))
+        sid = await started(found, 2, order(1, "api_key"), depth=1, parent_session_id=parent)
+        assert sid not in found.pool.bindings
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_id = 'claude-of-its-own' WHERE id = %s", (sid,))
+        found.set_desired(obeying(listed(2, on_file("b", 2), depth=1, parent_session_id=parent)))
+        await renew(found, sid)
+        assert await found.kit.of_kind("access_refused") == [
+            {"session_id": sid, "seq": 2, "reason": orders.MODEL_NOT_SERVED}
+        ]
+        assert [secret(body) for target, body in found.credentials() if target == sid] == [API_KEY, "withdrawn"]
+        assert sid not in found.pool.bindings
+        async with found.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT file_name FROM runner.operator_binding WHERE session_id = %s", (sid,))
+            assert await cur.fetchall() == []
+        assert (await found.stored(sid)).model_access == "api_key"
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_another_kind_suspends_and_resumes_the_session_on_the_ordered_access(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         env = found.kit.session_env

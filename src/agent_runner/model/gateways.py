@@ -228,10 +228,14 @@ async def _other_kind(env: SessionEnv, session: LocalSession, wanted: Any, order
     (`IN_PLACE`): the ordered access is provisioned in place, after the runner's own check, as a start provisions
     it (`ordered.provide`) - the session is bound to an ordered entry of the organization's subscriptions, or its
     binding ends. The model stays: the subagent keeps the model it asked for (`child_model`), and an access that
-    would run another one is refused (`ordered.Refused`), like every failed check."""
-    found = await ordered.provide(env, await child_model(env, wanted), order, start=False)
-    if found.choice.model_id != session.model_id:
+    would run another one is refused (`ordered.Refused`), like every failed check. The model is checked first
+    (`ordered.model_of`, the choice `provide` makes): `provide` binds the session to an ordered entry of the pool, and
+    a refused order leaves no binding to an entry the session never runs on."""
+    child = await child_model(env, wanted)
+    if ordered.model_of(env, child, order).model_id != session.model_id:
         raise ordered.Refused(orders.MODEL_NOT_SERVED)
+    found = await ordered.provide(env, child, order, start=False)
+    assert found.choice.model_id == session.model_id  # `provide` makes the choice of `model_of`
     if found.stamp.operator is None:
         await operator.unbind(env.context, session.id)
     return found.stamp, found.credential
