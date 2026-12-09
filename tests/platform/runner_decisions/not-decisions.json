@@ -134,6 +134,9 @@
       "TIMEOUT_S": "transport",
       "UPLOAD_PACK_TIMEOUT_S": "transport"
     },
+    "agent_runner.github.merge": {
+      "LOCK_POLL_S": "transport"
+    },
     "agent_runner.github.quota": {
       "Meter.fallback": "format",
       "ResponseCache.fallback": "format"
