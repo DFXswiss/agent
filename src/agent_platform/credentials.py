@@ -251,7 +251,7 @@ def valid_telegram_bot(body: dict[str, Any]) -> bool:
     return (
         match is not None
         and _count(body["bot_id"], 1, MAX_BOT_ID)
-        and match.group(1) == str(body["bot_id"])
+        and int(match.group(1)) == body["bot_id"]  # the number, as the contract and the runner: leading zeros too
         and (username is None or _text(username, TELEGRAM_USERNAME_RE))
         and isinstance(accounts, list)
         and len(accounts) <= MAX_TELEGRAM_ACCOUNTS

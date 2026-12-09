@@ -2264,13 +2264,14 @@ and loaded lazily inside the page's `ChunkBoundary`:
   browser takes `bot_id` from the token's numeric prefix, seals the record `telegram_bot` under the user's `CK` and
   stores it with `PUT /v1/me/credentials/telegram_bot` (`bot_id` in plaintext beside it). The hub's `409 id_conflict`
   with `detail.reason` `bot_in_use` (a reason, not an error code of its own) means the bot is connected to another
-  account; the section shows it in the shared failure line "could not be connected: {reason}" with its own reason
-  sentence. The field is cleared after every attempt and the token is never shown again. A new token of the same bot
+  account; the section shows it in the credential views' failure line of a write (`credentials.save-failed`, "Saving
+  failed: {reason}") with its own reason sentence, as every other failed write. The field is cleared after every attempt and the token is never shown again. A new token of the same bot
   (the same `bot_id`) keeps the linked accounts of the stored record when it opens; another bot, or a record that does
   not open, starts without accounts (the agent tool's `telegram connect` applies the same rule).
 - **Bot.** A connected bot shows its ID, its username and when the notice was confirmed. "Disconnect the bot" asks one
   confirmation and deletes the record (`deleteCredential`, `DELETE /v1/me/credentials/telegram_bot`). A record that
-  does not open is shown as not verifiable with its code, next to the form to connect the bot again and "Disconnect
+  does not open is shown as not verifiable with its code, in the text the list of credentials shows for it
+  (`credentials.unverifiable.why`; for `author_not_writer` the repair of the error catalog), next to the form to connect the bot again and "Disconnect
   the bot"; the same form is shown while the status is `token_revoked` or `mismatch`, whose texts ask to connect the
   bot again. In the list of credentials an unverifiable `telegram_bot` record points to this section, where it is
   managed, instead of asking to delete and store it again.
@@ -2283,7 +2284,8 @@ and loaded lazily inside the page's `ChunkBoundary`:
   Telegram sender); its answer says whether the account was linked, the code expired, or another failure with its
   reason.
 - **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
-  the record's next version without it. At most 10 accounts; then "Link a Telegram account" is not offered.
+  the record's next version without it (nothing when the stored record no longer names it; not while the section
+  reads the record again). At most 10 accounts; then "Link a Telegram account" is not offered.
 - **Status.** `GET /v1/me/telegram`: the state the device reports (`unchecked`, `ok`, `token_revoked`, `conflict`,
   `unreachable`, `mismatch`) with its time and the counters of refused messages and of answers refused because an
   account blocked the bot, each state in the words of the catalogs (English and German; `unchecked` reads "waiting for

@@ -28,6 +28,7 @@ from agent_runner.credentials import cache
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.profiles import state as profiles
+from agent_runner.prompts import deliver
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.sync import outbox
@@ -428,9 +429,12 @@ class GuestEnv:
 class Deliverer:
     """The delivery's parts: its env, the resumer (its outcome: `resumed`, `retry` or a failure reason; `resumed_state`
     the session's state after it, as `prompts.resume` leaves a `retry` after the guest call `resuming`; `attempts` as
-    `Resumer.attempts`: counted by a `retry`, cleared by any other outcome), the session lock and the backoff (`backoff`
-    records a session and `backing_off` holds it until the test clears `waiting`, the time `Deliverer.not_before` of
-    `prompts.deliver` names)."""
+    `Resumer.attempts`: counted by a `retry`, cleared by any other outcome), the session lock with the delivery's own
+    `wanting` and `wanted`, and the backoff (`backoff` records a session and `backing_off` holds it until the test
+    clears `waiting`, the time `Deliverer.not_before` of `prompts.deliver` names)."""
+
+    wanting = deliver.Deliverer.wanting
+    """The delivery's own: the lock, counted in `wanted` while waiting for it."""
 
     def __init__(self, env: GuestEnv, rig: Rig, outcome: str = "resumed", resumed_state: str | None = None) -> None:
         self.env = env
@@ -440,6 +444,7 @@ class Deliverer:
         self.resumed_state = resumed_state
         self.resumed: list[str] = []
         self.locks: dict[str, asyncio.Lock] = {}
+        self.wanted: dict[str, int] = {}
         self.backoffs: list[str] = []
         self.waiting: set[str] = set()
         self.attempts: dict[str, int] = {}

@@ -3670,7 +3670,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    cached record is newer: then it is opened and checked first), and is served again once the hub takes the status -
    so the channel comes back when the hub names this device's session again (ADR-706 §10); a newer session clears the
    retirement too. A `404` (no record at the hub) or an unreachable hub skips the poll. An owner without a cached
-   `telegram_bot` record gets no row, no task and no hub request; the credential refresh brings a new record in.
+   `telegram_bot` record gets no task and no hub request, only the row that remembers its newest hosted orchestrator
+   main session while that one runs (the hub lists the profile of a running session only), so a session that ended
+   before the credential refresh brought the record in is served all the same and answers with the "not running"
+   text.
 2. Each pass reads the record (`telegram.bot.opened`: the body and the token only inside it). A new record version
    or another record (another record ID: a disconnect and a new connection, which starts at version 1 again) starts at
    `unchecked`, with no version confirmed and the row not `served` until the hub takes a status; a record of another bot also starts `update_offset` at 0 and deletes the former bot's

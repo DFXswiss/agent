@@ -7,8 +7,7 @@ guest is the delivery's double (`support.guest`), as the modes suites have it.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -468,20 +467,26 @@ def test_a_session_resumed_before_the_lock_is_not_resumed_again(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The session read `suspended`, but a delivery or a wake resumed it while this pass waited for the delivery's lock:
-    the session is read again under the lock and not resumed a second time; the update is kept."""
+    the session is read again under the lock and not resumed a second time; the update is kept. While it waits, the
+    bridge counts in the delivery's `wanted` like a prompt delivery, so a holder of the lock (the branch keeper) gives
+    way."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, state="suspended")
         delivery = guest(rig, monkeypatch)
-
-        @asynccontextmanager
-        async def raced(session_id: str) -> AsyncIterator[None]:
-            await rig.state(session_id, "resuming")  # the other path resumed it before this one got the lock
-            yield
-
-        monkeypatch.setattr(delivery, "lock", raced)
+        held = delivery.lock(MAIN)
+        await held.acquire()  # another path (a delivery, a wake, the branch keeper) holds the session's lock
         rig.bot.updates = [message(1, "wake up")]
-        assert await poll(rig) == bridge.HOLD_S
+        waiting = asyncio.create_task(poll(rig))
+        for _ in range(200):
+            if MAIN in delivery.wanted:
+                break
+            await asyncio.sleep(0.01)
+        assert delivery.wanted == {MAIN: 1}
+        await rig.state(MAIN, "resuming")  # the other path resumed it before this one got the lock
+        held.release()
+        assert await waiting == bridge.HOLD_S
+        assert delivery.wanted == {}
         assert delivery.resumed == []
         assert "resume owner=" not in rig.env.log()
         assert (await updates(rig))[1][:2] == (store.HELD, 1)
@@ -513,6 +518,32 @@ def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
         assert delivery.env.handed == []
         assert delivery.resumed == []
         assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_orchestrator_that_ended_before_the_record_came_answers(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-706 section 10: the session ran without a bot, ended, and the hub's profiles no longer list it; the record
+    the user connects afterwards still reaches it - the bridge remembered the session while it ran - so a text gets
+    the fixed "not running" text and the hub a status of that session."""
+
+    async def body(rig: Rig) -> None:
+        await rig.session()
+        assert await bridge.targets(rig.context) == []  # no record yet: no task, but the session is remembered
+        await rig.state(MAIN, "stopped")
+        await rig.rows("UPDATE runner.profile_state SET section = jsonb_set(section, '{sessions}', '{}') RETURNING 1")
+        await rig.record()
+        assert await bridge.targets(rig.context) == [ALICE]
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        assert delivery.env.handed == []
+        assert (await updates(rig))[1][0] == store.ANSWERED
+        found = await row(rig)
+        assert (found.session_id, found.served) == (MAIN, True)
 
     run(store_dsn, monkeypatch, body)
 

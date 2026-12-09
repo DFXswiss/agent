@@ -123,8 +123,9 @@ NEXT: dict[str, str] = {
         "device that served the bot), so nothing was sent again."
     ),
     "bot_in_use": (
-        "This Telegram bot is connected to another account of the platform, and a bot serves one account only: create "
-        "a bot of your own with @BotFather (`/newbot`) and connect its token with `agent-platform telegram connect`."
+        "This Telegram bot is connected to another account of the platform, and a bot serves one account only: your "
+        "user creates a bot of their own with @BotFather (`/newbot`) and connects its token in the web (settings "
+        '"Telegram") or with `agent-platform telegram connect` in their own terminal (never in the chat).'
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),
@@ -459,16 +460,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "invalid_token"): (
         "This is not a Telegram bot token: a token is the bot's number, a colon and 30 to 64 letters, digits, dashes "
-        "or underscores, as @BotFather gives it. Copy it again and pass it on stdin to `agent-platform telegram "
-        "connect`."
+        "or underscores, as @BotFather gives it. Your user copies it again and passes it on stdin to `agent-platform "
+        'telegram connect` in their own terminal (never in the chat), or enters it in the web (settings "Telegram").'
     ),
     ("invalid_argument", "accounts_full"): (
         "The bot has the most linked Telegram accounts a bot may have: remove one with `agent-platform telegram "
         'unlink <telegram_user_id>` (or in the web, settings "Telegram"), then link again.'
     ),
     ("not_found", "no_telegram_bot"): (
-        "No Telegram bot is connected, or the stored one cannot be opened: connect one with `agent-platform telegram "
-        "connect`."
+        "No Telegram bot is connected, or the stored one cannot be opened: your user connects one in the web "
+        '(settings "Telegram") or runs `agent-platform telegram connect` in their own terminal (token on stdin, never '
+        "in the chat)."
     ),
     ("not_found", "account_not_linked"): (
         "This Telegram account is not linked to the bot: list the linked accounts with their Telegram IDs with "

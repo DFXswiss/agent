@@ -627,3 +627,31 @@ def test_old_rows_are_pruned(store_dsn: str, monkeypatch: pytest.MonkeyPatch) ->
         assert await out(rig) == {}
 
     run(store_dsn, monkeypatch, body)
+
+
+def test_a_draft_older_than_the_row_retention_is_never_sent_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The outbox may keep a draft longer than the mirror keeps its row (unacknowledged, or its newest item): once the
+    row is pruned, a read from the session's start (a restart forgets the mark) skips that draft instead of sending
+    it again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first")]
+        await rig.rows("UPDATE runner.outbox SET created_at = created_at - interval '8 days' RETURNING 1")
+        await rig.rows("UPDATE runner.telegram_out SET updated_at = now() - interval '8 days' RETURNING 1")
+        async with rig.env.pool.connection() as conn:
+            await store.prune_out(conn)
+        assert await out(rig) == {}  # the row is gone, the draft is still there
+        assert await rig.rows("SELECT 1 FROM runner.outbox WHERE item_kind = 'event'")
+        mirror._marks(rig.context).clear()
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first")]  # not sent again
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, "second")]
+
+    run(store_dsn, monkeypatch, body)

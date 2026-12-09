@@ -27,7 +27,10 @@ first), and serves again once the hub takes it - so the channel comes back when 
 again (ADR-706 section 10). A `404` (no `telegram_bot` record at the hub) and an unreachable hub skip the poll. So a
 device whose session moved, also with its state still `ok`, never takes or confirms an update: Telegram keeps it for
 the device that serves. An owner without a cached `telegram_bot` record is not polled and causes no hub request (the
-unconfigured default): it gets no row and no task until the credential refresh brings its record in.
+unconfigured default): it gets no task until the credential refresh brings its record in, only its row, which
+remembers its newest hosted orchestrator main session here while that one runs (`targets`; the hub lists the profile
+of a running session only), so a session that ended before the record came is served all the same and a text gets the
+fixed "not running" text (ADR-706 section 10).
 
 **Per owner** two asyncio tasks run, never a blocking call on the event loop:
 
@@ -130,16 +133,20 @@ async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession
 
 
 async def targets(context: Any) -> list[str]:
-    """Remember the newest local hosted orchestrator main session of every owner with a cached `telegram_bot` record
-    and return the owners served here: only those with a cached record (the credential refresh brings a new record in,
-    `credentials.cache.refresh_owner`), so an owner without a bot gets no row, no task and no hub request."""
+    """Remember the newest local hosted orchestrator main session of every owner - also of an owner without a cached
+    `telegram_bot` record, so a session that ended before the record reached this device is still remembered (the hub
+    lists the profile of a running session only, `profiles.state`) and answers with the fixed "not running" text once
+    the record comes - and return the owners served here: only those with a cached record (the credential refresh
+    brings a new record in, `credentials.cache.refresh_owner`), so an owner without a bot gets no task and no hub
+    request. A session not newer than the one remembered is not looked at (`store.serve` would keep the row)."""
     async with session(context.pool) as conn:
+        known = {found.owner_id: found.session_created_at for found in await store.polls(conn)}
         seen: set[str] = set()
         for current in reversed(await records.listed(conn)):  # newest first
             owner = current.owner_id
             if current.depth != 0 or owner is None or owner in seen:
                 continue
-            if await cache.cached(conn, owner, bot.KIND) is None:  # no bot: no profile is read for the owner
+            if owner in known and current.created_at <= known[owner]:  # this one and every older one: nothing new
                 seen.add(owner)
                 continue
             if await hosted(context, conn, current):

@@ -106,7 +106,7 @@ import asyncio
 import contextlib
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -247,8 +247,8 @@ class Deliverer:
         self.trigger = asyncio.Event()
         self.locks: dict[str, asyncio.Lock] = {}
         self.wanted: dict[str, int] = {}
-        """Sessions whose `advance` waits for the lock, with the number of waiting calls: the branch keeper gives way to
-        them (review of HOT-43)."""
+        """Sessions a prompt waits for the lock of (`wanting`: `advance`, the Telegram bridge's resume), with the number
+        of waiting calls: the branch keeper gives way to them (review of HOT-43)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -579,17 +579,7 @@ class Deliverer:
         """Hand the session's next prompt to the guest when its state allows it (see the module docstring)."""
         if self.backing_off(session_id):
             return
-        lock = self.lock(session_id)
-        # a holder of the lock (the branch keeper) stops at its next safe point; counted, so a second `advance` waiting
-        # for the same session keeps it wanted after the first took the lock
-        self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
-        try:
-            await lock.acquire()
-        finally:
-            self.wanted[session_id] -= 1
-            if self.wanted[session_id] <= 0:
-                del self.wanted[session_id]
-        try:
+        async with self.wanting(session_id):
             while True:
                 async with self.env.transaction() as conn:
                     session = await records.get(conn, session_id)
@@ -598,6 +588,22 @@ class Deliverer:
                     return
                 if not await self._head(session, rows[0]):
                     return
+
+    @contextlib.asynccontextmanager
+    async def wanting(self, session_id: str) -> AsyncIterator[None]:
+        """Hold the session's lock for a prompt that waits for it (`advance`, the Telegram bridge's resume,
+        `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the branch keeper) stops at
+        its next safe point; counted, so a second waiter keeps the session wanted after the first took the lock."""
+        lock = self.lock(session_id)
+        self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
+        try:
+            await lock.acquire()
+        finally:
+            self.wanted[session_id] -= 1
+            if self.wanted[session_id] <= 0:
+                del self.wanted[session_id]
+        try:
+            yield
         finally:
             lock.release()
 

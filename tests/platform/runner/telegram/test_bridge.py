@@ -350,8 +350,8 @@ def test_a_fetch_between_the_two_reads_never_revokes_the_new_token(
 
 def test_an_owner_without_a_bot_causes_no_hub_request(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """05-runner.md section 17.8 item 1: the hosted orchestrator of an owner without a cached `telegram_bot` record
-    gets no poll row, no task and no hub request; once the credential refresh brings the record in, the owner is
-    served."""
+    gets no task and no hub request, only the row that remembers its session; once the credential refresh brings the
+    record in, the owner is served."""
 
     async def body(rig: Rig) -> None:
         await rig.session()
@@ -360,7 +360,8 @@ def test_an_owner_without_a_bot_causes_no_hub_request(store_dsn: str, monkeypatc
         try:
             await bridge_.align()
             assert bridge_.tasks == {}
-            assert await rig.rows("SELECT owner_id FROM runner.telegram_poll") == []
+            remembered = await rig.rows("SELECT owner_id::text, session_id::text FROM runner.telegram_poll")
+            assert remembered == [(ALICE, MAIN)]
             assert rig.hub.routed == []
             await rig.record()  # the refresh of the owner's credentials brings the record in
             await bridge_.align()

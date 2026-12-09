@@ -43,12 +43,14 @@ const isTime = (value: unknown): boolean => {
   }
 };
 
-/** The bot ID a token of the form names (its numeric prefix), or null for another form or an ID beyond a safe integer. */
+/**
+ * The bot ID a token of the form names: the number before the colon, as the contract, the runner and the agent tool
+ * read it (leading zeros too; at most 15 digits, so always a safe integer), or null for another form or for 0.
+ */
 export function botIdOf(token: unknown): number | null {
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) return null;
-  const prefix = token.slice(0, token.indexOf(':'));
-  const id = Number(prefix);
-  return isPositive(id) && String(id) === prefix ? id : null;
+  const id = Number(token.slice(0, token.indexOf(':')));
+  return isPositive(id) ? id : null;
 }
 
 const isAccount = (value: unknown): value is TelegramAccount =>

@@ -356,8 +356,9 @@ async def fail_out(conn: AsyncConnection[Any], session_id: str, message_id: str,
 
 
 OUT_RETAIN_S = 7 * 24 * 3600
-"""Age after which a mirror row is dropped: the outbox keeps a draft an hour after the hub took it
-(`sync.outbox.RETAIN_S`), so a message that old is never read again."""
+"""Age after which a mirror row is dropped. A draft can live longer than that in the outbox (`sync.outbox.prune` keeps
+what the hub has not acknowledged and the item with the highest `origin_seq`), so the mirror never reads a draft older
+than this less `subagents.results.MARGIN` (`mirror.pending`): a message whose row is gone is never sent again."""
 
 
 async def prune_out(conn: AsyncConnection[Any]) -> None:

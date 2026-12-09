@@ -601,6 +601,18 @@ def test_a_separator_with_only_whitespace_before_it_is_no_cut() -> None:
     assert joined("  \n\n" + "y" * 10, 10) == ["  \n\n" + "y" * 6, "y" * 4]
 
 
+def test_no_part_is_whitespace_only() -> None:
+    """Telegram refuses a text of whitespace only (`400`): a stretch of whitespace longer than the limit gives no part
+    of its own - at the end, at the start or between two texts."""
+    assert split_text("abc" + " " * 30, 10) == ["abc" + " " * 7]
+    assert split_text("abc\n\n" + "\n" * 30, 10) == ["abc\n\n" + "\n" * 5]
+    assert split_text(" " * 25 + "x", 10) == [" " * 5 + "x"]
+    parts = split_text("a" * 8 + " " * 30 + "b" * 8, 10)
+    assert parts
+    assert all(part.strip() and units(part) <= 10 for part in parts)
+    assert "".join(parts).replace(" ", "") == "a" * 8 + "b" * 8
+
+
 def test_the_limit_must_hold_any_character() -> None:
     with pytest.raises(ValueError, match="BMP"):
         split_text("a", 1)

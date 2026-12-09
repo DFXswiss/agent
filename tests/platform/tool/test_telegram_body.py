@@ -58,7 +58,9 @@ def test_the_fixtures_exist() -> None:
         ({"accounts": [{**ACCOUNT, "user_id": n, "chat_id": n} for n in range(1, 11)]}, True),
         # the rules the schema cannot state
         ({"bot_id": 123456780}, False),
-        ({"token": "0123456789:FAKE-test-token-not-real-000000000000"}, False),
+        # the number before the colon, leading zeros too (as the runner and the web read it)
+        ({"token": "0123456789:FAKE-test-token-not-real-000000000000"}, True),
+        ({"token": "0123456789:FAKE-test-token-not-real-000000000000", "bot_id": 1234567890}, False),
         ({"accounts": [ACCOUNT, {**ACCOUNT, "chat_id": 100000002}]}, False),
         # the token
         ({"token": 123456789}, False),

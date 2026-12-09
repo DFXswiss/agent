@@ -23,7 +23,10 @@ message ID, the chat, the state and how many parts went out. A message is split 
 (4096 UTF-16 units) and sent part by part; `parts_sent` is stored after each part, so a part whose sending was stored
 is never sent again and a part that failed is sent again at a later pass - each part goes at least once: a crash
 between Telegram's answer and storing `parts_sent` sends that one part again at the next pass (Telegram has no
-idempotency key). The drafts are read newest first until a message that is settled for every chat it is due to.
+idempotency key). The drafts are read newest first until a message that is settled for every chat it is due to, and
+never one older than the mirror rows are kept (`store.OUT_RETAIN_S` less `MARGIN`): the outbox may keep a draft longer
+(what the hub has not acknowledged, its newest item), and a message whose row was pruned would otherwise go out again
+at a read from the session's start (after a restart, which forgets the high-water mark).
 
 **High-water mark.** A pass that ends with every message it read settled for every chat it is due to keeps, in this
 daemon's memory per owner and session, the outbox position taken right before its read (`Mark`: the highest
@@ -168,6 +171,9 @@ async def pending(
         seq, numbering = await position(conn)
     found: list[Message] = []
     since = max(current.created_at, datetime.fromisoformat(min(a.linked_at for a in chats))) - MARGIN
+    # never a draft older than the mirror rows are kept (`store.OUT_RETAIN_S`): its row may be pruned, and it would go
+    # out again (module docstring)
+    since = max(since, datetime.now(UTC) - timedelta(seconds=store.OUT_RETAIN_S) + MARGIN)
     after = None
     if mark is not None and not unseen and mark.chats == _chats(chats) and mark.numbering == numbering:
         after = mark.seq

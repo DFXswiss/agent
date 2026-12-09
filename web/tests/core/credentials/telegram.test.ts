@@ -59,8 +59,12 @@ describe('the body', () => {
     expect(botIdOf('123456789:short')).toBeNull();
     expect(botIdOf(`123456789:${'x'.repeat(65)}`)).toBeNull();
     expect(botIdOf('123456789:FAKE test token not real 0000000000')).toBeNull();
-    // a prefix with a leading zero, the ID 0 and one beyond a safe integer name no bot ID
-    expect(botIdOf('0123456789:FAKE-test-token-not-real-000000000000')).toBeNull();
+    // a prefix with leading zeros names its number, as the contract's pattern, the runner and the agent tool read it;
+    // the ID 0 and more than 15 digits name no bot ID
+    const padded = '0123456789:FAKE-test-token-not-real-000000000000';
+    expect(botIdOf(padded)).toBe(123456789);
+    expect(isTelegramBotBody(botBody({ token: padded, bot_id: 123456789 }))).toBe(true);
+    expect(isTelegramBotBody(botBody({ token: padded, bot_id: 1234567890 }))).toBe(false);
     expect(botIdOf('00000:FAKE-test-token-not-real-000000000000')).toBeNull();
     expect(botIdOf('99999999999999999999:FAKE-test-token-not-real-000000000000')).toBeNull();
     // at most 15 digits before the colon: every such number is below the hub's `BotId` bound 2^53-1

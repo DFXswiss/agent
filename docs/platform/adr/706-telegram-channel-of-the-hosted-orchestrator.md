@@ -97,7 +97,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 
 ### 3. Linking a Telegram account: an explicit one-time code
 - The person's authorization is the explicit link of one numeric Telegram account. In the web the user asks for a link
-  code; the browser draws a code of 8 Crockford base-32 characters (the helpers of the agent pairing) and sends the
+  code (or the user's own agent, `agent-platform telegram link`); the browser - or the agent tool - draws a code of 8
+  Crockford base-32 characters (the helpers of the agent pairing) and sends the
   device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes - not the 15 minutes of every other
   device request (`TTL`, `device_request_seconds`), which is how long a device may take to answer: this request's
   lifetime is also the validity of a bearer code that travels in clear in a deep link and through Telegram, so it is
@@ -105,8 +106,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   user's own agent sends the same request with `agent-platform telegram link`, §7, while the hosted orchestrator's
   agent never reaches the route: `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
   the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10), sealed to that device (`04-crypto.md` §4.5) with
-  `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser except in the deep
-  link the user opens.
+  `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser or the agent tool
+  that drew it except in the deep link the user opens.
 - The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
   runner compares the hash of the received code with `code_hash` in constant time; on a match it writes the record's
   next version with the account (`user_id`, `chat_id`, `linked_at`) added and answers the request. It writes that
@@ -131,7 +132,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   `credentials.read_record` admits a device entitled to the user's `CK` as author for the kind `telegram_bot` only, an
   exception to ADR-082 §9.14, under which that reader admits no device (its addendum names this exception); every other
   kind stays without a device author there.
-- Removing an account is a new record version written in the browser; the next reconcile of the device stops
+- Removing an account is a new record version written in the browser or by the agent tool (`agent-platform telegram
+  unlink`); nothing is written when the stored record no longer names the account; the next reconcile of the device stops
   answering that account.
 
 ### 4. Inbound: the user's agent signs the prompt

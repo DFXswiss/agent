@@ -401,7 +401,7 @@ async def _resume(item: _Item, deliverer: Deliverer) -> None:
     session_id = item.poll.session_id
     if deliverer.backing_off(session_id):
         return
-    async with deliverer.lock(session_id):
+    async with deliverer.wanting(session_id):  # a text waits: the branch keeper gives way, as to a prompt delivery
         async with deliverer.env.transaction() as conn:
             latest = await records.get(conn, session_id)
         if latest is None or latest.state not in RESUMABLE or pause.deferred(deliverer.env, latest):

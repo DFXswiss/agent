@@ -11,13 +11,14 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   (`verified` false with the reason `unverifiable` when the record does not open, `params_invalid` when it opens to a
   body of another form; `link` and `unlink` then answer `no_telegram_bot`) - and the hub's state of the bot (`GET
   /v1/me/telegram`: `state`, `state_at`, `refused`, `blocked`; null without a bot), shown as it is.
-- `telegram connect --confirm-notice [--username NAME]`: the token from stdin only (trimmed; never an argument, never
-  printed or logged), checked for the form `<bot ID>:<30-64 characters>`; `--confirm-notice` states that the user
-  read `NOTICE` (without it nothing is stored); a new body, `PUT /v1/me/credentials/telegram_bot` with the plaintext
-  `bot_id` (a stored record is replaced): a new token of the same bot keeps the linked accounts of the stored record,
-  another bot - or a record that does not open - starts without accounts (`kept_accounts`, the web client's rule); a
-  record that changed meanwhile is read again. Another user's bot is `bot_in_use` (the hub's `409 id_conflict` with
-  reason `bot_in_use`).
+- `telegram connect --confirm-notice [--username NAME]`: the user's own command, run in their own terminal (the user's
+  agent never runs it and never takes a token written in the chat; the guide): the token from stdin only (trimmed;
+  never an argument, never printed or logged), checked for the form `<bot ID>:<30-64 characters>`; `--confirm-notice`
+  states that the user read `NOTICE` (without it nothing is stored); a new body, `PUT /v1/me/credentials/telegram_bot`
+  with the plaintext `bot_id` (a stored record is replaced): a new token of the same bot keeps the linked accounts of
+  the stored record, another bot - or a record that does not open - starts without accounts (`kept_accounts`, the web
+  client's rule); a record that changed meanwhile is read again. Another user's bot is `bot_in_use` (the hub's
+  `409 id_conflict` with reason `bot_in_use`).
 - `telegram link [--wait N]`: needs the stored bot and the user's hosted orchestrator running, connecting or paused
   with a device (`GET /v1/me/orchestrator`; otherwise `no_device` with reason `no_orchestrator`); draws the
   8-character Crockford-32 code (40 random bits), sends the device request `telegram.link {code_hash}` with `code_hash =
@@ -335,7 +336,8 @@ def register(tree: Tree) -> None:
         group,
         "connect",
         connect,
-        "connect an own Telegram bot (token on stdin) to the hosted orchestrator",
+        "connect an own Telegram bot (token on stdin) to the hosted orchestrator - the user's own command in their "
+        "own terminal, never run by an agent",
         writes=True,
         example="printf '%s' \"$TOKEN\" | agent-platform telegram connect --username my_orchestrator_bot "
         "--confirm-notice",
