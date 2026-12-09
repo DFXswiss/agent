@@ -712,7 +712,14 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         await wiper(rig).note([task.task], [])
         assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "waiting"  # the hub lacks an item
         async with rig.pool.connection() as conn, conn.transaction():
-            await outbox.acknowledge(conn, copies[0].seq)
+            later = await outbox.enqueue(conn, KEY, "audit", AUDIT)  # an item of no task after the task's draft
+            await outbox.acknowledge(conn, later)
+        # acknowledged, but kept for the retention: a restored hub may ask for it again (`rewind`), and only the task's
+        # key opens it for that push
+        assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "waiting"
+        assert (await rig.row(task.task)).reason == "outbox"
+        async with rig.pool.connection() as conn, conn.transaction():
+            assert await outbox.prune(conn, retain_s=0) >= 1  # every acknowledged item but the newest
         assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "done"
 
         after = await cluster_bytes(rig)
@@ -726,7 +733,38 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         # the workgroup's epoch key - none of them opens to the log line any more
         for copy in copies:
             assert copy.opened() == "", copy.where
-        assert task.result_event not in await local_drafts(rig)  # the acknowledged draft, still kept, is left out
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+AUDIT = {
+    "action": "runner.alert",
+    "result": "failed",
+    "target_kind": "outbox",
+    "target_id": "origin_seq_gap",
+    "detail": {"alert": outbox.LOST_ALERT, "value": 1},
+}
+"""An outbox item of no task (the body `outbox.realign` writes)."""
+
+
+def test_a_draft_whose_key_is_gone_opens_no_more(store_dsn: str, tmp_path: Path) -> None:
+    """A draft of a task whose key is gone (the wipe waits for the outbox, so only a copy the device kept otherwise) is
+    left out of the local drafts, and the outbox's readers get its body still sealed."""
+    task = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        draft = outbox.event_draft(
+            id=task.prompt, org=task.org, scope="wg", scope_id=task.wg, kind="session.output",
+            ts="2026-12-09T10:00:01.000Z", body={"text": "secret"}, wg=task.wg, task=task.task, session=task.main,
+        )  # fmt: skip
+        async with rig.pool.connection() as conn, conn.transaction():
+            seq = await outbox.enqueue(conn, KEY, "event", draft)
+        assert task.prompt in await local_drafts(rig)
+        taskkeys.current().destroy(task.task)
+        assert task.prompt not in await local_drafts(rig)
+        async with rig.pool.connection() as conn:
+            [item] = await outbox.load_batch(conn, KEY, seq - 1, 1)
+        assert set(item.body["body"]) == {taskseal.TASK_CT}
 
     run(store_dsn, tmp_path / "home", body)
 

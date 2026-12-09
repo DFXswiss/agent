@@ -25,9 +25,10 @@ without `epoch`, `author`, `lh`, `salt`, `nonce`, plus the plaintext body. It is
 A draft that names a task keeps its header in the clear but its body only sealed with the task's key
 (`taskseal.wrap_draft`), and its stored sealed event is sealed with that key as well (`taskseal.wrap_event`); the
 readers get them opened (`load_batch`, `first_held`, `event_drafts`), the renumbering paths move them as stored. Each
-item of a task carries `task_tag` (`taskseal.tag`), by which the task's wipe waits until the hub acknowledged them
-(ADR-776 section 2a): after the wipe destroyed the task's key, neither the storage key nor a workgroup key opens what
-the outbox or its dead row versions keep of the task.
+item of a task carries `task_tag` (`taskseal.tag`), by which the task's wipe waits until none of them is left -
+acknowledged by the hub and pruned (`prune`), so a resend after `rewind` still opens - or held (ADR-776 section 2a):
+after the wipe destroyed the task's key, neither the storage key nor a workgroup key opens what the outbox or its dead
+row versions keep of the task.
 
 `sync_state` keys: `pushed_origin_seq` (advanced only by the hub's `acked_through`, set by `adopt_hub_position`, moved
 back by `rewind` and `realign` for an `origin_seq_gap`),

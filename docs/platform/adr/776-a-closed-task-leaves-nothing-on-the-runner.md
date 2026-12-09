@@ -4,7 +4,7 @@ Status: Accepted (2026-12-07)
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [Idee 39](../KONZEPT.md#k-idee-39), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
-- Summary: When a task is closed, the runner removes everything the task left on its device - store rows, scratch and cache files, the session directories in the guests of its workgroup VMs - once nothing of it runs and nothing of it is owed to the hub, reports it with the audit `runner.task_wiped`, and retries a failed wipe until it succeeds, loudly (log alert, counter and Grafana rule, audit `failed`). An operation's result and answer reach its row only sealed with a key of their task, which the wipe destroys, so no copy PostgreSQL keeps of those rows (dead row versions, WAL, a clone) can be read afterwards; the event and outbox copies stay ciphertext under the workgroup's and the device's keys (§4). The encrypted history on the hub stays.
+- Summary: When a task is closed, the runner removes everything the task left on its device - store rows, scratch and cache files, the session directories in the guests of its workgroup VMs - once nothing of it runs and nothing of it is owed to the hub, reports it with the audit `runner.task_wiped`, and retries a failed wipe until it succeeds, loudly (log alert, counter and Grafana rule, audit `failed`). Every local copy of an operation's result or answer - its row, the outbox drafts and their sealed events, the kept `operation.result` events (`operation_result`) and the kept chat (`read_event`) - is sealed with a key of its task, which the wipe destroys, so no copy PostgreSQL keeps of them (dead row versions, WAL, a clone) opens afterwards with any key the device still holds (§2a, §4). The encrypted history on the hub stays.
 
 ## Context
 
@@ -34,7 +34,7 @@ Status: Accepted (2026-12-07)
   the hub itself (`Wiper.sweep`, `taskwipe.hubstate`): at most every 10 minutes, for up to 20 tasks it still holds
   rows of (`wipe.HELD`: sessions, checkpoints and logs, and the kept chat and task whiteboard - `read_event` - and
   title and agent name - `profile_event` kinds `task.meta`, `task.agent_name` - of a task that never ran on the
-  device), none listed and none recorded, in turn by task ID, it reads the existing `GET /v1/device/tasks/{task}`. An
+  device; and every task it holds a key of, `TaskKeys.tasks`, whose event copies are sealed with it), none listed and none recorded, in turn by task ID, it reads the existing `GET /v1/device/tasks/{task}`. An
   open task is asked again only after every other such task was, so the requests stay at 20 per 10 minutes however
   many tasks the device received events of. `closed` records the task; `404` (`gone`: the device was unassigned from
   the task's workgroup, or the task does not exist) records it as well, as `gone` (`runner.task_wipe.learned`, see §3)
@@ -48,8 +48,10 @@ Status: Accepted (2026-12-07)
   of `mac.records.erased_since_use`, `mac_erase.confirmed_at`; a failed erase holds the wipe); a running operation; a due or not uploaded
   checkpoint; a hub that does not hold the task's newest checkpoint (`upload`: a checkpoint or log the hub refused -
   a quota, a hub without the route - is the only copy and holds the wipe; an older refused checkpoint goes once the
-  hub holds a newer one); usage not yet written to the outbox; a pull-request link or involvement not registered at
-  the hub; a session a guest still holds (`guest`, §2). Each of them is ended by its existing path; the wipe only
+  hub holds a newer one); usage not yet written to the outbox; an outbox item of the task (`outbox`, by its
+  `task_tag`: one the hub has not acknowledged, one held for a newer key epoch, and one the hub acknowledged until the
+  retention prunes it, at most an hour later - a restored hub may ask for it again, and only the task's key opens it);
+  a pull-request link or involvement not registered at the hub; a session a guest still holds (`guest`, §2). Each of them is ended by its existing path; the wipe only
   waits. The preconditions are checked again inside the deleting transaction, so a session that started meanwhile
   keeps everything.
 
@@ -139,7 +141,8 @@ the mails of a `mail.find`, a test run's output - never reaches the store (crypt
   the task's key - so the workgroup's key alone opens no local copy. The readers (the push, the scope queues, the
   local drafts of `event_drafts`, `operations.stored.open_stored`, `projection.open_body`) open them with the
   task's key first. An outbox item of a task carries `task_tag` (a digest, never the ID); the wipe waits while one is
-  not acknowledged or still held (gate `outbox`). The key is in memory once read (`TaskKeys.warm` at the daemon's
+  left in the outbox, acknowledged or not, or held (gate `outbox`): an acknowledged item stays until the retention
+  prunes it, and a restored hub may ask for it again (`rewind`) - only the task's key opens it for that push. The key is in memory once read (`TaskKeys.warm` at the daemon's
   start); the session start, the pipeline and the inbox read or make it before their transactions. The sweep also
   asks the hub about every task the device holds a key of (an event of a task that never ran here).
 - `runner.test_run.result` keeps the run's outcome without its output (`tail`, the last lines it printed; `summary`
@@ -179,10 +182,10 @@ no key opens it.
   again (§2 step 4).
 - The marks of the wiped task's scopes (`read_refetch`): a scope ID, a digest of the task ID and two sequence numbers -
   no ID of the task and no content; and the digests of its withdrawn prompts' event IDs (`read_refetch_withdrawn`).
-- Outbox items already written and acknowledged (the retention task deletes each an hour after the hub acknowledged
-  it); a task's item is sealed with its key and opens no more after the wipe, which waits for the hub's
-  acknowledgement and for the task's items held for a newer key epoch (`outbox_held`, gate `outbox`). They are the
-  device's channel to the hub.
+- Outbox items of other tasks and of none (the retention task deletes each an hour after the hub acknowledged it).
+  The wipe waits until no item of the task is left in `outbox` or `outbox_held` (gate `outbox`), so it may wait up to
+  an hour after the hub acknowledged the task's last item; what PostgreSQL keeps of a pruned item of the task is
+  sealed with the destroyed key. The outbox is the device's channel to the hub.
 - The GitHub archives (`<home>/github-archives`, HOT-52) and the blobs of the blob store (`contexts.gitpart`) another
   task of the device also used (§2 step 3), with that task's usage rows; an archive a caller without a task took is
   not recorded and goes with the first wipe of a task that used it (the next use downloads it again). The git trees

@@ -24,8 +24,8 @@ start, the pipeline, the inbox, `operations.records.task_key`), so a writer in a
 missing there all the same is read or made at once (`fallback`, counted in `cold`).
 
 `tag(task_id)`: the SHA-256 of a fixed prefix and the task ID, stored with each outbox item of a task
-(`runner.outbox.task_tag`), so the wipe waits until the hub acknowledged them (gate `outbox`) without the ID in the
-clear.
+(`runner.outbox.task_tag`), so the wipe waits until none of them is left - acknowledged and pruned, or held (gate
+`outbox`) - without the ID in the clear.
 """
 
 from __future__ import annotations

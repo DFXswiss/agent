@@ -10,7 +10,8 @@ lists only sessions that have not ended, in workgroups the device serves; so `sw
 without a listed session: at most every `SWEEP_S` it asks the hub (`GET /v1/device/tasks/{task}`, `taskwipe.hubstate`)
 for the state of up to `SWEEP_BATCH` tasks the device still holds rows of (`HELD`: sessions, checkpoints and logs, and
 the kept chat, task whiteboard, title and agent name of a task that never ran here - `read_event`, `profile_event`
-kinds `task.meta` and `task.agent_name`), none of them listed and none recorded, in turn by task ID: an open task is
+kinds `task.meta` and `task.agent_name` - and every task it holds a key of, `taskkeys.TaskKeys.tasks`), none of them
+listed and none recorded, in turn by task ID: an open task is
 asked again only after every other candidate was, so the requests stay at `SWEEP_BATCH` per `SWEEP_S` however many
 tasks the device holds rows of. `closed` records the task, and so does `gone` - the hub does not let the device read
 it any more (`404`: the device was unassigned from its workgroup, or the task does not exist): what the device may no
@@ -26,13 +27,16 @@ audits of a `gone` task name it only as their target (`audit_body`) and the hub 
 for it (ADR-112) or a dedicated Mac is live, while one of its operations runs, while a context checkpoint of it is due
 or not uploaded, while the hub does not hold its newest checkpoint (a checkpoint or log the hub refused, for a quota
 or a hub without the route, is the only copy: `upload` holds, it is never deleted silently), while usage of its
-sessions is not written to the outbox, and while a pull-request link or involvement of its operations is not
-registered at the hub. Ending those is the work of the existing paths (the reconcile step `workvm` deletes the task's
-VMs at once, the sessions stop, the checkpoint and its upload run, the registrations retry); the wipe only waits for
-them. It also waits (`guest`, step 2) while a guest still holds a session of the task: its workgroup VM is stopped, its
-guest does not know the purge yet, the guest asks to be asked again, or it did not answer within the control timeout.
-A precondition that still holds `HOLD_MAX_S`
-after the device first saw the task closed counts as a failed attempt (`held_<gate>`), retried like any other.
+sessions is not written to the outbox, while the outbox still holds an item of the task (`outbox`: by its `task_tag`;
+also an item the hub acknowledged, until the retention prunes it after `outbox.RETAIN_S`, and one held for a newer key
+epoch - the item is sealed with the task's key, and a restored hub may ask for it again), and while a pull-request
+link or involvement of its operations is not registered at the hub. Ending those is the work of the existing paths
+(the reconcile step `workvm` deletes the task's VMs at once, the sessions stop, the checkpoint and its upload run, the
+registrations retry, the retention prunes the outbox); the wipe only waits for them. It also waits (`guest`, step 2)
+while a guest still holds a session of the task: its workgroup VM is stopped, its guest does not know the purge yet,
+the guest asks to be asked again, or it did not answer within the control timeout. A precondition that still holds
+`HOLD_MAX_S` after the device first saw the task closed counts as a failed attempt (`held_<gate>`), retried like any
+other.
 
 **What goes**, in this order, so a failure leaves the IDs the next attempt needs:
 
@@ -73,15 +77,16 @@ task_wipe_failed task_id=… attempts=… reason=…`, the device counter `agent
 (`stats`, alert rule `agent-runner-task-wipe-failed`) and, for the first failure and for each new reason, the audit
 `runner.task_wiped` with result `failed`. It is retried until it succeeds.
 
-**What stays** (ADR-776 section 4): the outbox items already written (sealed; the retention task deletes each an hour
-after the hub acknowledged it), events held for a newer key epoch (`outbox_held`: never touched, they still have to
-reach the hub; the same retention once pushed), the GitHub archives and blobs another task of the device also used
-(step 3; an archive taken by a caller without a task is not recorded and goes with the
-first wipe of a task that used it, a later use downloads or stores it again), the daemon log (IDs and codes only,
-rotated) and the rows of open tasks that refer to the closed one (step 4). The runner's PostgreSQL keeps deleted rows
-as dead row versions in its data files and WAL until the space is reused (normal autovacuum; no `VACUUM FULL`, which
-would not reach the WAL or a clone either); of an operation's result and answer they hold only the ciphertext under the
-destroyed key and the reference keys of its type (`records.REFERENCES`).
+**What stays** (ADR-776 section 4): the outbox items of other tasks and of none (the retention task deletes each an
+hour after the hub acknowledged it; the wipe waits until no item of the task is left, `outbox`), events of other tasks
+held for a newer key epoch (`outbox_held`: never touched, they still have to reach the hub), the GitHub archives and
+blobs another task of the device also used (step 3; an archive taken by a caller without a task is not recorded and
+goes with the first wipe of a task that used it, a later use downloads or stores it again), the daemon log (IDs and
+codes only, rotated) and the rows of open tasks that refer to the closed one (step 4). The runner's PostgreSQL keeps
+deleted rows as dead row versions in its data files and WAL until the space is reused (normal autovacuum; no `VACUUM
+FULL`, which would not reach the WAL or a clone either); of an operation's result and answer, and of the task's event
+copies, they hold only the ciphertext under the destroyed key next to the reference keys of its type
+(`records.REFERENCES`) and the events' headers.
 """
 
 from __future__ import annotations
@@ -147,7 +152,8 @@ HELD = (
 )
 """The tasks the device holds rows of (the sweep's candidates): sessions, checkpoints and logs, and - for a task that
 never ran here - its kept chat and task whiteboard (`read_event`) and its title and agent name (`profile_event` kinds
-`task.meta`, `task.agent_name`)."""
+`task.meta`, `task.agent_name`). The sweep adds every task the device holds a key of (`TaskKeys.tasks`): its event
+copies are sealed with it."""
 STATES = frozenset({"closed", "gone", "open"})
 """The answers of a sweep's question: closed, gone (the device does not read the task: unassigned from its workgroup,
 or the task does not exist) or open; None while the hub cannot be asked."""
@@ -188,9 +194,10 @@ GATES: tuple[tuple[str, str], ...] = (
     ("usage", f"SELECT 1 FROM runner.usage_pending WHERE session_id IN {_SESSIONS}"),
     (
         "outbox",
-        # an outbox item of the task the hub has not acknowledged, or one still held for a newer key epoch: its body is
-        # sealed with the task's key (`taskseal`), which the wipe destroys
-        f"SELECT 1 FROM runner.outbox WHERE task_tag = {_TAG} AND pushed_at IS NULL"
+        # an outbox item of the task, or one held for a newer key epoch: its body is sealed with the task's key
+        # (`taskseal`), which the wipe destroys. Also an acknowledged one, until the retention pruned it (`RETAIN_S`):
+        # a restored hub may ask for it again (`rewind`), and only the task's key opens it for that push
+        f"SELECT 1 FROM runner.outbox WHERE task_tag = {_TAG}"
         f" UNION ALL SELECT 1 FROM runner.outbox_held WHERE task_tag = {_TAG}",
     ),
     ("pr_link", f"SELECT 1 FROM runner.context_pr_link WHERE state = 'pending' AND operation_id IN {_OPERATIONS}"),

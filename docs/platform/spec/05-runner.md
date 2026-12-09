@@ -2017,7 +2017,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   lists only sessions that have not ended, in workgroups the device serves, the step also asks the hub at most every
   10 minutes about up to 20 tasks it holds rows of without a listed session (`taskwipe.wipe.HELD`: sessions,
   checkpoints and logs, and the kept chat, task whiteboard, title and agent name - `read_event`, `profile_event` kinds
-  `task.meta`, `task.agent_name` - of a task that never ran on the device; `GET /v1/device/tasks/{task}`,
+  `task.meta`, `task.agent_name` - of a task that never ran on the device, and every task it holds a key of,
+  `taskkeys.TaskKeys.tasks`; `GET /v1/device/tasks/{task}`,
   `taskwipe.hubstate`), in turn by task ID, so an open task is asked again only after every other candidate: `closed`
   and `404` (the device no longer serves the task's workgroup, or the task does not exist) record the task; `open` and
   an unreachable hub change nothing.
@@ -2026,7 +2027,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   it is live, a dedicated Mac of it is not released or not followed by an erase its source confirmed
   (`mac_erase.confirmed_at`), one of its operations runs, a checkpoint of it is due or not uploaded, the hub does not
   hold its newest checkpoint (a checkpoint or log the hub refused is the only copy and holds the wipe), usage of its
-  sessions is not in the outbox, or a pull-request link or involvement of it is not registered (`taskwipe.wipe.GATES`).
+  sessions is not in the outbox, the outbox still holds an item of the task (`outbox`: by its `task_tag`, also an
+  acknowledged one until the retention prunes it and one held for a newer key epoch), or a pull-request link or
+  involvement of it is not registered (`taskwipe.wipe.GATES`).
   The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
   the final checkpoint is taken and uploaded, §6.6).
 - Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
@@ -2056,8 +2059,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `runner.alert task_wipe_failed task_id=… attempts=… reason=…` and counts in
   `agent_runner_device_task_wipe_failures_total` (rule `agent-runner-task-wipe-failed`, 08-monitoring.md §5); the
   first failure and each new reason are also the audit `runner.task_wiped` with result `failed`.
-- What stays: the encrypted history on the hub, the sealed outbox and held items until the retention prunes them once
-  pushed, the GitHub archives and blobs another task also used, the daemon log (IDs and codes), the rows of open tasks
+- What stays: the encrypted history on the hub, the outbox and held items of other tasks and of none until the
+  retention prunes them once pushed, the GitHub archives and blobs another task also used, the daemon log (IDs and codes), the rows of open tasks
   that refer to the closed one, and the deleted rows as dead row versions in PostgreSQL's data files and WAL until the
   space is reused (normal autovacuum; ADR-776 §4).
 - Operation results never reach the store in plaintext (ADR-776 §2a): `operations.records` seals each result and
@@ -2067,7 +2070,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   (`agent_runner.taskseal`): the outbox keeps an event draft's body and the push's sealed event only under it (the
   header stays in the clear, `task_tag` names the task by a digest), and the kept `operation.result` events
   (`operation_result`) and chat (`read_event`) keep only their header next to the sealed event. The wipe waits until
-  the hub acknowledged the task's outbox items (gate `outbox`) and destroys the key in its deleting transaction, so
+  no outbox item of the task is left - acknowledged by the hub and pruned by the retention, at most an hour later, or
+  held for a newer key epoch (gate `outbox`; a restored hub may ask for an acknowledged item again) - and destroys the key in its deleting transaction, so
   every copy PostgreSQL keeps - dead row versions, WAL, the clone of an update - opens no more, neither with the
   storage key nor with a workgroup key.
 
