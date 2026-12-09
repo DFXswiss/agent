@@ -2052,7 +2052,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   steht mit den übrigen offenen Punkten in
   [ADR-819](adr/819-one-load-score-per-device.md), Abschnitt „Open decisions for the owner“.
 - **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md). Der Runner misst bei jedem
-  Heartbeat (alle 15 Sekunden) die echte CPU-Auslastung und die RAM-Auslastung des ganzen Geräts
+  regulären Heartbeat (alle 15 Sekunden; ein vorgezogener Heartbeat trägt keine Messung) die echte CPU-Auslastung und die RAM-Auslastung des ganzen Geräts
   (`agent_runner/vm/hostload.py`) und meldet beide; der Hub berechnet daraus eine Auslastung je Gerät, den
   grösseren der beiden Werte (`agent_hub.scheduler.core.score`), speichert jede Messung unveränderlich
   (`hub.device_load`, Migration `0099_device_load`) und gibt eine neue Session dem aufnahmefähigen Gerät mit der

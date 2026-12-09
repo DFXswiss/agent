@@ -867,7 +867,7 @@
         },
         "cpu_use_pct": {
           "$ref": "#/$defs/load_pct",
-          "description": "the load measurement of the device, first figure (contracts/changes/E-69.md, ADR-819): the busy share of all cores over the time since the previous heartbeat, about 15 seconds, in whole percent - the real use of the CPU, not the load average. Present together with memory_use_pct or not at all"
+          "description": "the load measurement of the device, first figure (contracts/changes/E-69.md, ADR-819): the busy share of all cores over the time since the previous measurement, 15 seconds, in whole percent (a device measures with its regular heartbeat every 15 seconds; an early heartbeat and the later frames of a split heartbeat carry no measurement) - the real use of the CPU, not the load average. Present together with memory_use_pct or not at all"
         },
         "memory_use_pct": {
           "$ref": "#/$defs/load_pct",

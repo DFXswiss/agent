@@ -841,9 +841,13 @@ enrollment body keeps the five base counters. The live channel announces `log.or
 (`Agent-Features`, ADR-075).
 
 **The load measurement** (rule E-69, ADR-819 §2; `vm/hostload.py`, called by `VmManager.report`). With every
-heartbeat - every 15 seconds (`sync.ws.HEARTBEAT_S`), the owner's interval - the runner measures two figures of the
-whole device and reports them as `cpu_use_pct` and `memory_use_pct`, whole percentages from 0 to 100, rounded half
-up, both or neither:
+regular heartbeat - every 15 seconds (`sync.ws.HEARTBEAT_S`), the owner's interval - the runner measures two figures of
+the whole device and reports them as `cpu_use_pct` and `memory_use_pct`, whole percentages from 0 to 100, rounded half
+up, both or neither. Only the regular heartbeat measures: a heartbeat sent early because a VM changed its state
+(`WsClient.beat_soon`) reads no counters and carries no measurement (`VmManager.report(measure=False)`), and it never
+moves the regular one, which stays due 15 s after the previous regular one, also over a reconnect
+(`WsClient._due`) - so there is one measurement over a window of 15 s every 15 s. Of a heartbeat split into several
+frames only the first frame carries the measurement (`sync.ws.split_heartbeat`). The two figures:
 
 - **CPU use**: the busy share of all cores over the time since the previous measurement,
   `100 x (1 - idle_delta / total_delta)` of the kernel's cumulative CPU time counters - not the load average, which

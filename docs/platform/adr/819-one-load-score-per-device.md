@@ -59,8 +59,9 @@ Both figures are the real use of the whole device, capped at 100, rounded half u
 load average.
 
 - **CPU use** (`cpu_use_pct`): the busy share of all cores over the time since the previous measurement, about 15
-  seconds. The runner reads the kernel's cumulative CPU time counters at every heartbeat and takes the difference to
-  the previous reading: `busy = 100 x (1 - idle_delta / total_delta)`.
+  seconds. The runner reads the kernel's cumulative CPU time counters at every regular heartbeat - the one of the
+  15-second period, never an early one (see "Report") - and takes the difference to the previous reading:
+  `busy = 100 x (1 - idle_delta / total_delta)`.
   - macOS (every runner device of the platform is a Mac: the host probes are `vm_stat`, `top` and `hw.memsize`):
     `host_statistics(HOST_CPU_LOAD_INFO)` of the Mach kernel, the tick counters user, system, idle and nice summed
     over all cores, read through `ctypes` from the system library. No program is started, so nothing blocks and
@@ -82,10 +83,22 @@ The measurement lives in one new module of the runner (`agent_runner/vm/hostload
 
 **Report.** The heartbeat's `capacity` gains two optional whole numbers, `cpu_use_pct` and `memory_use_pct` (0-100,
 `contracts/common.json#/$defs/capacity`). Either both are present or neither: a heartbeat with only one is invalid.
-The heartbeat interval stays 15 s (`HEARTBEAT_S`), which is the owner's interval; an extra heartbeat sent early
-because a VM changed its state carries a measurement over the shorter time since the previous one, which is still the
-real use. The hub stamps a measurement with its own clock when it receives the heartbeat; the device's clock is not
-used.
+The heartbeat interval stays 15 s (`HEARTBEAT_S`), which is the owner's interval ("alle 15 Sekunden gemessen"), and
+the device measures with that regular heartbeat only:
+
+- **An early heartbeat carries no measurement.** The VM area sends a heartbeat at once when a VM changes its state
+  (`WsClient.beat_soon`, so the hub's start estimate is current). Such a heartbeat does not read the CPU counters and
+  carries neither figure; a measurement over the fraction of a second since the previous heartbeat would be no
+  15-second figure, and more than one row per 15 s would be stored. The hub keeps the stored score: a heartbeat
+  without the two figures is valid, stores no row, and the freshness still counts from the last measurement.
+- **An early heartbeat never moves the regular one.** The regular heartbeat stays due 15 s after the previous regular
+  one, whatever is sent in between and also over a reconnect (`WsClient._due`), so a measurement over a window of 15 s
+  exists every 15 s.
+- **A split heartbeat carries the measurement once.** A heartbeat with more sessions or VMs than one frame holds is
+  sent as several frames, each with the capacity (ADR-088 §3); only the first frame carries the two figures
+  (`sync.ws.split_heartbeat`), because the hub stores a measurement for every frame that carries one.
+
+The hub stamps a measurement with its own clock when it receives the heartbeat; the device's clock is not used.
 
 ### 3. Storage
 
@@ -112,8 +125,14 @@ CREATE TABLE hub.device_load (
 - **The current score** of a device is its newest row. So that a placement reads no history, `hub.device` gains
   `load_score smallint NULL` and `load_measured_at timestamptz NULL`, written with the row; they are a copy of the
   newest row, never a second source (the history is the truth, a test compares them).
-- **A heartbeat without a measurement** adds no row and leaves the two columns as they are: the score then ages and
-  stops being fresh (section 6).
+- **A heartbeat without a measurement** - an early heartbeat, a later frame of a split heartbeat, a failed
+  measurement - adds no row and leaves the two columns as they are: the score counts from its last measurement and
+  stops being fresh when none follows (section 6). So one row per device and 15 seconds is stored, which is the
+  growth named above.
+- **The two figures are not part of the stored `device.capacity`.** The history and the two columns hold them; the
+  hub leaves them out of the capacity it stores and compares (`agent_hub.stream.presence.heartbeat`), so a heartbeat
+  without a measurement does not look like a changed capacity, and the `capacity` object of a device row of the API
+  carries neither - the row's `load` does (section 9).
 - **Values stored under the old formula** (REVIEW.md, "A new formula, old data"): there are none to convert. The
   order of ADR-626 was computed at every placement and stored nothing (its section 3). The stored `device.capacity` of
   a device still holds `cpu_load_pct` and `cpu_load_max_pct` of its last heartbeat before the change: the hub reads
@@ -556,7 +575,9 @@ statement (REVIEW.md, "A changed rule, an old text"):
    the two examples; the average of the two is the other reading that fits "beides 50 % ist 50 %".
 2. **What CPU use and RAM use are.** CPU: the busy share of all cores over the last 15 seconds; RAM: the memory in
    use of the whole machine (on a Mac active + wired + compressed, without the file cache) - not the load average and
-   not the share of the VM budget (section 2).
+   not the share of the VM budget (section 2). "Every 15 seconds" is read in its simplest sense: the device measures
+   with its regular 15-second heartbeat only; a heartbeat sent early because a VM changed its state carries no
+   measurement and the stored score stays.
 3. **Many sessions at once.** Every session placed before the next measurement shows its effect goes to the same
    device; with the figures of 2026-12-04 that is 8 to 25 sessions, up to +51 points on 36 cores and a full device of
    12 cores. The rule is applied literally and nothing corrects it (section 7).

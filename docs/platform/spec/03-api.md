@@ -400,10 +400,13 @@ start on their parent's device) and their work VMs are not touched.
 
 **The load score and the order** (rule E-69, ADR-819; `agent_hub.scheduler.core`). Every device measures the CPU use
 and the RAM use of the whole device and reports both in the heartbeat it sends every 15 seconds (`cpu_use_pct`,
-`memory_use_pct`, whole percentages from 0 to 100, both or neither; `05-runner.md` §3.4). The hub computes one **load
+`memory_use_pct`, whole percentages from 0 to 100, both or neither; `05-runner.md` §3.4). The device measures with
+that regular heartbeat only: a heartbeat it sends early for a VM change, and every frame after the first of a split
+heartbeat, carries no measurement; such a heartbeat is valid, stores nothing and leaves the stored score and its time
+as they are. The hub computes one **load
 score** per device, `min(100, max(cpu_use_pct, memory_use_pct))` (`core.score`), stamps the measurement with its own
 clock at the receipt of the heartbeat, stores every measurement (`hub.device_load`, append-only, one row per heartbeat
-that carries one) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
+that carries one, so one per device and 15 seconds; the two figures are never part of the stored `device.capacity`) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8). A new session goes to the **eligible
 device with the lowest stored score; among equal scores the smallest device ID wins. That is the whole order**
 (`core.judge`, `core.choose`): nothing else orders the devices - no level, no CPU bound, no starts in flight, no free
@@ -1182,7 +1185,7 @@ Hints from hub to device (JSON frames `{"type":…}`): `hello {hub_time}`, `reco
 `GET /v1/device/sessions/{id}/orchestrator`, `11-agent-access.md` §11), `prompt {session_id,
 scope_id,scope_seq,via_agent?}`, `events {scope_id,scope_seq}`, `log {org_id,seq}`, `wraps {}`, `credentials {owner_id}`,
 `request {request_id}`, `ping {org_id,wg_id?,task_id?,level,entry_id}`, `decertified {}`, `browser {session_id}` (someone watches the session's browser, KOR-44: start the live frames).
-Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
+Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce). Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP. On (re)connect the runner first
 reconciles, then pushes its outbox, then pulls all cursors. Reconnect backoff: 1 s doubling to 30 s with ±20 %
 jitter, reset after 30 s of stable connection (legacy `cmd_sync` rule). Hub-side: a device is online while
