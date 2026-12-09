@@ -205,7 +205,11 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   subscription blocks it until its record changes - unless the record was written within 60 s before the refusal
   or after it (the request may still have carried the token its renewal revoked). Only the owner's sessions run on
   it: the hub moves a session on it when another access is allowed, and otherwise the session keeps its order and
-  its runner continues it on the renewed record (ADR-081 §4 point 7); the stored record ends the block. A
+  its runner continues it on the renewed record (ADR-081 §4 point 7); the stored record ends the block. The block
+  counts for a session that runs on the record alone (`access.walk` with `on`): a new start of the owner, a child
+  session and a session on another access are tried on the record as before this decision - the runner's walk kept
+  such a block for token files only (section 2; the state `r` of `walk-vectors.json`) -, and the model picker
+  offers it as a start gets it, while "My subscriptions" shows the block. A
   subscription of the organization that refuses a session's model serves it again when the refusal's time has
   passed: without another one the session keeps its model and waits until then (ADR-081 §4 point 8). Nothing is
   deleted: a limit ends by its time, by a new version of its record or by an end a newer fact sets

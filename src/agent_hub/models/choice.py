@@ -153,7 +153,9 @@ def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bo
     # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
     reading = reading_of(connection, user, user, primary=True)
     windows = [] if reading is None else reading["windows"]
-    release = quotas.own_release(connection, user, windows, now, family=quotas.model_family(model))
+    # as a new start sees it (`access.own_step`): a record its provider refused is tried, so its block is no reason
+    family = quotas.model_family(model)
+    release = quotas.own_release(connection, user, windows, now, family=family, blocked=False)
     return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
 
 

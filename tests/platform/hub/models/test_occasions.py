@@ -19,7 +19,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs.runner import Job
-from agent_hub.models import access, jobs, limits, moves, occasions
+from agent_hub.models import access, choice, jobs, limits, moves, occasions, quotas
 from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
@@ -375,8 +375,8 @@ def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewe
         held = limits.of(connection, OWN(writer.id), _now(keys))
     assert held is not None
     assert (held.kind, held.until) == ("blocked", None)
-    # a new session of the owner gets no access while the record is refused
-    assert _decide(keys, _session(keys), _now(keys)) == Order(reason=access.UNAVAILABLE)
+    # a new session of the owner is tried on the refused record, as its runner did before the hub kept the block
+    assert _decide(keys, _session(keys), _now(keys)) == Order("subscription", "own")
     # the renewed record ends the block: the session gets the quiet line `renewed`, and nobody is notified
     _wait(keys, 60)
     keys.execute(
@@ -416,6 +416,53 @@ def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewe
     assert [row["cause"] for row in _switches(keys, session)] == ["renewed", "unusable"]
 
 
+def test_a_start_is_tried_on_a_refused_own_subscription_as_the_runner_tried_it(keys: Keys) -> None:
+    """The runner's walk kept the block of a `401`/`403` for token files only (`agent_runner.model.access._own_step`
+    of the base read `Limits.active`, the used-up rows): a new session and a child session of the owner started on
+    the own subscription. The block the hub keeps counts for the session that got the refusal alone - a start of the
+    owner never fails `model_access_unavailable` because of it."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _record(keys, writer, SUBSCRIPTION)
+    _settings(keys, "auto", own_to_dfx=True)
+    session, order = _placed(keys, device)
+    kept, _order = _placed(keys, device)
+    assert order == Order("subscription", "own")
+    _mark(keys, OWN(writer), "blocked", session)
+    # the session on the refused record leaves it: another access is allowed
+    _again(keys, session, access.OBSERVATION)
+    assert _current(keys, session)[:2] == (2, "platform")
+    # a new session and a child session start on the own subscription
+    assert _decide(keys, _session(keys, device), _now(keys)) == Order("subscription", "own")
+    child = _child(keys, session, device, model_id=OPUS)
+    assert _decide(keys, child, _now(keys), trigger=access.CHILD) == Order("subscription", "own")
+    # the session that left it is not moved back while its access serves: for it the record is free, and not taken
+    _again(keys, session)
+    assert _current(keys, session)[:2] == (2, "platform")
+    # the model picker offers the subscription as a start gets it ("My subscriptions" shows the block)
+    with keys.hub.pool.connection() as connection:
+        at = _now(keys)
+        assert choice._own(connection, UUID(writer), OPUS, at, True)["available"] is True
+        assert quotas.own_release(connection, UUID(writer), [], at) == at
+        assert quotas.own_release(connection, UUID(writer), [], at, blocked=False) is None
+    # used up besides the refusal: a start waits for the release, and the picker names it
+    until = _now(keys) + timedelta(hours=2)
+    _mark(keys, OWN(writer), "exhausted", session, until=until)
+    _settings(keys, "subscription")
+    waiting = _session(keys, device)
+    assert _decide(keys, waiting, _now(keys), applied=True) == Order("subscription", "own", None, until, False)
+    with keys.hub.pool.connection() as connection:
+        offered = choice._own(connection, UUID(writer), OPUS, _now(keys), True)
+        assert (offered["available"], offered["until"]) == (False, format_time(until))
+    # the session that still runs on the refused record keeps its order: nothing else is allowed any more
+    _again(keys, kept, access.SETTING)
+    assert _current(keys, kept)[:3] == (1, "subscription", "own")
+    assert _switches(keys, kept) == []
+    # and the one that waits on it by an order its runner carried out runs on it as well: refused, it has no release
+    _again(keys, waiting)
+    assert _current(keys, waiting)[0] == 1
+
+
 def _observe(keys: Keys, session: str, status: str) -> str:
     """Push one observation of the session's current order; the effect the hub made of it."""
     seq = _current(keys, session)[0]
@@ -438,7 +485,12 @@ def test_a_session_that_stopped_gets_no_renewed_row(keys: Keys) -> None:
     for session in (kept, ended, moved):
         _mark(keys, OWN(writer), "blocked", session)
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", ended)
+    # one session left the subscription for DFX access: its task runs a model only DFX access serves (a session whose
+    # model the own subscription serves would be tried on it again - the block counts for the session on it alone)
     keys.execute("UPDATE hub.session_access SET kind = 'platform', source = NULL WHERE session_id = %s", moved)
+    keys.execute(
+        "UPDATE hub.task SET model_id = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)", DEEPSEEK, moved
+    )
     # a stored API key ends no block of the subscription, and any other kind of record is no model access
     assert sorted(_stored(keys, writer, "anthropic_api_key")) == sorted([kept, moved])
     assert _stored(keys, writer, "github") == []

@@ -55,6 +55,9 @@ free access:
 - a session with a required model (the task's model, ADR-641 section 2) takes only steps whose catalog allows it
   (`Reader.serves`) and counts, on the own subscription, the week of its model's family (ADR-641 section 6);
 - an own record the session's device cannot open (no `CK`) is not usable now: tried again after `RECHECK`;
+- an own subscription its provider refused (`401`/`403`, a block the hub keeps since ADR-818 section 6) is no access
+  only for the session that runs on it (`own_step`, `walk` with `on`, `_holds`): a start is tried on it as before,
+  because the runner's walk kept such a block for token files only (`_unblocked`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`): never an own access and never DFX access.
 
@@ -142,7 +145,8 @@ CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_k
 OWN, SHARED, FILE = "own", "shared", "file"
 MISSING, UNUSABLE, FREE, USED_UP = "missing", "unusable", "free", "used_up"
 REFUSED = "refused"
-"""The state of an own subscription its provider refused (`limits.BLOCKED`): no access until its record changes."""
+"""The state of an own subscription its provider refused (`limits.BLOCKED`): no access until its record changes for
+the session that runs on it - for every other session it counts as if it were not refused (`walk`, `_unblocked`)."""
 NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_released", "token", "blocked", "deferred"
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
 REASONS = (USED_UP, BLOCKED, DEFERRED, REFUSES_MODEL, TOKEN, NOT_RELEASED, NOT_ELIGIBLE, RUNNER_REFUSED)
@@ -219,8 +223,10 @@ def barred(settings: Settings, *, own: bool, pool_used_up: bool) -> frozenset[st
 class Step:
     """What the hub knows of the access of one step: `missing` (none), `unusable` (an own record the device cannot
     open, tried again at `until`), `refused` (an own subscription its provider refused: no access and no release
-    time until its record changes), `free`, or `used_up` until `until`. `source` and `key` name the access an order for
-    it carries (none for an own access and DFX access), `offered` a DFX access that would serve now."""
+    time until its record changes for the session that runs on it; `until` is then the release it would have without
+    the refusal, None for a free one - what every other session sees, `_unblocked`), `free`, or `used_up` until
+    `until`. `source` and `key` name the access an order for it carries (none for an own access and DFX access),
+    `offered` a DFX access that would serve now."""
 
     state: str
     source: str | None = None
@@ -253,21 +259,42 @@ def _take(out: Outcome, step: str, found: Step) -> bool:
     return found.state == USED_UP
 
 
-def walk(preference: str, settings: Settings, serves: Serves, look: Look, *, duplicate: bool = False) -> Outcome:
+def _unblocked(found: Step) -> Step:
+    """The access of a step as a session that does not run on it sees it: an own subscription its provider refused
+    (`refused`) is free, or used up until the release it has besides the refusal. The runner's walk kept the block
+    of a `401`/`403` for token files only, so a start was always tried on the owner's own subscription (ADR-818
+    section 2: the order between the kinds moved unchanged; `walk-vectors.json` holds that state); only the session
+    that got the refusal knows that its access cannot be used."""
+    if found.state != REFUSED:
+        return found
+    return Step(FREE) if found.until is None else Step(USED_UP, until=found.until)
+
+
+def walk(
+    preference: str,
+    settings: Settings,
+    serves: Serves,
+    look: Look,
+    *,
+    duplicate: bool = False,
+    on: str | None = None,
+) -> Outcome:
     """The steps of the preference in order until one has a free access (module docstring). `serves(step)`: the
     step's catalog allows the session's model; `look(step)`: its access; `duplicate`: the owner's own subscription
-    is already a subscription of one of the owner's organizations."""
+    is already a subscription of one of the owner's organizations; `on`: the own step whose access the session runs
+    on (None for a start and for a session on any other access) - only for that session an own subscription its
+    provider refused is no access (`_unblocked`)."""
     out = Outcome()
     own = pool_used_up = False
     for step in plan(preference):
         if step in OWN_STEPS:
             if step == "subscription" and duplicate:
                 continue  # it serves from the organization's subscriptions (HOT-39)
-            found = look(step)
+            found = look(step) if step == on else _unblocked(look(step))
             if found.state == MISSING:
                 continue
             own = True  # the owner belongs to `own` even when the required model needs another access
-            if serves(step):
+            if serves(step) and found.state != REFUSED:
                 _take(out, step, found)
         elif not serves(step):
             continue
@@ -679,7 +706,9 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     """The owner's own access of a step (module docstring): the subscription is used up by the rule of "My
     subscriptions" with its latest limit and the limit the hub keeps centrally (`quotas.own_release`), for a required
     model with the week of its family, and while it refused the session's model (`limits`, HOT-26); an API key never
-    is. A record the runner of the device refused (`limits.refuse`) is not usable there while the refusal holds.
+    is. A record the runner of the device refused (`limits.refuse`) is not usable there while the refusal holds. A
+    subscription its provider refused (`401`/`403`, `limits.BLOCKED`) is `refused`, with the release it has besides
+    that: the walk takes it as no access only for the session that runs on it (`walk`, `on`).
     `model`: the model the session runs on a subscription (`Reader.model`, None: the subscription's default) - the
     one check of the model for the owner's own subscription and for the organization's (`Scope.model`)."""
     if not has_record(connection, facts.owner, CREDENTIAL[step]):
@@ -692,22 +721,24 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         return Step(UNUSABLE, until=barred_until)
     if step == "api_key":
         return Step(FREE)
-    held = limits.of(connection, own, facts.now)
-    if held is not None and held.kind == limits.BLOCKED:
-        # its provider refused the record (`401`/`403`): no access, and no release time, until the record changes
-        return Step(REFUSED)
     reading = reading_of(connection, facts.owner, facts.owner, True)
     windows = [] if reading is None else reading["windows"]
     week = quotas.model_family(model) if facts.required and model is not None else None
-    release = quotas.own_release(connection, facts.owner, windows, facts.now, family=week)
-    key = limits.own_key(facts.owner)
+    # the release besides a block: a block has none, and it counts only for the session that runs on the record
+    release = quotas.own_release(connection, facts.owner, windows, facts.now, family=week, blocked=False)
+    held = limits.active(connection, [own], facts.now).get(own, [])
     refused = [
         limit.until
-        for limit in limits.active(connection, [key], facts.now).get(key, [])
+        for limit in held
         if limit.kind == limits.REFUSED_MODEL and limit.model == model and limit.until is not None
     ]
     ends = [*([] if release is None else [release]), *refused]
-    return Step(USED_UP, until=max(ends)) if ends else Step(FREE)
+    until = max(ends) if ends else None
+    if any(limit.kind == limits.BLOCKED for limit in held):
+        # its provider refused the record (`401`/`403`): no access, and no release time, until the record changes -
+        # for the session that got the refusal; a start is tried on it (`_unblocked`)
+        return Step(REFUSED, until=until)
+    return Step(FREE) if until is None else Step(USED_UP, until=until)
 
 
 def platform_step(connection: Connection, facts: Facts) -> Step:
@@ -1018,7 +1049,7 @@ def _judge(
     else:
         duplicate = facts.owner in duplicate_owners(connection, [facts.owner])
         out = _staying(reader, runs, duplicate) or walk(
-            facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate
+            facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate, on=_on(runs)
         )
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted)
@@ -1103,6 +1134,15 @@ def _running(
     return None, None
 
 
+def _on(current: Sequence[Any] | None) -> str | None:
+    """The own step whose access a session runs on by its current order `(kind, source, key, wait, applied)`, also
+    while it waits on it; None without an order a runner carried out and for a session on a subscription of the
+    organization or on DFX access (`walk`, `on`)."""
+    if current is None or not current[4] or current[1] != OWN:
+        return None
+    return str(current[0])
+
+
 def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> Outcome | None:
     """The walk that keeps a running session on the access it runs on (ADR-818 section 6: a session is moved only
     when its access must change; ADR-081 section 4: no flapping, a running session is never moved back): the walk
@@ -1115,11 +1155,14 @@ def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> 
     step = OPERATOR if current[1] in (SHARED, FILE) else current[0]
 
     def look(asked: str) -> Step:
-        found = reader.look(asked)
-        return Step(USED_UP) if asked != step and found.state == FREE else found
+        if asked == step:
+            return reader.look(asked)
+        # an own subscription its provider refused is free for a session that does not run on it: not taken either
+        found = _unblocked(reader.look(asked))
+        return Step(USED_UP) if found.state == FREE else found
 
     facts = reader.facts
-    out = walk(facts.preference, facts.settings, reader.serves, look, duplicate=duplicate)
+    out = walk(facts.preference, facts.settings, reader.serves, look, duplicate=duplicate, on=_on(current))
     return out if out.found is not None and out.found[0] == step else None
 
 

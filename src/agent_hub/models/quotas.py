@@ -173,15 +173,21 @@ def own_release(
     *,
     fable: bool = False,
     family: str | None = None,
+    blocked: bool = True,
 ) -> datetime | None:
     """The release of the caller's own subscription by the rule of `subscription_state` with its latest limit (None
     while it is usable); `family` counts the week of that model family (ADR-641 section 6). The limit the hub keeps
-    centrally for it (`agent_hub.models.limits`, ADR-818 section 6: a streak of `429` answers of its sessions) counts
-    like the one its measuring device reported: the later release of both."""
+    centrally for it (`agent_hub.models.limits`, ADR-818 section 6: a streak of `429` answers of its sessions, a
+    `401`/`403` that blocks it) counts like the one its measuring device reported: the later release of both.
+    Without `blocked` a block of the record does not count: that is the question of a new start, which is tried on a
+    record its provider refused as before ADR-818 (`agent_hub.models.access.own_step`) - "My subscriptions" shows
+    the block."""
     limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
     until = None if limit is None else limit[0]
     found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]
-    central = limits.of(connection, limits.own_key(user), now)
+    key = limits.own_key(user)
+    held = limits.active(connection, [key], now).get(key, [])
+    central = limits.state([item for item in held if blocked or item.kind != limits.BLOCKED])
     if central is not None:
         found.append(subscription_state(windows, now, limited=True, until=central.until, fable=fable, family=family))
     releases = [release for release in found if release is not None]
