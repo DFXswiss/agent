@@ -1,6 +1,6 @@
 # Runner logic inventory: additions for the Telegram bridge
 
-After the inventory was read, `develop` added the Telegram channel of the hosted orchestrator (#706, ADR-706): the package `src/agent_runner/telegram/` with 13 files and about 3 200 lines. All 13 files were read completely, together with ADR-706 and ADR-820 sections 2-3. The package runs on the device that serves a user's hosted orchestrator; it polls the Bot API, admits and hands over texts, links accounts and mirrors the answers. ADR-706 itself records it as an open deviation from ADR-538. Line numbers refer to `develop` at f6e0f80.
+After the inventory was read, `develop` added the Telegram channel of the hosted orchestrator (#706, ADR-706): the package `src/agent_runner/telegram/` with 13 files and about 3 200 lines. All 13 files were read completely, together with ADR-706 and ADR-820 sections 2-3. The package runs on the device that serves a user's hosted orchestrator; it polls the Bot API, admits and hands over texts, links accounts and mirrors the answers. ADR-706 itself records it as an open deviation from ADR-538. Line numbers refer to `develop` ffdd2a3 (the package is the same at f6e0f80, where it was read).
 
 ## Modules
 

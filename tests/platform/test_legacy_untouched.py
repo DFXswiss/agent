@@ -15,7 +15,7 @@ of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the leg
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
 ADR-657), the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
 (`ORDERED_IMPORT_FILES`), and `REVIEW.md`, where the owner's general rules become review defects (`ORDERED_RULE_FILES`,
-for example E-62, E-66 and E-69).
+for example E-62, E-66 and E-70).
 """
 
 from __future__ import annotations
@@ -188,7 +188,7 @@ GUARDED_WORKFLOWS = {
 ORDERED_RELEASE_WORKFLOWS = frozenset({RELEASE_PR_WORKFLOW})
 ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
 # The review rules of the repository: every general rule of the owner that makes its break a review defect is written
-# there (KONZEPT E-62, E-66, E-69: "`CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund").
+# there (KONZEPT E-62, E-66, E-70: "`CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund").
 ORDERED_RULE_FILES = frozenset({"REVIEW.md"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
