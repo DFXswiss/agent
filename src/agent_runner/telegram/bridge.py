@@ -36,7 +36,9 @@ fixed "not running" text (ADR-706 section 10).
 
 - the **poller** (`poll_once`): the record for one pass (`telegram.bot.opened`: the body only inside it); a new record
   version or another record (another ID, also at version 1) starts at `unchecked`, not `served` and with no version
-  confirmed (another bot also starts its update offset at 0); `getMe` first (after every start and
+  confirmed (another bot also starts its update offset at 0, and an answer of only update IDs below the offset -
+  Telegram numbered the updates afresh after a week without one - restarts it at the lowest of them, `_renumbered`);
+  `getMe` first (after every start and
   every new record): another `id` than the record's `bot_id` is `mismatch` and nothing is polled, the record's bot is
   `ok`; then the hub's check (`serving`) and one long poll `getUpdates(offset, POLL_TIMEOUT_S)`. Every update is
   handled in order (`telegram.inbound.handle`) and its offset confirmed (`telegram_poll.update_offset`, the next
@@ -62,7 +64,8 @@ than its own with `409 version_conflict`, and the row stops being `served` until
 device then fetches the record, `_fetch_newer`, which catches up a link write it never learned of) - goes
 to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the last report, once after every start of the
 daemon and before every poll (`serving`) - never while `unchecked`, the hub's own state until a device reports and
-again after a new record version of the same bot written by the owner or a link (a `CK` rotation keeps the hub's state;
+again after a new record version of the same bot written by the owner or a link (a `CK` rotation keeps the hub's state,
+unless it deletes a record whose version a removed device wrote;
 this row starts every new version at `unchecked` all the same), never while the row belongs to another record or
 version than the cached one (`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed
 (`store.Poll.confirmed_version`), and from `report` never for a retired owner (`serving` asks for it); metadata only,
@@ -119,6 +122,9 @@ SENDING = "telegram_sending"
 COUNTED = "telegram_counted"
 """The attribute of the daemon's context that holds, per owner, when the hub last took higher counters of this device
 (`outgoing`, on the host's monotonic clock)."""
+REFUSED_FETCHES = "telegram_refused_fetches"
+"""The attribute of the daemon's context that holds, per owner, the record whose fetch after a refused status the cache
+refused (`_fetch_newer`)."""
 SENT, REFUSED, UNREACHABLE = "sent", "refused", "unreachable"
 """The outcomes of one status report to the hub (`_send_status`)."""
 
@@ -329,7 +335,8 @@ async def _pass(
 def _renumbered(answer: list[dict[str, Any]], offset: int) -> bool:
     """Telegram numbered the bot's updates afresh (after a week without an update the next ID is chosen at random): a
     non-empty answer of only IDs below the stored offset - `getUpdates(offset)` returns no other update of the current
-    numbering (`store.renumbered`)."""
+    numbering (`store.renumbered`). Telegram returns such updates for an offset more than ten above its last ID; new IDs
+    within ten below the stored offset it takes as confirmed, a chance of about one in 10^8 that no device can see."""
     return bool(answer) and all(int(item["update_id"]) < offset for item in answer)
 
 
@@ -500,7 +507,7 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
                 retired = await store.retire(conn, poll, following(found, poll.session_id))
         if refusal.status not in RETIRING:
             if refusal.code == "version_conflict":
-                await _fetch_newer(context, owner)
+                await _fetch_newer(context, poll)
             return REFUSED
         if not retired:  # the row moved on meanwhile: the `403` was for a session or record it no longer names
             inbound.log_line(context, f"status_stale owner={owner}")
@@ -518,16 +525,38 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     return SENT
 
 
-async def _fetch_newer(context: Any, owner: str) -> None:
+def _refused_fetches(context: Any) -> dict[str, tuple[str | None, int | None]]:
+    """Per owner the record (ID, version of the row) whose fetch the cache refused (`REFUSED_FETCHES`), in this
+    daemon's memory."""
+    found = getattr(context, REFUSED_FETCHES, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, REFUSED_FETCHES, found)
+    return cast(dict[str, tuple[str | None, int | None]], found)
+
+
+async def _fetch_newer(context: Any, poll: store.Poll) -> None:
     """The hub holds another version of the record than the row's (`409 version_conflict`, `record_outdated`): fetch
     it, so the next pass works with the hub's version (`_with_record` checks it with `getMe`, and its status names it).
     The hub sends the writing device no change notice of its own write, so a link write whose answer was lost (every
     attempt of `linking._send` unanswered, a cancellation or a crash after the hub stored it) would otherwise leave the
-    device one version behind for good. A failed fetch is logged; the next refused status fetches again."""
+    device one version behind for good. A fetch the hub or the network let fail is logged and tried again at the next
+    refused status; one the cache refuses (`RecordRefused`: a lower version under another ID, which its rollback guard
+    keeps out, or a record it cannot verify; audited once by the cache) is not tried again while the row names the same
+    record and version, so a refusal that persists never audits every pass."""
+    owner, row = poll.owner_id, (poll.record_id, poll.record_version)
+    refused = _refused_fetches(context)
+    if refused.get(owner) == row:
+        return
     try:
         await cache.fetch(context, owner, bot.KIND)
-    except (HubRefusal, HubTransportError, RecordRefused, CredentialUnavailable) as error:
+    except RecordRefused as error:
+        refused[owner] = row
         inbound.log_line(context, f"record_fetch_failed owner={owner} error={type(error).__name__}")
+    except (HubRefusal, HubTransportError, CredentialUnavailable) as error:
+        inbound.log_line(context, f"record_fetch_failed owner={owner} error={type(error).__name__}")
+    else:
+        refused.pop(owner, None)
 
 
 async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, store.Poll] | None:
@@ -594,8 +623,9 @@ class Bridge:
 
     async def stop(self, owner: str) -> None:
         """End the owner's tasks and forget what this daemon learned for the owner: a later start checks the token with
-        `getMe` again, sends the status once at its first pass (`report` with `force`) and holds no higher counters for
-        a window of the former service (`_counted`, as after a start of the daemon)."""
+        `getMe` again, sends the status once at its first pass (`report` with `force`), holds no higher counters for
+        a window of the former service (`_counted`, as after a start of the daemon) and tries a refused fetch once more
+        (`_refused_fetches`)."""
         found = self.tasks.pop(owner, [])
         for task in found:
             task.cancel()
@@ -603,6 +633,7 @@ class Bridge:
         self.checked.pop(owner, None)
         self.reported.discard(owner)
         _counted(self.context).pop(owner, None)
+        _refused_fetches(self.context).pop(owner, None)
 
     async def poll_pass(self, owner: str, backoff: Backoff) -> float:
         return await poll_once(self.context, owner, backoff, self.checked)

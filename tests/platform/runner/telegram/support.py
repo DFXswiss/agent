@@ -103,7 +103,8 @@ class FakeBot:
     """Telegram numbered the pending updates afresh (no update for a week: the next ID is chosen at random, also below
     the IDs before): an offset beyond the new numbering (above every pending update and the one after the highest)
     confirms none of them, and they are returned all the same, until a request's offset falls within the new
-    numbering."""
+    numbering. Simplified: the Bot API server returns them only for an offset more than ten above its last ID and
+    takes them as confirmed in between (`bridge._renumbered`); the tests use offsets far above."""
 
 
 @dataclass

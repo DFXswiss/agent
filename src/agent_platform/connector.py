@@ -53,7 +53,7 @@ PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, UNSUPPORTED_VERSION = -
 # commands that take a secret the user enters themselves (`USERS_OWN`).
 USERS_OWN = (["telegram", "connect"],)
 """Commands only the user runs, in their own terminal or as the web's step: `telegram connect` takes the bot token,
-which never enters a conversation (E-69, ADR-706 sections 2 and 8), so a token pasted into the chat never reaches the
+which never enters a conversation (E-69, ADR-706 sections 2, 7 and 8), so a token pasted into the chat never reaches the
 tool through the model; refused with the reason `users_own_command`."""
 REFUSED = (["mcp"], ["install-connector"], ["claude", "watch"], ["telegram-prompt"], *USERS_OWN)
 INSTRUCTIONS = (

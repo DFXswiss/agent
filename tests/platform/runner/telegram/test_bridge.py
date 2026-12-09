@@ -774,6 +774,33 @@ def test_a_renumbering_of_the_update_ids_restarts_the_offset(store_dsn: str, mon
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_fetch_the_cache_refuses_after_a_refused_status_is_not_repeated(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub holds a lower version under another ID (a disconnect and a new connection the device never saw), which
+    the cache's rollback guard refuses (`RecordRefused`, audited once): every status of the row's record is refused
+    with `409 version_conflict`, but the fetch is not tried again while the row names that record and version, so the
+    refusal is audited once, not every pass; another bridge start tries once again."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record(version=3)
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        assert await poll(rig) == 0.0
+        rig.hub.records[(ALICE, bot.KIND)] = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=1)
+        for _ in range(3):
+            assert await poll(rig) == bridge.IDLE_S
+        assert rig.env.log().count("record_refused owner=") == 1
+        assert rig.env.log().count("record_fetch_failed owner=") == 1
+        assert ALICE in bridge._refused_fetches(rig.context)
+        found = bridge.Bridge(rig.context)
+        await found.stop(ALICE)
+        assert ALICE not in bridge._refused_fetches(rig.context)
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_without_the_hubs_word_nothing_is_polled(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Nobody serves (`404`: no open hosted orchestrator, or its newest session has no device yet) or the hub cannot be
     reached: the poll is skipped (the wait, or the backoff), nothing is retired, and the next pass asks again."""

@@ -2296,7 +2296,8 @@ and loaded lazily inside the page's `ChunkBoundary`:
 
 The chat marks prompts that came over Telegram (§5.2). The stored credentials (§8.2) name the bot only, with a link to
 this section instead of "Delete". Nothing else of the app shows the bot. The user's agent does the same with
-`agent-platform telegram status|connect|link|unlink|disconnect` (11-agent-access.md §8.4).
+`agent-platform telegram status|link|unlink|disconnect`; `telegram connect` is the user's own command in their own
+terminal, which the agent never runs (11-agent-access.md §8.4).
 
 ## 9. Monitoring and audit
 

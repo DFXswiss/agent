@@ -76,9 +76,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
   row keeps the state it had; a new version with the same bot sets the row's state `unchecked` again (a new token
   or a link: the device checks it once more; the claim stays; a `CK` rotation keeps the token and the state). A `CK`
-  rotation in the browser drops, as for every record, a version a device wrote (the link) whose device was removed
-  (`web/src/core/credentials/rotation.ts`, the existing rule): the bot is then gone, and the user connects it and links
-  the accounts again. The
+  rotation in the browser deletes, as for every record, a record whose current version a device wrote (the link) when
+  that device was removed (`web/src/core/credentials/rotation.ts`, the existing rule): the bot is then gone, and the
+  user connects it and links the accounts again. The
   state and counters of the row not removed follow each report of the serving device
   (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change of the state,
   the claim, the reporting device or the counters audited as `telegram.status`: every report that replaces the
@@ -183,8 +183,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   start at 0 as well, as the hub's row of that bot does. After a week without an update Telegram chooses the next
   update ID at random, also below the offset the device stored, and returns those updates for the former offset: an
   answer of only such IDs starts the offset again at the lowest one and drops the update rows of the former numbering,
-  so no update is dropped for good (a new update with a former ID still gets another event ID: the message date is its
-  time part).
+  so the updates are not dropped for good (only new IDs within ten below the former offset Telegram itself takes as
+  confirmed, a chance of about one in 10^8; a new update with a former ID still gets another event ID: the message date
+  is its time part).
 - For such a text the runner resumes a paused orchestrator session (by the existing resume path, under the delivery's
   lock with the session read again there, so a session a delivery or a wake resumed meanwhile is not resumed twice;
   the update waits meanwhile) and then hands the text to the guest. A resume that answers `retry` (the guest not
@@ -273,7 +274,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   arrived (the only text once a hand-over of the update had an unknown outcome, §4); the message was not delivered –
   send it again later; some answers could not be delivered and are in the
   web (§5); the link failed - request a new code (to the sender of the right code when the record could not be
-  written, §3). A sender who is not linked, a group, a channel or a bot gets no answer at all (counted `refused`).
+  written, §3; when the hub stored a write whose answer the device never got, the account is linked all the same, as
+  the section "Telegram" and `telegram status` show once the device caught the record up, §6). A sender who is not linked, a group, a channel or a bot gets no answer at all (counted `refused`).
 - Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: the
   clients of one bot share one pause (in the runner's memory, per owner and bot), none of them calls Telegram
   meanwhile, and the poller ends its batch before the next update. The pause loses no fixed text: while it holds, an
@@ -306,7 +308,7 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   `mismatch` (the hub shows `unchecked` until a device reports, and again after each new version of the record with
   the same bot written through `PUT /v1/me/credentials/telegram_bot` or the device write of a link, with `state_at` and
   audited, so a reconnect never shows the old `token_revoked`; a `CK` rotation (`records.rotate`) keeps the token and
-  the state); `ok` claims the bot when its `bot_id` is the stored one (another
+  the state, unless it deletes the record because a removed device wrote its version, §2); `ok` claims the bot when its `bot_id` is the stored one (another
   one is stored as the state `mismatch`, releases the claim and is refused: the owner's write named another bot than
   its token's; the same mismatch again changes and audits nothing), `token_revoked` and
   `mismatch` release the claim (§2). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
@@ -386,6 +388,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 - [ADR-082](082-agent-own-identity.md) §9.14: the agent tool's `credentials.read_record` admits, for the kind
   `telegram_bot` only, a device entitled to the user's `CK` as author (the device that links a Telegram account
   writes that record's next version, §3); every other kind keeps the rule of §9.14 (its addendum names this).
+- [ADR-642](642-every-view-in-one-place.md) §2: the page "Connections" also holds the section "Telegram" (§7), the
+  one place of the user's bot (an amendment note there).
 - [ADR-538](538-a-runner-is-only-hardware.md): not amended; see "Deviation from E-62 / ADR-538 (open owner
   decision)".
 - [E-57](../KONZEPT.md#e-57): E-57 not amended; it calls the business agent's daily mail the only written exception

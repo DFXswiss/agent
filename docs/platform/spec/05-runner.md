@@ -319,7 +319,7 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh` and,
    when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
-8. Telegram (ADR-706, §17.8; order 75): on the device of the newest main session of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
+8. Telegram (ADR-706, §17.8; order 75, after `model` of the same order: steps of one order run by name): on the device of the newest main session of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
    bridge of its owner's `telegram_bot` record; the polling itself runs outside the reconcile run.
 9. Catch-up (§2.5; order 80).
 
@@ -3690,7 +3690,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    update ID at random, also below the stored offset, and returns those updates for the former offset: a non-empty
    answer of only IDs below `update_offset` is such a renumbering, so the offset starts again at the lowest ID returned
    and the `telegram_update` rows of the former numbering are dropped (`store.renumbered`) - the updates are handled,
-   never dropped for good, and a pass never ends at once on an answer it settled nothing of. A link (below)
+   not dropped for good (only new IDs within ten below the former offset Telegram itself takes as confirmed, a chance of
+   about one in 10^8), and a pass never ends at once on an answer it settled nothing of. A link (below)
    ends the batch as well: the rest is judged at the next pass with the record that names the new account. The
    version and ID of the record the link wrote are kept (`telegram_poll.linked_version`, `linked_record`); while the
    cached record is that record at an older version (its re-read after the write failed, and the hub sends the writing
