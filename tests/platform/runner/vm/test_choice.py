@@ -18,6 +18,7 @@ from agent_runner.admission import CpuSample
 from agent_runner.errors import RunnerError
 from agent_runner.vm import records
 from agent_runner.vm.capacity import Usage
+from agent_runner.vm.hostload import CpuTicks, HostLoad
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
 from agent_runner.vm.room import Room
@@ -312,6 +313,34 @@ def test_a_busy_cpu_is_measured_and_reported_and_takes_no_slot(harness: Harness)
     # a heartbeat without a measurement carries neither figure (both or neither)
     assert not {"cpu_use_pct", "memory_use_pct"} & set(calm)
     assert {key: value for key, value in report.items() if key not in ("cpu_use_pct", "memory_use_pct")} == calm
+
+
+def test_an_early_heartbeat_reads_no_counters_and_the_regular_one_covers_its_whole_period(harness: Harness) -> None:
+    """ADR-819 section 2: the device measures with its regular heartbeat, every 15 s. The report of an early heartbeat
+    (`measure` False) carries no measurement and does not read the CPU counters, so the next regular one still takes
+    the difference to the previous regular reading - the whole 15 s, not the fraction since the early heartbeat."""
+    harness.add_golden()
+    readings = [CpuTicks(idle=1000, total=2000), CpuTicks(idle=1600, total=3500)]
+    read: list[CpuTicks] = []
+
+    def cpu() -> CpuTicks:
+        read.append(readings[len(read)])
+        return read[-1]
+
+    async def body(manager: VmManager) -> Any:
+        manager.env.host_load = HostLoad(cpu=cpu, memory=lambda: 37, platform="linux").measure
+        first = await manager.report()  # the first regular heartbeat: a reading, no figure yet
+        early = await manager.report(measure=False)
+        return first, early, len(read), await manager.report()
+
+    first, early, read_before, regular = harness.run(rows_only(body), reconcile=False)
+    keys = {"cpu_use_pct", "memory_use_pct"}
+    assert not keys & set(first)
+    assert (early, read_before) == (first, 1)
+    # 1500 ticks since the previous regular reading, 600 of them idle: 60 % busy
+    assert {key: regular[key] for key in keys} == {"cpu_use_pct": 60, "memory_use_pct": 37}
+    assert {key: value for key, value in regular.items() if key not in keys} == first
+    assert len(read) == 2
 
 
 def test_a_device_with_waiting_work_vms_reports_their_ram_beside_the_free_ram(harness: Harness) -> None:

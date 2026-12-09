@@ -391,18 +391,24 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
                     "SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq"
                 )
                 items = [outbox.open_item(key, seq, kind, bytes(blob)) for seq, kind, blob in await cursor.fetchall()]
-            return (
-                unenrolled,
-                (pusher.notified, ws.beats),
-                items,
-                row,
-                await heartbeat.capacity(ctx),
-                await heartbeat.vms(ctx),
-            )
+            first = await heartbeat.capacity(ctx)
+
+            def measure(physical_mib: int, _used_mib: int | None) -> dict[str, int]:
+                measured.append(physical_mib)
+                return {"cpu_use_pct": 12, "memory_use_pct": 34}
+
+            manager.env.host_load = measure
+            timed = (await heartbeat.capacity(ctx, False), len(measured), await heartbeat.capacity(ctx, True))
+            return (unenrolled, (pusher.notified, ws.beats), items, row, first, await heartbeat.vms(ctx), timed)
         finally:
             await db.close()
 
-    unenrolled, notified, items, row, capacity, vms = asyncio.run(body())
+    measured: list[int] = []
+    unenrolled, notified, items, row, capacity, vms, (early, asked_early, regular) = asyncio.run(body())
+    # an early heartbeat measures nothing and does not read the counters; the regular one carries the measurement
+    assert (early, asked_early) == (capacity, 0)
+    assert regular == {**capacity, "cpu_use_pct": 12, "memory_use_pct": 34}
+    assert measured == [32768 + 4 * 8400]
     assert "runner.vm.state body=" in unenrolled
     assert [item["state"] for item in items] == ["assigning", "running"]
     assert items[-1]["vm_id"] == row.id
@@ -423,6 +429,8 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
     assert vms == [{"vm_id": row.id, "state": "running"}]
     sections = extensions.heartbeat_sections()
     assert (sections["capacity"].provide, sections["vms"].provide) == (heartbeat.capacity, heartbeat.vms)
+    # only the capacity is told whether the heartbeat is the regular one (it measures the load with that one only)
+    assert (sections["capacity"].timed, sections["vms"].timed) == (True, False)
 
 
 def test_the_usage_of_other_areas_is_summed_and_checked() -> None:

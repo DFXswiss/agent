@@ -360,14 +360,18 @@ class VmManager:
     async def capacity(self) -> Capacity:
         return await self.env.capacity(self.pool.filling + self.reserved)
 
-    async def report(self) -> dict[str, object]:
+    async def report(self, *, measure: bool = True) -> dict[str, object]:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
         section 2 (`cpus` and `disk_free_mib` only when known), every input of the capacity warning - the memory free
         for a new VM, the really free memory, the promise and its bound, and the queue
         (contracts/changes/CAPACITY-STATE.md) - and the load measurement of the device (`cpu_use_pct` and
         `memory_use_pct`, both or neither; `vm.hostload`, ADR-819, contracts/changes/E-69.md); no free slot without a
         ready golden and a VM. The runner only measures and reports: it compares neither figure with a bound, and the
-        free slots say what the RAM holds, whatever the CPU."""
+        free slots say what the RAM holds, whatever the CPU.
+
+        `measure` False (an early heartbeat, `vm.heartbeat.capacity`): no load measurement, and the CPU counters are
+        not read - the device measures with its regular heartbeat every 15 s, so the next measurement still covers
+        the whole 15 s since the previous one."""
         env = self.env
         admission = env.admission
         capacity = await env.capacity(self.pool.filling + self.reserved)
@@ -391,11 +395,12 @@ class VmManager:
             "memory_promise_max_mib": capacity.promise_max_mib,
             "memory_queued_mib": admission.queued_mib(),
             "vms_queued": admission.queued(),
-            # the real CPU use since the previous heartbeat and the RAM use of the whole device: the two figures the
-            # hub computes the device's load score from (the capacity above just probed the memory, so the reading
-            # is this heartbeat's; a failed probe gives no measurement)
-            **env.host_load(env.physical_mib(), env.measured_now_mib()),
         }  # no `sessions_per_vm` / `vms_max`: there are no fixed numbers any more (a hub reads absent as none)
+        if measure:
+            # the real CPU use since the previous regular heartbeat and the RAM use of the whole device: the two
+            # figures the hub computes the device's load score from (the capacity above just probed the memory, so
+            # the reading is this heartbeat's; a failed probe gives no measurement)
+            report.update(env.host_load(env.physical_mib(), env.measured_now_mib()))
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
                 report[name] = value

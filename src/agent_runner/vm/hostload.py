@@ -1,6 +1,7 @@
 """The load of the runner device for the hub's load score (ADR-819 section 2, rule E-69; 05-runner.md section 3.4).
 
-The runner measures two figures of the whole device and reports them in every heartbeat
+The runner measures two figures of the whole device and reports them in every regular heartbeat - the one of the 15 s
+period, never one sent early for a VM change, which reads no counters and carries no measurement
 (`vm.lifecycle.VmManager.report`, `cpu_use_pct` and `memory_use_pct` of the capacity). It only measures and reports
 (E-62): the hub computes the score from them, stores it and orders the devices by it; the runner compares the figures
 with nothing.

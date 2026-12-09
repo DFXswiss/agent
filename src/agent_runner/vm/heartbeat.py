@@ -2,7 +2,8 @@
 
 - `capacity`: `{vm_memory_budget_mib, vm_memory_used_mib, vm_slots_total, vm_slots_free, pool_ready}` of the shared
   `VmManager` (VMs being cloned or restarted count as used) plus the counters, settings and features of ADR-075
-  section 2 (`VmManager.report`).
+  section 2 (`VmManager.report`), and with the regular heartbeat of the 15 s period the load measurement of the
+  device (`cpu_use_pct`, `memory_use_pct`; ADR-819 section 2). An early heartbeat (`WsClient.beat_soon`) carries none.
 - `vms`: `[{vm_id, state}]` of every VM that is not deleted, oldest first (all of them, ADR-088 section 3:
   `sync.ws.split_heartbeat` spreads a long list over several frames).
 """
@@ -16,8 +17,10 @@ from agent_runner.vm import records
 from agent_runner.vm.tasks import manager_for
 
 
-async def capacity(context: Any) -> dict[str, object]:
-    return await manager_for(context).report()
+async def capacity(context: Any, regular: bool = True) -> dict[str, object]:
+    """The capacity of a heartbeat; the load of the device is measured with the regular one only (`regular`, ADR-819
+    section 2), an early heartbeat carries no measurement."""
+    return await manager_for(context).report(measure=regular)
 
 
 async def vms(context: Any) -> list[dict[str, str]]:
@@ -25,4 +28,4 @@ async def vms(context: Any) -> list[dict[str, str]]:
     return [{"vm_id": row.id, "state": row.state} for row in rows]
 
 
-SECTIONS = [HeartbeatSection("capacity", capacity), HeartbeatSection("vms", vms)]
+SECTIONS = [HeartbeatSection("capacity", capacity, timed=True), HeartbeatSection("vms", vms)]
