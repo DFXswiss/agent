@@ -386,8 +386,13 @@ export function TelegramView() {
   const reason = useReason();
   const time = useTime();
   const [state, setState] = useState<State>({ kind: 'loading', previous: null });
+  // a reload while one still reads keeps the section it shows (its flows and outcomes stay mounted)
   const reload = useCallback(
-    () => setState((current) => ({ kind: 'loading', previous: current.kind === 'ready' ? current : null })),
+    () =>
+      setState((current) => ({
+        kind: 'loading',
+        previous: current.kind === 'ready' ? current : current.kind === 'loading' ? current.previous : null,
+      })),
     [],
   );
   useEffect(() => {

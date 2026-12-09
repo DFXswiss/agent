@@ -28,8 +28,9 @@ import {
 import { mount } from './chat-world';
 
 const SECRET = TOKEN.split(':')[1]!;
-/** The hub's expiry of a link request (15 minutes from now): the flow counts down to it, never to a window of its own. */
-const EXPIRES = new Date(Date.now() + 900_000).toISOString();
+/** The hub's expiry of a link request (10 minutes from now, the window `TTL_BY_KIND` of the hub and `EXPIRY_BY_KIND` of
+ *  the runner give `telegram.link`): the flow counts down to it, never to a window of its own. */
+const EXPIRES = new Date(Date.now() + 600_000).toISOString();
 
 interface Sent {
   id: string;
@@ -257,9 +258,9 @@ describe('TelegramView', () => {
     // the expiry is the hub's `expires_at` of the request, shown once its view was read, with the countdown of
     // GitHub's device code
     const expires = await within(flow).findByTestId('tglink.expires');
-    expect(expires).toHaveTextContent(/^The code expires in 1[45]:\d\d\.$/);
+    expect(expires).toHaveTextContent(/^The code expires in (?:9|10):\d\d\.$/);
     expect(expires).toHaveAttribute('data-expired', 'false');
-    expect(within(flow).getByTestId('tglink.announce')).toHaveTextContent('The code expires in less than 15 min.');
+    expect(within(flow).getByTestId('tglink.announce')).toHaveTextContent('The code expires in less than 10 min.');
     expect(d.sent[0]!.posted).toMatchObject({ envelope: { header: { kind: 'telegram.link', device: t.device.id } } });
     expect(JSON.stringify(d.sent[0]!.posted)).not.toContain(code);
     // a failed read of the request is said and read again on the next hint
@@ -283,6 +284,45 @@ describe('TelegramView', () => {
     expect(screen.queryByTestId('tglink')).toBeNull();
     expect(screen.getByTestId('telegram.link')).toBeVisible();
     expect(d.sent).toHaveLength(1);
+  });
+
+  it('keeps the section and the outcome of the flow through a second reload while the first one reads', async () => {
+    const { t, hub, d } = await page({
+      seed: async (h, w) => {
+        await h.seed(botBody({ accounts: [account(7)] }), { author: w.device });
+        h.hosted = orchestrator(w, 'running', w.device.id);
+      },
+    });
+    fireEvent.click(await screen.findByTestId('telegram.link'));
+    await screen.findByTestId('tglink.waiting');
+    // from now on the hub's state of the bot answers only when the test lets it go: a reload stays in its read
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    t.client.on('GET /v1/me/telegram', async () => {
+      asked += 1;
+      await held;
+      return hub.status;
+    });
+    // the link is done: the first reload starts and waits for the bot's state
+    await hub.seed(botBody({ accounts: [account(7), account(42)] }), { author: t.device, version: 2 });
+    await d.respond(0, { step: 'done' });
+    expect(await screen.findByTestId('tglink.done')).toBeVisible();
+    await waitFor(() => expect(asked).toBe(1));
+    // a Remove that finishes before that read ends reloads a second time
+    fireEvent.click(screen.getByTestId('telegram.account.7.remove'));
+    await waitFor(() => expect(asked).toBe(2));
+    expect(hub.stored!.version).toBe(3);
+    // the section keeps what it showed: no "loading" in its place, the flow and its outcome stay
+    expect(screen.queryByTestId('telegram.reading')).toBeNull();
+    expect(screen.getByTestId('telegram.bot')).toBeVisible();
+    expect(screen.getByTestId('tglink.done')).toHaveTextContent('The Telegram account is linked.');
+    release();
+    await waitFor(() => expect(screen.queryByTestId('telegram.account.7')).toBeNull());
+    expect(screen.getByTestId('telegram.account.42')).toHaveTextContent('Telegram user 42');
+    expect(screen.getByTestId('tglink.done')).toBeVisible();
   });
 
   it('keeps the flow of the tenth account open until it is closed, then offers no further link', async () => {
