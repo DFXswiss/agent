@@ -183,6 +183,8 @@ describe('bottom navigation', () => {
     expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.work')).toBeNull();
     expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');
+    // its label is the area `securitynav` of the first load; the texts of the page itself are added lazily
+    expect(within(sheet).getByTestId('shell.more.security')).toHaveTextContent('Security');
     // the settings are the account entry of the header on every width, not an item of "More" (ADR-765)
     expect(within(sheet).queryByTestId('shell.more.settings')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.account')).toBeNull();

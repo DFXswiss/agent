@@ -58,6 +58,40 @@ DEFAULT_UPSTREAM_ANTHROPIC = "https://api.anthropic.com"
 ATTRIBUTE = "model_provisions"
 OPERATOR = "operator"
 """The access label of a subscription of the organization (reported as the access kind `subscription`)."""
+CLAUDE, OPENROUTER = "claude", "openrouter"
+FAMILY_OF = {"subscription": CLAUDE, "api_key": CLAUDE, OPERATOR: CLAUDE, "platform": OPENROUTER}
+"""The provider family of each label and access kind (ADR-791): the owner's subscription and API key and the
+organization's subscriptions are `claude`, DFX access over OpenRouter (`platform`) is `openrouter`."""
+KINDS_OF = {CLAUDE: ("subscription", "api_key"), OPENROUTER: ("platform",)}
+"""The catalog access kinds of each family."""
+NOT_ALLOWED = "model_not_allowed"
+"""The failure reason of a session whose model its access does not serve: a binding whose model its family does not
+serve (a session served across families before ADR-791), or a provider refusal of a model of another family."""
+BINDING_SQL = "SELECT bound_family, bound_model_id FROM runner.session WHERE id = %s"
+
+
+def family_serves(catalog: Any, family: str, model: str | None) -> bool:
+    """`model` is one the catalog allows for an access kind of `family` (None: the family's default, always)."""
+    return model is None or any(model in catalog.policy(kind).allowed for kind in KINDS_OF[family])
+
+
+def foreign(catalog: Any, family: str, model: object) -> bool:
+    """`model` is a model of another family than `family`: the catalog allows it only for access kinds of others."""
+    if not isinstance(model, str) or family_serves(catalog, family, model):
+        return False
+    return any(family_serves(catalog, other, model) for other in KINDS_OF if other != family)
+
+
+async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
+    """`(family, model)` the session is bound to (ADR-791): what this device stored of it
+    (`runner.session.bound_family`/`bound_model_id`), else the hub's binding (`Desired.bound_family`, also that of a
+    session it continues on this device after a failure elsewhere); `(None, None)` while it is not bound."""
+    if env.context is not None:
+        async with store_session(env.context.pool) as conn:
+            row = await (await conn.execute(BINDING_SQL, (desired.session_id,))).fetchone()
+        if row is not None and row[0] is not None:
+            return row[0], row[1]
+    return desired.bound_family, desired.bound_model_id
 
 
 class AccessRefused(Exception):
@@ -90,12 +124,9 @@ class Provisions:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     """One lock per session: renewal and withdrawal of a session never interleave (`model.gateways`)."""
     withdrawn: set[str] = field(default_factory=set)
-    models: dict[str, tuple[str | None, bool]] = field(default_factory=dict)
-    """Session ID -> `(model_id_pref, model_required)` its last start or resume was made with (`model.ordered`): a
-    running main session last started with a required model whose entry is no longer required (a cleared task model)
-    changes its model from its next turn; a clear that needs no switch is recorded as started with the entry's
-    preference (`prompts.deliver.Deliverer._new_model`, ADR-641 section 3). Unknown after a restart of the daemon -
-    such a session then keeps its model until its next resume."""
+    refused: set[str] = field(default_factory=set)
+    """Sessions whose gateway refused a model of another provider family (`model.usage`, ADR-791 section 5): the
+    renewal ends them with `model_not_allowed` (`model.gateways.misbound`)."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -250,8 +281,11 @@ def dfx_key(env: Any) -> str | None:
 
 
 def serves(env: Any, desired: Desired, step: str) -> bool:
-    """The access kind `step` may run the session's model: always, unless the model is required
+    """The access kind `step` may run the session's model: never when the kind is of another provider family than the
+    one the session is bound to (`Desired.bound_family`, ADR-791); else always, unless the model is required
     (`Desired.model_required`) and the catalog does not allow it for that kind."""
+    if desired.bound_family is not None and FAMILY_OF[step] != desired.bound_family:
+        return False
     if not desired.model_required:
         return True
     return desired.model_id_pref in env.catalog.policy(step).allowed

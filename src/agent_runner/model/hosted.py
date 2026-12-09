@@ -40,6 +40,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from psycopg import AsyncConnection
+
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.orgs.book import OrgBook, book_for, private_refusal, user_member
 from agent_runner.orgs.db import session as store_session
@@ -58,11 +60,17 @@ def _book(context: Any) -> OrgBook | None:
     return None if getattr(context, "identity", None) is None else book_for(context)
 
 
-async def _orchestrator(context: Any, session_id: str, parent_id: str | None) -> bool:
-    """The session's effective profile is the built-in `orchestrator` (no operation type)."""
-    async with store_session(context.pool) as conn:
-        profile = await profiles.effective(conn, session_id, parent_id)
+async def orchestrator_profile(conn: AsyncConnection[Any], session_id: str, parent_id: str | None) -> bool:
+    """The session's effective profile is the built-in `orchestrator` (no operation type): the test of this module and
+    of the Telegram bridge (`telegram.bridge.hosted`)."""
+    profile = await profiles.effective(conn, session_id, parent_id)
     return profile is not None and profile.name == ORCHESTRATOR and not profile.operations
+
+
+async def _orchestrator(context: Any, session_id: str, parent_id: str | None) -> bool:
+    """`orchestrator_profile` on a connection of its own."""
+    async with store_session(context.pool) as conn:
+        return await orchestrator_profile(conn, session_id, parent_id)
 
 
 async def served_for(

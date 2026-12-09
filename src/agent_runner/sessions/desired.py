@@ -9,6 +9,8 @@ fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (A
 a session of a test workgroup: its task gets a fresh VM of its own (`VmManager.ensure_vm(dedicated=task)`,
 `vm_choice`). `access` (ADR-818 section 5, optional) is the access order of the session: the model access the hub
 decided for it, parsed by `model.orders.parse`; a malformed order fails the list like any other malformed field.
+`binding` (ADR-791, optional) is the provider family and model the hub bound the session to; a malformed one fails the
+step like any other malformed field.
 """
 
 from __future__ import annotations
@@ -65,6 +67,23 @@ class Desired:
     model."""
     access: orders.Order | None = None
     """The access order of the session (the hub's `access`, ADR-818 section 5); None when the hub sent none."""
+    bound_family: str | None = None
+    """The provider family the session is bound to (`binding.family` of the hub, ADR-791), None while it is not bound:
+    the hub orders only an access of that family, and the runner's check refuses any other (`model.access.serves`)."""
+    bound_model_id: str | None = None
+    """The model the session is bound to (`binding.model_id`), None for the family's default model."""
+
+
+FAMILIES = frozenset({"claude", "openrouter"})
+
+
+def _binding(value: object) -> tuple[str | None, str | None]:
+    """`(family, model)` of the entry's `binding` (ADR-791), `(None, None)` when it has none."""
+    if value is None:
+        return None, None
+    data = wire.obj(value, "sessions")
+    model = data.get("model_id")
+    return _text(data.get("family"), "sessions", FAMILIES), None if model is None else _text(model, "sessions")
 
 
 def _text(value: object, what: str, allowed: frozenset[str] | None = None, *, maximum: int = 128) -> str:
@@ -94,6 +113,7 @@ def parse(item: object) -> Desired:
         order = None if data.get("access") is None else orders.parse(data["access"])
     except ValueError:
         raise wire.ResponseInvalid("sessions") from None
+    family, bound = _binding(data.get("binding"))
     return Desired(
         session_id=wire.uuid_text(data.get("session_id"), "sessions"),
         task_id=wire.uuid_text(data.get("task_id"), "sessions"),
@@ -110,6 +130,8 @@ def parse(item: object) -> Desired:
         vm_dedicated=dedicated,
         model_required=required,
         access=order,
+        bound_family=family,
+        bound_model_id=bound,
     )
 
 

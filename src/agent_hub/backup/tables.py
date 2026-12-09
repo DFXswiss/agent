@@ -208,6 +208,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
     TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
+    # the bot of a user's hosted orchestrator and its status (metadata only; the token stays in the sealed record)
+    TableRule("telegram_bot_use", "owner_id = ANY(%(users)s)"),
     # the browsers of the org's users that get push notifications (ADR-456)
     TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,

@@ -6,8 +6,11 @@
 A record is written as the user: encrypted under the user's newest verified `CK` (self-wraps signed by the identity
 only), signed by the identity as author, `PUT /v1/me/credentials/{kind}` with `expected_version` (the stored version;
 0 for a new record, which keeps the record ID of the stored one). A stored record is read back only when its author is
-the user or the actor and its signature verifies under that key; its body is opened with the `CK` epoch of its header. A
-`guard` may decide from the stored record not to write; a `409 version_conflict` is retried once on a re-read record.
+the user, the actor or another active agent of the user (ADR-432) - for the kind `telegram_bot` also a device
+entitled to the user's `CK`, which writes the record's next version when it links a Telegram account (ADR-706 section
+3; ADR-082 section 9.14 admits no device here for any other kind) - and its signature verifies under that key; its
+body is opened with the `CK` epoch of its header. A `guard` may decide from the stored record not to write; a `409
+version_conflict` is retried once on a re-read record.
 A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
 written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
 9.5) - so no field the guard keeps is lost.
@@ -27,6 +30,7 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app_form import app_of, is_app
+from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS, MAX_BOT_ID, TOKEN_PATTERN
 
 KINDS = (
     "github",
@@ -37,6 +41,7 @@ KINDS = (
     "personal_rules",
     "kas",
     "cloudflare_pages",
+    BOT_KIND,
 )
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
@@ -215,6 +220,46 @@ def valid_kas(body: dict[str, Any]) -> bool:
     )
 
 
+TELEGRAM_TOKEN_RE = re.compile(TOKEN_PATTERN)
+"""A Telegram bot token (`contracts/credentials/telegram_bot.json`): the bot's numeric ID, a colon, the secret part."""
+TELEGRAM_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{4,31}")
+TELEGRAM_FIELDS = frozenset({"token", "bot_id", "bot_username", "accounts", "notice_confirmed_at"})
+TELEGRAM_ACCOUNT_FIELDS = frozenset({"user_id", "chat_id", "linked_at"})
+MAX_TELEGRAM_ACCOUNTS = MAX_ACCOUNTS
+"""The `accounts` bound of `contracts/credentials/telegram_bot.json` (ADR-706)."""
+
+
+def _telegram_account(value: object) -> bool:
+    """One linked account `{user_id, chat_id, linked_at}` of a `telegram_bot` body."""
+    return (
+        isinstance(value, dict)
+        and set(value) == TELEGRAM_ACCOUNT_FIELDS
+        and _count(value["user_id"], 1, 2**53 - 1)
+        and _count(value["chat_id"], 1, 2**53 - 1)
+        and _time(value["linked_at"])
+    )
+
+
+def valid_telegram_bot(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/telegram_bot.json` (ADR-706) with the two rules its schema cannot state: the
+    `bot_id` is the number before the colon of the token, and no Telegram account is linked twice."""
+    if set(body) != TELEGRAM_FIELDS:
+        return False
+    token, accounts, username = body["token"], body["accounts"], body["bot_username"]
+    match = TELEGRAM_TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
+    return (
+        match is not None
+        and _count(body["bot_id"], 1, MAX_BOT_ID)
+        and int(match.group(1)) == body["bot_id"]  # the number, as the contract and the runner: leading zeros too
+        and (username is None or _text(username, TELEGRAM_USERNAME_RE))
+        and isinstance(accounts, list)
+        and len(accounts) <= MAX_TELEGRAM_ACCOUNTS
+        and all(_telegram_account(account) for account in accounts)
+        and len({account["user_id"] for account in accounts}) == len(accounts)
+        and _time(body["notice_confirmed_at"])
+    )
+
+
 PAGES_FIELDS = frozenset({"api_token", "account_id", "projects"})
 ACCOUNT_RE = re.compile(r"[0-9a-f]{32}")
 PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,57}")
@@ -276,6 +321,7 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "personal_rules": _personal_rules,
     "kas": valid_kas,
     "cloudflare_pages": valid_cloudflare_pages,
+    BOT_KIND: valid_telegram_bot,
 }
 """The body check of each kind; every other kind is a subscription record."""
 
@@ -290,10 +336,46 @@ def valid_body(kind: str, body: object) -> bool:
 # --- records ---
 
 
+def author_key(account: Account, author: object) -> bytes | None:
+    """The signing key of a record's author by the reader's rule of ADR-082 section 9.5, as the web client's
+    `authorKey` (`credentials list`, `creds.open_record`): the user, the actor, any other active agent of the user that
+    no verified log revokes (ADR-432) or a device the verified logs entitle to the user's `CK`
+    (`devicereq.device_keys`); None for anybody else. A record of a replaced agent is re-signed by the rotation of `CK`
+    (`credkey`). `read_record` has its narrower rule (`_reader_key`)."""
+    if isinstance(author, str) and author in (account.user_id, account.actor):
+        return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None:
+        return sibling
+    return _device_key(account, author)
+
+
+def _device_key(account: Account, author: object) -> bytes | None:
+    from agent_platform.devicereq import device_keys  # noqa: PLC0415 - devicereq imports this module
+
+    found = device_keys(account, author) if isinstance(author, str) else None
+    return None if found is None else found[1]
+
+
+def _reader_key(account: Account, author: object, kind: str) -> bytes | None:
+    """The author rule of `read_record` (ADR-082 section 9.14): the user, this agent (the actor) or any other active
+    agent of the user (ADR-432) - and for the kind `telegram_bot` only, also a device entitled to the user's `CK`,
+    which writes that record's next version when it links a Telegram account (ADR-706 section 3, the addendum of
+    ADR-082 section 9.14); None for anybody else."""
+    if isinstance(author, str) and author in (account.user_id, account.actor):
+        return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None or kind != BOT_KIND:
+        return sibling
+    return _device_key(account, author)
+
+
 def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """`(stored record, its body)`: the body only when the user or this agent (the actor) authored it and a verified
-    `CK` opens it - the reader's rule of ADR-082 section 9.5; a record a former agent wrote is opened again once the
-    rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
+    """`(stored record, its body)`: the body only when the user, this agent (the actor) or another active agent of the
+    user authored it - for `telegram_bot` also a device entitled to the user's `CK`, the device that linked a Telegram
+    account (`_reader_key`, ADR-706 section 3) - and a verified `CK` opens it - ADR-082 section 9.5; a record a former
+    agent wrote is
+    opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
     try:
         answer = account.call("GET", f"/v1/me/credentials/{kind}")
     except PlatformError as error:
@@ -305,11 +387,10 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
         raise unverified("response_invalid")
     found = record.get("header")
     writer = found.get("author") if isinstance(found, dict) else None
-    sibling = account.sibling_key(writer)  # any other active agent of the user is a writer too (ADR-432)
-    if writer not in (account.user_id, account.actor) and sibling is None:
-        return record, None
     try:
-        author = account.key_of(str(writer)) if sibling is None else sibling
+        author = _reader_key(account, writer, kind)
+        if author is None:
+            return record, None
         header = verify_credential(record, author)
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))

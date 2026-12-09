@@ -355,6 +355,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "personal_rules",
                         "kas",
                         "cloudflare_pages",
+                        "telegram_bot",
                     ],
                 }
             ],
@@ -380,6 +381,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "personal_rules",
                         "kas",
                         "cloudflare_pages",
+                        "telegram_bot",
                     ],
                 }
             ],
@@ -452,6 +454,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -474,6 +477,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -496,6 +500,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -518,6 +523,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -540,6 +546,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -1725,6 +1732,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.personal_rules": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
+    "read.me.telegram": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
     "read.me.credential": {"properties": {}, "required": []},
@@ -2096,6 +2104,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_unavailable",
                         "version_incompatible",
                         "restore_failed",
+                        "model_family_changed",
                     ],
                 }
             ]
@@ -2179,6 +2188,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_session_removed",
                         "device_short",
                         "skills_unavailable",
+                        "model_not_allowed",
                         "access_order_missing",
                     ],
                 }
@@ -2302,6 +2312,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_session_removed",
                         "device_short",
                         "skills_unavailable",
+                        "model_not_allowed",
                         "access_order_missing",
                     ],
                 }
@@ -2351,6 +2362,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "local_session_removed",
                         "device_short",
                         "skills_unavailable",
+                        "model_not_allowed",
                         "access_order_missing",
                     ],
                 }
@@ -2786,5 +2798,65 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "ignored": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
         },
         "required": ["stored", "ignored"],
+    },
+    "telegram.status": {
+        "properties": {
+            "state": [
+                {"type": "string", "enum": ["unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch"]}
+            ],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "claimed": [{"type": "boolean"}],
+            "previous_device_id": [
+                {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                }
+            ],
+            "previous_refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "previous_blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "reported_refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "reported_blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+        },
+        "required": ["state", "refused", "blocked", "claimed"],
+        "anyOf": [
+            {
+                "required": [
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                    "reported_refused",
+                    "reported_blocked",
+                ],
+                "closed": [
+                    "state",
+                    "refused",
+                    "blocked",
+                    "claimed",
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                    "reported_refused",
+                    "reported_blocked",
+                ],
+            },
+            {
+                "required": ["previous_device_id", "previous_refused", "previous_blocked"],
+                "closed": [
+                    "state",
+                    "refused",
+                    "blocked",
+                    "claimed",
+                    "previous_device_id",
+                    "previous_refused",
+                    "previous_blocked",
+                ],
+            },
+            {
+                "required": ["reported_refused", "reported_blocked"],
+                "closed": ["state", "refused", "blocked", "claimed", "reported_refused", "reported_blocked"],
+            },
+            {"required": [], "closed": ["state", "refused", "blocked", "claimed"]},
+        ],
     },
 }

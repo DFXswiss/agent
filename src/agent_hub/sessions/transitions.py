@@ -14,7 +14,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
    (`state`, `state_reason`, `ready_at` = receive time of the first `prompt_delivering`, `first_working_at` = receive
    time of the first `working`, `ended_at` for `stopped`/`failed`, reported `agent_version`/`model_access`/
-   `model_id`; the model-quota wait, KOR-50, ADR-081 section 4: a `suspended` transition with
+   `model_id`; the first transition that reports a model access binds the session to that access's provider family
+   (`FAMILIES`) and to the model it reports, `bound_family`/`bound_model_id`, which never change afterwards, ADR-791;
+   the model-quota wait, KOR-50, ADR-081 section 4: a `suspended` transition with
    `model_quota_exhausted` stores the reported `wait_until` and `dfx_choice`, leaving such a pause or ending the
    session clears them, every other transition keeps a wait the item `session_wait` set; `wait_at` is the device
    time of the change), writes the audit row `session.<state>` and derives the task (`refresh_task`); the same
@@ -54,6 +56,7 @@ from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
+from agent_hub.models.families import FAMILIES
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
@@ -100,6 +103,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "local_session_removed",
         "device_short",
         "skills_unavailable",
+        "model_not_allowed",
         "access_order_missing",
     }
 )
@@ -111,6 +115,10 @@ NO_WAIT: tuple[datetime | None, bool] = (None, False)
 _CLEARS = f"(%s OR (state = '{SUSPENDED}' AND state_reason = '{MODEL_QUOTA}'))"
 """SQL: the transition ends the session (parameter) or leaves a quota pause (the row's old values)."""
 _ERROR_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_FAMILY_OF = (
+    "CASE %s::text " + " ".join(f"WHEN '{access}' THEN '{family}'" for access, family in FAMILIES.items()) + " END"
+)
+"""SQL: the family of the reported model access (parameter), NULL when none is reported."""
 
 
 class TransitionRefused(HubError):
@@ -195,6 +203,8 @@ def record(
         " ended_at = CASE WHEN %s IN ('stopped', 'failed') THEN %s ELSE ended_at END,"
         " agent_version = COALESCE(%s, agent_version), model_access = COALESCE(%s, model_access),"
         " model_id = COALESCE(%s, model_id),"
+        f" bound_family = COALESCE(bound_family, {_FAMILY_OF}),"
+        " bound_model_id = CASE WHEN bound_family IS NULL AND %s::text IS NOT NULL THEN %s ELSE bound_model_id END,"
         f" wait_until = CASE WHEN %s THEN %s::timestamptz WHEN {_CLEARS} THEN NULL ELSE wait_until END,"
         f" dfx_choice = CASE WHEN %s THEN %s WHEN {_CLEARS} THEN false ELSE dfx_choice END,"
         f" wait_at = CASE WHEN %s OR {_CLEARS} THEN %s ELSE wait_at END WHERE id = %s RETURNING model_access, model_id",
@@ -208,6 +218,9 @@ def record(
             state,
             received_at,
             reported.get("agent_version"),
+            reported.get("model_access"),
+            reported.get("model_id"),
+            reported.get("model_access"),
             reported.get("model_access"),
             reported.get("model_id"),
             sets,

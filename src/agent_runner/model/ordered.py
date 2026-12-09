@@ -287,7 +287,6 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
         return found
     kept = access.provisions(context)
     kept.stamps[desired.session_id] = found.stamp
-    kept.models[desired.session_id] = (desired.model_id_pref, desired.model_required)
     kept.withdrawn.discard(desired.session_id)
     orders.memory(context).held[desired.session_id] = order.seq
     if found.stamp.operator is None:

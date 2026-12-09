@@ -6,7 +6,9 @@ exhaustion moves running sessions, blocks survive a restart, the operator's subs
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
 subscription.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the DFX key issuer and its management key are central.
-Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-69): §2 to §5 - the hub keeps the limits, walks the order, chooses the subscription with the most free quota and decides moves, pauses and waits; the runner reports facts and carries the hub's order out. The cost classes and the crossing rule of §1 stay.
+Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-08): §3 and §4 move a session only
+inside the provider family it is bound to.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-70): §2 to §5 - the hub keeps the limits, walks the order, chooses the subscription with the most free quota and decides moves, pauses and waits; the runner reports facts and carries the hub's order out. The cost classes and the crossing rule of §1 stay.
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no
@@ -146,6 +148,13 @@ and is paused before its first prompt (§4). A **new subagent session** fails at
 (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-08: the hub decides each of
 the points below and sends the runner a new access order; the runner executes it - in place, by interrupt, suspend and
 resume, or by a pause with the hub's wait.)
+
+Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-08): a session is bound to the
+provider family of its first access (`claude`: the owner's subscription and API key, the operator's pool; `openrouter`:
+DFX access over OpenRouter) and to its model for its whole lifetime. The moves, waits and resumes below happen only
+inside that family: the example of point 2 (operator subscription → DFX access) and every other move between the
+families no longer happens; such a session waits for an access of its family (point 3), and the next resume of point 5
+returns only to an access of its family. A session served across families ends with `model_not_allowed`.
 
 Reconcile step `model_fallback` (after `billing`, on every desired state and every 5 s by the task of the same name):
 1. **Same kind** – a session on an exhausted operator file whose pool has another selectable file is rebound in place

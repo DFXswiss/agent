@@ -856,7 +856,12 @@ class NoDetail(Strict):
 
 class ContextFallback(Strict):
     reason: Literal[
-        "context_missing", "context_invalid", "context_unavailable", "version_incompatible", "restore_failed"
+        "context_missing",
+        "context_invalid",
+        "context_unavailable",
+        "version_incompatible",
+        "restore_failed",
+        "model_family_changed",
     ]
 
 

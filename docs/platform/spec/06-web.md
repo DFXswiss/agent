@@ -143,7 +143,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/orchestrator` | the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal. It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
-| `/settings/connections` | GitHub, mailboxes (§8.1) | user |
+| `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
@@ -1065,7 +1065,7 @@ Below the task header, `ContextNotice` reads `context_restore`/`context_reason` 
 | `restored` / null | muted line "Continued with the full context of the original session" / "Fortgesetzt mit vollem Kontext der ursprünglichen Sitzung" |
 | `restored` / `workspace_partial` | amber line "Continued with the full conversation; the workspace was only partly restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand wurde nur teilweise wiederhergestellt." |
 | `restored` / `workspace_omitted` | amber line "Continued with the full conversation; the workspace was too large and was not restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt." |
-| `fallback` / reason | warning box (`role="status"`) "This task was continued by a new AI because {reason}." / "Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil {reason}." with the reason texts of `catalog/resume.*.json` (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`; an unknown code gets the generic text) |
+| `fallback` / reason | warning box (`role="status"`) "This task was continued by a new AI because {reason}." / "Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil {reason}." with the reason texts of `catalog/resume.*.json` (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` (ADR-791); an unknown code gets the generic text) |
 
 A restored row with a reason the client does not know counts as a full restore (the conversation is complete). The
 error catalog has texts for `quota_exceeded` (a checkpoint over its quota; shown only where a device error reaches a
@@ -1245,13 +1245,16 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
   task (`task_row.model_id`; "Default (settings)" when none is chosen), for the task's owner with its reason when no
   access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
-  of the conversation (rule E-61, ADR-642), not here. Labels come from `GET /v1/orgs/{org}/models`; a
+  of the conversation (rule E-61, ADR-642), not here - for a bound session (`session_row.binding`, ADR-791) the model
+  it is bound to with its provider family ("Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
+  words `session show` uses; "default model" for a
+  binding without a model), else the model it runs on (`core/sessions/binding.ts`). Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8"). Only the task's owner
   (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
   `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`): the list describes the caller's own accesses and
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). The form says that
-  a change applies from the agent's next turn, that a running turn ends on its model and that an orchestrator or an
-  agent with an open terminal window gets it when it next starts or resumes (ADR-641 §3). A list that cannot be read is
+  a change applies to the task's next session and that a session keeps the model it was started on until it ends
+  (ADR-791). A list that cannot be read is
   an alert with "Reload"; a refused change is an alert in the words of the error catalog. Everyone but the owner sees
   the value read-only, without a picker. Nowhere else on the page shows the task's model.
 - **Custom fields and labels** ([ADR-455](../adr/455-jira-like-tickets.md) §2, §3; `TaskCustomFields`, inside the
@@ -1411,7 +1414,11 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
   `(ts, scope_seq)`:
   - `prompt` – right-aligned bubble with author name; plain text (not Markdown) whose bare `http(s):`/`mailto:` URLs
-    are links (§2.1 rules); below it the prompt's attachments (ATT-01, ADR-109): an image
+    are links (§2.1 rules); a prompt whose body carries `channel: "telegram"` is marked "via Telegram" next to the
+    author (ADR-706, §8.4) only when its verified author is an agent (the author kind the reader's event check,
+    `checkEvent`, determines); a prompt a person signed is never marked, whatever its body says - the rule of the
+    runner's sender line (`via_agent`), kept in one place (`web/src/core/chat/channel.ts`) for both looks of the chat;
+    below it the prompt's attachments (ATT-01, ADR-109): an image
     (PNG, JPEG, GIF, WebP) fetched, checked against the reference and opened at once and shown as a picture
     (`data:` URL, the CSP stays `img-src 'self' data:`), a click toggles full size; every other file as a named entry
     with its size that fetches, opens and saves the file when clicked; a file that cannot be opened says so.
@@ -2141,7 +2148,8 @@ there).
   spend is in monitoring (§9).
 - Credentials list with version and "Delete". A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
-  (an expired one highlighted).
+  (an expired one highlighted). A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
+  instead of "Delete".
 
 **Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).** Settings section
 "Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
@@ -2245,6 +2253,58 @@ read names no source and says so).
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Security activity" (`GET /v1/me/audit`) is a windowed list like §9.2 (100 rows at first, 50 per move or page, at
   most 200 rendered, "Load more" with the hub's cursor).
+
+### 8.4 Telegram (ADR-706)
+
+One settings section "Telegram" on the page Connections (`/settings/connections`), the one place of the user's
+Telegram bot of the hosted orchestrator. It is registered like every section by its `settings/sections/telegram/index.tsx`
+and loaded lazily inside its own `ChunkBoundary` (`LazyTelegramSection`):
+
+- **Notice first.** Before a bot is connected the section shows, in English and German whatever the language of the
+  interface, that Telegram bot chats are not end-to-end encrypted (Telegram sees every text of the conversation with
+  the orchestrator), with the confirmation and its button ("Continue / Weiter") in both languages; the token form appears only after the user confirms it,
+  and the time is kept in the record (`notice_confirmed_at`).
+- **Token.** A password-type field for the token BotFather gave and an optional bot username for the deep link; the
+  browser takes `bot_id` from the token's numeric prefix, seals the record `telegram_bot` under the user's `CK` and
+  stores it with `PUT /v1/me/credentials/telegram_bot` (`bot_id` in plaintext beside it). The hub's `409 id_conflict`
+  with `detail.reason` `bot_in_use` (a reason, not an error code of its own) means the bot is connected to another
+  account; the section shows it in the credential views' failure line of a write (`credentials.save-failed`, "Saving
+  failed: {reason}") with its own reason sentence, as every other failed write. The field is cleared after every attempt and the token is never shown again. A new token of the same bot
+  (the same `bot_id`) keeps the linked accounts of the stored record when it opens; another bot, or a record that does
+  not open, starts without accounts (the agent tool's `telegram connect` applies the same rule).
+- **Bot.** A connected bot shows its ID, its username and when the notice was confirmed. "Disconnect the bot" (disabled
+  while the section reads again, as "Remove") asks one
+  confirmation and deletes the record (`deleteCredential`, `DELETE /v1/me/credentials/telegram_bot`). A record that
+  does not open is shown as not verifiable with its code, in the text the list of credentials shows for it
+  (`credentials.unverifiable.why`; for `author_not_writer` the repair of the error catalog; for every other code the
+  sentence `telegram-bot.unverifiable.action` follows, to connect the bot again or disconnect it), next to the form to connect the bot again and "Disconnect
+  the bot"; the same form is shown while the status is `token_revoked` or `mismatch`, whose texts ask to connect the
+  bot again. In the list of credentials an unverifiable `telegram_bot` record points to this section, where it is
+  managed, instead of asking to delete and store it again.
+- **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters) and sends `telegram.link`
+  with its hash to the device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
+  also when closed) while it is running, connecting or paused (its `status` of `GET /v1/me/orchestrator`, `03-api.md`
+  §4.6; the request `telegram.link`, §4.10); otherwise the section says that linking needs the
+  orchestrator and links to the page "Orchestrator". It shows the code, the deep link `https://t.me/<bot>?start=<code>`
+  (without a username: to send the code by hand) and the expiry the hub keeps for the request (`expires_at` of the
+  request, once read). The request ends only when the code matches or it expires (the device counts wrong codes per
+  Telegram sender); its answer says whether the account was linked, the code expired (the countdown's own text
+  `countdown.code.expired`, §12.3), or another failure with its reason.
+- **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
+  the record's next version without it (nothing when the stored record no longer names it; not while the section
+  reads the record again). At most 10 accounts; then "Link a Telegram account" is not offered.
+- **Status.** `GET /v1/me/telegram`: the state the device reports (`unchecked`, `ok`, `token_revoked`, `conflict`,
+  `unreachable`, `mismatch`) with its time and the counters of refused messages and of answers refused because an
+  account blocked the bot, each state in the words of the catalogs (English and German; `unchecked` reads "waiting for
+  the check", also right after a new token of the same bot, which the hub sets `unchecked`); the client derives
+  nothing.
+
+The chat marks prompts that came over Telegram (§5.2). The stored credentials (§8.2) name the bot only, with a link to
+this section instead of "Delete". Nothing else of the app shows the bot. The user's agent does the same with
+`agent-platform telegram status|link|unlink|disconnect`; `telegram connect` is the user's own command in their own
+terminal: an agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason
+`users_own_command`); the only exception is an account that is only an agent, whose agent runs `agent-platform
+telegram connect` on its own command line with the token on stdin, never in a conversation (11-agent-access.md §8.4).
 
 ## 9. Monitoring and audit
 
@@ -2500,7 +2560,7 @@ navigation entry is the area `platform-fleetnav`), which brings it to 224.0 KiB 
 change). The texts of the one device card (ADR-760: its memory line, disk, network, uptime, prepared VMs, the toggle of
 its VMs, the session limit of a VM row and the monitoring page's sentences around it) are the lazily added area
 `device-card`, used only by the lazily loaded device and monitoring screens: 223.8 KiB (measured with
-`npm run build:check` on the merge of #760 with develop 2101dad2).
+
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for

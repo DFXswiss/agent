@@ -446,8 +446,8 @@
   },
   "model_not_allowed": {
     "title": "Model not allowed",
-    "body": "The chosen model is not allowed for this access kind.",
-    "action": "Choose another model under “AI subscriptions › Model access”."
+    "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
+    "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
   },
   "model_quota_exhausted": {
     "title": "Model quota used up",

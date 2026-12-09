@@ -40,7 +40,10 @@ from the `usage` item. The record of a main session on a `subscription` access a
 `model_not_in_plan` for its own model) until its gateway holds a valid one - which the renewed record or the hub's
 next order brings - and decides nothing about the access. The same record goes to `quota.after_limit.observe`: after
 a `429` the quota of that access is read at once and reported with the items of the quota polls - measurement, which
-stays on this device until ADR-538 P2 (ADR-818 section 10); it marks nothing either.
+stays on this device until ADR-538 P2 (ADR-818 section 10); it marks nothing either. A `400` for a model of another
+provider family than the session's access (the gateway's `model_not_allowed`, ADR-791 section 5) marks the session;
+the renewal ends it with `model_not_allowed` (`model.gateways.misbound`) - the runner's own check of what it serves,
+no choice of an access.
 
 A `provider` outside the catalog allow-list (the gateway flags `provider_outside_allowlist`) also writes the audit
 `model.provider_outside_allowlist` (metadata: provider and model), a fact line and counts it in the daemon counter
@@ -155,6 +158,23 @@ def usage_item(session: LocalSession, body: Mapping[str, Any], catalog: Any, las
     }
 
 
+REFUSED_MODEL = 400
+"""The status of the gateway's refusal `model_not_allowed` (the model is not on the provisioned allow-list)."""
+
+
+def _foreign(env: Any, session: LocalSession, status: object, model: object) -> None:
+    """A `400` for a model of another provider family than the session's access (ADR-791 section 5): the conversation
+    asks for a model its access cannot serve, and every further turn would end the same way. The session is marked
+    (`access.Provisions.refused`); the renewal ends it with `model_not_allowed` outside this transaction. A refusal of
+    a model of the same family (one the catalog does not list) is left as it is."""
+    kind = session.model_access
+    if env.context is None or status != REFUSED_MODEL or kind not in access.FAMILY_OF:
+        return
+    if access.foreign(env.catalog, access.FAMILY_OF[kind], model):
+        access.provisions(env.context).refused.add(session.id)
+        env.log(f"runner.model model_foreign session_id={session.id} access={kind} model={model}")
+
+
 async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
     session = await journal.session(conn, record)
     if session is None:
@@ -172,6 +192,7 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         item["subscription_id"] = await served.subscription(conn, session)
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
+    _foreign(journal.env, session, body.get("status"), body.get("model"))
     # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
     await orders.observed(journal.env, conn, session.id, body, record.ts)
     if session.model_access == "subscription":

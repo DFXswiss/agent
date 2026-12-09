@@ -1,8 +1,10 @@
 // The stored credentials (06-web.md section 8.2): kind, version, last change and what may be shown of it (GitHub login,
 // subscription e-mail, mailbox address and host, the API URL and the number of released workgroups of the DFX debug
 // sign-in, the KAS login – never a token, key, password, signature or wallet address), unverifiable records with their
-// code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches).
+// code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). The Telegram
+// bot is named only, with a link to its one place, the section "Telegram" on "Connections", which disconnects it.
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
 import { formatEventTime } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -11,8 +13,16 @@ import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { useNow } from '../../../countdown/useNow';
 import { useAppEnv } from '../../../shell/context';
+import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
+import { section as telegram } from '../telegram';
 import { BUTTON } from './DevicePicker';
+import { useUnverifiable } from './unverifiable';
+// the texts of the Telegram bot's row (`telegram-bot.list.*`) load with the list, not with the first load
+import '../../../../core/i18n/lazy/telegram-bot';
+
+/** The one place of the Telegram bot: the section "Telegram" on its page (a page without an organization). */
+const TELEGRAM_PLACE = `${pagePath(telegram.page, null)}#${sectionAnchor(telegram.id)}`;
 
 function useDetail(): (summary: Summary) => string | null {
   const { t } = useI18n();
@@ -37,6 +47,9 @@ function useDetail(): (summary: Summary) => string | null {
           projects: summary.projects.join(', '),
           workgroups: String(summary.wgs.length),
         });
+      case 'telegram_bot':
+        // the Telegram bot shows nothing here: its one place is the section "Telegram" (rule E-61)
+        return null;
     }
   };
 }
@@ -90,15 +103,17 @@ export function CredentialList({
   readonly onChanged: () => void;
 }) {
   const { app } = useAppEnv();
-  const { t, locale, error } = useI18n();
+  const { t, locale } = useI18n();
   const reason = useReason();
   const detail = useDetail();
-  // "nicht prüfbar" with the code; for a record whose author is no writer any more the error catalog's text, which
-  // names the repair (ADR-082 §9.14) - deleting it would lose what `credentials rotate --force` re-signs; any other
-  // code keeps the plain instruction
-  const unverifiable = (code: string): string =>
-    code === 'author_not_writer'
-      ? t('credentials.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
+  const why = useUnverifiable();
+  // "nicht prüfbar" with the code (`useUnverifiable`: for a record whose author is no writer any more the repair of the
+  // error catalog); any other code keeps the plain instruction, except for the Telegram bot: its row has no "Delete",
+  // so its text only says that the record is not used - the link next to it already points to its one place, the
+  // section "Telegram", which connects it again or disconnects it (the row names that place once)
+  const unverifiable = (kind: CredentialKind, code: string): string =>
+    code === 'author_not_writer' || kind === 'telegram_bot'
+      ? why(code, t('telegram-bot.list.unused'))
       : t('credentials.list.unverifiable', { code });
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
@@ -143,7 +158,7 @@ export function CredentialList({
                     className="text-sm text-red-800"
                     data-testid={`credentials.item.${entry.kind}.code`}
                   >
-                    {unverifiable(String(entry.code))}
+                    {unverifiable(entry.kind, String(entry.code))}
                   </span>
                 )}
                 <span className="text-sm text-gray-600" data-testid={`credentials.item.${entry.kind}.version`}>
@@ -153,14 +168,25 @@ export function CredentialList({
                   })}
                 </span>
               </div>
-              <button
-                type="button"
-                className={BUTTON}
-                onClick={() => setDeleting(entry.kind)}
-                data-testid={`credentials.item.${entry.kind}.delete`}
-              >
-                {t('credentials.list.delete')}
-              </button>
+              {entry.kind === 'telegram_bot' ? (
+                // the bot's one place is the section "Telegram", which disconnects it: a link there, no second control
+                <Link
+                  className="text-blue-700 underline"
+                  to={TELEGRAM_PLACE}
+                  data-testid="credentials.item.telegram_bot.manage"
+                >
+                  {t('telegram-bot.list.manage')}
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className={BUTTON}
+                  onClick={() => setDeleting(entry.kind)}
+                  data-testid={`credentials.item.${entry.kind}.delete`}
+                >
+                  {t('credentials.list.delete')}
+                </button>
+              )}
             </li>
           );
         })}

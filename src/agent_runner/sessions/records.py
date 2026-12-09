@@ -73,6 +73,7 @@ FAILURE_REASONS = frozenset(
         "stalled",
         "device_short",
         "skills_unavailable",
+        "model_not_allowed",
         "access_order_missing",
     }
 )

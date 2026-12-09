@@ -998,13 +998,13 @@
   "model_not_allowed": {
     "en": {
       "title": "Model not allowed",
-      "body": "The chosen model is not allowed for this access kind.",
-      "action": "Choose another model under “AI subscriptions › Model access”."
+      "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
+      "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
     },
     "de": {
       "title": "Modell nicht erlaubt",
-      "body": "Das gewählte Modell ist für diese Zugangsart nicht erlaubt.",
-      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell."
+      "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
+      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
     }
   },
   "access_order_missing": {

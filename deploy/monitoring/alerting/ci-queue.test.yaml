@@ -1,0 +1,132 @@
+# promtool test rules for ci-queue.yaml (ADR-817 section 5). The Grafana rules are converted into Prometheus rules first
+# (python -m agent_monitoring.rules --without-annotations --device unused alerting/ci-queue.yaml ci-queue.rules.yaml;
+# the file carries no device placeholder). promtool lists firing alerts only, so each rule is checked one evaluation
+# before and at the end of its `for` window; the healthy series are checked after it.
+rule_files:
+  - ci-queue.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # GitHub queue: the oldest queued run of agent waits 600 s and grows by 60 s a minute, so it passes 900 s after
+  # 5 minutes (minute 6) and fires 5 minutes later (minute 11); other/repo never waits longer than 60 s.
+  - interval: 1m
+    input_series:
+      - series: 'agent_ci_github_actions_oldest_queued_seconds{repo="o/agent",workflow="test.yml"}'
+        values: '600+60x30'
+      - series: 'agent_ci_github_actions_oldest_queued_seconds{repo="o/agent",workflow="platform-web.yml"}'
+        values: '0x30'
+      - series: 'agent_ci_github_actions_oldest_queued_seconds{repo="o/other",workflow="ci.yml"}'
+        values: '60x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ci-github-actions-queue-wait
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ci-github-actions-queue-wait
+        exp_alerts:
+          - exp_labels: { severity: warning, component: ci, repo: o/agent }
+      - eval_time: 25m
+        alertname: ci-github-actions-queue-wait
+        exp_alerts:
+          - exp_labels: { severity: warning, component: ci, repo: o/agent }
+
+  # Platform CI: a check waits from minute 0; above 900 s from minute 16, firing at minute 21; another device's checks
+  # start at once.
+  - interval: 1m
+    input_series:
+      - series: 'agent_ci_oldest_room_wait_seconds{server="device-a"}'
+        values: '0+60x40'
+      - series: 'agent_ci_oldest_room_wait_seconds{server="device-b"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ci-platform-checks-wait
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: ci-platform-checks-wait
+        exp_alerts:
+          - exp_labels: { severity: warning, component: ci, server: device-a }
+
+  # Exporter: it writes every minute until minute 10 and then stops; node_exporter keeps serving its last file, whose
+  # time stays at 600 s. It is older than 900 s from minute 26, so the rule fires at minute 31.
+  - interval: 1m
+    input_series:
+      - series: 'agent_ci_github_actions_textfile_timestamp_seconds'
+        values: '0+60x10 600x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ci-github-actions-exporter-stale
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ci-github-actions-exporter-stale
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: ci-github-actions-exporter-stale
+        exp_alerts:
+          - exp_labels: { severity: warning, component: ci }
+      - eval_time: 45m
+        alertname: ci-github-actions-exporter-stale
+        exp_alerts:
+          - exp_labels: { severity: warning, component: ci }
+
+  # Exporter never installed: no file, no series, no alert (the rule watches an installed exporter).
+  - interval: 1m
+    input_series:
+      - series: 'agent_ci_oldest_room_wait_seconds{server="device-b"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ci-github-actions-exporter-stale
+        exp_alerts: []
+
+  # Controller stopped: device-a rewrites agent_ci.prom every minute until minute 10, then its file keeps that time; it
+  # is older than 900 s from minute 26, so the rule fires at minute 31. device-b keeps rewriting it.
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{file="/var/lib/node_exporter/textfile/agent_ci.prom",server="device-a"}'
+        values: '0+60x10 600x40'
+      - series: 'node_textfile_mtime_seconds{file="/var/lib/node_exporter/textfile/agent_ci.prom",server="device-b"}'
+        values: '0+60x50'
+      - series: 'node_textfile_mtime_seconds{file="/var/lib/node_exporter/textfile/agent_runner.prom",server="device-a"}'
+        values: '600x50'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ci-controller-stale
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: ci-controller-stale
+        exp_alerts:
+          - exp_labels: { severity: critical, component: ci, server: device-a }
+
+  # Polls failing: device-a's last complete poll ages from minute 0, above 900 s from minute 16, firing at minute 21.
+  - interval: 1m
+    input_series:
+      - series: 'agent_ci_poll_age_seconds{server="device-a"}'
+        values: '0+60x40'
+      - series: 'agent_ci_poll_age_seconds{server="device-b"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ci-controller-polls-failing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: ci-controller-polls-failing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: ci, server: device-a }
+
+  # Reads: o/agent fails from minute 0, o/other reads every time.
+  - interval: 1m
+    input_series:
+      - series: 'agent_ci_github_actions_read_ok{repo="o/agent"}'
+        values: '0x30'
+      - series: 'agent_ci_github_actions_read_ok{repo="o/other"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ci-github-actions-read-failed
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ci-github-actions-read-failed
+        exp_alerts:
+          - exp_labels: { severity: warning, component: ci, repo: o/agent }

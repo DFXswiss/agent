@@ -1,12 +1,13 @@
 # ADR-641: Choose the cloud model of every task freely, from one list of the platform
 
-Status: Accepted (2026-12-04); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
-(2026-12-08, rule E-69): sections 2 and 6 - the hub resolves the access of a required model and checks the week of its
-family; the runner carries the hub's order out
+Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
+(2026-12-08): a session never changes its model. Amended by
+[ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-70): sections 2 and 6 - the hub
+resolves the access of a required model and checks the week of its family; the runner carries the hub's order out
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
-- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of its own run on it, as a required model, from the next turn. The models one may choose come from one list of the hub, `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model and access whether it is offered now and why not. Quota and billing follow the model.
+- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of its own run on it, as a required model, from their start (ADR-791: a running session keeps its model; a change applies to the task's next session). The models one may choose come from one list of the hub, `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model and access whether it is offered now and why not. Quota and billing follow the model.
 
 Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/README.md`.)
 
@@ -53,7 +54,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 1, 2 and 5, 2026-12-08: the hub resolves
    the access by these rules and names it in the access order of the session's entry; a child gets its order with
    the answer of its registration, so the parent's entry no longer stands in.)
-3. **From the next turn.** A main session whose task's model differs from the model it runs on gets the new model at
+3. **From the next turn.** *Superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
+   (2026-12-08): a session keeps the model and provider family it was bound to at its first resolution; a changed or
+   cleared task model applies to the task's next main session, and the runner no longer suspends a session to switch
+   its model. The text below is the former rule.* A main session whose task's model differs from the model it runs on gets the new model at
    its next turn: the runner suspends it while it is idle (the guest action `suspend` of the idle rule, at once instead
    of after `SESSION_IDLE_SECONDS`) and resumes it with the next prompt (`claude --resume` with the new `--model`: the
    same conversation, `agent_runner.prompts.resume`). A prompt that reaches an idle session before that suspends and
