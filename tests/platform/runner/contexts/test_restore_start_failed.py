@@ -32,6 +32,8 @@ from .kit import CKit, archive, ckit, context_json
 from .test_checkpoint import due_now, objects, observe
 from .test_restore import TS, checkpointed, fallback_reasons, forge, name_context, start
 
+FLASH = "deepseek/deepseek-v4.1-flash-1017"
+"""A model the packaged catalog allows only for DFX access."""
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
 LINE = "agent.dfx.swiss instruction from: an unnamed member (member x)."
 
@@ -244,6 +246,134 @@ def test_a_refused_checkpoint_leaves_a_pending_one_of_the_source_in_place(rig: R
         assert await fallback_reasons(ck) == ["restore_failed"]
 
     run(rig, body)
+
+
+def test_a_checkpoint_of_a_session_served_across_families_is_never_restored(rig: Rig) -> None:
+    """ADR-791: the hub refuses its newest checkpoint with the reason `model_family` (its conversation crossed
+    families). As after a failed start, a pending cached checkpoint of a healthy source is restored; one of a source
+    that crossed families (marked on this device) is not: a new conversation at once, with its own sentence and
+    reason."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        own = await sealed(env, ck, sid)  # a pending checkpoint of the source the hub does not hold
+        refused = forge(ck)
+        entry = {"resume_from": sid, "context_refused": {"object_id": refused, "reason": restore_module.MODEL_FAMILY}}
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), **entry}]}
+        assert (await start(ck))["restore"]["object_id"] == own  # a healthy source
+        assert any(f"object_id={refused} reason=model_family" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_crossed = true WHERE id = %s", (sid,))
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(3)), **entry}]}
+        sleeps = len(env.clock.sleeps)
+        request = await start(ck, 3)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(restore_module.MODEL_FAMILY_LINE)
+        assert len(env.clock.sleeps) == sleeps
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED]
+        # a refusal without a cached checkpoint to fall back on
+        ck.pk.kit.session_env.desired = {
+            "sessions": [{**wire(desired(4)), "context_refused": entry["context_refused"]}]
+        }
+        assert "restore" not in await start(ck, 4)
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED] * 2
+        # another reason, or none, is a failed start's refusal
+        assert restore_module.refused_reason({"context_refused": {"object_id": refused, "reason": "x"}}) is None
+        assert restore_module.refused_reason({"context_refused": "x"}) is None
+        assert restore_module.refused_reason(None) is None
+
+    run(rig, body)
+
+
+def test_a_cached_checkpoint_of_a_crossed_session_is_never_restored_without_a_refusal(rig: Rig) -> None:
+    """ADR-791: this device ended the source for serving across families (`runner.session.model_crossed`) before the
+    hub held any checkpoint of it, so the hub names neither `context` nor `context_refused`. The source's pending
+    cached checkpoint is still not restored: a new conversation with the reason `model_family_changed`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        own = await sealed(env, ck, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_crossed = true WHERE id = %s", (sid,))
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), "resume_from": sid}]}
+        request = await start(ck)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(restore_module.MODEL_FAMILY_LINE)
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED]
+        assert any(f"object_id={own} reason=model_family" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            assert not await store.crossed(conn, None)
+            assert not await store.crossed(conn, session_id(9))  # no such session
+
+    run(rig, body)
+
+
+def test_a_cached_checkpoint_of_a_session_crossed_before_the_binding_is_never_restored(rig: Rig) -> None:
+    """ADR-791 section 5: a source from before the binding that reported the access `subscription` and ran a model of
+    DFX access (the incident) is neither bound nor marked on this device; its cached checkpoint still counts as crossed,
+    with the hub's refusal and without any context from the hub."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        own = await sealed(env, ck, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.session SET model_access = 'subscription', model_id = %s, bound_family = NULL,"
+                " bound_model_id = NULL WHERE id = %s",
+                (FLASH, sid),
+            )
+        refused = {"object_id": forge(ck), "reason": restore_module.MODEL_FAMILY}
+        ck.pk.kit.session_env.desired = {
+            "sessions": [{**wire(desired(2)), "resume_from": sid, "context_refused": refused}]
+        }
+        assert "restore" not in await start(ck)
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(3)), "resume_from": sid}]}
+        assert "restore" not in await start(ck, 3)
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED] * 2
+        assert sum(f"object_id={own} reason=model_family" in line for line in ck.lines) == 2
+
+    run(rig, body)
+
+
+def test_a_conversation_of_the_other_family_starts_a_new_one(rig: Rig) -> None:
+    """ADR-791: the new session is bound to DFX access (the kit's access) and the hub names the checkpoint's
+    conversation as one of the Claude family (`context.family`): not restored, a new conversation. The same for a
+    cached checkpoint of a session of the other family on this device without a family from the hub; the same family
+    restores as before, and a malformed family is an invalid entry."""
+
+    async def body(env: Any) -> None:
+        ck, object_id = await checkpointed(env)
+        # this device keeps no access of session 1 (its row knows it ran on DFX access otherwise, which wins)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_access = NULL WHERE id = %s", (session_id(1),))
+        name_context(ck, 2, object_id, context=_context(object_id, "claude"))
+        request = await start(ck)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(restore_module.MODEL_FAMILY_LINE)
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED]
+        # the cached checkpoint of session 1, which ran on the other family here, without a family from the hub
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET bound_family = 'claude' WHERE id = %s", (session_id(1),))
+        name_context(ck, 3, object_id)
+        assert "restore" not in await start(ck, 3)
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED] * 2
+        # the same family: restored
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET bound_family = NULL WHERE id = %s", (session_id(1),))
+        name_context(ck, 4, object_id, context=_context(object_id, "openrouter"))
+        assert (await start(ck, 4))["restore"]["object_id"] == object_id
+        name_context(ck, 5, object_id, context=_context(object_id, "other"))
+        await start(ck, 5)
+        assert (await fallback_reasons(ck))[-1] == "context_invalid"
+
+    run(rig, body)
+
+
+def _context(object_id: str, family: str) -> dict[str, Any]:
+    return {"object_id": object_id, "session_id": session_id(1), "created_at": TS, "size": 1, "family": family}
 
 
 def test_a_refused_checkpoint_is_replaced_by_no_checkpoint_the_hub_holds_and_no_older_one(rig: Rig) -> None:
