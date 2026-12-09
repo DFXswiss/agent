@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.github import events, keeper, moved_target, watch
+from agent_runner.github import approval_gate, events, keeper, moved_target, watch
 from agent_runner.github.operator_audit import audit
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.registry import TaskSpec
@@ -46,4 +46,5 @@ TASKS = [
     TaskSpec("github_operator_users", audit),
     TaskSpec("github_branch_keeper", run_keeper),
     TaskSpec("github_events", events.run),
+    TaskSpec("github_approval_gate", approval_gate.run),  # ADR-871: off unless the policy's switch is on here
 ]

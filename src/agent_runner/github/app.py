@@ -155,6 +155,14 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
     "github.read_pulls": PULLS,
     "github.read_contents": CONTENTS,
+    # the approval gate (ADR-871): the pull request, its files, comments, commits and review threads, the trusted
+    # `pr-guard.json` and override, the head's checks and status; its own check run and the approval of held runs
+    "github.approval_gate": {
+        **READ,
+        "checks": "write",
+        "statuses": "read",
+        "actions": "write",
+    },
 }
 ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"contents"})}
 """What `github.get_job_logs` also reads for the commit whose runs it lists (`scope_of`): the head of pull request
