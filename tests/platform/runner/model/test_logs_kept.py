@@ -5,12 +5,14 @@ moves a session of that task to the platform access (OpenRouter), whatever the o
 
 - **fallback**: a running session on a used-up own subscription waits with `model_quota_exhausted` (no DFX choice)
   instead of being switched to the platform access;
-- **resume**: a suspended session whose own access was removed fails `model_quota_exhausted` instead of resuming its
-  transcript on the platform access;
+- **resume**: a suspended session whose own access was removed fails instead of resuming its transcript on the platform
+  access;
 - **subagent**: a child that requires a model of the platform access is refused with the plain reason, and its start
   fails `model_quota_exhausted` (towards an older hub `model_access_unavailable`); a new subagent that prefers the
   platform access is never started there, already while the query executes; once it ended `failed` it may again;
 - **unaffected**: a query of another task, or one that ended `failed`, changes nothing;
+- **bound sessions** (ADR-791): a session bound to its family never leaves it, read or not; the mark decides where a
+  session's first resolution may go (a new subagent, the new main session of a reopened or moved task);
 - **closed, wiped or moved**: once the task's local row is gone (the wipe of a closed task) or on a device that never
   ran the query, the hub's mark `logs_read` of the desired state keeps every start outside Anthropic refused.
 
@@ -58,16 +60,19 @@ UNAFFECTED = [
 
 
 @pytest.mark.parametrize("query", UNAFFECTED)
-def test_fallback_moves_an_unaffected_session_to_the_platform(store_dsn: str, query: dict[str, str] | None) -> None:
+def test_a_bound_session_without_a_read_stays_in_its_family(store_dsn: str, query: dict[str, str] | None) -> None:
+    """ADR-791: a running session bound to its family never moves to the platform access, read or not: it waits as
+    any session on a used-up access; the logs' mark is not what keeps it (no `model_logs_kept`)."""
+
     async def body(found: FKit) -> None:
         sid = await running(found)
         if query is not None:
             await queried(found.env.pool, **query)
         await mark(found, OWN)
         await fallback.run_once(found.deliverer)
-        reasons = [(t["state"], t["reason"]) for t in await transitions(found, sid)]
-        assert ("suspended", "model_switched") in reasons
-        assert found.credentials()[-1][1]["access"] == "platform"
+        last = (await transitions(found, sid))[-1]
+        assert (last["state"], last["reason"]) == ("suspended", "model_quota_exhausted")
+        assert [c["access"] for _s, c in found.credentials()] == []
         assert "model_logs_kept" not in found.log()
 
     run(store_dsn, None, body, desired_state=state(entry(1, own_to_dfx=True)))
@@ -110,16 +115,11 @@ def test_a_resume_keeps_the_transcript_off_the_platform_access(store_dsn: str, *
         await remove_own(found)  # no own access left: only the platform access would serve the resume
         outcome = await found.deliverer.resumer.resume(await found.stored(sid))
         stored = await found.stored(sid)
-        if not logs:
-            assert outcome == "resumed"
-            assert (stored.model_access, found.credentials()[-1][1]["access"]) == ("platform", "platform")
-            return
-        assert outcome == "model_quota_exhausted"
+        # the session is bound to its family (ADR-791): its transcript never resumes on the platform access, read or
+        # not; without an access of its family the resume fails
+        assert outcome == "model_access_unavailable"
         assert stored.state == "failed"
-        last = (await transitions(found, sid))[-1]
-        assert (last["state"], last["reason"]) == ("failed", "model_quota_exhausted")
         assert found.credentials() == []
-        assert f"model_logs_kept session_id={sid} to=-" in found.log()
 
     run(store_dsn, None, body, desired_state=state(entry(1)))
 
