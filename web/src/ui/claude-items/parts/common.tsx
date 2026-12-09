@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import type { TimelineItem } from '../../../core/chat/timeline';
+import { binding } from '../../../core/sessions/binding';
 import { formatNumber } from '../../../core/i18n';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -19,10 +20,18 @@ import '../../../core/i18n/lazy/claude';
 export const plural = (locale: string, count: number): 'one' | 'other' =>
   new Intl.PluralRules(locale).select(count) === 'one' ? 'one' : 'other';
 
-/** The model of session `id` as Claude Code names it, else null. */
+/** The model of session `id` as Claude Code names it, else null. A bound session (ADR-791) shows the model it is
+ * bound to with its provider family; an unbound one (an older hub) the model it runs on. */
 export function useModel(id: string | null): string | null {
   const { app } = useAppEnv();
-  const model = useStore((state) => (id === null ? null : (state.tasks.sessions[id]?.row.model_id ?? null)), app.store);
+  const { t } = useI18n();
+  const entry = useStore((state) => (id === null ? undefined : state.tasks.sessions[id]), app.store);
+  const bound = binding(entry);
+  if (bound !== null) {
+    const model = bound.modelId === null ? t('claude.binding.default') : modelName(bound.modelId);
+    return t(`claude.binding.${bound.family}`, { model });
+  }
+  const model = entry?.row.model_id ?? null;
   return model === null ? null : modelName(model);
 }
 

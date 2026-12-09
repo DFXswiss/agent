@@ -8,13 +8,14 @@
 // account - the browser stores none; a team organization's company account is its GitHub App, ADR-681) and ask for an
 // own signing key (`signing_key`, outcome `signing`); `source` adds `operator`.
 //
-// `github.pull_status` (KOR-48, ADR-084 section 2): its bodies are checked by `core/pulls/checks.ts`, which registers
-// itself here (`registerKind`) when the pull-request code loads – that code is not part of the first load (06-web.md
-// section 12.2), and no such request is sent before it registered. Without a registration every body of the kind is
-// refused.
+// `github.pull_status` (KOR-48, ADR-084 section 2) and `telegram.link` (ADR-706): their bodies are checked by
+// `core/pulls/checks.ts` and `core/credentials/telegram.ts`, which register themselves here (`registerKind`) when their
+// code loads – that code is not part of the first load (06-web.md section 12.2), and no such request is sent before it
+// registered. Without a registration every body of the kind is refused.
 //
-// Used by WEB-09 (`github.connect`), WEB-10 (`claude.login`, `credential.check`, `mailbox.check`) and KOR-48
-// (`github.pull_status`, `core/pulls/status.ts`).
+// Used by WEB-09 (`github.connect`), WEB-10 (`claude.login`, `credential.check`, `mailbox.check`), KOR-48
+// (`github.pull_status`, `core/pulls/status.ts`) and the Telegram link (`telegram.link {code_hash}`, answered `done`
+// or failed, `core/credentials/telegram.ts`).
 import { isUuid7 } from '../encoding/ids';
 import type { PullState } from '../pulls/checks';
 import { isRecord } from '../registry';
@@ -29,6 +30,7 @@ export const REQUEST_KINDS = [
   'mac.restore',
   'process.profile',
   'terminal.attach',
+  'telegram.link',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -107,7 +109,7 @@ export type SigningOutcome = (typeof SIGNING_OUTCOMES)[number];
 /** The display name of a GitHub account (`contracts/credentials/github.json`): printable ASCII without `<` and `>`. */
 export const NAME_RE = /^[ -;=?-~]{1,255}$/;
 /** b64u of exactly 32 bytes. */
-const B64U_32_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+export const B64U_32_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 /** The OpenSSH form of an Ed25519 public key with an optional comment. */
 const SSH_PUBLIC_RE = /^ssh-ed25519 [A-Za-z0-9+/]{68}( [!-~]{1,64})?$/;
 
@@ -256,6 +258,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         optionalUuid(body.subscription_id)
       );
     case 'github.pull_status':
+    case 'telegram.link':
       return registered.get(kind)?.request(body, followUp) ?? false;
     case 'credential.check':
       return (
@@ -387,6 +390,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'mailbox.check':
         return body.step === 'done' && keysAre(body, ['step', 'valid']) && typeof body.valid === 'boolean';
       case 'github.pull_status':
+      case 'telegram.link':
         return registered.get(kind)?.response(body) ?? false;
       case 'vnc.open':
       case 'mac.restore':

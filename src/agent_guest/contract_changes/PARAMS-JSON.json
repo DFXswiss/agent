@@ -1,0 +1,6 @@
+{
+  "summary": "request_operation takes params and dfx_debug takes where also as the text of one JSON object (params_json, where_json), for a model path that sends an object of free keys empty.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

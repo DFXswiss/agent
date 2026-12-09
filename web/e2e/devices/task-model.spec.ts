@@ -71,7 +71,7 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   const chosen = page.getByTestId('task.model.chosen');
   await expect(chosen).toHaveText('Default (settings)');
   await page.getByTestId('task.model.change').click();
-  await expect(page.getByTestId('task.model.next-turn')).toContainText("applies from the agent's next turn");
+  await expect(page.getByTestId('task.model.next-turn')).toContainText("applies to the task's next session");
   await page.getByTestId('task.model.select').selectOption('claude-sonnet-5-5');
   const chosenChange = page.waitForRequest(isModelChange);
   await page.getByTestId('task.model.save').click();

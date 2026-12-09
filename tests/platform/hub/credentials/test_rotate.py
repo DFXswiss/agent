@@ -17,6 +17,8 @@ from tests.platform.hub.orgs.support import Actor
 
 NO_CONTRACT = {"contract": False}
 ROOT = Path(__file__).resolve().parents[4]
+BOT_ID = 123456789
+"""The numeric ID of a made-up bot (the number before the colon of its token; no token appears here)."""
 
 
 def _setup(desk: Desk) -> tuple[Actor, dict[str, Json]]:
@@ -114,14 +116,21 @@ def test_a_rotation_without_records(desk: Desk) -> None:
 
 
 def test_a_rotation_carries_a_primary_record_of_every_kind(desk: Desk) -> None:
-    """A user with a primary record of every credential kind rotates them all in one request (contract checked)."""
+    """A user with a primary record of every credential kind rotates them all in one request (contract checked); the
+    `telegram_bot` record names its `bot_id`, and its row of `hub.telegram_bot_use` survives the rotation."""
     writer = desk.scene.writer
     stored: dict[str, Json] = {}
     for kind in sorted(records.KINDS):
         record = desk.record(writer, kind)
-        assert desk.put(writer, record, 0).status_code == 200, kind
+        body: Json = {"record": record, "expected_version": 0}
+        if kind == records.TELEGRAM_BOT:
+            body["bot_id"] = BOT_ID
+        assert writer.browser.put(f"/v1/me/credentials/{kind}", json=body).status_code == 200, kind
         stored[kind] = record
     assert len(stored) == routes.ROTATION_RECORDS
+    bot_use = "SELECT credential_id::text, owner_id::text, bot_id FROM hub.telegram_bot_use WHERE owner_id = %s"
+    telegram = stored[records.TELEGRAM_BOT]["header"]["id"]
+    assert desk.world.rows(bot_use, writer.id) == [(telegram, writer.id, BOT_ID)]
     response = _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, stored))
     assert response.status_code == 200, response.text
     listed = writer.browser.get("/v1/me/credentials").json()["credentials"]
@@ -129,6 +138,7 @@ def test_a_rotation_carries_a_primary_record_of_every_kind(desk: Desk) -> None:
         (kind, 2, 2) for kind in sorted(records.KINDS)
     ]
     assert desk.audit("credential.rotate")[0][5] == {"epoch": 2, "records": len(records.KINDS)}
+    assert desk.world.rows(bot_use, writer.id) == [(telegram, writer.id, BOT_ID)]
 
 
 def test_a_rotation_beyond_one_record_per_kind_changes_nothing(desk: Desk) -> None:
