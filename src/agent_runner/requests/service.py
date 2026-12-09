@@ -9,8 +9,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    (`header_invalid`) and addressed to this device (`device_not_assigned`), that the user is an active user of an
    acting org whose verified log makes this device eligible for the user's `CK` (`key_unknown` for an unknown user,
    `device_not_assigned` when this device does not serve the user), the user's signature (`signature_invalid`), the
-   time (`time_skew`: older than the kind's expiry (`EXPIRY_BY_KIND`: 15 min; 12 h `terminal.attach`, 10 min
-   `telegram.link`) = expired, or more than 120 s in the future), then **decrypts** with the
+   time (`time_skew`: older than the kind's expiry (`EXPIRY_S`, 15 min; `EXPIRY_BY_KIND`: 12 h `terminal.attach`, 10
+   min `telegram.link`) = expired, or more than 120 s in the future), then **decrypts** with the
    device X25519 key (`decrypt_failed`, `hpke_short`) and requires a JSON object (`request_invalid`). A refused
    request is ignored (never answered: its sender is not trusted), audited once (`runner.inbound_rejected`, source
    `request`, metadata only), counted and remembered as `rejected` in `runner.device_request`. Refusals that can pass

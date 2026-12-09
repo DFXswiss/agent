@@ -50,7 +50,8 @@ interface Ready {
  *  the interface (ADR-706 section 5). */
 const NOTICE_LOCALES: readonly Locale[] = ['en', 'de'];
 
-/** The notice's title and text in one of the two fixed languages (`NOTICE_LOCALES`; paragraphs, no list markup). */
+/** The notice's title and text in one of the two fixed languages (`NOTICE_LOCALES`), written out once each: a `.map`
+ *  over the languages would count as list markup (`tests/scripts/list-markup.test.ts`). */
 function NoticeText({ locale }: { readonly locale: Locale }) {
   return (
     <div lang={locale} className="flex flex-col gap-1" data-testid={`telegram.notice.${locale}`}>
@@ -106,9 +107,9 @@ function ConnectForm({
         className="flex flex-col gap-2 rounded border border-amber-400 bg-amber-50 p-3"
         data-testid="telegram.notice"
       >
-        {NOTICE_LOCALES.map((locale) => (
-          <NoticeText key={locale} locale={locale} />
-        ))}
+        {/* one element per language of `NOTICE_LOCALES`, written out (no list markup: tests/scripts/list-markup) */}
+        <NoticeText locale="en" />
+        <NoticeText locale="de" />
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
@@ -117,9 +118,8 @@ function ConnectForm({
             data-testid="telegram.notice.confirm"
           />
           <span className="flex flex-col gap-1">
-            {NOTICE_LOCALES.map((locale) => (
-              <NoticeConfirm key={locale} locale={locale} />
-            ))}
+            <NoticeConfirm locale="en" />
+            <NoticeConfirm locale="de" />
           </span>
         </label>
         <button
@@ -468,6 +468,8 @@ export function TelegramView() {
         </>
       )}
       {record?.status === 'none' && <ConnectForm onConnected={reload} />}
+      {/* the token form and Disconnect stay for every code, also `author_not_writer`: the credential list keeps its
+          "Delete" for such a record too (`CredentialList`), and a new token or a disconnect is the repair */}
       {record?.status === 'unverifiable' && status !== null && (
         <>
           <p role="alert" className="text-red-800" data-testid="telegram.unverifiable" data-code={record.code}>

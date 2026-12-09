@@ -26,7 +26,9 @@ the chat texts it handles are session content under ADR-538 §4a / P7
   gone, so a second `/start` with the same code links nothing. A wrong code counts a miss of its sender (the Telegram
   user ID): the sender's fifth miss bars that sender from this request (`barred`, nothing compared any more), never
   the request itself, so a stranger who writes to the bot cannot end the owner's link; the request ends by a match or
-  its expiry. A request counts the misses of at most `MAX_SENDERS` senders; any further sender is `barred` at once.
+  its expiry. A request counts the misses of at most `MAX_SENDERS` senders; any further sender is `barred` at once -
+  except the owner's own linked accounts (`linked`, at most `forms.MAX_ACCOUNTS`), so strangers who fill the count
+  never bar them (their own fifth miss still does).
   Without an open request (none, expired, answered) nothing is linked. Any end of the write without a link - also an
   error nobody expected or a cancellation, which is raised again after the answer - answers the request `failed`
   (`upstream_error`), so the request taken for the write never stays open without an answer.
@@ -178,11 +180,13 @@ async def on_start(
     *,
     username: str | None = None,
     bot_id: int | None = None,
+    linked: bool = False,
 ) -> str:
     """Match a `/start` against the owner's open request (module docstring): `linked`, `missed`, `barred` (the sender
-    has `MAX_MISSES` wrong codes), `failed` (the record could not be written), `no_request`, or `ignored` for a text
-    that is no `/start` addressed to the bot named `username` (`start_argument`; never a miss). `bot_id`: the bot that
-    received the `/start`; the account is added only to a record of that bot (`add_account`)."""
+    has `MAX_MISSES` wrong codes, or `MAX_SENDERS` other senders are counted and it is none of the owner's linked
+    accounts - `linked`), `failed` (the record could not be written), `no_request`, or `ignored` for a text that is no
+    `/start` addressed to the bot named `username` (`start_argument`; never a miss). `bot_id`: the bot that received
+    the `/start`; the account is added only to a record of that bot (`add_account`)."""
     argument = start_argument(text, username)
     if argument is None:
         return IGNORED
@@ -190,7 +194,8 @@ async def on_start(
     if link is None or link.taken:
         return NO_REQUEST
     misses = link.misses.get(user_id, 0)
-    if misses >= MAX_MISSES or (user_id not in link.misses and len(link.misses) >= MAX_SENDERS):
+    crowded = not linked and user_id not in link.misses and len(link.misses) >= MAX_SENDERS
+    if misses >= MAX_MISSES or crowded:
         return BARRED
     code = _code(argument)
     if code is None or not hmac.compare_digest(code_hash(code), link.code_hash):

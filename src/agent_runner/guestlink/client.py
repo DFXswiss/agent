@@ -69,9 +69,13 @@ workspace of many files."""
 ORCHESTRATOR_TIMEOUT_S = 60.0
 """Limit of the orchestrator keys call (the guest runs the agent tool, which draws the keys) and of a relay answer
 (up to 8 MiB of the hub's answer, b64u)."""
-TELEGRAM_TIMEOUT_S = 130.0
+TELEGRAM_MARGIN_S = 10.0
+"""What the read limit of a Telegram text adds to the guest's run of the agent tool: the guest's answer."""
+TELEGRAM_TIMEOUT_S = 120.0 + TELEGRAM_MARGIN_S
 """Read limit of a Telegram text handed to the hosted orchestrator: the guest runs the agent tool for up to 120 s
-(`agent_guest.orchestrator.TOOL_TIMEOUT_SECONDS`), whose hub requests go through the relay; 10 s for the answer."""
+(`agent_guest.orchestrator.TOOL_TIMEOUT_SECONDS`, which the runner cannot import; a test keeps the two equal), whose
+hub requests go through the relay, then answers (`TELEGRAM_MARGIN_S`). Another job than `ORCHESTRATOR_TIMEOUT_S` (the
+keys call and a relay answer of up to 8 MiB): this one must outlast the whole tool run and its answer."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""

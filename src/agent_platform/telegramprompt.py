@@ -25,8 +25,9 @@ the guest control process runs it as that account), and not through the MCP serv
 3. The text goes as an ordinary prompt of that task, sealed and signed by this agent (`tasks.send_prompt`) with
    `"channel": "telegram"` in its body and `prompt_id` as its event ID, through `POST /v1/tasks/{task}/prompts` (a
    write of `agent_hub.agents.scope.ORCHESTRATION_WRITES`). The answer is `{event_id, scope_seq, session_id}`; the text
-   is never printed. A second device that hands the same Telegram update over (after the bot moved to it) seals another
-   event with the same ID, which the hub refuses as `409 event_conflict`: `prompt_taken`, nothing is sent twice. No
+   is never printed. A Telegram update handed over before (by this device after a lost answer, or by another device that
+   served the bot) seals another event with the same ID, which the hub refuses as `409 event_conflict`:
+   `prompt_taken`, nothing is sent twice. No
    upkeep runs around it (`upkeep.around`): its writes are no orchestration writes, and the check of step 2 comes
    before any write.
 """

@@ -2087,8 +2087,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   > - Nach Umsetzung von Schritt 2 können Sprachnachrichten und Dateien verarbeitet werden; sämtliche Antworten bleiben
   >   Text.
 - **Bezug:** ergänzt [Idee 34](#k-idee-34) (der Agent des Nutzers) um einen zweiten Kanal; der eine gehostete
-  Orchestrator je Nutzer ist die Präzisierung von [E-63](#e-63) vom selben Tag
-  ([ADR-763](adr/763-one-hosted-orchestrator-per-user.md)); berührt [E-57](#e-57) und
+  Orchestrator je Nutzer ist die Präzisierung von [E-63](#e-63), die der Auftraggeber am selben Tag wie diese
+  Vorgabe gab (2026-12-07, [ADR-763](adr/763-one-hosted-orchestrator-per-user.md)); berührt [E-57](#e-57) und
   [ADR-098](adr/098-working-modes.md) §5 (Nachrichten an Personen ausserhalb der Plattform sind inhaltsfrei, die
   Tages-E-Mail ist dort die einzige geschriebene Ausnahme) – ob der Telegram-Kanal eine zweite Ausnahme ist, entscheidet
   der Auftraggeber ([Offene Abweichungen](#d-offen)); wo die Brücke läuft, weicht von [E-62](#e-62) ab

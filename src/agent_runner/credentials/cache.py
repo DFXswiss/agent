@@ -217,7 +217,15 @@ async def replace(context: Any, owner: str, kind: str, record: Mapping[str, Any]
     Telegram bridge's `_replaced`, ADR-706: a disconnect and a new connection whose `404` this device missed). Only
     while the cached row, read `FOR UPDATE`, still holds the record `cached_id` the caller compared; otherwise another
     path (a `refresh_owner` on a change notice, a `purge`) moved it on meanwhile and nothing changes: False. The owner
-    is never left without a cached record of the kind, so no listener of `purge` runs; the stored listeners do."""
+    is never left without a cached record of the kind, so no listener of `purge` runs; the stored listeners do.
+
+    Only the Telegram bridge calls it, and it opens the record through `opened_header`: The deviation from E-62 /
+    ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted orchestrator holds the bot
+    token in plaintext, writes new versions of the `telegram_bot` record and handles the Telegram chat texts in
+    plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central executor (Summary, §1,
+    §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends
+    at the latest with P6, whose strip removes the credential cache the bridge reads the record through; the chat texts
+    it handles are session content under ADR-538 §4a / P7 (D-538-3)."""
     async with session(context.pool) as conn, conn.transaction():
         cur = await conn.execute(
             "SELECT record->'header'->>'id' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s FOR UPDATE",

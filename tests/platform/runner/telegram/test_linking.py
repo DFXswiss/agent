@@ -629,6 +629,31 @@ def test_a_request_counts_the_misses_of_a_bounded_number_of_senders(
     run(store_dsn, monkeypatch, body)
 
 
+def test_the_owners_linked_accounts_are_never_barred_by_the_sender_bound(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Strangers who fill `MAX_SENDERS` never bar the owner's own linked accounts: a linked account's `/start` is still
+    compared (its miss counted), while a further stranger is barred - through the poller, which names the account
+    linked."""
+    monkeypatch.setattr(linking, "MAX_SENDERS", 2)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        await open_link(rig)
+        rig.bot.updates = [
+            message(1, "/start WRONG234", user=7001, chat=7001),
+            message(2, "/start WRONG234", user=7002, chat=7002),
+            message(3, "/start WRONG234", user=7003, chat=7003),
+            message(4, "/start WRONG234"),  # the linked account `USER` in its chat
+        ]
+        await poll(rig)
+        assert linking.links(rig.context)[ALICE].misses == {7001: 1, 7002: 1, USER: 1}
+        assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", 7003, 7003) == linking.BARRED
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_without_an_open_request_nothing_is_linked(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """None open, one that expired (refused at intake), one the hub no longer lists (abandoned): no link; a linked
     sender's `/start` is answered with nothing, a stranger's is counted `refused`."""

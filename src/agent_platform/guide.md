@@ -1236,9 +1236,10 @@ the device that serves its session for about five minutes and handed over once i
 was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
 reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again. Otherwise the chat
 gets a fixed text that it is not running, and nothing restarts it.
-The commands (the two `connect` lines are your user's, in their own terminal; an agent never runs them through the
-connector, and only the agent of an account that is only an agent runs them, on its own command line with the token
-on stdin, never in a conversation; the others are yours):
+The commands (the two lines that read the token and connect the bot, `read -rs TOKEN` and `telegram connect`, are
+your user's, in their own terminal; an agent never runs them through the connector, and only the agent of an account
+that is only an agent runs them, on its own command line with the token on stdin, never in a conversation; the others
+are yours):
 
 ```sh
 agent-platform telegram status

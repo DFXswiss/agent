@@ -2,7 +2,8 @@
 `agent_hub.telegram`):
 
 - `PUT /v1/me/credentials/telegram_bot` needs the plaintext `bot_id` (`400 request_invalid`, pointer `/bot_id`,
-  without it; and for every other kind with it); a bot another user's row claims (`claimed`: that user's serving
+  without it; and for every other kind with it); the version is checked first (`409 version_conflict`, as the hub's
+  `put_record`); a bot another user's row claims (`claimed`: that user's serving
   device reported `ok`) is `409 id_conflict` with reason `bot_in_use` and nothing is stored, a bot another user only
   names is not; a write with another bot starts its state again (`unchecked`, zero counters, unclaimed:
   `agent_hub.telegram.store.mirror`), a new version of the same bot sets a reported state back to `unchecked` at the
@@ -74,7 +75,10 @@ def install(hub: HubFake) -> None:
             return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}
         contracts().validate(PUT_REQUEST, body)
         user = cast(str, request.user)
-        if bot_id is None:
+        stored = hub.credentials.get((user, kind))
+        # another kind; or a version that is not the stored one: the hub checks the version before the bot
+        # (`agent_hub.credentials.records.put_record`), `409 version_conflict` also for a bot another user claims
+        if bot_id is None or body.get("expected_version") != (0 if stored is None else stored["version"]):
             return original_put(request, plain, kind)
         # only another user's CLAIMED row holds the bot (`agent_hub.telegram.store.mirror`)
         if any(found.use[other] == bot_id for other in found.claimed if other != user):

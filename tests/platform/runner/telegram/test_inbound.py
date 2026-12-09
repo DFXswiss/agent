@@ -123,6 +123,34 @@ def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> N
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_service_message_in_a_linked_chat_gets_no_answer(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A service message in a linked account's private chat (a message pinned, the auto-delete timer changed): nobody
+    wrote it, so it is settled without an answer and not counted `refused` - no text-only reply; a stranger's is still
+    refused."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        pinned = {"message_id": 1, "date": 1795000000, "chat": {"id": CHAT, "type": "private"}, "text": "pinned"}
+        rig.bot.updates = [
+            message(1, None, extra={"pinned_message": pinned}),
+            message(2, None, extra={"message_auto_delete_timer_changed": {"message_auto_delete_time": 86400}}),
+            message(3, None, user=9999, chat=9999, extra={"pinned_message": pinned}),
+        ]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == []
+        assert delivery.env.handed == []
+        found = await updates(rig)
+        assert {u: state for u, (state, _a, _e) in found.items()} == {
+            1: store.ANSWERED,
+            2: store.ANSWERED,
+            3: store.REFUSED,
+        }
+        assert (await row(rig)).refused == 1
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_guest_without_the_telegram_route_gets_no_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A running orchestrator on a golden from before the guest change `ADR-706` (the real check: a VM the store does
     not know counts as an older guest) gets no Telegram text: the update is kept, nothing is handed over."""

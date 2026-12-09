@@ -19,7 +19,9 @@ links nothing (a wrong code, which still counts as a miss of that sender, a barr
 without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). An
 authorized private message of another
 kind (voice, audio, photo, document, sticker, video, an `edited_message`, any message without text, and a forwarded
-message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer. Everything
+message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer; a service
+message in that chat (`SERVICE_FIELDS`: a message pinned, a setting changed) is settled without an answer and not
+counted `refused`. Everything
 else - another
 person, a group or supergroup, a `channel_post`, a bot, no `from`, any other update kind - gets no answer and is counted
 `refused`.
@@ -42,8 +44,9 @@ offers it again):
   one at every later hand-over on this device, also after a new token of the same bot (another device, or this one
   after a record of another bot dropped the rows, derives it afresh: the residual risk of ADR-706 section 4): an answer
   stores `accepted`
-  with the prompt's `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, another device handed this
-  update over before the bot moved here) stores `accepted` too and sends nothing; `state_conflict` with the cause
+  with the prompt's `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, handed over before - by this
+  device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
+  `state_conflict` with the cause
   `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
   at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent, and this text never
   will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest, `unavailable`, an
@@ -93,7 +96,34 @@ from agent_runner.telegram.client import TelegramClient, TelegramError, integer
 from agent_runner.telegram.store import Poll
 from agent_runner.vm import records as vm_records
 
-REFUSE, TEXT_ONLY, START, PROMPT = "refuse", "text_only", "start", "prompt"
+REFUSE, TEXT_ONLY, START, PROMPT, IGNORE = "refuse", "text_only", "start", "prompt", "ignore"
+SERVICE_FIELDS = frozenset(
+    {
+        "new_chat_members",
+        "left_chat_member",
+        "new_chat_title",
+        "new_chat_photo",
+        "delete_chat_photo",
+        "group_chat_created",
+        "supergroup_chat_created",
+        "channel_chat_created",
+        "message_auto_delete_timer_changed",
+        "migrate_to_chat_id",
+        "migrate_from_chat_id",
+        "pinned_message",
+        "users_shared",
+        "chat_shared",
+        "write_access_allowed",
+        "proximity_alert_triggered",
+        "chat_background_set",
+        "video_chat_scheduled",
+        "video_chat_started",
+        "video_chat_ended",
+        "video_chat_participants_invited",
+    }
+)
+"""The fields of a Telegram service message (a member joined or left, a message pinned, a setting changed): nobody
+wrote it, so one in a linked account's chat is settled without an answer (`IGNORE`), not answered text-only."""
 SETTLED, LINKED, WAIT = "settled", "linked", "wait"
 """The outcomes of `handle` (module docstring)."""
 SENT, LATER, DROPPED = "sent", "later", "dropped"
@@ -187,18 +217,18 @@ def _private_person(message: Mapping[str, Any]) -> tuple[int, int] | None:
 def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
     """What the update is (module docstring)."""
     found = _message(update)
-    if found is None:
+    ids = _private_person(found[0]) if found is not None else None
+    if found is None or ids is None:  # another update kind, or no person in a private chat
         return Verdict(REFUSE)
     message, text = found
-    ids = _private_person(message)
-    if ids is None:
-        return Verdict(REFUSE)
     user_id, chat_id = ids
     if isinstance(text, str) and linking.start_argument(text, bot.username) is not None:
         return Verdict(START, user_id, chat_id, text)
     account = bot.account(user_id)
     if account is None or account.chat_id != chat_id:
         return Verdict(REFUSE)
+    if any(name in message for name in SERVICE_FIELDS):
+        return Verdict(IGNORE, user_id, chat_id)
     if not isinstance(text, str) or not text.strip() or "forward_origin" in message:
         return Verdict(TEXT_ONLY, user_id, chat_id)
     return Verdict(PROMPT, user_id, chat_id, text)
@@ -319,7 +349,14 @@ async def _start(item: _Item, bot: Bot) -> str:
         await _settle(context, owner, item.update_id, store.ANSWERED)
         return SETTLED
     outcome = await linking.on_start(
-        context, owner, verdict.text, verdict.user_id, verdict.chat_id, username=bot.username, bot_id=bot.bot_id
+        context,
+        owner,
+        verdict.text,
+        verdict.user_id,
+        verdict.chat_id,
+        username=bot.username,
+        bot_id=bot.bot_id,
+        linked=linked,
     )
     if outcome == linking.LINKED:
         return LINKED if await _linked(item) else WAIT
@@ -446,7 +483,8 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
 async def _refused(item: _Item, refused: GuestRefused) -> bool:
     if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
         return await _final(item, texts.NOT_RUNNING)
-    if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:  # handed over before, by another device
+    # handed over before: by this device after a lost answer, or by another device that served the bot
+    if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
         return True
     if refused.error in KEEP:
@@ -484,6 +522,8 @@ async def _act(item: _Item, bot: Bot) -> bool:
         return await _settle(item.context, item.owner, item.update_id, store.REFUSED, refused=1)
     if action == TEXT_ONLY:
         return await _answer(item, texts.TEXT_ONLY)
+    if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
+        return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
     return await _prompt(item)
 
 

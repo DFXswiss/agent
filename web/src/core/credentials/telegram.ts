@@ -288,7 +288,11 @@ export interface TelegramStatus {
   readonly blocked: number;
 }
 
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+/** The bound of `$defs/telegram_counter` (`contracts/common.json`): the hub's integer columns. */
+export const COUNTER_MAX = 2147483647;
+
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= COUNTER_MAX;
 
 /** `GET /v1/me/telegram`: the state the hub keeps, or null without a bot; a malformed answer is `unavailable`. */
 export async function loadTelegramStatus(context: RequestsContext): Promise<TelegramStatus | null> {

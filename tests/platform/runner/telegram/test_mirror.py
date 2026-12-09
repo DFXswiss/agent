@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from agent_runner.credentials import cache
+from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, bridge, inbound, mirror, store, texts
@@ -104,6 +105,27 @@ def test_every_assistant_text_once_in_order_without_tool_output(
         assert not any("secret output" in text for _chat, text in rig.bot.sent)
         texts = await rig.rows("SELECT * FROM runner.telegram_out")
         assert not any("first" in str(value) or TOKEN in str(value) for found in texts for value in found)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_pass_needs_one_pool_connection_at_a_time(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOT-42 (`Lent`, 05-runner `STORE_CONNECTIONS`): the read of the drafts and of the rows that settle them shares
+    one connection, so a pass runs through on a pool of one connection (two at once would wait for themselves)."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        one = await open_pool(rig.context.dsn, min_size=1, max_size=1, wait=2.0)
+        try:
+            with monkeypatch.context() as patched:
+                patched.setattr(rig.context, "pool", one)
+                assert await once(rig) == 2.0
+                assert await once(rig) == 2.0  # the rows of the first pass settle the drafts on the same connection
+        finally:
+            await one.close()
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, "second")]
 
     run(store_dsn, monkeypatch, body)
 

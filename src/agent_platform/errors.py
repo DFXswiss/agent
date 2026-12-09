@@ -108,7 +108,7 @@ NEXT: dict[str, str] = {
     ),
     "not_orchestrator": (
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
-        "task, none, or an orchestrator that is not running, connecting or paused): nothing was sent to the hub. A "
+        "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
         "text sent while the orchestrator is starting or waiting is kept (`orchestrator_starting`), not refused: by "
         "the device that serves its session for about five minutes, then the chat is told it was not delivered; while "
         "no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
@@ -119,8 +119,8 @@ NEXT: dict[str, str] = {
         "message over again every few seconds for about five minutes, then the chat is told it was not delivered."
     ),
     "prompt_taken": (
-        "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by another "
-        "device that served the bot), so nothing was sent again."
+        "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by this "
+        "device after a lost answer, or by another device that served the bot), so nothing was sent again."
     ),
     "bot_in_use": (
         "This Telegram bot is connected to another account of the platform, and a bot serves one account only: your "

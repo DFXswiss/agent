@@ -127,7 +127,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   open request and its wrong attempts are kept in the runner's memory only. Wrong codes are counted per sender (the
   Telegram user ID): a sender's fifth wrong code bars that sender from the request, never the request itself, so a
   stranger who writes to the bot cannot end the user's link; the request ends by a match or its expiry. One request
-  counts the wrong codes of at most 1000 senders; any further sender is barred at once (bounded memory). An answered
+  counts the wrong codes of at most 1000 senders; any further sender is barred at once (bounded memory), except the
+  owner's own linked accounts, which strangers who fill the count never bar. An answered
   request never links again. A code sent by a group, a channel or a bot never links. A `/start` without a code from an
 account that is already linked is no link attempt: it is settled without an answer and counts neither as a wrong code
 nor as `refused`; any other `/start` of a linked account that links nothing (a wrong code, a barred sender, no open

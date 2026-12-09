@@ -29,11 +29,13 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.profiles import state as profiles
 from agent_runner.prompts import deliver
+from agent_runner.prompts import resume as resume_module
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.sync import outbox
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, inbound, store
+from agent_runner.telegram.client import TEXT_MAX_UNITS, units
 
 from ..credentials import kit
 from ..credentials.kit import ALICE, BOB, CredHub, Env, kit_env, make_record, pid
@@ -114,6 +116,18 @@ class FakeBot:
     takes them as confirmed in between (`bridge._renumbered`); the tests use offsets far above."""
 
 
+def _send_message(found: FakeBot, params: Json) -> httpx.Response:
+    """`sendMessage` as Telegram answers it: an empty (or whitespace-only) text and one above 4096 UTF-16 code units are
+    `400`; else the text is sent."""
+    text = params.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return refusal(400, "Bad Request: message text is empty")
+    if units(text) > TEXT_MAX_UNITS:
+        return refusal(400, "Bad Request: message is too long")
+    found.sent.append((params["chat_id"], text))
+    return ok({"message_id": len(found.sent), "chat": {"id": params["chat_id"]}})
+
+
 @dataclass
 class Telegram:
     """The Bot API double: bots by token."""
@@ -161,8 +175,7 @@ class Telegram:
                 kept = [u for u in kept if u["update_id"] >= offset]
             return ok(kept[:limit])
         assert method == "sendMessage"
-        found.sent.append((params["chat_id"], params["text"]))
-        return ok({"message_id": len(found.sent), "chat": {"id": params["chat_id"]}})
+        return _send_message(found, params)
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handler)
@@ -451,7 +464,7 @@ class GuestEnv:
 class Deliverer:
     """The delivery's parts: its env, the resumer (its outcome: `resumed`, `retry` or a failure reason; `resumed_state`
     the session's state after it, as `prompts.resume` leaves a `retry` after the guest call `resuming`; `attempts` as
-    `Resumer.attempts`: counted by a `retry`, cleared by any other outcome), the session lock with the delivery's own
+    `Resumer.attempts`, `resume` below), the session lock with the delivery's own
     `wanting` and `wanted`, and the backoff (`backoff` records a session and `backing_off` holds it until the test
     clears `waiting`, the time `Deliverer.not_before` of `prompts.deliver` names)."""
 
@@ -482,12 +495,17 @@ class Deliverer:
         return session_id in self.waiting
 
     async def resume(self, session: Any) -> str:
+        """As `prompts.resume.Resumer.resume`: a `retry` counts an attempt, except a wait for room (outcome
+        `vm_full`, answered `retry` and not counted); `resumed` and a failure reason clear the count; `ended` (the
+        session ended or is stopping) leaves it, as the real one does."""
         self.resumed.append(session.id)
         if self.resumed_state is not None:
             await self.rig.state(session.id, self.resumed_state)
-        if self.outcome == "retry":
+        if self.outcome == resume_module.VM_FULL:
+            return resume_module.RETRY
+        if self.outcome == resume_module.RETRY:
             self.attempts[session.id] = self.attempts.get(session.id, 0) + 1
-        else:
+        elif self.outcome != resume_module.ENDED:
             self.attempts.pop(session.id, None)
         return self.outcome
 

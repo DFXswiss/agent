@@ -13,7 +13,7 @@
     },
     "prompt_id": {
       "$ref": "../common.json#/$defs/uuid",
-      "description": "the ID of the prompt event: a UUIDv7 the runner derives from the bot and the Telegram update (its millisecond part the message's date), so a second device that hands the same update over gets 409 id_conflict with detail.cause prompt_taken instead of a second prompt (ADR-706)"
+      "description": "the ID of the prompt event: a UUIDv7 the runner derives from the bot and the Telegram update (its millisecond part the message's date), so an update handed over before (by this device after a lost answer, or by another device that served the bot) gets 409 id_conflict with detail.cause prompt_taken instead of a second prompt (ADR-706)"
     }
   },
   "required": [

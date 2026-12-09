@@ -19,6 +19,7 @@ import { botIdOf, isTelegramBotBody, MAX_ACCOUNTS, TOKEN_RE } from '../../../src
 import {
   codeHash,
   connectTelegram,
+  COUNTER_MAX,
   deepLink,
   KIND,
   LINK_CODE_LENGTH,
@@ -470,6 +471,9 @@ describe('loadTelegramStatus', () => {
       { telegram: { ...state, bot_id: 0 } },
       { telegram: { ...state, state: 'fine' } },
       { telegram: { ...state, refused: -1 } },
+      // above the bound of `$defs/telegram_counter`
+      { telegram: { ...state, refused: COUNTER_MAX + 1 } },
+      { telegram: { ...state, blocked: COUNTER_MAX + 1 } },
       { telegram: { ...state, blocked: 'x' } },
       { telegram: { ...state, state_at: 'now' } },
     ]) {

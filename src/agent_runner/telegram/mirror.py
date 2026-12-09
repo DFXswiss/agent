@@ -180,17 +180,15 @@ async def pending(
     after = None
     if mark is not None and not unseen and mark.chats == _chats(chats) and mark.numbering == numbering:
         after = mark.seq
-    async with (
-        session(context.pool) as conn,
-        session(context.pool) as rows,
-        aclosing(event_drafts(conn, storage_key, since, BATCH, after)) as drafts,
-    ):
+    # one pool connection only (HOT-42, 05-runner `STORE_CONNECTIONS`): the rows are read on the connection and in the
+    # transaction of the drafts' server-side cursor, between its fetches
+    async with session(context.pool) as conn, aclosing(event_drafts(conn, storage_key, since, BATCH, after)) as drafts:
         async for draft in drafts:
             message = _output(draft, current.id)
             if message is None:
                 continue
             unseen = {row for row in unseen if row[0] != message.message_id}
-            if await _settled(rows, current.id, message, chats):
+            if await _settled(conn, current.id, message, chats):
                 if not unseen:
                     break
                 continue

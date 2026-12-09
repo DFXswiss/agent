@@ -39,7 +39,8 @@ session users (and Claude Code) can neither read the key nor start the tool.
   for an orchestrator the hub reports ended, stopping or closed) and ``orchestrator_starting`` (the hub reports it
   starting or waiting: the runner keeps the text) are ``state_conflict``, like the guest's own refusal of a session that
   is not running, ``invalid_argument`` is ``request_invalid`` (no prompt was sent) and ``prompt_taken`` (the hub holds a
-  prompt with that ID: another device handed the same Telegram message over) is ``id_conflict``; anything else is
+  prompt with that ID: the Telegram message was handed over before, by this device after a lost answer or by another
+  device that served the bot) is ``id_conflict``; anything else is
   ``unavailable``, whose outcome the runner treats as unknown.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session

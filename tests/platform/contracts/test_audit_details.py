@@ -88,14 +88,18 @@ def test_the_violation_names_the_first_offending_property() -> None:
 
 
 def test_a_detail_fits_one_alternative_of_a_top_level_any_of() -> None:
-    """A top-level `anyOf` (resolved as shapes with `required` and `closed`): the detail fits one of them, else the
-    violation is the first property the first alternative misses, or the first one it does not allow.
-    `telegram.status` has the three `previous_*` fields together or none of them; a schema without one has no shapes."""
+    """A top-level `anyOf` (resolved as shapes with `required` and, when the alternative closes the object, `closed`):
+    the detail fits one of them, else the violation is the first property the first alternative misses, or the first
+    one it does not allow. `telegram.status` has four closed alternatives: the three `previous_*` and the two
+    `reported_*` fields, the three `previous_*` alone, the two `reported_*` alone, or none of them; a schema without a
+    top-level `anyOf` has no shapes."""
     assert "anyOf" not in DETAIL_SCHEMAS["invite.use"]
     base = {"state": "ok", "refused": 3, "blocked": 0, "claimed": True}
     previous = {"previous_device_id": "01930b6e-5f2a-7c3d-8e4f-0123456789ef", "previous_refused": 2}
-    assert detail_violation("telegram.status", base) is None  # the closed alternative
-    assert detail_violation("telegram.status", {**base, **previous, "previous_blocked": 0}) is None  # the first one
+    assert detail_violation("telegram.status", base) is None  # the fourth alternative: none of the five fields
+    # the second alternative: the three `previous_*` fields
+    assert detail_violation("telegram.status", {**base, **previous, "previous_blocked": 0}) is None
+    # no alternative fits: the first property the first alternative (all five fields) misses
     assert detail_violation("telegram.status", {**base, **previous}) == "previous_blocked"
     assert detail_violation("telegram.status", {**base, "previous_blocked": 0}) == "previous_device_id"
     # the values are checked first: a fitting set of names with a wrong value names the value
@@ -106,6 +110,11 @@ def test_a_detail_fits_one_alternative_of_a_top_level_any_of() -> None:
     with patch.dict(DETAIL_SCHEMAS, {"x.closed": closed_first}):
         assert detail_violation("x.closed", {"a": 1, "b": 2}) == "b"
         assert detail_violation("x.closed", {"a": 1}) is None
+    # an open alternative (no `closed`: the contract's alternative does not close the object) only requires
+    open_first = {"properties": listed, "required": [], "anyOf": [{"required": ["a"]}]}
+    with patch.dict(DETAIL_SCHEMAS, {"x.open": open_first}):
+        assert detail_violation("x.open", {"a": 1, "b": 2}) is None
+        assert detail_violation("x.open", {"b": 2}) == "a"
 
 
 def test_an_alternative_of_a_top_level_any_of_names_properties_of_the_detail_only() -> None:

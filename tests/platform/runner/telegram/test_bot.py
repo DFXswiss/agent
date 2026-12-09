@@ -11,11 +11,13 @@ from typing import Any
 
 import pytest
 
+from agent_guest import orchestrator as guest_orchestrator
 from agent_hub.agents.store import PAIRING_SECONDS
 from agent_hub.http.readlog import READ_WINDOW_SECONDS
 from agent_hub.requests import store as hub_requests
 from agent_hub.telegram import store as hub_store
 from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.guestlink import client as guestlink
 from agent_runner.requests import service
 from agent_runner.telegram import bot, forms
 
@@ -131,6 +133,14 @@ def test_the_counter_window_is_the_hub_audit_window_of_repeats() -> None:
     assert forms.COUNTER_WINDOW_S == READ_WINDOW_SECONDS
 
 
+def test_the_read_limit_of_a_telegram_text_outlasts_the_guests_tool_run() -> None:
+    """The runner waits for a Telegram text handed to the guest as long as the guest runs the agent tool
+    (`agent_guest.orchestrator.TOOL_TIMEOUT_SECONDS`) plus the margin of its answer - longer than the orchestrator keys
+    call (`ORCHESTRATOR_TIMEOUT_S`), whose job is another."""
+    assert guestlink.TELEGRAM_TIMEOUT_S == guest_orchestrator.TOOL_TIMEOUT_SECONDS + guestlink.TELEGRAM_MARGIN_S
+    assert guestlink.TELEGRAM_TIMEOUT_S > guestlink.ORCHESTRATOR_TIMEOUT_S
+
+
 def test_the_link_window_is_the_hub_pairing_window() -> None:
     """ADR-706 section 3: a `telegram.link` request lives the hub's existing window of a one-time code a person carries
     elsewhere, `agent_hub.agents.store.PAIRING_SECONDS`, in the hub (`TTL_BY_KIND`) and in the runner, which imports no
@@ -158,6 +168,7 @@ DEVIATION_PLACES = (
     "src/agent_runner/telegram/inbound.py",
     "src/agent_runner/telegram/mirror.py",
     "src/agent_runner/guestlink/client.py",
+    "src/agent_runner/credentials/cache.py",
     "src/agent_hub/requests/store.py",
     "src/agent_hub/credentials/routes.py",
     "src/agent_hub/telegram/routes.py",

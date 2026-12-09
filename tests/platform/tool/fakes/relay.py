@@ -24,10 +24,12 @@ a new request at once, `opened` opens a request as the device does.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, cast
 
+from agent_hub.requests import store as hub_requests
 from agent_runner.crypto.encoding import body_json, canonical, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
@@ -50,8 +52,11 @@ KINDS = (
 )
 ACTIVE = ("pending", "delivered")
 LINK = "telegram.link"
-LIFETIME = {"telegram.link": timedelta(minutes=10)}
-"""Kinds that live shorter than the hub's 15 minutes (03-api.md section 4.10)."""
+LIFETIME: Mapping[str, timedelta] = hub_requests.TTL_BY_KIND
+"""The kinds that live another time than `TTL` (03-api.md section 4.10): the hub's own table (`terminal.attach` 12 h,
+`telegram.link` the pairing window), the runner keeps the same (`agent_runner.requests.service.EXPIRY_BY_KIND`)."""
+DEFAULT_LIFETIME = hub_requests.TTL
+"""Every other kind: the hub's 15 minutes."""
 
 
 @dataclass
@@ -199,7 +204,7 @@ def install(hub: HubFake) -> None:
             "device_id": header["device"],
             "state": "pending",
             "created_at": now_ms_text(),
-            "expires_at": now_ms_text(LIFETIME.get(header["kind"], timedelta(minutes=15))),
+            "expires_at": now_ms_text(LIFETIME.get(header["kind"], DEFAULT_LIFETIME)),
             "responses": [],
             "envelope": envelope,
             "user": user.id,

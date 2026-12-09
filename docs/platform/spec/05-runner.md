@@ -3566,7 +3566,7 @@ Session mode is the environment `AGENT_PLATFORM_RELAY` (the absolute path of `or
 |---|---|
 | `agent-platform pair --session` | `{session_id, hub_url, hub_key:{id,public_key}, platform_root_key}` → `{ok:true, state:"waiting", pairing_id, pub:{kem,sig}, pop, fp}`; fresh keys in the state directory (a pending session pairing is replaced); nothing secret is printed |
 | `agent-platform pair --session --handover` | `{pairing_id, ct, user_id, user_pub:{kem,sig}}` → `{ok:true, state:"connected", agent_id, user_id}`; opens `ct` with the pending keys, claims through the relay, requires the anchor's keys to equal `user_pub` and `GET /v1/me`, stores the state; a failure (`pairing_failed` with `reason`) deletes the pending pairing |
-| `agent-platform telegram-prompt --session` | `{session_id, task_id, text, prompt_id}` → `{event_id, scope_seq, session_id}`; anything else on stdin (a malformed ID, a blank or too long text) is `invalid_argument` before the hub is asked; checks with `GET /v1/me/orchestrator` that the hub names exactly this task as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (nothing written otherwise: `orchestrator_starting` in the phases `starting` and `waiting`, whose main session is on its way, `not_orchestrator` in `ended`, `stopping` and `closed`; in those phases a prompt could start a new session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task with `channel: "telegram"` and the event ID `prompt_id` (`tasks.send_prompt`, through the relay; ADR-706); the hub's `409 event_conflict` for that ID (another device sent the update's prompt) is `prompt_taken`. Not a command of `relay.SESSION_ALLOWED`: the model cannot run it |
+| `agent-platform telegram-prompt --session` | `{session_id, task_id, text, prompt_id}` → `{event_id, scope_seq, session_id}`; anything else on stdin (a malformed ID, a blank or too long text) is `invalid_argument` before the hub is asked; checks with `GET /v1/me/orchestrator` that the hub names exactly this task as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and the orchestrator's `status.phase` as `running`, `connecting` or `paused` (nothing written otherwise: `orchestrator_starting` in the phases `starting` and `waiting`, whose main session is on its way, `not_orchestrator` in `ended`, `stopping` and `closed`; in those phases a prompt could start a new session, and a Telegram text never restarts an ended orchestrator) and sends the text as a `prompt` of that task with `channel: "telegram"` and the event ID `prompt_id` (`tasks.send_prompt`, through the relay; ADR-706); the hub's `409 event_conflict` for that ID (the update's prompt was handed over before, by this device after a lost answer or by another device that served the bot) is `prompt_taken`. Not a command of `relay.SESSION_ALLOWED`: the model cannot run it |
 | `agent-platform mcp --socket <path>` | serves `POST /mcp` (HTTP/1.1, JSON-RPC 2.0, JSON answers, `202` for notifications) on the unix socket `<path>` (mode `0666`; the directory guards it) until `SIGTERM` |
 
 Every signed request of the tool goes through the relay: one JSON line `{"id":<int>,"op":"relay","args":{method,
@@ -3711,14 +3711,17 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `accounts` with that chat is a prompt. A sender who is not linked, a group, a supergroup, a channel post, a bot or
      any other update gets no answer (counted `refused`). A voice message, an audio, a photo, a file, a sticker, a
      video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text messages the user writes reach the orchestrator.
+     account gets the fixed text that only text messages the user writes reach the orchestrator; a service message in
+     that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
+     counted `refused`, as nobody wrote it.
    - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),
      also from an account that is not linked yet: the code is parsed and its hash compared with `code_hash` in
      constant time. The open request and its wrong attempts are kept in the daemon's memory only (one per owner; a
      newer request replaces it). Wrong codes are counted per sender (the Telegram user ID): a sender's fifth wrong code
      bars that sender from the request (counted `refused`, nothing compared any more), never the request itself, so a
      stranger cannot end the owner's link; its expiry (10 minutes) ends it `timeout`. A request counts the wrong
-     codes of at most 1000 senders; any further sender is barred at once. On a
+     codes of at most 1000 senders; any further sender is barred at once, except the owner's own linked accounts
+     (`on_start`'s `linked`), which strangers who fill the count never bar. On a
      match the device writes the record's next version itself with the account (`user_id`, `chat_id`, `linked_at`)
      added: it reads and verifies the current record, adds the account to that body (a known `user_id` gets the new
      chat; at most 10 accounts) and seals it at version + 1 under the newest `CK` epoch
@@ -3764,7 +3767,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      answers the chat with the fixed "not running" text. A device
      never authors a prompt (`E3_prompt_by_device`).
    - The guest's answers: the prompt's `{event_id, ...}` → `accepted`; `409 id_conflict` with `detail.cause`
-     `prompt_taken` (the hub holds the prompt: another device handed this update over before the bot moved here) →
+     `prompt_taken` (the hub holds the prompt: handed over before, by this device after a lost answer or by another
+     device that served the bot) →
      `accepted` with that ID, nothing sent; a refusal `not_orchestrator` (`409
      state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; any other `409
      state_conflict` or `404 not_found` (the session is not, or not yet, the claimed running orchestrator, for example

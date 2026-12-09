@@ -46,7 +46,7 @@ import os
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from agent_platform import devicereq
@@ -63,7 +63,8 @@ from agent_platform.credentials import (
 from agent_platform.errors import PlatformError
 from agent_platform.subscriptions import is_count
 from agent_runner.crypto.agent import crockford32
-from agent_runner.crypto.encoding import format_time
+from agent_runner.crypto.encoding import format_time, parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.telegram.forms import BOT_KIND, LINK_KIND, STATES, code_hash
 
 KIND = BOT_KIND
@@ -81,6 +82,9 @@ NOTICE = (
     "platform ends at Telegram."
 )
 WRITE_ATTEMPTS = 2
+COUNTER_MAX = 2147483647
+"""The bound of `$defs/telegram_counter` (`contracts/common.json`): the hub's integer columns; the runner's and the
+hub's `COUNTER_MAX` (compared by `tests/platform/fixed_limits.json`)."""
 
 
 # --- the form ---
@@ -149,6 +153,22 @@ def shown(
     }
 
 
+def _time_or_none(value: object) -> bool:
+    """`state_at`: null, or a timestamp of the contract's form (`format_time`)."""
+    if value is None:
+        return True
+    try:
+        parse_time(value)
+    except CryptoError:
+        return False
+    return True
+
+
+def _counter(value: object) -> bool:
+    """A counter of `$defs/telegram_counter`: 0 to `COUNTER_MAX`."""
+    return is_count(value) and cast(int, value) <= COUNTER_MAX
+
+
 def hub_state(account: Account) -> dict[str, Any] | None:
     """`GET /v1/me/telegram` as the hub keeps it; `hub_refused` (`response_invalid`) for another shape."""
     answer = account.call("GET", "/v1/me/telegram")
@@ -162,9 +182,9 @@ def hub_state(account: Account) -> dict[str, Any] | None:
         or not is_count(found.get("bot_id"))
         or found["bot_id"] < 1
         or found.get("state") not in STATES
-        or not (found.get("state_at") is None or isinstance(found.get("state_at"), str))
-        or not is_count(found.get("refused"))
-        or not is_count(found.get("blocked"))
+        or not _time_or_none(found.get("state_at"))
+        or not _counter(found.get("refused"))
+        or not _counter(found.get("blocked"))
     ):
         raise PlatformError("hub_refused", reason="response_invalid")
     return {key: found[key] for key in ("bot_id", "state", "state_at", "refused", "blocked")}
