@@ -17,7 +17,10 @@ the chat texts it handles are session content under ADR-538 §4a / P7
 - `handle(flow)` (`telegram/requests.py:HANDLERS`) holds the request open for the owner (one per owner: a newer request
   replaces the running one, `requests.service`) until it is answered, ends or expires (10 minutes,
   `requests.service.EXPIRY_BY_KIND`: the flow's own timeout answers `timeout`). An owner without a `telegram_bot`
-  record (none cached and the hub answers `404`, `_record_missing`) gets `failed` `credential_missing` at once.
+  record (none cached and the hub answers `404`, `_record_missing`) gets `failed` `credential_missing` at once. The
+  follow-up `{"cancel": true}` (the user closed the flow) ends the request early: the code is dropped and the request
+  answered `failed` `timeout`, the closest code of the closed failure list (`_follow_ups`); any other follow-up body is
+  ignored.
 - `on_start(context, owner, text, user_id, chat_id, username=...)` (the poller, for a `/start` of a private chat from a
   person): only `/start` or `/start@<the bot's username>` is a link attempt (`start_argument`; a command addressed to
   another bot is none and never a miss); the code is parsed and its hash compared in constant time with the open
@@ -61,7 +64,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import load_scope_key
-from agent_runner.requests.service import RESPOND_DELAYS, Flow, RequestClosed
+from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp, RequestClosed
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
@@ -110,7 +113,8 @@ def links(context: Any) -> dict[str, Link]:
 
 
 async def handle(flow: Flow) -> None:
-    """The handler of `telegram.link` (module docstring)."""
+    """The handler of `telegram.link` (module docstring): it waits for the end of the link or a follow-up
+    (`_follow_ups`)."""
     hashed = flow.body.get("code_hash")
     if not isinstance(hashed, str) or len(hashed) != HASH_LENGTH or not is_b64u(hashed):
         # a body of another form: `upstream_error`, as `credential.check` and `vnc.open` answer one (the closed list of
@@ -123,10 +127,55 @@ async def handle(flow: Flow) -> None:
     try:
         if await _record_missing(flow.context, flow.user) and not link.taken:
             await _answer(link, {"step": "failed", "code": "credential_missing"})
-        await link.ended.wait()
+        await _follow_ups(link, registry)
     finally:
         if registry.get(flow.user) is link:
             del registry[flow.user]
+
+
+def is_cancel(body: object) -> bool:
+    """The one follow-up of `telegram.link` (`contracts/requests/telegram.link.request.json`), the user closed the
+    flow: exactly `{"cancel": true}` - the boolean, never `1` (which Python's `==` takes for `True`)."""
+    return isinstance(body, dict) and list(body) == ["cancel"] and body["cancel"] is True
+
+
+async def _follow_ups(link: Link, registry: dict[str, Link]) -> None:
+    """Wait until the request is answered (`Link.ended`), taking its follow-ups meanwhile. A follow-up whose body is
+    exactly `{"cancel": true}` ends the request: the link is dropped first, so a later `/start` with its code links
+    nothing, then the root is answered `failed` `timeout` - the code expires early, and the closed list of
+    `requests/objects.json#/$defs/failure_code` has no closer fitting code (ADR-706 section 3). A cancel while a
+    matching `/start` writes the record (`Link.taken`) changes nothing: that write answers the request. Any other
+    follow-up body is ignored (logged). After the request's time no follow-up is awaited: the flow's own timeout
+    answers it."""
+    flow = link.flow
+    ended = asyncio.ensure_future(link.ended.wait())
+    waiting: asyncio.Future[FollowUp | None] | None = None
+    try:
+        while not link.ended.is_set():
+            waiting = asyncio.ensure_future(flow.wait_follow_up(flow.remaining()))
+            done, _pending = await asyncio.wait({ended, waiting}, return_when=asyncio.FIRST_COMPLETED)
+            if waiting not in done or link.ended.is_set():
+                return  # answered (a link, `credential_missing`): the waiting is cancelled below
+            follow = waiting.result()
+            if follow is None:
+                await ended  # the request's time is up: the flow's own timeout answers it
+                return
+            if not is_cancel(follow.request.body) or link.taken:
+                reason = "taken" if link.taken else "body"
+                flow.context.log.write(f"runner.telegram link_follow_up_ignored owner={flow.user} reason={reason}\n")
+                flow.context.log.flush()
+                continue
+            if registry.get(flow.user) is link:
+                del registry[flow.user]
+            link.taken = True
+            await _answer(link, {"step": "failed", "code": "timeout"})
+            flow.context.log.write(f"runner.telegram link_cancelled owner={flow.user}\n")
+            flow.context.log.flush()
+    finally:
+        # never awaited here: a cancellation of the handler itself stays one
+        ended.cancel()
+        if waiting is not None:
+            waiting.cancel()
 
 
 async def _record_missing(context: Any, owner: str) -> bool:

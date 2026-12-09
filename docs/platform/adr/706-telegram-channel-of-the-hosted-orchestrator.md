@@ -127,7 +127,12 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   between is never lost (the credential cache's own write, which seals one body for every attempt, is not used). The
   open request and its wrong attempts are kept in the runner's memory only. Wrong codes are counted per sender (the
   Telegram user ID): a sender's fifth wrong code bars that sender from the request, never the request itself, so a
-  stranger who writes to the bot cannot end the user's link; the request ends by a match or its expiry. One request
+  stranger who writes to the bot cannot end the user's link; the request ends by a match, its expiry or the user's
+  cancel. The cancel is the request's one follow-up `{cancel: true}` (the web sends it when the user closes the link
+  flow): the runner drops the code, so a later `/start` with it links nothing, and answers the request `failed`
+  `timeout` - the code expires early, and the closed list of failure codes has no closer fitting one; a cancel while a
+  matching `/start` writes the record changes nothing (that write answers the request), and any other follow-up body
+  is ignored. One request
   counts the wrong codes of at most 1000 senders; any further sender is barred at once (bounded memory), except the
   owner's own linked accounts, which strangers who fill the count never bar. An answered
   request never links again. A code sent by a group, a channel or a bot never links. A `/start` without a code from an
@@ -357,7 +362,13 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
 
 ### 7. The web
 One settings section "Telegram" (`06-web.md` §8.4): the end-to-end notice with its confirmation, the token entry, the
-link code with its deep link, the linked accounts with removal and the status of §6. The chat marks prompts that came
+link code with its deep link, the linked accounts with removal and the status of §6. The record's `bot_username` is
+what the user typed when connecting, never checked against `getMe`, so the deep link `https://t.me/<bot_username>`
+waits for the state `ok` of §6 (the device's `getMe` accepted the token): while the state is any other, the section
+shows the code with the text to send `/start <code>` to the bot, as without a username. The status refreshes itself
+while it is `unchecked`. A username verified by `getMe` would need the status to carry it (a hub column next to
+`bot_id`); that is left for later. "Close" of an open link sends the cancel of §3 (best effort) before it returns to
+the button. The chat marks prompts that came
 over Telegram "via Telegram" - only when the reader verified an agent as the prompt's author and its body names the
 channel `telegram`; the `channel` field alone marks nothing, so a person cannot make a prompt of their own look as if
 it came through Telegram. Runner and web apply the same rule: the runner names Telegram only for a prompt the hub
