@@ -57,7 +57,7 @@ A session's gateway holds the credential it was provisioned with at the start (`
   `model_access_unavailable`. A pool that has read no list yet, an entry that is still released but cannot be opened
   right now and an entry listed without `orgs` (a hub before ADR-788) keep the rules above; an entry a list with an
   unreadable row does not name (`Pool.unsettled`) is neither ended nor revoked: the gateway keeps what it holds.
-- **The hub's order** (KONZEPT E-67, ADR-818 section 6): towards a hub that decides the model access
+- **The hub's order** (KONZEPT E-69, ADR-818 section 6): towards a hub that decides the model access
   (`model.orders.obeys`) a running session's gateway follows its access order (`ordered_target`). A new order of the
   same kind is provisioned in place - another subscription of the organization, or the owner's own record after one -
   and the model stays; an order of another kind keeps the gateway as it is until the step `model_fallback` has
@@ -162,7 +162,7 @@ Target = tuple[Stamp, dict[str, Any] | None] | str
 
 
 async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:
-    """`target` of a running session by its access order (KONZEPT E-67, ADR-818 section 6), None for an order whose
+    """`target` of a running session by its access order (KONZEPT E-69, ADR-818 section 6), None for an order whose
     access is renewed by the rules of its kind (the owner's own record: only a new version is opened; DFX access: the
     key and the budget):
 

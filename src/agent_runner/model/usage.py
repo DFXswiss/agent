@@ -40,7 +40,7 @@ the session's prompts until the step `model_fallback` continued it; a success en
 `refusal: "model_not_in_plan"` (the subscription does not cover the requested model) counts as neither a deferral nor
 an exhaustion: `model.revocation` remembers the model as refused for that access and moves the session.
 
-**The hub keeps the limits** (KONZEPT E-67, ADR-818 section 6): towards a hub that decides the model access
+**The hub keeps the limits** (KONZEPT E-69, ADR-818 section 6): towards a hub that decides the model access
 (`model.orders.obeys`) neither the pool nor `model.exhaustion` is handed the status - this device marks nothing and
 moves nothing. The fact goes to the hub as the outbox item `access_observation` (`model.orders.observed`: `401`, `403`,
 `429`, `402` or `model_not_in_plan` with the model, under the `seq` of the order the session's gateway holds); a

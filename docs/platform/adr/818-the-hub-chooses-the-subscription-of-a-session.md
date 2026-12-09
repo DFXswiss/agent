@@ -1,10 +1,10 @@
 # ADR-818: The hub chooses the subscription of a session – a runner device only carries the choice out
 
-Status: Accepted (2026-12-08; rule E-67 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
+Status: Accepted (2026-12-08; rule E-69 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
 ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1 and ADR-788 §1, §3, §4 and §5; section 12 lists each part. Built in the
 steps of section 14; until a step is released, the part of the older decisions it replaces describes the built state.
 
-- [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
+- [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
 - Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start, at every resume and whenever the access must change; a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out. Among the subscriptions a session may use, the one with the most free quota wins: the figure "net free" of the page "My subscriptions", less 10 points for each session the hub placed on it since its reading. The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change. The hub decides on metadata only and opens no credential; the runner opens only the ordered record after its own check of the sealed use. Every decision is logged centrally with all candidates and shown on the session.
 
@@ -321,7 +321,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
 2. Observations and `hub.access_limit`; the states of the model picker on the central limits. Built: the outbox
    item `access_observation` with its contract (`contracts/changes/ADR-818.md`; no runner sends it before step 3),
    `hub.access_observation` (the append-only record of the facts) and `hub.access_limit`
-   (`agent_hub.models.limits`, hub migration `0098_access_limits`), the rules of section 6, and one state for every
+   (`agent_hub.models.limits`, hub migration `0100_access_limits`), the rules of section 6, and one state for every
    reader: the decision, "My subscriptions" (list, summary, the samples of the course) and the model picker read the
    central limits through the same functions (`quotas.further_usage`, `own_release`, `operator_files`). A token file
    also keeps the state its device reports until the runner's own marks are removed (step 5). The hub decides again
@@ -344,7 +344,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
    `platform:<device>` - and an immediate re-decision for that session (`access.refused`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`. Hub migration
-   `0099_access_orders`, runner migration `0077_access_refused_item`. A further subscription the hub limits before
+   `0101_access_orders`, runner migration `0078_access_refused_item`. A further subscription the hub limits before
    any reading of it shows that state on "My subscriptions" as well (`quotas.further_state`): page and decision read
    one state. **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
    a start, a resume and a continuation provision exactly the ordered access after the runner's own check

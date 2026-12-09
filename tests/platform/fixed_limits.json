@@ -1126,6 +1126,9 @@
    "LIMIT_S": "time",
    "MAX_BYTES": "size"
   },
+  "src/agent_runner/model/orders.py": {
+   "MAX_CHILDREN": "answer"
+  },
   "src/agent_runner/model/policy.py": {
    "MODEL_MAX": "size"
   },

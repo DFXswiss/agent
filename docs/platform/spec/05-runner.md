@@ -2125,7 +2125,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 
 ### 10.1 Selection
 
-**The hub decides** (KONZEPT [E-67](../KONZEPT.md#e-67),
+**The hub decides** (KONZEPT [E-69](../KONZEPT.md#e-69),
 [ADR-818](../adr/818-the-hub-chooses-the-subscription-of-a-session.md) §5 to §7). Towards a hub whose device state
 announces `subscriptions.api >= 6` the runner selects nothing: every session entry carries its **access order**
 (`sessions[].access`; for a child that starts before a device state lists it, `child_access` of the registration

@@ -1,4 +1,4 @@
-"""U-RUN-model (KONZEPT E-67, ADR-818 sections 5 to 7): the runner carries out the access order of the hub and chooses
+"""U-RUN-model (KONZEPT E-69, ADR-818 sections 5 to 7): the runner carries out the access order of the hub and chooses
 nothing. It provisions exactly the ordered access while a freer one is listed; a failed check of its own provisions
 nothing and reports `access_refused`; without an order a session gets no access (`access_order_missing`); a new order
 of the same kind moves a running session in place, another kind suspends and resumes it; what its gateway observes
@@ -676,11 +676,13 @@ def test_another_kind_suspends_and_resumes_the_session_on_the_ordered_access(sto
         found.set_desired(obeying(listed(1, order(5, "api_key"))))
         await fallback.run_once(found.deliverer)
         assert await found.pause_row(sid) is None
-        # a subagent is never paused: it is stopped
+        # a subagent is neither paused nor stopped by this step: its turn ends on the provider's answer and is
+        # continued by `model.retry`; an order without an access is withdrawn by the renewal (`model.gateways`)
         child = await started(found, 2, on_file("a"), depth=1, parent_session_id=sid)
         found.set_desired(obeying(listed(1, order(5, "api_key")), listed(2, order(2, "api_key"), depth=1)))
         await fallback.run_once(found.deliverer)
-        assert f"model_subagent_stopped session_id={child}" in found.log()
+        assert await found.pause_row(child) is None
+        assert (await found.stored(child)).state == "working"
 
     case(store_dsn, tmp_path, body)
 

@@ -1,4 +1,4 @@
-"""U-RUN-model and U-HUB-models (KONZEPT E-67, ADR-818 section 2): the order between the access kinds and the crossing
+"""U-RUN-model and U-HUB-models (KONZEPT E-69, ADR-818 section 2): the order between the access kinds and the crossing
 rules moved from the runner into the hub unchanged. A parity table: the runner's walk (`agent_runner.model.access.walk`,
 as a probe, on the real store, credential records, pool files and limits) and the hub's walk
 (`agent_hub.models.access.walk` with `order_of`) get the same inputs - the owner's preference, the crossing settings and

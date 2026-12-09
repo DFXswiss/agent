@@ -80,8 +80,9 @@ this step decides nothing. The occasion to pause a running session is its order 
 a wait, or no access (`model.ordered.away`) - and "an access is allowed now" is what the order says
 (`model.access.decide` answers from it): another kind is paused and resumed at once on the ordered access (sentence
 `ORDERED` when the hub names no release time of the former one), a wait is suspended with the hub's `until` and
-`dfx_choice` and continued when an order without a wait arrives, a subagent is stopped as above. A new order of the
-same kind needs no pause: the renewal provisions it in place (`model.gateways`).
+`dfx_choice` and continued when an order without a wait arrives. A subagent is not paused here (step 2 above): an
+order without an access is withdrawn by the renewal, which fails it. A new order of the same kind needs no pause: the
+renewal provisions it in place (`model.gateways`).
 
 The sentences have a stable prompt ID per pause (`prompt_id`; a refusal: its time), so a repeated hand-over is the same
 prompt for the guest; they carry no user text. The sentences of a pause have the platform's sender line (`LINE`,

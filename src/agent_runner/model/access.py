@@ -1,7 +1,7 @@
 """Model access of a session start: selection, credential and gateway provisioning body (05-runner.md sections 6.1
 step 3, 10.1-10.3, 2.6; 03-api.md section 7.1; ADR-010, ADR-026, ADR-052; KOR-50, ADR-081 sections 1 and 3).
 
-**The hub decides** (KONZEPT E-67, ADR-818): towards a hub that sends access orders (`model.orders.obeys`:
+**The hub decides** (KONZEPT E-69, ADR-818): towards a hub that sends access orders (`model.orders.obeys`:
 `subscriptions.api >= 6`) `resolve` and `decide` answer from the session's order (`model.ordered`) - this device
 provisions exactly the ordered access after its own check and walks, ranks and chooses nothing. What follows
 describes the former resolution, which stays for an older hub until it is removed (ADR-818 section 14, step 5).
