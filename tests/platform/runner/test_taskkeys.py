@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import stat
 from pathlib import Path
 from typing import Any
@@ -140,3 +141,23 @@ def test_a_result_keeps_only_its_references_in_plaintext() -> None:
     assert records.references("github.get_pull_request", {"head": "x"}) == {"head": "x"}
     assert records.references("loki.query", {"entries": [{"line": "x"}]}) == {}
     assert records.references("dfx.debug", {"rows": [{"id": 1}]}) == {}
+    branch = {"branch": "work", "sha": "b" * 40, "fork": "me/r"}
+    assert records.references("github.create_branch", branch) == branch
+
+
+# `result->>'key'`, `result->'key'`, `result ? 'key'` (also with a table alias) in the runner's SQL
+_RESULT_KEY = re.compile(r"\bresult\s*(?:->>?|\?)\s*'([a-z0-9_]+)'")
+
+
+def test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext() -> None:
+    """A statement that finds rows by a key of `runner.operation.result` reads only what `records.references` keeps:
+    every other key is sealed with the task's key (`result_ct`) and reads as NULL there."""
+    kept = {key for keys in records.REFERENCES.values() for key in keys}
+    source = Path(records.__file__).resolve().parents[1]
+    read = {
+        (path.relative_to(source).as_posix(), key)
+        for path in source.rglob("*.py")
+        for key in _RESULT_KEY.findall(path.read_text(encoding="utf-8"))
+    }
+    assert read  # the scan sees the readers (`reviews.store`, `github.keeper`, ...)
+    assert sorted((path, key) for path, key in read if key not in kept) == []

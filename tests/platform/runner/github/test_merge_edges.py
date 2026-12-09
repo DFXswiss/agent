@@ -97,6 +97,38 @@ def test_precheck_answers(store_dsn: str, tmp_path: Path, answers: dict[str, Any
     run10(store_dsn, MockDouble(), tmp_path, body)
 
 
+@pytest.mark.parametrize(
+    ("head_repo", "named"), [({"full_name": "fork/hello"}, "fork/hello"), (None, merge_base.DELETED_FORK)]
+)
+def test_a_fork_is_refused_with_the_way_that_works(
+    store_dsn: str, tmp_path: Path, head_repo: dict[str, str] | None, named: str
+) -> None:
+    """c92f3ca0: `merge_unsupported` of a pull request from a fork names the way the rules allow - the pull request
+    moved into the repository from its head commit, then merged there -, never a rebase; no silent dead end."""
+
+    async def body(r: R10) -> None:
+        pull = {**PULL, "head": {**PULL["head"], "repo": head_repo}}
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(mock(pull=(200, pull))))
+        sid = await r.session()
+        workspace(r, sid)
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert refused(op) == "merge_unsupported"
+        assert op.answer is not None
+        message = op.answer["error"]["message"]
+        assert message == merge_base.fork_refusal(REPO, 1, None if head_repo is None else named, HEAD)
+        assert f"#1 is in the fork {named}" in message
+        assert f"github.create_branch in {REPO} with a new branch name from its head commit {HEAD}" in message
+        assert "github.merge_base on the new pull request" in message
+        assert "rebase" not in message
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+def test_a_fork_refusal_stays_within_its_limit() -> None:
+    long = "o" * 39 + "/" + "r" * 300
+    assert len(merge_base.fork_refusal(long, 99999, long, HEAD)) == 1024
+
+
 def workspace(r: R10, sid: str) -> dict[str, str]:
     """A repository directory with one file (the protection then reads the head's tree)."""
     root = r.guest.work(sid) / "repos" / "octo-org" / "hello"
