@@ -716,6 +716,9 @@
   "src/agent_runner/contexts/checkpoint.py": {
    "MAX_ATTEMPTS": "retry"
   },
+  "src/agent_runner/contexts/env.py": {
+   "object_limits": "size"
+  },
   "src/agent_runner/contexts/gitpart.py": {
    "GIT_JSON_MAX": "size"
   },
@@ -896,6 +899,7 @@
    "TEXT_LIMIT": "size"
   },
   "src/agent_runner/github/keeper_migrations.py": {
+   "MESSAGE_MAX": "size",
    "NAMED_MAX": "size",
    "OTHERS_MAX_PAGES": "page",
    "TEXT_MAX": "size"
