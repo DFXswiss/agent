@@ -1142,6 +1142,55 @@ def test_conditional_required_workflow_uses_repo_branch_or_label(labels, base, e
     assert any("Missing required CI" in r for r in reasons) is expected
 
 
+LINT = ".github/workflows/lint.yml"
+
+
+@pytest.mark.parametrize("older,blocks", [("failure", True), ("success", False)])
+def test_a_skipped_run_of_another_label_does_not_hide_the_older_run(older, blocks):
+    """A label the workflow ignores starts a run whose job is skipped (ADR-863): the older run that did run decides."""
+    from agent_cli.pr_lifecycle import ci_state
+    from agent_cli.a38_guard import assess_pull
+    fake = LifecycleAPI()
+    fake.runs.append(fake.run(id=120, path=LINT, check_suite_id=220, conclusion=older,
+                              created_at="2026-09-04T00:00:00Z"))
+    fake.runs.append(fake.run(id=121, path=LINT, check_suite_id=221, conclusion="skipped",
+                              created_at="2026-09-06T00:00:00Z"))
+    fake.checks = [dict(id=30, name="lint", check_suite={"id": 220}, status="completed", conclusion=older),
+                   dict(id=31, name="lint", check_suite={"id": 221}, status="completed", conclusion="skipped")]
+    assessment = assess_pull(fake.api(), REPO, 1)
+    reasons, latest = ci_state(fake.api(), assessment, fake.config["lifecycle"], fake.pull)
+    assert latest[LINT]["id"] == 120
+    assert (f"CI not green: {LINT} (failure)" in reasons) is blocks
+    assert any("lint" in reason for reason in reasons) is blocks
+
+
+def test_a_skipped_required_run_does_not_hide_its_older_success():
+    from agent_cli.pr_lifecycle import ci_state
+    from agent_cli.a38_guard import assess_pull
+    fake = LifecycleAPI()
+    fake.config["lifecycle"]["required_checks"] = {PATH: ["Test"]}
+    fake.runs.append(fake.run(id=122, check_suite_id=222, conclusion="skipped", created_at="2026-09-06T00:00:00Z"))
+    fake.checks = [dict(id=32, name="Test", check_suite={"id": 201}, status="completed", conclusion="success"),
+                   dict(id=33, name="Test", check_suite={"id": 222}, status="completed", conclusion="skipped")]
+    assessment = assess_pull(fake.api(), REPO, 1)
+    reasons, latest = ci_state(fake.api(), assessment, fake.config["lifecycle"], fake.pull)
+    assert latest[PATH]["check_suite_id"] == 201
+    assert reasons == []
+
+
+def test_only_skipped_runs_still_decide():
+    """No run of the workflow ran a job: the newest skipped run decides, and a required workflow stays not green."""
+    from agent_cli.pr_lifecycle import ci_state
+    from agent_cli.a38_guard import assess_pull
+    fake = LifecycleAPI()
+    fake.runs[0].update(conclusion="skipped")
+    fake.runs.append(fake.run(id=123, check_suite_id=223, conclusion="skipped", created_at="2026-09-06T00:00:00Z"))
+    assessment = assess_pull(fake.api(), REPO, 1)
+    reasons, latest = ci_state(fake.api(), assessment, fake.config["lifecycle"], fake.pull)
+    assert latest[PATH]["id"] == 123
+    assert f"CI not green: {PATH} (skipped)" in reasons
+
+
 @pytest.mark.parametrize("conclusion", [None, "skipped", "failure", "success"])
 def test_successful_workflow_cannot_hide_a_missing_or_skipped_required_test(conclusion):
     fake = LifecycleAPI()
