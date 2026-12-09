@@ -20,11 +20,22 @@ BIND = "UPDATE runner.session SET bound_family = 'openrouter', bound_model_id = 
 
 
 def task_state(*numbers: int, model: str | None = PRO, required: bool = True) -> dict[str, Any]:
-    """The device state: the sessions `numbers` of a task whose model is `model` (ADR-641 section 2)."""
+    """The device state: the sessions `numbers` of a task whose model is `model` (ADR-641 section 2), each with the
+    binding the hub set for it (`binding`: `MODEL` on DFX access; ADR-791, ADR-818 section 11)."""
     return {
         **deciding(),
         "sessions": [
-            wire(desired(n, state="idle", model_access_pref="platform", model_id_pref=model, model_required=required))
+            wire(
+                desired(
+                    n,
+                    state="idle",
+                    model_access_pref="platform",
+                    model_id_pref=model,
+                    model_required=required,
+                    bound_family="openrouter",
+                    bound_model_id=MODEL,
+                )
+            )
             for n in numbers
         ],
     }

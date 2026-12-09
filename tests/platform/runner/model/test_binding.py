@@ -14,6 +14,7 @@ Real starts, resumes and journal handling against the fake guest, the credential
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -86,6 +87,8 @@ def test_the_binding_of_the_device_state() -> None:
     found = parse({**item, "binding": {"family": "claude", "model_id": None}})
     assert (found.bound_family, found.bound_model_id) == ("claude", None)
     assert (found.model_id_pref, found.model_required) == (None, False)
+    # without a daemon nothing is kept on this device: the hub's binding is the session's
+    assert asyncio.run(access.binding(SimpleNamespace(context=None), found)) == ("claude", None)
     for bad in ("claude", {"family": "other", "model_id": None}, {"family": "claude", "model_id": 7}, {}):
         with pytest.raises(wire.ResponseInvalid):
             parse({**item, "binding": bad})
