@@ -207,18 +207,22 @@ def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.
         ({"getFile": [refusal(400, "Bad Request: wrong file_id")]}, texts.NOT_FETCHED),
         ({"download": [refusal(400, "Bad Request")]}, texts.NOT_FETCHED),
         ({"download": [refusal(404, "Not Found")]}, texts.NOT_FETCHED),  # a file path Telegram no longer serves
+        ({"getFile": [refusal(404, "Not Found")]}, texts.NOT_FETCHED),
         ({"download": [httpx.Response(200, stream=httpx.ByteStream(AUDIO), headers=ENCODED)]}, None),
     ],
-    ids=["get_file_size", "download_cap", "too_big", "wrong_file", "download_refused", "download_gone", "encoded"],
-)
+    ids=[
+        "get_file_size", "download_cap", "too_big", "wrong_file", "download_refused", "download_gone", "file_gone",
+        "encoded",
+    ],
+)  # fmt: skip
 def test_a_voice_message_telegram_will_not_give_gets_its_text(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]], text: str | None
 ) -> None:
     """Larger than Telegram's bound by `getFile`'s size, by the download's cap or by Telegram's own refusal: "too
-    large"; any other `400` and a `404` of the download: "could not be fetched" (`texts.NOT_FETCHED`: Telegram will
-    not give the file, so it can only be sent again - not "not delivered", which says the orchestrator did not get
-    it). Nothing was handed over. A download with a `Content-Encoding` other than identity is refused, not decoded
-    (`invalid`): kept for a later pass, without a text."""
+    large"; any other `400` and a `404` of `getFile` or the download: "could not be fetched" (`texts.NOT_FETCHED`:
+    Telegram will not give the file, so it can only be sent again - not "not delivered", which says the orchestrator
+    did not get it). Nothing was handed over. A download with a `Content-Encoding` other than identity is refused, not
+    decoded (`invalid`): kept for a later pass, without a text."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -639,19 +643,21 @@ def test_another_bots_update_with_the_same_id_has_no_wait_of_the_first(
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize("pause", [3, 1000], ids=["short", "longer_than_the_budget"])
 def test_a_final_text_kept_for_the_pause_goes_without_a_new_hand_over(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, pause: int
 ) -> None:
     """The budget of a voice message in progress ran out, but Telegram refused its final text for the bot's pause
     (`429`): at the pass after the pause only that text goes - the voice message is neither downloaded nor handed over
-    again."""
+    again, also after a pause longer than `VOICE_HOLD_MAX_S` (the owed text's wait never expires by time)."""
+    assert inbound.VOICE_HOLD_MAX_S < 1000
 
     async def body(rig: Rig) -> None:
         await ready(rig)
         delivery = guest(rig, monkeypatch)
         rig.bot.files["v1"] = AUDIO
         delivery.env.failures = [BUSY] * 100
-        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=pause)]
         rig.bot.updates = [voice(1)]
         handed: tuple[int, int] | None = None
         for _ in range(100):
@@ -667,6 +673,78 @@ def test_a_final_text_kept_for_the_pause_goes_without_a_new_hand_over(
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == handed  # nothing again for the text
         assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
         assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert inbound._voice_waits(rig.context) == {}  # settled: its owed wait is dropped
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    ("failure", "text"),
+    [
+        (GuestRefused("orchestrator", 400, "request_invalid", cause="untranscribable"), texts.UNTRANSCRIBABLE),
+        (GuestRefused("orchestrator", 409, "state_conflict", cause="not_orchestrator"), texts.NOT_RUNNING),
+    ],
+    ids=["untranscribable", "not_orchestrator"],
+)
+def test_a_text_after_a_hand_over_kept_for_the_pause_is_owed_without_a_new_hand_over(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: GuestRefused, text: str
+) -> None:
+    """The guest's answer settles the voice message with a fixed text, but Telegram refuses it for the bot's pause
+    (`429`): the text is owed, and the pass after the pause sends only it - one download and one hand-over in all."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [failure]
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) > 0
+        assert (await updates(rig))[1][0] == store.HELD
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
+        (owed,) = inbound._voice_waits(rig.context).values()
+        assert owed.owed == text
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, text)]
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
+        assert (await updates(rig))[1][0] == store.ANSWERED
+        assert inbound._voice_waits(rig.context) == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    "scripted",
+    [{"getFile": [refusal(404, "Not Found")]}, {"download": [refusal(503, "busy")] * 70}],
+    ids=["not_fetched", "max_holds"],
+)
+def test_a_text_after_a_download_kept_for_the_pause_is_owed_without_a_new_download(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]]
+) -> None:
+    """A fixed text after a download - `NOT_FETCHED`, or "not delivered" once a download failed for `MAX_HOLDS` passes
+    - that Telegram refuses for the bot's pause is owed as well: the pass after the pause asks Telegram for nothing but
+    the text."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.scripted.update(scripted)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [voice(1)]
+        for _ in range(inbound.MAX_HOLDS + 5):
+            wait = await poll(rig)
+            if "kind=rate_limited" in rig.env.log():
+                break
+            rig.env.clock.now += max(wait, 1.0)
+        asked = rig.bot.calls.count("getFile"), rig.bot.calls.count("download")
+        (owed,) = inbound._voice_waits(rig.context).values()
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert (rig.bot.calls.count("getFile"), rig.bot.calls.count("download")) == asked
+        assert rig.bot.sent == [(CHAT, owed.owed)]
+        assert owed.owed in (texts.NOT_FETCHED, texts.NOT_DELIVERED)
 
     run(store_dsn, monkeypatch, body)
 
@@ -689,9 +767,14 @@ def test_the_voice_wait_is_the_waiting_updates_own_and_dropped_long_after_its_bu
     assert inbound.voice_wait(context, "owner-1", None, 1) == 0.0
     now[0] = 1025.0
     assert inbound.voice_wait(context, "owner-1", 1, 1) == 0.0  # its turn has come: never a negative wait
-    now[0] = 1500.0 + inbound.VOICE_HOLD_MAX_S  # a spent wait stays until `VOICE_HOLD_MAX_S` past `until`, then goes
+    owed = inbound._VoiceWait(until=1000.0, next_at=1000.0, budget=False, owed="the text")
+    waits[("owner-3", 1, 1)] = owed
+    now[0] = 1500.0 + inbound.VOICE_HOLD_MAX_S  # a wait left behind stays until `VOICE_HOLD_MAX_S` past `until`
     assert inbound.voice_wait(context, "owner-2", 1, 1) == 0.0
-    assert waits == {}
+    assert waits == {("owner-3", 1, 1): owed}  # one that owes a text waits for its update, however long
+    now[0] += 10**6
+    assert inbound.voice_wait(context, "owner-3", 1, 1) == 0.0
+    assert waits == {("owner-3", 1, 1): owed}
 
 
 def test_a_guest_without_the_voice_route_keeps_the_voice_message(

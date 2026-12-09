@@ -151,7 +151,7 @@
    "STATE_MAX_BYTES": "size",
    "STATE_MAX_FILES": "answer",
    "TRANSCRIPT_KEEP_MAX_S": "time",
-   "TRANSCRIPTS_MAX": "resource"
+   "TRANSCRIPTS_MAX": "rate"
   },
   "src/agent_guest/pings.py": {
    "MAX_LIST": "page"

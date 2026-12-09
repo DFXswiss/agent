@@ -345,6 +345,46 @@ def test_the_end_of_the_orchestrator_drops_every_kept_transcript(
     assert ready._transcripts == {}
 
 
+def test_an_end_during_the_transcription_keeps_nothing(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
+) -> None:
+    """The orchestrator ends while a voice message is transcribed (`end_pairing` from another thread): the transcript
+    that comes after the end is not kept - it would outlive the orchestrator it was for - and nothing is sent."""
+    record = ready.record()
+    assert record is not None
+    engine.during = [lambda: ready.end_pairing(SESSION_ID, record.pairing_id)]
+    calls = len(tool.calls)
+    assert refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID)).code == "state_conflict"
+    assert ready._transcripts == {}
+    assert ready.record() is None
+    assert len(tool.calls) == calls
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["replaced", "failed"])
+def test_an_import_that_replaces_the_record_drops_every_kept_transcript(
+    ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool, fails: bool
+) -> None:
+    """`import_state` replaces the orchestrator's record (here a keys phase of the same pairing), or removes it when
+    the import fails: every kept transcript goes with the record it was for."""
+    tool.fail[COMMAND] = "hub_unreachable"
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
+    del tool.fail[COMMAND]
+    record = ready.record()
+    assert record is not None
+    assert list(ready._transcripts) == [PROMPT_ID]
+    ready._save(Record(SESSION_ID, "keys", {"pairing_id": record.pairing_id}))
+    if fails:
+        tool.fail["import"] = "tool_failed"
+        assert refused(lambda: ready.import_state(SESSION_ID, {"pairing_id": record.pairing_id, "files": {}})).code == (
+            "unavailable"
+        )
+        assert ready.record() is None
+    else:
+        ready.import_state(SESSION_ID, {"pairing_id": record.pairing_id, "files": {}})
+        assert ready.record() == Record(SESSION_ID, "claimed", {"pairing_id": record.pairing_id})
+    assert ready._transcripts == {}
+
+
 def test_a_kept_transcript_serves_only_the_same_audio(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
 ) -> None:

@@ -85,10 +85,11 @@ against ADR-538 §4a / P7). The options before the owner:
 ### 3. Transcription (built, D-835-1 T1)
 - The engine is [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 1.9.6 (MIT), built from its pinned source
   tarball in the golden build, with the multilingual Whisper model `small` (MIT, `ggml-small.bin` of one pinned
-  revision), and `opusdec` (opus-tools, BSD) to decode OGG/Opus to 16 kHz WAV; all pinned by SHA-256 in
-  `images/versions.json` and installed to `/opt/agent-transcribe` by `images/provision/install.sh` (built with
-  `GGML_NATIVE=OFF`, for the architecture and not for the build VM's CPU, so the golden runs on every device's CPU; the
-  build tools leave the image again).
+  revision): both pinned by SHA-256 in `images/versions.json` and installed to `/opt/agent-transcribe` by
+  `images/provision/install.sh` (built with `GGML_NATIVE=OFF`, for the architecture and not for the build VM's CPU, so
+  the golden runs on every device's CPU; the build tools leave the image again). `opusdec` decodes OGG/Opus to 16 kHz
+  WAV: it comes from Ubuntu's package `opus-tools` (BSD), which `install.sh` installs with `apt-get` (to `/usr/bin`,
+  as the image's other Ubuntu packages; not pinned in `images/versions.json`, not in `/opt`).
 - The guest (`agent_guest.transcribe`) runs `images/files/usr/local/lib/agent-transcribe/transcribe.sh` as a transient
   systemd unit: its own dynamic user (never root, never `agent-orch`, whose state directory holds the agent's keys), no
   network and no socket family at all (`RestrictAddressFamilies=` - over systemd-run's bus the empty allow list; the
@@ -118,13 +119,15 @@ against ADR-538 §4a / P7). The options before the owner:
   outcome it cannot know or a hold. The guest keeps the prompt's text made of the transcript (already cut to the
   prompt's 65,536 characters) in the control process's memory for that event ID and the same audio (SHA-256), at most
   8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and uses none older than an hour
-  (`orchestrator.TRANSCRIPT_KEEP_MAX_S`; the runner's repeats come within the 81 passes of 30 s of a voice message,
-  about 40 minutes): at every voice message's lookup and keep, every kept transcript older than that is dropped,
-  whichever voice message it belongs to (between two voice messages nothing runs, so an expired one stays in memory
-  until the next). It keeps it also after the prompt went out, since that answer may be the one
+  (`orchestrator.TRANSCRIPT_KEEP_MAX_S`; the runner hands a voice message over again at least 30 s apart plus the
+  time of each hand-over, for at most 81 passes; a later repeat is transcribed again): at every voice message's lookup
+  and keep, every kept transcript older than that is dropped, whichever voice message it belongs to (between two voice
+  messages nothing runs, so an expired one stays in memory until the next). It keeps it also after the prompt went out,
+  since that answer may be the one
   the runner lost: the repeat sends the kept text, the hub answers `prompt_taken`, and only then (`id_conflict`), or
-  after `request_invalid`, is it dropped; the end of the orchestrator drops every kept transcript, and a restart of the
-  control process forgets them. One hand-over of an event ID runs
+  after `request_invalid`, is it dropped; the end of the orchestrator, or an import that replaces or removes its
+  record, drops every kept transcript, a transcription that ran across such an end keeps nothing (`state_conflict`),
+  and a restart of the control process forgets them. One hand-over of an event ID runs
   at a time: a repeat while it runs is `409 state_conflict` with the cause `voice_in_progress`, which the runner keeps
   for a later pass, so two transcriptions of one voice message never run at once. One transcription runs at a time in
   the guest, across all voice messages (two would share the VM's CPU and memory with the orchestrator): a voice message
@@ -133,13 +136,15 @@ against ADR-538 §4a / P7). The options before the owner:
   downloads and hands the voice message over again, as after every hold that follows a hand-over of a voice message,
   not the 5 s of other holds, and keeps it for that reason up to the guest link's whole voice timeout and one wait
   more (`inbound.VOICE_HOLD_MAX_S`) from the first such refusal since its last hand-over with another outcome (or since
-  a restart), outside the 60 passes of every other hold, then sends "may not have arrived" after `voice_in_progress` (the former
+  a restart) - not ended by the 60 passes of every other hold, though these passes count in the update's stored
+  passes -, then sends "may not have arrived" after `voice_in_progress` (the former
   hand-over may still send the prompt), or "not delivered" when no hand-over of it had an unknown outcome
   (`transcriber_busy` sent nothing). That budget lives in the daemon's memory and starts anew after a restart; the
   update's stored passes do not, and end the hold after 81 passes in all (`inbound.MAX_VOICE_HOLDS`: the 60 passes and
-  the 21 waits of one budget), so a restart never makes it endless. A final text of a spent budget that Telegram
-  refused for the bot's pause goes at a pass after the pause without a new download or hand-over
-  (`inbound._VoiceWait.spent`). The transcript is not kept in the runner
+  the 21 waits of one budget), so a restart never makes it endless. Every fixed text of a voice message after its
+  download or hand-over that Telegram refused for the bot's pause is owed (`inbound._VoiceWait.owed`): a pass after the
+  pause sends only that text, without a new download or hand-over, however long the pause lasted; such a wait never
+  expires by time and is dropped when its update settles. The transcript is not kept in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
 - The script has two exit codes of its own: 3 means "longer than 10 minutes" and nothing else, 65 (`EX_DATAERR`)
@@ -165,7 +170,7 @@ against ADR-538 §4a / P7). The options before the owner:
   "may not have arrived" when an earlier hand-over of it had an unknown outcome. These passes are spaced by the voice
   hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a budget, `inbound._hold_handed`), as are the holds after a
   refusal that keeps the update (`not_found`, another `state_conflict`) and after an outcome nobody can tell, not the
-  5 s of other holds, so up to 20 MB are not downloaded every 5 s: at most 60 hand-overs over about 30 minutes.
+  5 s of other holds, so up to 20 MB are not downloaded every 5 s: at most 60 hand-overs, each at least 30 s plus the time of a hand-over after the one before.
 - Residual risk, stated: Whisper may write a word for pure silence (measured: 5 s of silence gave "you"); such a
   prompt reaches the orchestrator with the fixed first line that it is an automatic transcript.
 
@@ -181,7 +186,7 @@ against ADR-538 §4a / P7). The options before the owner:
   `ADR-835`), held in memory for that hand-over only and never written to the runner's disk or log. Before any
   download, a voice message whose `duration` is over 10 minutes or whose `file_size` is over 20 MB gets its fixed text.
   `FileTooLarge` (by `getFile`'s size or by the cap) and Telegram's own refusal of a file that is too big get the
-  "too large" text; any other `400` and a `404` of the download (an unknown or expired `file_id`, a path Telegram no
+  "too large" text; any other `400` and a `404` of `getFile` or the download (an unknown or expired `file_id`, a path Telegram no
   longer serves) the text that the voice message could not be fetched from Telegram and should be sent again
   (`texts.NOT_FETCHED`; the client names the status of a refusal, `TelegramError.status`); a `401` stops
   the bridge (`token_revoked`); every other failure keeps the update without an unknown outcome (nothing was handed

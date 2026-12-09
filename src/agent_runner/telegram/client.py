@@ -96,7 +96,8 @@ FILE_PATH_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}(/[A-Za-z0-9_-][A-
 """A `file_path` of `getFile` (`voice/file_7.oga`): plain segments without `..` or a leading dot, so it names a file
 below the bot's download path and nothing else."""
 ALLOWED_UPDATES = ("message", "edited_message")
-"""The update kinds the long poll asks for (step 1: text messages; an `edited_message` gets the text-only answer). No
+"""The update kinds the long poll asks for: a `message` carries a text, a voice message or a file (ADR-706 step 1,
+ADR-835 step 2), and an `edited_message` gets the text-only answer. No
 `channel_post`: a channel never reaches the orchestrator, so asking for it would only fetch what is refused; one that
 arrives anyway is refused by `inbound.classify` like every other kind."""
 USER_AGENT = "agent-runner"

@@ -40,6 +40,9 @@ NOT_FETCHED = (
     "\n\n"
     "Deine Sprachnachricht konnte nicht von Telegram geholt werden. Bitte sende sie noch einmal."
 )
+"""Telegram will not give the voice message's file: a `400` (other than "file is too big") or a `404` of `getFile` or
+of the download - an unknown or expired `file_id`, a path it no longer serves (`inbound._audio`). Not `NOT_DELIVERED`,
+which says the orchestrator could not take it in time; the person can only send it again."""
 NOT_RUNNING = (
     'Your orchestrator is not running. Open the page "Orchestrator" in the web client to start it again.'
     "\n\n"

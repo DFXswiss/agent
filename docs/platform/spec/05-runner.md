@@ -3841,7 +3841,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      the runner downloads the audio (`media.fetch`: `getFile`, then the download; in memory for that hand-over only,
      never on disk or in a log) and hands it to `POST /v1/sessions/{id}/orchestrator/telegram/voice` `{audio,
      prompt_id}` with the event ID of the text path. A file over the bound (by `getFile`'s size, the cap, or Telegram's
-     "file is too big") gets "too large", any other `400` and a `404` of the download the text that the voice message
+     "file is too big") gets "too large", any other `400` and a `404` of `getFile` or the download the text that the voice message
      could not be fetched from Telegram and should be sent again (`texts.NOT_FETCHED`), a `401` stops the bridge
      (`token_revoked`), every other failure of the download keeps the update without an unknown outcome. The guest's
      `request_invalid` with the cause `untranscribable` or `voice_too_long` gets that fixed text (nothing was sent);
@@ -3854,11 +3854,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      at a time) without one, and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s; the
      poller waits that long), for `inbound.VOICE_HOLD_MAX_S` from the first such refusal since its last hand-over with
      another outcome or since a restart (the guest link's
-     `VOICE_TIMEOUT_S` and one more wait), outside `MAX_HOLDS`, then "may not have arrived", or "not delivered" when no
-     hand-over of it had an unknown outcome; the waits live in the daemon's memory and start anew after a restart, but
-     the update's stored passes end the hold after `inbound.MAX_VOICE_HOLDS` (81) passes in all, so a restart never
-     makes it endless; a final text of a spent budget kept for the bot's pause goes after the pause without a new
-     download or hand-over. A download is bounded as a whole (`client.DOWNLOAD_MAX_S`, 180 s; `unreachable` beyond it),
+     `VOICE_TIMEOUT_S` and one more wait) - not ended by `MAX_HOLDS`, though these passes count in the stored
+     `attempts` -, then "may not have arrived", or "not delivered" when no hand-over of it had an unknown outcome; the
+     waits live in the daemon's memory and start anew after a restart, but the update's stored passes end the hold
+     after `inbound.MAX_VOICE_HOLDS` (81) passes in all, so a restart never makes it endless; every fixed text of a
+     voice message after its download or hand-over that is kept for the bot's pause is owed and goes after the pause
+     without a new download or hand-over, however long the pause lasts. A download is bounded as a whole (`client.DOWNLOAD_MAX_S`, 180 s; `unreachable` beyond it),
      asks for the bytes as stored (`Accept-Encoding: identity`) and takes only them: a `Content-Encoding` other than
      identity is refused (`invalid`) before any of its body is read, and the body of a refusal is read up to
      `client.MAX_BODY_BYTES` at most. Every

@@ -6,6 +6,7 @@ a test)."""
 from __future__ import annotations
 
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -116,6 +117,80 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
     assert transcribe.STOP_SECONDS < transcribe.GRACE_SECONDS
 
 
+PINNED_PROPERTIES = (
+    "DynamicUser=yes",
+    "PrivateNetwork=yes",
+    "RestrictAddressFamilies=",
+    "PrivateTmp=yes",
+    "TemporaryFileSystem=/dev/shm:size=67108864,mode=1777",
+    "PrivateDevices=yes",
+    "PrivateIPC=yes",
+    "ProtectSystem=strict",
+    "ProtectHome=yes",
+    "NoNewPrivileges=yes",
+    "SystemCallFilter=@system-service",
+    "SystemCallArchitectures=native",
+    "CapabilityBoundingSet=",
+    "ProtectProc=invisible",
+    "ProtectKernelTunables=yes",
+    "ProtectKernelModules=yes",
+    "ProtectKernelLogs=yes",
+    "ProtectClock=yes",
+    "ProtectHostname=yes",
+    "ProtectControlGroups=yes",
+    "RestrictNamespaces=yes",
+    "RestrictRealtime=yes",
+    "LockPersonality=yes",
+    "UMask=0077",
+    "TasksMax=64",
+    "LimitFSIZE=41943040",
+    "LimitCORE=0",
+    "MemorySwapMax=0",
+    "CPUQuota=200%",
+    "MemoryMax=1536M",
+    "OOMPolicy=continue",
+    "RuntimeMaxSec=420",
+    "TimeoutStopSec=10",
+)
+"""The unit's settings as checked on systemd 255 with the real engine (ADR-835 section 3): a change of any of them is
+a change of this list, and so of this test."""
+PINNED_ENVIRONMENT = (
+    "MAX_SECONDS=600",
+    "THREADS=2",
+    "ENGINE_DIR=/opt/agent-transcribe",
+    "OGG_READER=/opt/agent-guest/agent_guest/ogg.py",
+    "TMPDIR=/dev/shm",
+)
+
+
+def test_the_unit_s_settings_are_exactly_the_pinned_ones() -> None:
+    """Smoke test of the sandbox: every property and every variable of the unit, in order, and nothing else."""
+    argv = LinuxTranscriber().argv()
+    assert [word.removeprefix("--property=") for word in argv if word.startswith("--property=")] == list(
+        PINNED_PROPERTIES
+    )
+    assert [word.removeprefix("--setenv=") for word in argv if word.startswith("--setenv=")] == list(PINNED_ENVIRONMENT)
+    assert len(argv) == 5 + len(PINNED_PROPERTIES) + len(PINNED_ENVIRONMENT) + 2
+
+
+@pytest.mark.linux
+@pytest.mark.skipif(
+    not (Path("/run/systemd/system").is_dir() and shutil.which("systemd-run") and os.geteuid() == 0),
+    reason="needs systemd as the init system and root (the guest's control process runs the unit as root)",
+)
+def test_the_real_unit_starts_with_every_setting() -> None:
+    """The real `systemd-run` accepts every pinned setting and runs a command in the sandbox: its work directory is a
+    file system in RAM of `TMP_SIZE_MAX`, its umask 0077, its user a dynamic one (not root)."""
+    argv = LinuxTranscriber(script="/bin/sh").argv()
+    script = 'd=$(mktemp -d); findmnt -no FSTYPE,SIZE -T "$d"; umask; id -u'
+    done = subprocess.run([*argv, "-c", script], capture_output=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+    fstype, umask, uid = done.stdout.decode().split("\n")[:3]
+    assert fstype.split() == ["tmpfs", "64M"]
+    assert umask == "0077"
+    assert uid != "0"
+
+
 @pytest.mark.parametrize(
     ("answer", "code"),
     [
@@ -183,6 +258,13 @@ def test_run_capped_ends_a_process_that_outlives_its_time_and_tolerates_unread_i
     # a process that reads none of its stdin: the closed pipe is no failure of the call
     done = transcribe.run_capped(["true"], input=b"z" * 4_000_000, timeout=30, env=transcribe.SYSTEM_ENV, limit=10)
     assert (done.returncode, done.stdout) == (0, b"")
+
+
+def test_run_capped_ends_when_a_child_holds_the_pipes_past_the_timeout() -> None:
+    """The process ends at once, but a child holds its pipes: the call is `subprocess.TimeoutExpired` at its timeout.
+    Only the outcome is checked, so the test runs under coverage (the wall-clock bound is the `timing` test's)."""
+    with pytest.raises(subprocess.TimeoutExpired):
+        transcribe.run_capped(["sh", "-c", "sleep 5 &"], input=b"", timeout=0.3, env=transcribe.SYSTEM_ENV, limit=10)
 
 
 @pytest.mark.timing

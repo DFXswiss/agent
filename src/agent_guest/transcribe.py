@@ -150,46 +150,52 @@ def run_capped(
     comes, so the output never takes more memory than that; stderr is dropped. A process that stops reading its stdin
     early is no failure of its own.
 
-    `timeout` bounds the whole call: the process is killed when it has not ended by then (`subprocess.TimeoutExpired`),
-    and so is a call whose pipes are still open then although the process ended (a child of it that holds them). The
-    pipes are unbuffered (`bufsize=0`), so closing them never waits for a lock that a blocked read or write of the
-    feeding threads holds; those daemon threads end with their pipe."""
+    `timeout` bounds the whole call: the process is killed (and reaped) when it has not ended by then
+    (`subprocess.TimeoutExpired`), and so is a call whose pipes are still open then although the process ended (a child
+    of it that holds them). Each pipe belongs to the daemon thread that feeds or drains it and is closed by that thread
+    alone when it is done, never under it by the call: a call that times out leaves a pipe still held by a child to its
+    thread, which ends with the pipe. The pipes are unbuffered (`bufsize=0`): a raw write may take a part only."""
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(
+    process = subprocess.Popen(
         argv, bufsize=0, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(env)
-    ) as process:
-        assert process.stdin is not None
-        assert process.stdout is not None
-        writer, reader = process.stdin, process.stdout
-        kept = bytearray()
+    )
+    assert process.stdin is not None
+    assert process.stdout is not None
+    writer, reader = process.stdin, process.stdout
+    kept = bytearray()
 
-        def feed() -> None:
-            view = memoryview(input)
-            # a closed pipe: the process ended without reading all of it, or the call closed it at its deadline
-            with contextlib.suppress(OSError, ValueError):
-                while view:  # a raw write may take a part only
+    def feed() -> None:
+        view = memoryview(input)
+        try:
+            with contextlib.suppress(OSError):  # a closed pipe: the process ended without reading all of it
+                while view:
                     view = view[writer.write(view) or 0 :]
-            with contextlib.suppress(OSError, ValueError):
+        finally:
+            with contextlib.suppress(OSError):
                 writer.close()
 
-        def drain() -> None:
-            with contextlib.suppress(OSError, ValueError):  # the pipe closed under it after the deadline
+    def drain() -> None:
+        try:
+            with contextlib.suppress(OSError):
                 while chunk := reader.read(READ_BYTES):
                     kept.extend(chunk[: max(0, limit - len(kept))])
+        finally:
+            reader.close()
 
-        threads = [threading.Thread(target=feed, daemon=True), threading.Thread(target=drain, daemon=True)]
+    threads = [threading.Thread(target=feed, daemon=True), threading.Thread(target=drain, daemon=True)]
+    for thread in threads:
+        thread.start()
+    try:
+        returncode = process.wait(timeout=timeout)
         for thread in threads:
-            thread.start()
-        try:
-            returncode = process.wait(timeout=timeout)
-            for thread in threads:
-                thread.join(max(0.0, deadline - time.monotonic()))
-            if any(thread.is_alive() for thread in threads):
-                raise subprocess.TimeoutExpired(argv, timeout)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            raise
-        return subprocess.CompletedProcess(argv, returncode, bytes(kept), b"")
+            thread.join(max(0.0, deadline - time.monotonic()))
+        if any(thread.is_alive() for thread in threads):
+            raise subprocess.TimeoutExpired(argv, timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise
+    return subprocess.CompletedProcess(argv, returncode, bytes(kept), b"")
 
 
 @dataclass

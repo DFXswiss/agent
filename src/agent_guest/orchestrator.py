@@ -122,12 +122,12 @@ hands over one update at a time per owner, so a few cover every voice message st
 prompt's text, already cut to ``transcribe.PROMPT_MAX`` (64 Ki characters), so at most that many characters each."""
 TRANSCRIPT_KEEP_MAX_S = 3600.0
 """How long a kept transcript is used for a repeat of its voice message (``telegram_voice``): the runner hands a voice
-message over again after its hand-over at most every 30 s, for at most 81 passes in all (its ``MAX_VOICE_HOLDS``, about
-40 minutes), inside this; one held longer would be transcribed again, and the hub still refuses its second prompt. The
+message over again after its hand-over at least 30 s apart plus the time of each hand-over, for at most 81 passes in
+all (its ``MAX_VOICE_HOLDS``); a later repeat is transcribed again (the hub still refuses its second prompt). The
 bound is checked at every voice message's lookup and keep (``_expire_transcripts``): then every kept transcript older
 than it is dropped, whichever voice message it belongs to. Between two voice messages nothing runs, so an expired
-transcript stays in memory until the next one (at most ``TRANSCRIPTS_MAX`` of them); the end of the orchestrator drops
-them all (``_end``)."""
+transcript stays in memory until the next one (at most ``TRANSCRIPTS_MAX`` of them); the end of the orchestrator, or an
+import that replaces its record, drops them all (``_forget_transcripts``)."""
 TRANSCRIBER_BUSY = "transcriber_busy"
 """``detail.cause`` of the ``state_conflict`` for a voice message that would be transcribed while another one is
 (``telegram_voice``: one transcription at a time - two would share the VM's CPU and memory with the orchestrator)."""
@@ -409,6 +409,9 @@ class Orchestrator:
     """The kept transcripts by ``prompt_id``: the SHA-256 of their audio, the prompt's text made of the transcript
     (``transcribe.prompt_text``, at most ``transcribe.PROMPT_MAX`` characters) and when it was kept (``monotonic``;
     ``telegram_voice``)."""
+    _ends: int = field(default=0, init=False)
+    """How often the orchestrator's record ended or was replaced (``_forget_transcripts``): a transcription that ran
+    across one of them keeps nothing (``_telegram_voice``)."""
     _reloading: set[str] = field(default_factory=set, init=False)
 
     # -- record -----------------------------------------------------------------------------------------------
@@ -595,8 +598,9 @@ class Orchestrator:
         most ``TRANSCRIPTS_MAX``, the oldest dropped first, each used for at most ``TRANSCRIPT_KEEP_MAX_S``) for that
         ``prompt_id`` and the same audio, so such a repeat is not transcribed again - also after the prompt went out,
         whose answer may be the one that got lost: its repeat sends the kept text, the hub answers ``prompt_taken``
-        (``id_conflict``) and only then is it dropped, as after ``request_invalid``; a restart of the control process
-        forgets it.
+        (``id_conflict``) and only then is it dropped, as after ``request_invalid``; the end of the orchestrator or an
+        import that replaces its record drops every kept transcript, and a transcription that ran across one keeps
+        nothing (``state_conflict``); a restart of the control process forgets them.
 
         One hand-over of a ``prompt_id`` at a time: while one runs (a repeat the runner sent after it gave up waiting),
         another is ``state_conflict`` with the cause ``voice_in_progress`` - the runner keeps the update and hands it
@@ -616,10 +620,12 @@ class Orchestrator:
     def _telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
         """`telegram_voice` while it holds its ``prompt_id``."""
         digest = hashlib.sha256(audio).hexdigest()
+        with self._lock:
+            ends = self._ends
         text = self._kept_transcript(prompt_id, digest)
         if text is None:
             text = self._transcribe(audio)
-            self._keep_transcript(prompt_id, digest, text)
+            self._keep_transcript(prompt_id, digest, text, ends)
         task_id = self._telegram_task(session_id)
         try:
             return self._telegram_prompt(session_id, task_id, text, prompt_id, TELEGRAM_VOICE_ANSWER)
@@ -652,10 +658,14 @@ class Orchestrator:
             kept = self._transcripts.get(prompt_id)
             return kept[1] if kept is not None and kept[0] == digest else None
 
-    def _keep_transcript(self, prompt_id: str, digest: str, transcript: str) -> None:
+    def _keep_transcript(self, prompt_id: str, digest: str, transcript: str, ends: int) -> None:
         """Keep the prompt's text of ``prompt_id`` as the newest; every one older than ``TRANSCRIPT_KEEP_MAX_S`` is
-        dropped first, then the oldest beyond ``TRANSCRIPTS_MAX``."""
+        dropped first, then the oldest beyond ``TRANSCRIPTS_MAX``. When the orchestrator ended or was replaced since
+        the transcription began (``_ends`` is no longer ``ends``), nothing is kept: the transcript would outlive the
+        orchestrator it was for, and the call is ``state_conflict``."""
         with self._lock:
+            if self._ends != ends:
+                raise OrchestratorError("state_conflict")
             self._expire_transcripts()
             self._transcripts.pop(prompt_id, None)
             self._transcripts[prompt_id] = (digest, transcript, self.monotonic())
@@ -780,6 +790,7 @@ class Orchestrator:
             elif current is not None and self._session_state(current.session_id) in RUNNING_STATES:
                 raise OrchestratorError("state_conflict")
             claimed = Record(session_id, "claimed", {"pairing_id": pairing_id})
+            self._forget_transcripts()  # the record is replaced (or, on a failure below, removed)
             try:
                 self.tool.import_state(files)
                 self.tool.serve()
@@ -795,7 +806,13 @@ class Orchestrator:
         dropped - the user's content does not outlive the orchestrator it was for."""
         self.tool.stop()
         self._save(None)
+        self._forget_transcripts()
+
+    def _forget_transcripts(self) -> None:
+        """Drop every kept transcript and count the end (``_ends``, under the lock): the record ended or is replaced,
+        and a transcription still running keeps nothing (``_keep_transcript``)."""
         self._transcripts.clear()
+        self._ends += 1
 
 
 def _depth(context: Any, session_id: str) -> int | None:
