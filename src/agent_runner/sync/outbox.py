@@ -557,8 +557,7 @@ async def adopt_after_loss(conn: AsyncConnection[Any], storage_key: bytes, hub_l
             (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
         )
     await set_state(conn, PUSHED, str(hub_last))
-    if shift:
-        await _renumbered(conn)
+    await _renumbered(conn)  # the shift is at least 1: `hub_last > pushed` above
     alert = {
         "action": "runner.alert",
         "result": "failed",
@@ -804,7 +803,7 @@ async def position(conn: AsyncConnection[Any]) -> tuple[int, int]:
     which its writer holds until its commit, so every item committed later has a higher one. Only a renumbering moves an
     item below a number already given, or takes a number away so that it is given again (`adopt_hub_position`,
     `realign`, `adopt_after_loss`, `purge_recordings`, `hold`); each counts up the numbering (`NUMBERING`) when it did
-    so - not when it moved nothing (a position of 0 adopted, a shift of 0, no recording above the floor) -, and a
+    so - not when it moved nothing (a position of 0 adopted, no recording above the floor) -, and a
     reader whose numbering changed reads from its start again."""
     cur = await conn.execute(
         "SELECT COALESCE((SELECT MAX(origin_seq) FROM runner.outbox), 0),"
