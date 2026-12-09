@@ -578,15 +578,15 @@ async def _replaced(context: Any, owner: str) -> str:
 
     `REPLACED` once the hub's record is cached; `KEPT` when it cannot replace the cached one - the same record, or a
     record that does not verify; `LATER` (logged) when the step cannot be taken now - no sync runtime, nothing cached,
-    or a refusal of the hub or the network, the cached record untouched -, so the next refused status tries again."""
+    a refusal of the hub or the network, or a cached record another path moved on after it was read here (`replace`
+    changes only the record compared, so a newer version stored meanwhile is never rolled back) -, the cached record
+    untouched, so the next refused status tries again."""
     sync = runtime(context)
-    if sync is None:
-        inbound.log_line(context, f"record_replace_later owner={owner} reason=no_runtime")
-        return LATER
     async with session(context.pool) as conn:
         found = await cache.cached(conn, owner, bot.KIND)
-    if found is None:
-        inbound.log_line(context, f"record_replace_later owner={owner} reason=nothing_cached")
+    if sync is None or found is None:
+        reason = "no_runtime" if sync is None else "nothing_cached"
+        inbound.log_line(context, f"record_replace_later owner={owner} reason={reason}")
         return LATER
     try:
         answer = await sync.client.request("GET", f"/v1/device/credentials/{owner}/{bot.KIND}")
@@ -598,9 +598,14 @@ async def _replaced(context: Any, owner: str) -> str:
     except (HubRefusal, HubTransportError, CredentialUnavailable) as error:
         inbound.log_line(context, f"record_replace_later owner={owner} error={type(error).__name__}")
         return LATER
-    if str(header["id"]) == str(found[1]["header"]["id"]):
+    cached_id = str(found[1]["header"]["id"])
+    if str(header["id"]) == cached_id:
         return KEPT
-    await cache.replace(context, owner, bot.KIND, cast(dict[str, Any], record))
+    if not await cache.replace(context, owner, bot.KIND, cast(dict[str, Any], record), cached_id):
+        # another path moved the cached record on since it was read here (a newer version fetched on a change
+        # notice, a purge): it is not rolled back; the next refused status looks again
+        inbound.log_line(context, f"record_replace_later owner={owner} reason=cache_moved")
+        return LATER
     inbound.log_line(context, f"record_replaced owner={owner}")
     return REPLACED
 

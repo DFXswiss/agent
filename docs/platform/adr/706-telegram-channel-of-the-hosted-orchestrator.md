@@ -74,7 +74,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   record (the link, §3) keeps the stored `bot_id`. The hub never deletes a row and never overwrites a row's bot (E-66):
   each row has its own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot
   (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
-  row keeps the state it had; a new version with the same bot sets the row's state `unchecked` again (a new token
+  row keeps the state it had. Marking a row removed releases its claim without an audit row `telegram.status`: the
+  write that removes it is audited already - `credential.delete` (the record deleted), `credential.put` (a record of
+  another bot, or a removed record's ID written again) or `invite.release` (an orphaned registration released) - and
+  the row itself stays with its state; a new version with the same bot sets the row's state `unchecked` again (a new token
   or a link: the device checks it once more; the claim stays; a `CK` rotation keeps the token and the state). A `CK`
   rotation in the browser deletes, as for every record, a record whose current version a device wrote (the link) when
   that device was removed (`web/src/core/credentials/rotation.ts`, the existing rule): the bot is then gone, and the
@@ -394,6 +397,10 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   writes that record's next version, §3); every other kind keeps the rule of §9.14 (its addendum names this).
 - [ADR-642](642-every-view-in-one-place.md) §2: the page "Connections" also holds the section "Telegram" (§7), the
   one place of the user's bot (an amendment note there).
+- [ADR-524](524-cloudflare-pages-deployments-by-the-platform.md) §2: a `CK` rotation carries up to nine records now,
+  with the kind `telegram_bot` (a note there).
+- [ADR-640](640-business-agent.md): its status line, the table of what exists and §7 name the Telegram
+  channel, pending the owner's E-57 decision.
 - [ADR-538](538-a-runner-is-only-hardware.md): not amended; see "Deviation from E-62 / ADR-538 (open owner
   decision)".
 - [E-57](../KONZEPT.md#e-57): E-57 not amended; it calls the business agent's daily mail the only written exception

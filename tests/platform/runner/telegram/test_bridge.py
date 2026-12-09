@@ -902,6 +902,34 @@ def test_a_replacement_that_fails_for_now_is_tried_again(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_replacement_never_rolls_back_a_newer_record_cached_meanwhile(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between `_replaced`'s read of the hub's record and `cache.replace`, another path (a `refresh_owner` on a change
+    notice) caches a newer version of that new record: `replace` finds the cached row moved on from the record it was
+    given to replace, changes nothing (`LATER`), and the newer version stays."""
+
+    async def body(rig: Rig) -> None:
+        former, connected = await _served_then_connected_again(rig, monkeypatch)
+        newer = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=4, record_id=str(connected["header"]["id"]))
+        real = cache.replace
+
+        async def racing(context: Any, owner: str, kind: str, record: Any, cached_id: str) -> bool:
+            rig.hub.records[(ALICE, bot.KIND)] = newer
+            await cache.fetch(context, owner, kind)  # the newer version, cached by another path
+            return await real(context, owner, kind, record, cached_id)
+
+        monkeypatch.setattr(cache, "replace", racing)
+        assert await poll(rig) == bridge.IDLE_S
+        assert "record_replace_later owner=" + ALICE + " reason=cache_moved" in rig.env.log()
+        assert "record_replaced owner=" not in rig.env.log()
+        assert await bot.cached(rig.context, ALICE) == (4, connected["header"]["id"])
+        assert await bot.cached(rig.context, ALICE) != former
+        assert ALICE not in bridge._refused_fetches(rig.context)
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_replacement_the_cache_refuses_is_not_tried_again(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub's record of another ID does not verify (an author the reader's rule does not admit): `KEPT`, the cached
     record stays and the row is remembered as refused, so the refusal is not repeated every pass."""

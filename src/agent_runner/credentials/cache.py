@@ -205,16 +205,26 @@ async def purge(context: Any, owner: str, kind: str) -> bool:
     return True
 
 
-async def replace(context: Any, owner: str, kind: str, record: Mapping[str, Any]) -> None:
+async def replace(context: Any, owner: str, kind: str, record: Mapping[str, Any], cached_id: str) -> bool:
     """Put `record` in place of the cached record in one transaction: a record the caller verified (`verify_record`)
     under another ID than the cached one, which the version guard of `fetch` refuses when its version is lower (the
-    Telegram bridge's `_replaced`, ADR-706: a disconnect and a new connection whose `404` this device missed). The
-    owner is never left without a cached record of the kind, so no listener of `purge` runs; the stored listeners do."""
+    Telegram bridge's `_replaced`, ADR-706: a disconnect and a new connection whose `404` this device missed). Only
+    while the cached row, read `FOR UPDATE`, still holds the record `cached_id` the caller compared; otherwise another
+    path (a `refresh_owner` on a change notice, a `purge`) moved it on meanwhile and nothing changes: False. The owner
+    is never left without a cached record of the kind, so no listener of `purge` runs; the stored listeners do."""
     async with session(context.pool) as conn, conn.transaction():
+        cur = await conn.execute(
+            "SELECT record->'header'->>'id' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s FOR UPDATE",
+            (owner, kind),
+        )
+        row = await cur.fetchone()
+        if row is None or row[0] != cached_id:
+            return False
         await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind))
         await _store(conn, owner, kind, int(record["header"]["version"]), record)
     _line(context, f"replaced owner={owner} kind={kind}")
     await _stored(context, owner, kind)
+    return True
 
 
 def eligible(context: Any, owner: str) -> bool:
