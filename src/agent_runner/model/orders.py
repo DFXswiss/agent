@@ -33,7 +33,8 @@ The hub decides which model access a session runs on; this device carries the or
 - `records(context, desired)`: the further subscriptions the orders name - with the records live sessions are bound
   to the only shared records the pool opens (`model.operator.refresh_shared`, ADR-090 section 3 as amended).
 - `refused(env, conn, ...)` and `observed(env, conn, ...)`: the outbox items `access_refused` (once per order of a
-  session) and `access_observation`, only towards a hub that decides.
+  session; marked as reported only once the item is stored, `unreported` for a transaction that did not commit) and
+  `access_observation`, only towards a hub that decides.
 """
 
 from __future__ import annotations
@@ -321,15 +322,25 @@ def records(context: Any, desired: Mapping[str, Any] | None) -> frozenset[str]:
 
 async def refused(env: Any, conn: Any, session_id: str, seq: int, reason: str) -> bool:
     """The outbox item `access_refused` for the order `seq` of a session, once per order; False when it was reported
-    already or the hub does not decide."""
+    already or the hub does not decide. The order counts as reported only once the item is stored: an enqueue that
+    fails leaves it unreported, so the next check of the same order reports it - the hub decides again only on that
+    item. The caller whose transaction does not commit takes the mark back (`unreported`)."""
     if env.context is None or not obeys(env.desired):
         return False
     found = memory(env.context)
     if found.reported.get(session_id) == seq:
         return False
-    found.reported[session_id] = seq
     await env.outbox.enqueue(conn, "access_refused", {"session_id": session_id, "seq": seq, "reason": reason})
+    found.reported[session_id] = seq
     return True
+
+
+def unreported(context: Any, session_id: str, seq: int) -> None:
+    """Take back that the order `seq` of a session was reported (`refused`): the transaction its item was enqueued
+    in did not commit, so the hub will never get it. A newer order's mark is left alone."""
+    found = memory(context)
+    if found.reported.get(session_id) == seq:
+        del found.reported[session_id]
 
 
 def observation(session_id: str, seq: int, record: Mapping[str, Any], at: str) -> dict[str, Any] | None:

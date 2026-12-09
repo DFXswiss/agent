@@ -215,11 +215,69 @@ def test_the_session_entry_carries_the_order_and_a_malformed_one_fails_the_list(
 
 
 class Outbox:
-    def __init__(self) -> None:
+    def __init__(self, failures: int = 0) -> None:
         self.items: list[tuple[str, dict[str, Any]]] = []
+        self.failures = failures
+        """So many next calls of `enqueue` raise (the store gives no connection, a statement fails)."""
 
     async def enqueue(self, _conn: Any, kind: str, body: dict[str, Any]) -> None:
+        if self.failures > 0:
+            self.failures -= 1
+            raise RuntimeError("outbox")
         self.items.append((kind, body))
+
+
+def test_a_refusal_counts_as_reported_only_once_its_item_is_stored() -> None:
+    """`access_refused` is sent once per order - and the hub decides again only on that item. So the order is marked
+    as reported after the item is stored, never before: an outbox that fails, and a transaction that does not commit,
+    leave it unreported, and the next check of the same order reports it. Red before: the mark was set before the
+    enqueue, so one failure silenced the refusal of that order for good."""
+    item = ("access_refused", {"session_id": "s1", "seq": 1, "reason": "missing"})
+    commits = [False, True, True]
+
+    class Transaction:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, kind: Any, _exc: Any, _trace: Any) -> None:
+            if kind is None and not commits.pop(0):
+                raise RuntimeError("commit")
+
+    lines: list[str] = []
+    env = SimpleNamespace(
+        context=SimpleNamespace(), desired=obeying(), outbox=Outbox(1), transaction=Transaction, log=lines.append
+    )
+    reported = orders.memory(env.context).reported
+
+    async def main() -> None:
+        # the outbox raises once: nothing is stored and nothing is marked - the next check reports the order
+        with pytest.raises(RuntimeError, match="outbox"):
+            await orders.refused(env, None, "s1", 1, orders.ABSENT)
+        assert (env.outbox.items, reported) == ([], {})
+        assert await orders.refused(env, None, "s1", 1, orders.ABSENT) is True
+        assert (env.outbox.items, reported) == ([item], {"s1": 1})
+        assert await orders.refused(env, None, "s1", 1, orders.ABSENT) is False
+        # through `ordered.report`: an enqueue that fails inside its transaction marks nothing either
+        env.outbox, order = Outbox(1), Order(2, "subscription", "file", None, "gone")
+        with pytest.raises(RuntimeError, match="outbox"):
+            await ordered.report(env, "s1", order, orders.ABSENT)
+        assert (env.outbox.items, reported) == ([], {"s1": 1})
+        # the item was enqueued but its transaction does not commit: the mark is taken back ...
+        with pytest.raises(RuntimeError, match="commit"):
+            await ordered.report(env, "s1", order, orders.ABSENT)
+        assert ([kind for kind, _body in env.outbox.items], reported) == (["access_refused"], {})
+        # ... and the next check reports the order: stored and committed, then once per order
+        env.outbox = Outbox()
+        await ordered.report(env, "s1", order, orders.ABSENT)
+        await ordered.report(env, "s1", order, orders.ABSENT)
+        assert env.outbox.items == [("access_refused", {"session_id": "s1", "seq": 2, "reason": "missing"})]
+        assert reported == {"s1": 2}
+        # only the mark of that order is taken back: a newer one stays
+        orders.unreported(env.context, "s1", 1)
+        assert reported == {"s1": 2}
+
+    asyncio.run(main())
+    assert len(lines) == 4
 
 
 def test_refusals_and_observations_go_only_to_a_hub_that_decides() -> None:

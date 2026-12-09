@@ -195,10 +195,18 @@ async def provide(env: Any, desired: Desired, order: Order, *, start: bool = Tru
 
 
 async def report(env: Any, session_id: str, order: Order, reason: str) -> None:
-    """Tell the hub that the runner's check refused the order (`access_refused`, once per order)."""
+    """Tell the hub that the runner's check refused the order (`access_refused`, once per order). Reported means
+    stored: when the transaction of the item does not commit, the order is not marked as reported
+    (`orders.unreported`) and the next check of it reports it again."""
     _line(env, f"order_refused session_id={session_id} seq={order.seq} reason={reason}")
-    async with env.transaction() as conn:
-        await orders.refused(env, conn, session_id, order.seq, reason)
+    stored = False
+    try:
+        async with env.transaction() as conn:
+            stored = await orders.refused(env, conn, session_id, order.seq, reason)
+    except BaseException:
+        if stored:
+            orders.unreported(env.context, session_id, order.seq)
+        raise
 
 
 def current(env: Any, desired: Desired) -> Order | None:
