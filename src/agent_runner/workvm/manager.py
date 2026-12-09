@@ -128,12 +128,14 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import PassAlarm, describe, note
+from agent_runner.operations import records as operation_records
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.registry import TEARDOWN
 from agent_runner.sessions import moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
+from agent_runner.taskwipe import folders
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
 from agent_runner.workvm import firewall, full_suite, image, jobs, public_ci, records, resources, sync
@@ -230,6 +232,11 @@ MIRRORING = (
 SIZE_LIMIT = "This work VM size is above the limit of the device."
 """`limit_exceeded` of a size the device does not give: a requested size, or what a resource declaration needs."""
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
+VOLUME_TOOLS = frozenset({"workvm_exec", "workvm_browse", "workvm_sync"})
+"""The tools that write in the VM: the task volume is opened before each of them (`open_volume`)."""
+CRYPT_TIMEOUT = 300.0
+"""A first opening makes the file system of the volume and copies the image's content of its directories."""
+VOLUME_FAILED = "The encrypted volume of the work VM could not be opened. Try again; nothing was written."
 START_JOIN_SECONDS = 15.0
 """How long an implicit-start call waits at most for the start it began or joined (less when the guest's budget is
 smaller, `_join_seconds`) before it answers `starting`."""
@@ -815,6 +822,8 @@ class WorkVms:
         self.enlarged: dict[str, str] = {}
         """Per VM begun in place of a smaller one: that one's size, until its first job records `enlarged` (ADR-390)."""
         self.claimed: set[str] = set()
+        # VMs whose helper has no `crypt` (an older work image): their task writes on the VM's disk as before
+        self.plain_volumes: set[str] = set()
         """The VMs of `enlarged` whose first job is being started by a call: a concurrent job is not the first one."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
@@ -1259,7 +1268,7 @@ class WorkVms:
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
         `_ready_image`)."""
         image = await self.check_new(session, size=size, wait=wait)
-        return await self._obtain(
+        vm = await self._obtain(
             session,
             image,
             scope=scope,
@@ -1269,6 +1278,31 @@ class WorkVms:
             triggered_by=triggered_by,
             kind=kind,
         )
+        await self.open_volume(vm, session.task_id)
+        return vm
+
+    async def open_volume(self, vm: WorkVm, task_id: str) -> None:
+        """Open the task volume of the VM before the task writes there (ADR-776 section 4, `workvm-job crypt`): the
+        workspace, temporary files, homes, container layers and the jobs lie on a dm-crypt device under a key of the VM
+        derived from the task's key (`taskwipe.folders.volume_key`), which the task's wipe destroys. Idempotent in the
+        VM, so it runs for every call that writes and after a restart of the VM opens the volume again. A VM of no task
+        (a login) and a VM whose helper has no `crypt` (an older work image: logged once per VM) are used as before;
+        a refusal is `WorkVmError` `workvm_volume_failed` - nothing is written unencrypted then."""
+        if task_id == NO_ID or vm.id in self.plain_volumes:
+            return
+        key = await operation_records.task_key(task_id)
+        assert key is not None  # made on its first use
+        shell = self.deps.shell_for(vm)
+        result = await shell(
+            jobs.crypt_argv(vm.disk_gib), stdin=folders.volume_key(key, vm.id), timeout=CRYPT_TIMEOUT, limit=4096
+        )
+        if result.returncode == jobs.UNKNOWN_COMMAND:
+            self.plain_volumes.add(vm.id)
+            self.deps.log(f"runner.workvm volume_unsupported workvm_id={vm.id}")
+            return
+        if result.returncode != 0:
+            self.deps.log(f"runner.workvm volume_failed workvm_id={vm.id} code={result.returncode}")
+            raise WorkVmError("workvm_volume_failed")
 
     async def _obtain(
         self,
@@ -3535,6 +3569,11 @@ class WorkVms:
                 vm = await self.ensure_running(found)
             except WorkVmError:
                 raise CallFailed("unavailable", NOT_RUNNING) from None
+            if tool in VOLUME_TOOLS:
+                try:
+                    await self.open_volume(vm, session.task_id)
+                except WorkVmError:
+                    raise CallFailed("unavailable", VOLUME_FAILED) from None
             self.last_call[vm.id] = self.deps.now()
             # the VM that replaced a smaller one: also when an earlier call began its start (`enlarged`); only a job
             # (`workvm_exec`) records it, another tool leaves the mark for the job, and `_exec` drops it only once

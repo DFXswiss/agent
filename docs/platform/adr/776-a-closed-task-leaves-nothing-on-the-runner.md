@@ -262,17 +262,25 @@ its directory went, and the cached chunk left in place, open with no key after t
   key unwraps. The links of the kept GitHub archives and the blob store's blobs (`contexts.gitpart`, sealed with a key
   of the device) are repository content as GitHub serves it, kept for every task that reads the same commit, never a
   result; a scratch file of an operation of no task (a login) is not task data.
-- **The remaining gap: the guest session folders and the per-task VM disks.** Inside the shared workgroup VM the guest
-  keeps a session's directories (transcript, workspace) on the VM's disk; the guest removes them at the purge (§2
-  step 2), but their blocks stay in the VM disk's free space. The disks of a task's work, browser and test VMs are
-  deleted with the VMs (KOR-43), and their blocks stay in the host's free space until reused. Neither is reached by
-  the runner's own file sealing: the session folders are written by the guest, and the work VM disks are cloned into
-  the warm pool before a task is assigned and live in the slot accounts' Lima homes. They are covered by the follow-up
-  pull request of this task, which needs a new base image: the guest keeps each session folder in an fscrypt directory
-  whose key is derived from a key the runner holds for the task and destroys with it, and a work VM formats its
-  workspace disk with LUKS at assignment under a key derived from the task key and held only in the VM's memory - so
-  the destroyed task key ends both. The golden-image rollout stays gated on the owner. Until #776 and that follow-up
-  are live on every runner, production-log access (`loki.query`, ADR-775) stays off for every workgroup.
+- **The guest session folders and the per-task VM disks** (#866). Inside the shared workgroup VM the guest keeps a
+  session's directory (transcript, workspace, the staged context of a restore, the deferred initial prompt) in an
+  fscrypt v2 directory (`agent_guest.fscrypt`: contents AES-256-XTS, names AES-256-CTS) under a key of the session that
+  the runner derives from the task key (`taskwipe.folders.session_key`) and sends with every start and resume (`fs_key`)
+  and with the stage of a restored context (header `X-Folder-Key`); the kernel holds it in memory only, the purge
+  removes it, and a restart of the VM leaves the folder ciphertext until the next resume brings the key again. A
+  session writes nowhere else on the disk (its `/tmp` is a tmpfs, its only writable path its folder). A work, browser
+  or test VM opens its task volume before the task writes anything (`WorkVms.open_volume`, `workvm-job crypt`): a
+  plain dm-crypt device (aes-xts-plain64, no header, no key material on any disk) under a key of the VM derived from the
+  task key (`taskwipe.folders.volume_key`), passed on stdin and held only in the kernel; the workspace, `/tmp`,
+  `/var/tmp`, `/root`, `/home`, the container runtime's directories and the helper's jobs with their output lie on it.
+  So the destroyed task key ends both: the blocks of a purged folder in the VM disk's free space and of a deleted VM's
+  disk in the host's free space are ciphertext no key opens. What stays outside: the guest's metadata of a session
+  (IDs, digests, the fact lines of its harness, a pending notice) in its meta directory and its journal rows, which the
+  purge zeroes (§2 step 2); and on a work VM what the task installs outside those directories (`/usr`, `/etc`, `/opt`,
+  package caches). A guest of an older golden and a VM of an older work image get no key and keep their files as
+  before (logged as `volume_unsupported`); the new golden (ext4 `encrypt` feature) and work image (`cryptsetup`,
+  helper version 4) roll out only with the owner's approval. Until #776 and #866 are live on every runner,
+  production-log access (`loki.query`, ADR-775) stays off for every workgroup.
 - On the device of a child whose parent runs on another device (ADR-631): the kept instruction of the parent
   (`child_params`), named by the parent's session and operation, which this device does not hold, until its retention
   removes it a day later (`subagents.remote.KEEP_PARAMS`). Like the kept outputs of a remote child

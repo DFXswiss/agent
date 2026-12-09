@@ -85,6 +85,10 @@ CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn", "purge"
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
+FOLDER_KEY_HEADER = "X-Folder-Key"
+"""The header of a context stage that names the session's folder key (`agent_guest.fscrypt.KEY_HEADER`)."""
+
+
 @dataclass(frozen=True)
 class SessionState:
     session_id: str
@@ -371,10 +375,15 @@ class GuestClient:
         except httpx.TransportError:
             raise GuestUnreachable("context_export") from None
 
-    async def stage_context(self, session_id: str, data: AsyncIterable[bytes], size: int) -> dict[str, Any]:
-        """Send a verified context archive (`size` bytes, streamed) into the guest's staging for `session_id`."""
+    async def stage_context(
+        self, session_id: str, data: AsyncIterable[bytes], size: int, *, folder_key: str | None = None
+    ) -> dict[str, Any]:
+        """Send a verified context archive (`size` bytes, streamed) into the guest's staging for `session_id`; with the
+        session's `folder_key` (`taskwipe.folders`, a guest with `GUEST-FSCRYPT`) the staging is encrypted with it."""
         path = f"/v1/contexts/{_segment(session_id, 'context_stage')}/stage"
         headers = {"Content-Type": "application/x-tar", "Content-Length": str(size)}
+        if folder_key is not None:
+            headers[FOLDER_KEY_HEADER] = folder_key
         return await self._json("context_stage", "POST", path, content=data, headers=headers, timeout=CONTEXT_TIMEOUT_S)
 
     async def journal(

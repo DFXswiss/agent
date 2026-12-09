@@ -98,7 +98,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_guest import files, transcript
+from agent_guest import files, fscrypt, transcript
 from agent_guest.driver import AGENT_KIND
 from agent_guest.files import FilesError
 from agent_guest.journal import canonical
@@ -696,13 +696,22 @@ def _rewrite(tree: str, context: dict[str, Any], base: str) -> None:
     transcript.write_baseline(tree, transcript.baseline_keys(conversations))
 
 
-def stage(sessions_root: str, session_id: str, stream: files.Readable, *, now: float) -> dict[str, int]:
-    """Stage the context archive ``stream`` for ``session_id`` (see the module docstring); ``{files, bytes}``."""
+def stage(
+    sessions_root: str, session_id: str, stream: files.Readable, *, now: float, key: bytes | None = None
+) -> dict[str, int]:
+    """Stage the context archive ``stream`` for ``session_id`` (see the module docstring); ``{files, bytes}``. With
+    the session's folder ``key`` the staging directory is encrypted with it before anything is written (ADR-776
+    section 4, `fscrypt`): the restore moves its files into the session directory, encrypted with the same key."""
     root = _ensure_root(sessions_root)
     prune(sessions_root, now)
     temporary = f"{root}/.new-{uuid.uuid4().hex}"
     os.mkdir(temporary, 0o700)
     try:
+        if key is not None:
+            try:
+                fscrypt.set_policy(temporary, fscrypt.add_key(sessions_root, key))
+            except fscrypt.FscryptError:
+                raise FilesError("unavailable") from None
         tree = os.open(temporary, files.DIR_FLAGS)
         try:
             owner = files.Owner(os.getuid(), os.getgid())

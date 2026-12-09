@@ -34,7 +34,7 @@ import time
 import traceback
 from collections.abc import Callable, Generator, Iterable
 
-from agent_guest import contexts, sessions
+from agent_guest import contexts, fscrypt, sessions
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.files import FilesError
@@ -104,8 +104,13 @@ def stage_context(context: ControlContext, request: Request) -> Response:
     stream = request.stream
     assert stream is not None
     root = sessions.manager(context).paths.sessions_root
+    text = request.headers.get(fscrypt.KEY_HEADER)
     try:
-        done = contexts.stage(root, session_id, stream, now=time.time())
+        key = None if text is None else fscrypt.decode_key(text)
+    except ValueError:
+        raise HttpError("request_invalid") from None
+    try:
+        done = contexts.stage(root, session_id, stream, now=time.time(), key=key)
     except FilesError as error:
         raise HttpError(error.code, cause=error.cause) from None
     return json_response(done)

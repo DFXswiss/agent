@@ -344,6 +344,14 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`). A refusal ends with exit
   code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
+- `crypt SIZE_GIB` (the task's 64-byte volume key on stdin; helper version 4, ADR-776 section 4) opens the task volume:
+  a sparse file under `/var/lib/workvm-task` as a plain dm-crypt device (aes-xts-plain64, no header), ext4 made on its
+  first opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories and the
+  jobs' directory bind-mounted onto it. Idempotent (`open`, `created`, `reopened` after a restart); a key that opens no
+  file system is refused without formatting; a refusal ends with exit code 3 (`jobs.CRYPT_FAILED`). The runner opens it
+  when it obtains a VM and before every `workvm_exec`, `workvm_browse` and `workvm_sync` (`WorkVms.open_volume`), with
+  a key derived from the task's key and the VM (`taskwipe.folders.volume_key`); a helper without `crypt` (exit code 2)
+  is an older image, used as before and logged once.
 Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
 login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
 of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and

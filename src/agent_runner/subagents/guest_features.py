@@ -225,6 +225,10 @@ operation parameters and results, and in the expected blobs of an import of chan
 RELEASE_IN_USE = Change("WORKVM-RELEASE-IN-USE")
 """The guest change that knows `in_use` in the result of `workvm.release` (a task VM another session holds stays)."""
 
+FSCRYPT = Change("GUEST-FSCRYPT")
+"""The guest change that encrypts a session's folder with the key of its start or resume (`fs_key`) and of the stage of
+its restored context (`X-Folder-Key`), ADR-776 section 4 (`taskwipe.folders`)."""
+
 APP_LOGINS = Change("ADR-681")
 """The guest change that knows the bot login `<slug>[bot]` of a company account's GitHub App in the result of
 `github.list_identities` (`contracts/changes/ADR-681.md`)."""

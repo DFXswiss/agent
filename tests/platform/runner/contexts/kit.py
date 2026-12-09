@@ -103,6 +103,8 @@ def archive(
 class ContextGuest(PromptGuest):
     archives: dict[str, bytes] = field(default_factory=dict)
     staged: dict[str, bytes] = field(default_factory=dict)
+    folder_keys: dict[str, str | None] = field(default_factory=dict)
+    """The folder key each stage named (`taskwipe.folders`, ADR-776 section 4)."""
 
     async def export_context(
         self,
@@ -117,8 +119,11 @@ class ContextGuest(PromptGuest):
         for start in range(0, len(data), 65536):
             await write(data[start : start + 65536])
 
-    async def stage_context(self, sid: str, data: AsyncIterable[bytes], size: int) -> dict[str, Any]:
+    async def stage_context(
+        self, sid: str, data: AsyncIterable[bytes], size: int, *, folder_key: str | None = None
+    ) -> dict[str, Any]:
         self._call("stage_context", (sid, size))
+        self.folder_keys[sid] = folder_key
         body = b"".join([piece async for piece in data])
         assert len(body) == size
         self.staged[sid] = body

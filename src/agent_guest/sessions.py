@@ -132,7 +132,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_guest import contexts, harness, profiles, registry, skills, tmux, toolsready
+from agent_guest import contexts, fscrypt, harness, profiles, registry, skills, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
@@ -166,6 +166,8 @@ TMUX_CHECK_SECONDS = 2.0
 STOP_TIMEOUT = "10s"
 SANDBOX_EXIT = 126
 BASE_MODE = 0o711
+DEFERRED_FILE = ".deferred-prompt"
+"""The deferred initial prompt in the root-owned session directory (`_deferred_file`, encrypted with the folder)."""
 SECRET_ENV = frozenset({"PLATFORM_SESSION_TOKEN", "ANTHROPIC_AUTH_TOKEN"})
 TOKEN_BYTES = 32
 # States in which the unit may run (the watcher owns the end); suspended/stopped/failed sessions have no unit.
@@ -606,6 +608,7 @@ class SessionManager:
             os.mkdir(base, BASE_MODE)
             undo.append(lambda: shutil.rmtree(base, ignore_errors=True))
             os.chmod(base, BASE_MODE)
+            folder_key = self._encrypt(base, data)
             for sub in ("work", "home", "home/.claude"):
                 os.mkdir(f"{base}/{sub}", 0o700)
             seeded = f"{base}/home/.claude/.claude.json"
@@ -628,6 +631,7 @@ class SessionManager:
             )
             meta = {
                 "request_sha256": digest,
+                **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
                 "access": data["model"]["access"],
                 "profile": data.get("profile"),
@@ -696,6 +700,7 @@ class SessionManager:
         restarted: bool,
         staged: contexts.Staged | None,
     ) -> None:
+        folder_key = self._unlock(data) or self._meta(existing.id).get("folder_key")
         resume = data.get("resume_claude_session_id") or existing.claude_session_id
         if staged is not None:
             resume = data["restore"]["claude_session_id"]
@@ -728,6 +733,7 @@ class SessionManager:
             harness.write(self.paths.harness_file(existing.id), text)
             meta = {
                 "request_sha256": digest,
+                **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
                 "access": data["model"]["access"],
                 "profile": data.get("profile"),
@@ -1213,12 +1219,12 @@ class SessionManager:
             sys.stderr.write("agent-guest-control: run of a session not recorded\n")
 
     def _deferred_file(self, session_id: str) -> str:
-        return f"{self.paths.meta_dir}/{session_id}.prompt"
+        return f"{self.paths.session_dir(session_id)}/{DEFERRED_FILE}"
 
     def _deferred_file_write(self, session_id: str, prompt: tuple[str, str]) -> None:
-        """The deferred initial prompt until it is handed out (root 0600 in the root-only meta directory; the VM
-        holds the plaintext of its workgroup anyway, 00-overview.md section 3 B4)."""
-        descriptor, temporary = tempfile.mkstemp(dir=self.paths.meta_dir, prefix=".prompt-")
+        """The deferred initial prompt until it is handed out (root 0600 in the root-owned session directory, which the
+        session's user cannot list: encrypted with the session's folder, ADR-776 section 4)."""
+        descriptor, temporary = tempfile.mkstemp(dir=self.paths.session_dir(session_id), prefix=".prompt-")
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump({"prompt_id": prompt[0], "text": prompt[1]}, handle, ensure_ascii=False)
         os.replace(temporary, self._deferred_file(session_id))
@@ -1434,6 +1440,8 @@ class SessionManager:
         """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next
         run; the metadata file keeps the end time)."""
         # Ended sessions never change again (a new request for them is state_conflict): no lock needed.
+        if not self._lock_folder(session.id):
+            return False
         shutil.rmtree(self.paths.session_dir(session.id), ignore_errors=True)
         Path(self.paths.harness_file(session.id)).unlink(missing_ok=True)
         name = unit.user_name(session.id)
@@ -1445,6 +1453,44 @@ class SessionManager:
         with self._lock:
             self._saved.pop(session.id, None)
             self._stopped.pop(session.id, None)
+        return True
+
+    def _encrypt(self, base: str, data: Mapping[str, Any]) -> str | None:
+        """Encrypt the new, empty session directory with the folder key of the request (`fs_key`, ADR-776 section 4):
+        the key into the file system's keyring, the policy on the directory; the key's identifier (hex), None without
+        a key. A refusal of the kernel is `sandbox_failed` (the session's files are never written unencrypted when the
+        runner sent a key)."""
+        text = data.get("fs_key")
+        if text is None:
+            return None
+        try:
+            identifier = fscrypt.add_key(self.paths.sessions_root, fscrypt.decode_key(text))
+            fscrypt.set_policy(base, identifier)
+        except (ValueError, fscrypt.FscryptError):
+            raise SessionError("sandbox_failed") from None
+        return identifier.hex()
+
+    def _unlock(self, data: Mapping[str, Any]) -> str | None:
+        """The folder key of a resume into the file system's keyring again (a restart of the VM emptied it; the same key
+        has the same identifier, and a key that is there already stays); its identifier (hex), None without a key."""
+        text = data.get("fs_key")
+        if text is None:
+            return None
+        try:
+            return fscrypt.add_key(self.paths.sessions_root, fscrypt.decode_key(text)).hex()
+        except (ValueError, fscrypt.FscryptError):
+            raise SessionError("sandbox_failed") from None
+
+    def _lock_folder(self, session_id: str) -> bool:
+        """Remove the folder key of the session from the file system's keyring (its plaintext leaves the caches); True
+        when it is gone or the session has none, False when the kernel refused (the next run asks again)."""
+        found = self._meta(session_id).get("folder_key")
+        if not isinstance(found, str):
+            return True
+        try:
+            fscrypt.remove_key(self.paths.sessions_root, bytes.fromhex(found))
+        except (ValueError, fscrypt.FscryptError):
+            return False
         return True
 
     def cleanup_loop(self, interval: float = CLEANUP_INTERVAL_SECONDS) -> None:

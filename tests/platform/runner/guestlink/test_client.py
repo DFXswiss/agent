@@ -17,7 +17,7 @@ import pytest
 from agent_guest import profiler
 from agent_runner import httpshare
 from agent_runner.guestlink import client as client_module
-from agent_runner.guestlink.client import GuestClient, Health, JournalPage
+from agent_runner.guestlink.client import FOLDER_KEY_HEADER, GuestClient, Health, JournalPage
 from agent_runner.guestlink.errors import (
     GuestError,
     GuestProtocolError,
@@ -631,6 +631,28 @@ def test_context_export_and_stage() -> None:
     assert seen[1].url.path == f"/v1/contexts/{SESSION}/stage"
     assert seen[1].headers["Content-Length"] == "4"
     assert seen[1].content == b"abcd"
+
+
+def test_a_stage_names_the_folder_key_in_a_header_only() -> None:
+    """ADR-776 section 4: the session's folder key goes in a header (`FOLDER_KEY_HEADER`), never in the path."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"files": 1, "bytes": 2})
+
+    async def pieces() -> Any:
+        yield b"ab"
+
+    async def body() -> Any:
+        async with mock(handler) as client:
+            await client.stage_context(SESSION, pieces(), 2)
+            return await client.stage_context(SESSION, pieces(), 2, folder_key="k" * 86)
+
+    assert run(body()) == {"files": 1, "bytes": 2}
+    assert FOLDER_KEY_HEADER not in seen[0].headers
+    assert seen[1].headers[FOLDER_KEY_HEADER] == "k" * 86
+    assert "k" * 86 not in str(seen[1].url)
 
 
 def test_context_export_failures() -> None:

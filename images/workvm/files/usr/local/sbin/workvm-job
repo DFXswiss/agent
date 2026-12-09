@@ -11,6 +11,7 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job version                  prints HELPER_VERSION (the runner compares it with its own, HOT-60)
   workvm-job apply ROOT               stdin: a push tar; applied below /workspace/ROOT; prints {files, bytes, deleted}
   workvm-job pack ROOT                stdout: a pack tar of /workspace/ROOT (`workvm_sync from_vm`)
+  workvm-job crypt SIZE_GIB           stdin: the task's volume key; opens the task volume (`cmd_crypt`), idempotent
   workvm-job _run ID                  internal: the job's supervisor, started by systemd-run
 
 A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the transient unit `workvm-job-ID`
@@ -92,9 +93,9 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 3
+HELPER_VERSION = 4
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
-exit code `TOO_LARGE_EXIT` of `pack` (ADR-524)."""
+exit code `TOO_LARGE_EXIT` of `pack` (ADR-524); 4: `crypt` (ADR-776 section 4)."""
 TOO_LARGE_EXIT = 3
 """The exit code of a pack beyond `MAX_ENTRIES` or `MAX_BYTES` (`agent_runner.workvm.jobs.PACK_TOO_LARGE`)."""
 SUPERVISOR_OOM = -900
@@ -985,6 +986,96 @@ def cmd_pack(root: str) -> None:
         die(f"pack: {error}")
 
 
+# -- the task volume (ADR-776 section 4) -------------------------------------------------------------------------
+
+VOLUME_DIR = "/var/lib/workvm-task"
+VOLUME = f"{VOLUME_DIR}/volume"
+MAPPER = "workvm-task"
+DEVICE = f"/dev/mapper/{MAPPER}"
+MOUNT = f"{VOLUME_DIR}/mnt"
+BOUND = ("/workspace", "/tmp", "/var/tmp", "/root", "/home", "/var/lib/docker", "/var/lib/containerd", ROOT)
+"""What the task writes, on the volume: the workspace, temporary files, homes, the container runtime's images and
+layers, and the jobs with their output."""
+SERVICES = ("docker.service", "docker.socket", "containerd.service")
+"""Stopped while their directories move onto the volume, started again afterwards."""
+VOLUME_KEY_BYTES = 64
+CRYPT_FAILED = 3
+"""The exit code of a `crypt` that could not open the volume (`agent_runner.workvm.jobs.CRYPT_FAILED`); an older helper
+answers an unknown command with 2 (`die`)."""
+
+
+def _run_quiet(*argv: str, stdin: bytes | None = None) -> bool:
+    return subprocess.run(argv, input=stdin, capture_output=True, check=False).returncode == 0
+
+
+def _mounted(path: str) -> bool:
+    return _run_quiet("mountpoint", "-q", path)
+
+
+def crypt_fail(message: str) -> None:
+    sys.stderr.write(f"workvm-job: crypt: {message}\n")
+    sys.exit(CRYPT_FAILED)
+
+
+def cmd_crypt(size_gib: str) -> None:
+    """Open the task's volume (ADR-776 section 4): a sparse file `VOLUME` of `SIZE_GIB` as a plain dm-crypt device
+    (aes-xts-plain64, a 512-bit key from stdin, no header: no key material on any disk), ext4 made on its first opening,
+    mounted at `MOUNT`, and every directory of `BOUND` bind-mounted onto it - with the content the image had there,
+    copied once. The key is only in the kernel's memory; the runner derives it from the task's key, which the task's
+    wipe destroys, so the volume's blocks - also in the host's free space after the VM is deleted - open no more.
+    Idempotent: a mounted volume answers `open` at once; after a restart of the VM it is opened again (`reopened`). A
+    key that does not open an existing volume is refused without formatting it."""
+    if not size_gib.isdigit() or not 1 <= int(size_gib) <= 4096:
+        crypt_fail("size")
+    key = sys.stdin.buffer.read(VOLUME_KEY_BYTES + 1)
+    if len(key) != VOLUME_KEY_BYTES:
+        crypt_fail("key")
+    if _mounted(MOUNT) and all(_mounted(path) for path in BOUND):
+        print(json.dumps({"state": "open"}))
+        return
+    os.makedirs(VOLUME_DIR, mode=0o700, exist_ok=True)
+    fresh = not os.path.exists(VOLUME)
+    if fresh:
+        with open(VOLUME, "wb") as out:
+            out.truncate(int(size_gib) * 1024**3)
+        os.chmod(VOLUME, 0o600)
+    if not os.path.exists(DEVICE) and not _run_quiet(
+        "cryptsetup", "open", "--type", "plain", "--cipher", "aes-xts-plain64", "--key-size", "512",
+        "--key-file", "-", "--keyfile-size", str(VOLUME_KEY_BYTES), VOLUME, MAPPER, stdin=key,
+    ):  # fmt: skip
+        crypt_fail("open")
+    if fresh:
+        if not _run_quiet("mkfs.ext4", "-q", "-F", "-L", MAPPER, DEVICE):
+            crypt_fail("mkfs")
+    elif not _run_quiet("blkid", "-p", DEVICE):  # another key shows no file system: never format over it
+        _run_quiet("cryptsetup", "close", MAPPER)
+        crypt_fail("key_mismatch")
+    os.makedirs(MOUNT, mode=0o700, exist_ok=True)
+    if not _mounted(MOUNT) and not _run_quiet("mount", DEVICE, MOUNT):
+        crypt_fail("mount")
+    active = [unit for unit in SERVICES if _run_quiet("systemctl", "is-active", "--quiet", unit)]
+    for unit in active:
+        _run_quiet("systemctl", "stop", unit)
+    try:
+        for path in BOUND:
+            inside = MOUNT + path
+            if not os.path.isdir(inside):
+                os.makedirs(inside, exist_ok=True)
+                if os.path.isdir(path):
+                    if not _run_quiet("cp", "-a", path + "/.", inside + "/"):
+                        crypt_fail(f"copy {path}")
+                    info = os.stat(path)
+                    os.chown(inside, info.st_uid, info.st_gid)
+                    os.chmod(inside, stat.S_IMODE(info.st_mode))
+            os.makedirs(path, exist_ok=True)
+            if not _mounted(path) and not _run_quiet("mount", "--bind", inside, path):
+                crypt_fail(f"bind {path}")
+    finally:
+        for unit in active:
+            _run_quiet("systemctl", "start", unit)
+    print(json.dumps({"state": "created" if fresh else "reopened"}))
+
+
 def main(argv: list[str]) -> None:
     commands = {
         "start": (cmd_start, 3),
@@ -997,9 +1088,10 @@ def main(argv: list[str]) -> None:
         "apply": (cmd_apply, 1),
         "pack": (cmd_pack, 1),
         "packfile": (cmd_packfile, 2),
+        "crypt": (cmd_crypt, 1),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
-        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile ...")
+        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|crypt ...")
     function, _count = commands[argv[0]]
     function(*argv[1:])
 

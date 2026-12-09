@@ -1,0 +1,94 @@
+"""U-RUN-volume (ADR-776 section 4): before a work VM takes anything of its task, the runner opens the task volume in
+it (`WorkVms.open_volume`, `workvm-job crypt`) with a key derived from the task's key and the VM; a VM of an older
+image is used as before and logged, a refused opening writes nothing."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner import taskkeys
+from agent_runner.github import snapshot
+from agent_runner.store.migrate import migrate
+from agent_runner.taskwipe import folders
+from agent_runner.workvm import jobs, records
+from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.manager import NO_ID, VOLUME_FAILED, CallFailed, WorkVms
+
+from .kit import TASK, World, session
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    created = World(dsn=runner_dsn, tmp=tmp_path)
+
+    async def guest_for(env: Any, local: Any) -> Any:
+        return created.guest()
+
+    monkeypatch.setattr(snapshot, "guest_for", guest_for)
+    return created
+
+
+def test_the_task_volume_opens_with_a_key_of_the_task_and_the_vm_before_every_writing_call(world: World) -> None:
+    world.workspace = {"a.txt": b"one"}
+    world.scripts["make test"] = (b"done\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> str:
+        made = await vms.request(session(), {})
+        assert len(world.volumes) == 1  # opened when the VM was obtained, before the first mirror
+        await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        assert len(world.volumes) == 2  # again before the call that writes (idempotent in the VM)
+        await vms.call(None, session(), "workvm_status", {})
+        assert len(world.volumes) == 2  # a call that writes nothing opens nothing
+        return str(made["workvm_id"])
+
+    vm_id = world.run(body)
+    task_key = taskkeys.current().key(TASK, create=False)
+    assert task_key is not None
+    assert {opened for opened, _size, _key in world.volumes} == {vm_id}
+    assert {size for _vm, size, _key in world.volumes} == {50}  # the VM's disk
+    assert {key for _vm, _size, key in world.volumes} == {folders.volume_key(task_key, vm_id)}
+    assert folders.volume_key(task_key, vm_id) != folders.volume_key(task_key, vm_id + "x")
+
+
+def test_a_vm_of_an_older_image_is_used_as_before_and_logged_once(world: World) -> None:
+    world.helper_fail["crypt"] = ShellResult(jobs.UNKNOWN_COMMAND, b"", False)
+    world.scripts["make test"] = (b"done\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await vms.request(session(), {})
+        return await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+
+    assert world.run(body)["exit_code"] == 0
+    assert sum("volume_unsupported" in line for line in world.logs) == 1
+    assert [call for call in world.shell_calls if call[1] == "crypt"][1:] == []  # never asked again
+
+
+def test_a_refused_opening_writes_nothing(world: World) -> None:
+    world.workspace = {"a.txt": b"one"}
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {})
+        world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+        with pytest.raises(CallFailed) as refused:
+            await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        assert (refused.value.error, refused.value.message) == ("unavailable", VOLUME_FAILED)
+
+    world.run(body)
+    assert world.started == []  # no job, no mirror after the refusal
+    assert any("volume_failed" in line for line in world.logs)
+
+
+def test_a_vm_of_no_task_opens_no_volume(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        made = await vms.request(session(), {})
+        vm = await records.get(vms.deps.db, str(made["workvm_id"]))
+        assert vm is not None
+        world.volumes.clear()
+        await vms.open_volume(vm, NO_ID)
+
+    world.run(body)
+    assert world.volumes == []

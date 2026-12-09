@@ -215,6 +215,11 @@
         }
       ],
       "description": "the session's effective rights profile (ADR-094 section 3; guest 0.4.0 and later): the guest does not offer the work VM and browser tools whose type it does not allow and records an operation of another type as locally rejected (rights_denied); absent or null: every right"
+    },
+    "fs_key": {
+      "type": "string",
+      "description": "The session's folder key (ADR-776 section 4): 64 bytes as base64url without padding, derived by the runner from the task's key. The guest encrypts the new session directory with it (fscrypt v2 policy) and adds it to the file system again on a resume; sent only to a guest with the change GUEST-FSCRYPT.",
+      "pattern": "^[A-Za-z0-9_-]{86}$"
     }
   },
   "required": [
