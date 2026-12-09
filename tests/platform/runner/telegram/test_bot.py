@@ -121,7 +121,7 @@ def test_the_counter_window_is_the_hub_audit_window_of_repeats() -> None:
     """ADR-063 section 3: the hub folds the repeats of an audit row into one `audit.repeat` per
     `agent_hub.http.readlog.READ_WINDOW_SECONDS`; the runner, which imports no hub code, holds higher counters alone for
     `forms.COUNTER_WINDOW_S`. Two jobs, one length: a stranger who writes to the bot changes the hub's audit at most
-    once per window the hub groups its repeated rows by."""
+    once per window that long (the `telegram.status` rows themselves are never folded: each carries other counters)."""
     assert forms.COUNTER_WINDOW_S == READ_WINDOW_SECONDS
 
 

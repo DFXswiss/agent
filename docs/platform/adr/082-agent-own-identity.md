@@ -333,8 +333,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
       `credentials list` and `mailbox list`, and in the runner's cache (`credentials/cache.author_key`), which all
       accepted every agent of the user in a verified log, also one the person disconnected. The tool's other reads of a
       primary record (`credentials.read_record`: `rules show`, `status`, `diagnose`, the fields a new version keeps)
-      accept, as before, only the owner and the active agent itself - no device, as they never did (for the kind
-      `telegram_bot` the addendum below admits one) - and no longer a former agent. Nothing is widened for
+      accept only the owner, the active agent itself and, since ADR-432, any other active agent of the owner - no
+      device, as they never did (for the kind `telegram_bot` the addendum below admits one) - and no longer a former
+      agent. Nothing is widened for
       an agent that was removed, for a foreign author or for a device that lost eligibility; writes that open the
       current version first (`rename`, `note`, `use`, `logout`, `mailbox change`, `set-mailbox`, ...) stay strict, and
       a primary record whose current version a former agent of the user wrote (replaced or disconnected) is not
@@ -342,9 +343,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
       lost; the rotation re-signs it under §9.5's rule).
     - *Addendum (ADR-706 §3):* `credentials.read_record` admits a device entitled to the owner's `CK` as author for the
       kind `telegram_bot` only - the device that links a Telegram account writes that record's next version; every
-      other kind stays as above. Since ADR-432 its rule (`credentials._reader_key`) names the owner, the active agent
-      and any other active agent of the owner that no verified log revokes; the device of `telegram_bot` comes on top of
-      these three.
+      other kind stays as above. Its rule (`credentials._reader_key`) names the owner, the active agent and any other
+      active agent of the owner that no verified log revokes; the device of `telegram_bot` comes on top of these three.
     - **The re-signer's rule for further records** (`agent_platform.resign`), used only to re-sign them: an agent A of
       user U is *replaced* when, in a verified log, an `agent_add` (or the `agent` member of `genesis`/`accept`) of a
       higher generation of U removed A at the same `seq` (`verify._add_agent`) and no removal by its owner (a

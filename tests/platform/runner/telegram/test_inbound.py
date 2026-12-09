@@ -401,9 +401,10 @@ def test_a_paused_orchestrator_is_resumed_and_a_starting_one_awaited(
 def test_a_resume_that_answers_retry_is_tried_again_after_its_backoff(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`prompts.resume` answers `retry` after the guest call (an unreachable guest) and leaves the session `resuming`:
-    the bridge backs off as `prompts.deliver` does (`Deliverer.backoff`), resumes nothing while the backoff runs, and a
-    later pass resumes the `resuming` session again; once a resume went through it is not resumed again."""
+    """`prompts.resume` answers `retry` after the guest call (an unreachable guest) and leaves the session `resuming`
+    with a failed attempt counted (`Resumer.attempts`): the bridge backs off as `prompts.deliver` does
+    (`Deliverer.backoff`), resumes nothing while the backoff runs, and a later pass resumes the `resuming` session
+    again; once a resume went through - also one of another path, which clears the count - it is not resumed again."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, state="suspended")
@@ -420,7 +421,16 @@ def test_a_resume_that_answers_retry_is_tried_again_after_its_backoff(
         assert (delivery.resumed, delivery.backoffs) == ([MAIN, MAIN], [MAIN])
         assert await poll(rig) == bridge.HOLD_S  # still `resuming`, but that resume went through
         assert delivery.resumed == [MAIN, MAIN]
-        assert (await updates(rig))[1][:2] == (store.HELD, 4)
+        # a retry again, then a delivery of the hub resumes the session (its resume clears the count): not resumed twice
+        delivery.outcome = "retry"
+        await rig.state(MAIN, "suspended")
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.attempts == {MAIN: 1}
+        delivery.waiting.clear()
+        delivery.attempts.clear()  # another path's resume went through: `resuming` while its agent starts
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == [MAIN, MAIN, MAIN]
+        assert (await updates(rig))[1][:2] == (store.HELD, 6)
 
     run(store_dsn, monkeypatch, body)
 

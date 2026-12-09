@@ -179,8 +179,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
 - For such a text the runner resumes a paused orchestrator session (by the existing resume path, under the delivery's
   lock with the session read again there, so a session a delivery or a wake resumed meanwhile is not resumed twice;
   the update waits meanwhile) and then hands the text to the guest. A resume that answers `retry` (the guest not
-  reachable now) leaves the session `resuming`; the runner backs off as a prompt delivery does and resumes it again
-  at a later pass. It never resumes while `billing.pause.deferred`
+  reachable now) leaves the session `resuming` with a failed attempt counted; the runner backs off as a prompt delivery
+  does and resumes it again at a later pass while that count holds (a resume of any path that goes through clears it;
+  a restart of the daemon forgets it, and the text then gets "not delivered" after `MAX_HOLDS` passes). It never resumes while `billing.pause.deferred`
   holds the session (the organization's credit is used up, or a model pause holds it), as a prompt delivery and a wake
   do not: the session stays paused, the update is held, and after `MAX_HOLDS` passes the chat gets the fixed "not
   delivered" text. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the

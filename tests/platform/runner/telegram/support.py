@@ -427,9 +427,10 @@ class GuestEnv:
 
 class Deliverer:
     """The delivery's parts: its env, the resumer (its outcome: `resumed`, `retry` or a failure reason; `resumed_state`
-    the session's state after it, as `prompts.resume` leaves a `retry` after the guest call `resuming`), the session
-    lock and the backoff (`backoff` records a session and `backing_off` holds it until the test clears `waiting`, the
-    time `Deliverer.not_before` of `prompts.deliver` names)."""
+    the session's state after it, as `prompts.resume` leaves a `retry` after the guest call `resuming`; `attempts` as
+    `Resumer.attempts`: counted by a `retry`, cleared by any other outcome), the session lock and the backoff (`backoff`
+    records a session and `backing_off` holds it until the test clears `waiting`, the time `Deliverer.not_before` of
+    `prompts.deliver` names)."""
 
     def __init__(self, env: GuestEnv, rig: Rig, outcome: str = "resumed", resumed_state: str | None = None) -> None:
         self.env = env
@@ -441,6 +442,7 @@ class Deliverer:
         self.locks: dict[str, asyncio.Lock] = {}
         self.backoffs: list[str] = []
         self.waiting: set[str] = set()
+        self.attempts: dict[str, int] = {}
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -456,6 +458,10 @@ class Deliverer:
         self.resumed.append(session.id)
         if self.resumed_state is not None:
             await self.rig.state(session.id, self.resumed_state)
+        if self.outcome == "retry":
+            self.attempts[session.id] = self.attempts.get(session.id, 0) + 1
+        else:
+            self.attempts.pop(session.id, None)
         return self.outcome
 
 

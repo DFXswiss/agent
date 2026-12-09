@@ -3724,8 +3724,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      it.
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
      or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
-     bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` after a
-     resume of the bridge that answered `retry`) → resumed by the existing path (`prompts.resume` under the delivery's
+     bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` while the
+     resumer counts a failed attempt for it, `Resumer.attempts`: a `retry` of any path after the `resuming` transition;
+     after a restart of the daemon that count is gone, and such a text gets "not delivered" after `MAX_HOLDS` passes) → resumed by the existing path (`prompts.resume` under the delivery's
      lock, with the session read again under that lock: resumed only while it is still resumable there
      (`deliver.RESUMABLE`), never a second time after a delivery or a wake resumed it, never while its backoff after a
      `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds

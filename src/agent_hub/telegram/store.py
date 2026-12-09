@@ -30,7 +30,7 @@ so a `bot_id` named without its token never keeps the bot from its owner:
   sent stays in the audit (E-66: the hub discards no value it received). A stranger who writes to the bot raises
   `refused` on every pass; the runner's `bridge.outgoing` holds higher counters alone and sends them at most once per
   `agent_runner.telegram.forms.COUNTER_WINDOW_S` (300 s, as long as `agent_hub.http.readlog.READ_WINDOW_SECONDS`),
-  so such a stranger adds at most one row per window (ADR-063 groups repeated rows by that window). Every report
+  so such a stranger adds at most one row per window (ADR-063's window length; it never folds them). Every report
   names the record (`record_id`, `record_version`) its device checked: another record or another version than the
   stored one (`hub.credential.version` of the row's `credential_id`) is `409 version_conflict` (`record_outdated`), so
   a stale report never overwrites the state of a newer record (a device learns a version only from the hub, so it

@@ -33,8 +33,8 @@ offers it again):
   on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
   text, nothing is started. Paused (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
-  `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only after the bridge's own resume
-  answered `retry`, `_resume`) and kept. Starting, or running while its orchestrator's keys are
+  `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only while the resumer counts a
+  failed attempt for it, `_resume`) and kept. Starting, or running while its orchestrator's keys are
   not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
   change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
   with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
@@ -74,7 +74,7 @@ import hmac
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any
 
 from agent_runner.billing import pause
 from agent_runner.crypto.ids import uuid7
@@ -113,9 +113,6 @@ GUEST = guest_features.Change("ADR-706")
 (`contract_changes/ADR-706.json`): an older golden gets no Telegram text."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
-RETRYING = "telegram_retrying"
-"""The attribute of the daemon's context that holds the sessions whose last resume by the bridge answered `retry`
-(`_resume`)."""
 
 
 @dataclass(frozen=True)
@@ -390,40 +387,30 @@ async def _not_ready(
     return None
 
 
-def _retrying(context: Any) -> set[str]:
-    """The sessions whose last resume by the bridge answered `retry` (`RETRYING`), in this daemon's memory."""
-    found = getattr(context, RETRYING, None)
-    if not isinstance(found, set):
-        found = set()
-        setattr(context, RETRYING, found)
-    return cast(set[str], found)
-
-
 async def _resume(item: _Item, deliverer: Deliverer) -> None:
     """Resume the paused session as `prompts.deliver` resumes one: not while its backoff runs (`backing_off`), under
     the delivery's lock with the session read again there (a delivery or a wake may have resumed it since: no second
     resume), only while it is still `deliver.RESUMABLE` and `pause.deferred` does not hold it (its organization's credit
-    is used up or a model pause holds it: it stays paused). A resume that answers `retry` leaves the session
-    `resuming` (`prompts.resume`) and backs off (`Deliverer.backoff`); a later pass resumes it again once the backoff
-    ran out. A `resuming` session this bridge did not leave so (`RETRYING`) is not resumed: another path resumed it,
-    or its agent is still starting after a resume that went through."""
+    is used up or a model pause holds it: it stays paused). A resume that answers `retry` backs off
+    (`Deliverer.backoff`); a later pass resumes it again once the backoff ran out. A `resuming` session is resumed only
+    while the resumer counts a failed attempt for it (`Resumer.attempts`: a `retry` after its `resuming` transition, of
+    whichever path, cleared by every resume that went through or failed); otherwise its agent is still starting after a
+    resume that went through. After a restart of the daemon that count is gone: such a session is no longer resumed by
+    the bridge, and the update gets the fixed "not delivered" text after `MAX_HOLDS` passes (a prompt delivery of the
+    hub still resumes it)."""
     session_id = item.poll.session_id
     if deliverer.backing_off(session_id):
         return
-    retrying = _retrying(item.context)
     async with deliverer.lock(session_id):
         async with deliverer.env.transaction() as conn:
             latest = await records.get(conn, session_id)
         if latest is None or latest.state not in RESUMABLE or pause.deferred(deliverer.env, latest):
             return
-        if latest.state == "resuming" and session_id not in retrying:
+        if latest.state == "resuming" and not deliverer.resumer.attempts.get(session_id):
             return
         outcome = await deliverer.resumer.resume(latest)
         if outcome == RETRY:
-            retrying.add(session_id)
             deliverer.backoff(session_id)
-        else:
-            retrying.discard(session_id)
     log_line(item.context, f"resume owner={item.owner} session_id={session_id} outcome={outcome}")
 
 
