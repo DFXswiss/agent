@@ -75,9 +75,11 @@ runner that carries it out; the device gets it as `sessions[].binding`.
 
 Nothing free is left (`order_of`): with a release time among the skipped accesses the session **waits**
 (`wait_until` = the earliest release, `dfx_choice` = a DFX access is barred only by the crossing rule, never while the
-organization's credit is used up) - a main session on the skipped access with the earliest release, a child session
-not at all (`model_quota_exhausted`); without a release time, or when only an own record that does not open could be
-waited for, the session gets no access (`model_access_unavailable`).
+organization's credit is used up, and - for a first order that binds the session to the family of the access it waits
+on - only a DFX access of that family: the bound session could never take one of the other family) - a main session
+on the skipped access with the earliest release, a child session not at all (`model_quota_exhausted`); without a
+release time, or when only an own record that does not open could be waited for, the session gets no access
+(`model_access_unavailable`).
 
 **Within the organization's subscriptions the most free quota wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
@@ -273,11 +275,12 @@ class Step:
 class Outcome:
     """What the walk found: a free access, or the skipped accesses with their release time (and the access a waiting
     session starts on; none for a record that does not open), and whether a DFX access is barred only by the crossing
-    rule."""
+    rule - `offers` names each such step that would serve now (`order_of` with `binds`)."""
 
     found: tuple[str, Step] | None = None
     releases: list[tuple[datetime, str, Step | None]] = field(default_factory=list)
     choice: bool = False
+    offers: list[str] = field(default_factory=list)
 
 
 Look = Callable[[str], Step]
@@ -339,7 +342,9 @@ def walk(
             continue
         elif step in barred(settings, own=own, pool_used_up=pool_used_up):
             # barred by the owner's own access: the session may be offered the choice of a DFX access
-            out.choice = out.choice or (own and not settings.crossing and look(step).offered)
+            if own and not settings.crossing and look(step).offered:
+                out.choice = True
+                out.offers.append(step)
             continue
         else:
             used_up = _take(out, step, look(step))
@@ -379,8 +384,12 @@ class Order:
         return {"until": format_time(self.wait_until), "dfx_choice": self.dfx_choice}
 
 
-def order_of(out: Outcome, *, depth: int, credit_exhausted: bool) -> Order:
-    """The order a walk's outcome means for a session of `depth` (module docstring)."""
+def order_of(out: Outcome, *, depth: int, credit_exhausted: bool, binds: bool = False) -> Order:
+    """The order a walk's outcome means for a session of `depth` (module docstring). `binds`: an order with an
+    access binds the session to the provider family of that access (`bind`: the first order a runner carries out) -
+    then a wait on that access offers the choice of a DFX access only for a barred DFX step of the same family
+    (`Outcome.offers`): the bound session never crosses to the other family, so the choice of a DFX access of the
+    other family could never be honoured (ADR-791 section 4, ADR-818 section 11)."""
     if out.found is not None:
         step, found = out.found
         return Order(KIND_OF[step], OWN if step in OWN_STEPS else found.source, found.key)
@@ -396,7 +405,10 @@ def order_of(out: Outcome, *, depth: int, credit_exhausted: bool) -> Order:
         return Order(wait_until=until, dfx_choice=choice, reason=UNAVAILABLE)
     _when, step, held = out.releases[min(startable)[1]]
     assert held is not None  # only a startable release was taken
-    return Order(KIND_OF[step], OWN if step in OWN_STEPS else held.source, held.key, until, choice)
+    kind = KIND_OF[step]
+    if binds:
+        choice = choice and any(FAMILIES[KIND_OF[offer]] == FAMILIES[kind] for offer in out.offers)
+    return Order(kind, OWN if step in OWN_STEPS else held.source, held.key, until, choice)
 
 
 # --- within the organization's subscriptions ---
@@ -1256,7 +1268,8 @@ def _judge(
             family=facts.family,
         )
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
-    order = order_of(out, depth=facts.depth, credit_exhausted=exhausted)
+    # an unbound session's order with an access for a runner that obeys binds it (`bind`, `applies`)
+    order = order_of(out, depth=facts.depth, credit_exhausted=exhausted, binds=facts.obeys and not facts.bound)
     if current is not None and _holds(current, order, reader):
         return Judged(order, reader, since, holds=True, changed=False)
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))

@@ -159,6 +159,54 @@ def test_a_bound_family_that_is_used_up_waits_instead_of_crossing_over(keys: Key
     assert _bound(keys, child) == (None, None)
 
 
+def _own_used_up(keys: Keys, owner: str) -> None:
+    """The owner's own subscription, used up until `LATER`."""
+    _record(keys, owner, "claude_subscription")
+    keys.execute(
+        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
+        owner,
+        LATER,
+        T0,
+        keys.device.id,
+    )
+
+
+def test_a_first_order_that_waits_offers_no_dfx_access_of_the_other_family(keys: Keys) -> None:
+    """The first order of a session that waits binds it to the family of the access it waits on: it is offered the
+    choice of a DFX access only when one of that family would serve - the bound session never takes the other."""
+    writer = keys.bill.scene.writer.id
+    _own_used_up(keys, writer)
+    _dfx(keys)
+    wait = Order("subscription", "own", None, LATER, False)
+    # only DFX platform access would serve. A runner that chooses itself is not bound by the order: the choice stands
+    loose = _session(keys)
+    assert _decide(keys, loose, T0, applied=False) == Order("subscription", "own", None, LATER, True)
+    assert _bound(keys, loose) == (None, None)
+    # a runner that obeys: the order binds the session to the Claude family, where no DFX access serves - no choice
+    first = _session(keys)
+    assert _decide(keys, first, T0, applied=True) == wait
+    assert _bound(keys, first) == (CLAUDE, None)
+    [(wait_until, dfx_choice)] = keys.rows("SELECT wait_until, dfx_choice FROM hub.session WHERE id = %s", first)
+    assert (wait_until, dfx_choice) == (LATER, False)
+    # the bound session decided again gets the same order: nothing is recorded a second time
+    assert _decide(keys, first, T0 + timedelta(seconds=1), again=True, trigger=access.TIMER) == wait
+    assert len(_log(keys, first)) == 1
+    # the consent the choice would have asked for changes nothing for it: the wait stays honest
+    _task(keys, first, model_consent=True)
+    assert _decide(keys, first, T0 + timedelta(seconds=2), again=True, trigger=access.CONSENT) == wait
+    _task(keys, first, model_consent=False)
+    # a subscription of the organization would serve - the same family: the choice is offered and can be honoured
+    pooled = _further(keys, writer, 20)
+    second = _session(keys)
+    assert _decide(keys, second, T0, applied=True) == Order("subscription", "own", None, LATER, True)
+    assert _bound(keys, second) == (CLAUDE, None)
+    _task(keys, second, model_consent=True)
+    assert _decide(keys, second, T0 + timedelta(seconds=1), again=True, trigger=access.CONSENT) == Order(
+        "subscription", SHARED, pooled
+    )
+
+
 def test_an_access_of_the_other_family_serves_no_bound_session(keys: Keys) -> None:
     steps = ("subscription", "api_key", OPERATOR, "platform")
     session = _session(keys, bound_family=CLAUDE)

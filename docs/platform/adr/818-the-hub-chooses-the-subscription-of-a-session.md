@@ -355,7 +355,11 @@ them and what stays as execution.)
     it out binds the session to the family of that access and to the model it runs there - the decided model when the
     catalog allows it for the access kind, else the default of the kind -, in `hub.session.bound_family` and
     `bound_model_id`, which never change. An order without an access and an order for a runner that chooses itself
-    bind nothing; such a runner's first transition that reports a model access binds, as ADR-791 built it. A session
+    bind nothing; such a runner's first transition that reports a model access binds, as ADR-791 built it. A first
+    order that waits names an access and binds as well: it offers the choice of a DFX access (`dfx_choice`) only when
+    a barred DFX access of the family it binds to would serve - the organization's subscriptions for a wait on an own
+    access -, never for DFX platform access alone, which the bound session could not take (`order_of` with `binds`,
+    `Outcome.offers`). A session
     whose first order the runner's check refused stays in the family of that order: the hub orders the next access of
     the family, and without one the session fails and the task's next session starts unbound;
   - *the runner executes and checks*: it reads a bound session with the model of its binding as its required model

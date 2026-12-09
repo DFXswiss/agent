@@ -215,6 +215,35 @@ def test_the_order_of_an_outcome() -> None:
     assert Order("platform").wait() is None
 
 
+def test_an_order_that_waits_and_binds_offers_only_a_dfx_access_of_its_family() -> None:
+    """The first order of a session binds it to the family of the access it waits on (`bind`): the choice of a DFX
+    access counts only for a barred DFX step of that family - the bound session never takes one of the other."""
+
+    def order(out: access.Outcome, binds: bool = True, depth: int = 0) -> Order:
+        return access.order_of(out, depth=depth, credit_exhausted=False, binds=binds)
+
+    used = {**STEPS, "subscription": Step(USED_UP, until=LATER), "api_key": Step(MISSING)}
+    # the organization's subscriptions and DFX access would both serve: the walk names both barred steps
+    both = _walk(used)
+    assert (both.choice, both.offers) == (True, [OPERATOR, "platform"])
+    assert order(both) == Order("subscription", "own", None, LATER, True)
+    # only DFX access would serve - the other family: the session waits on the Claude family and is offered nothing
+    other = _walk({**used, OPERATOR: Step(MISSING)})
+    assert (other.choice, other.offers) == (True, ["platform"])
+    assert order(other) == Order("subscription", "own", None, LATER, False)
+    assert order(other, binds=False) == Order("subscription", "own", None, LATER, True)
+    # only the organization's subscriptions would serve: the same family
+    same = _walk({**used, "platform": Step(MISSING)})
+    assert (same.choice, same.offers) == (True, [OPERATOR])
+    assert order(same) == Order("subscription", "own", None, LATER, True)
+    # nothing barred would serve, with and without the binding
+    none = _walk({**used, OPERATOR: Step(MISSING), "platform": Step(MISSING)})
+    assert (none.choice, none.offers) == (False, [])
+    assert order(none) == order(none, binds=False) == Order("subscription", "own", None, LATER, False)
+    # an order without an access binds nothing: a child session keeps the walk's answer
+    assert order(other, depth=1) == Order(wait_until=LATER, dfx_choice=True, reason=access.QUOTA)
+
+
 def test_the_choice_among_candidates() -> None:
     def candidate(key: str, free: float | None, placements: int = 0, reason: str | None = None) -> access.Candidate:
         return access.Candidate(key, SHARED, reason, free, None if free is None else T0, placements)
