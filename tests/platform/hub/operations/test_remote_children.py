@@ -504,6 +504,29 @@ def test_a_stop_of_the_parent_stops_the_child_on_its_device(ops: Ops, moving: No
     ]
 
 
+def test_only_instructions_are_listed_accepted_or_refused_never_a_stop_or_the_request(ops: Ops, moving: None) -> None:
+    """Review 2 of #675 at 2be6ce1e: `remote_children[].accepted` and `refused` hold only `subagent.instruct`
+    operations (the contract): neither a routed stop, which the hub marks accepted itself, nor a refused request."""
+    _task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    seq = ops.outbox.position(other) + 1
+    body = {"operation_id": request, "session_id": child, "step": "refused", "code": "timeout", "at": ops.outbox.now()}
+    assert ops.outbox.statuses(item(seq, "child_prompt", body), device=other) == [(seq, "ok", None)]
+    assert ops.desk.rows("SELECT refusal FROM hub.child_prompt WHERE operation_id = %s", request) == [("timeout",)]
+    instruct = ops.decide(parent, "subagent.instruct")[0]
+    _route(ops, instruct, child)
+    _route(ops, instruct, child, "accepted", other)
+    stop = ops.decide(parent, "subagent.stop")[0]
+    assert _route(ops, stop, child)[0][1] == "ok"
+    assert ops.desk.rows("SELECT accepted_at IS NOT NULL FROM hub.child_prompt WHERE operation_id = %s", stop) == [
+        (True,)
+    ]
+    assert {ops.state(stop), ops.state(request)} <= set(remote.LIVE)
+    assert _state(ops, ops.device)["remote_children"] == [
+        {"session_id": child, "parent_session_id": parent, "state": "stopping", "accepted": [instruct]}
+    ]
+
+
 def test_a_remote_child_ends_with_its_parent(ops: Ops, moving: None, published: MemoryPublisher) -> None:
     _task, parent, _request, child = _remote_child(ops)
     published.clear()

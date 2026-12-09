@@ -382,8 +382,8 @@ placed on another device, with its session, parent, task, organization and workg
 child kept like `session`, `remote_child_event` – the verified `session.output` events and the marks (`session.status`) with which the child's
 device names the instruction a turn began and ended with (`turn_end` for the end mark) of such a child, kept sealed
 as received and dropped a day after the child ended, `child_params` – on the child's device the verified
-`operation.params` events of `subagent.request`/`subagent.instruct` of other devices, kept sealed as received for a
-day, never while the hub still lists the instruction, and `subagent_instruction.requested_model` – on the child's
+`operation.params` events of `subagent.request`/`subagent.instruct` of other devices, kept sealed as received, each
+dropped a day after it arrived, never while the hub lists its instruction, and `subagent_instruction.requested_model` – on the child's
 device the `model_id` of such a child's `subagent.request`, kept with its first instruction (no operation row of the
 request is there), so a resumed child keeps its requested model and its model family's week counts (HOT-31);
 HOT-28 (migration 0040): `platform_prompt` – the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the

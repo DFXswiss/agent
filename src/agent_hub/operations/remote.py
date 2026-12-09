@@ -16,9 +16,9 @@ parent's and the child's device locally before:
   `refused` with the code when it can never hand it over - only for a session that runs on it and an instruction
   routed to it; the first answer counts. Repeated items change nothing.
 - **What the parent's device sees** (`remote_children` of its device state, `listing`): every child of its sessions on
-  another device that has not ended or ended within `RECENT`, with its state and the instructions the child's device
-  accepted (`accepted`) or refused (`refused`, with the code) whose operation the parent's device has not completed
-  yet, at most `LIST_MAX` each.
+  another device that has not ended or ended within `RECENT`, with its state and the `subagent.instruct` operations
+  the child's device accepted (`accepted`) or refused (`refused`, with the code) whose operation the parent's device
+  has not completed yet, at most `LIST_MAX` each (`INSTRUCT`: never the request or a stop).
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, an instruction routed to one that its device has neither accepted nor refused,
   or a job running in one of its work VMs, which its device reports with `jobs` of the child's `session_transition`
@@ -55,8 +55,11 @@ from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_sess
 Connection = psycopg.Connection[Any]
 RECENT = timedelta(hours=1)
 """An ended child stays in `remote_children` this long, so its parent's device learns its end and final state."""
-ROUTED = frozenset({"subagent.instruct", "subagent.stop"})
+INSTRUCT = "subagent.instruct"
+"""The only type `listing` names in `accepted` and `refused` (the contract): never the `subagent.request` a child was
+placed with, nor a `subagent.stop`, which the hub marks accepted itself when it stops the child (`_routed`)."""
 STOP = "subagent.stop"
+ROUTED = frozenset({INSTRUCT, STOP})
 RESTING = ("idle", "suspended", "stopped", "failed")
 """States of a child on another device that do not keep its task (section 2)."""
 CONTROL_HINT = "session.control"
@@ -123,14 +126,14 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
     rows = connection.execute(
         "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
         " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
-        f" AND o.type <> 'subagent.request' AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id"
+        f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id"
         " LIMIT %s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
         " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
-        f" AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s)"
+        f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s)"
         " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE p.device_id = %s AND {ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
         " ORDER BY c.created_at, c.id",
-        (LIST_MAX, LIST_MAX, device_id, now - RECENT),
+        (INSTRUCT, LIST_MAX, INSTRUCT, LIST_MAX, device_id, now - RECENT),
     ).fetchall()
     found = []
     for child, parent, state, accepted, refused in rows:

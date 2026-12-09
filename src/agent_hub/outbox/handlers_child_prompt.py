@@ -8,8 +8,10 @@ operation or session is `404 not_found` (the operation is looked up for every st
 impossible device time `at` `request_invalid`. This base handler only checks the device time, the operation and the
 pushing device and changes nothing itself: the routing, the acceptance and the refusal are done after it by
 `agent_hub.operations.remote.handle`, the kind's extension in `agent_hub.operations.outbox` (ADR-631 implementation
-step 4). The hub places a child on another device, and lists `remote_children` and `child_prompts`, only while it runs
-with `AGENT_HUB_CAPACITY_MOVE`; its device state sends no `capacity_move` before implementation step 5.
+step 4). `AGENT_HUB_CAPACITY_MOVE` gates only where the hub places a new child (`create_child`): this item, the
+listings `remote_children` and `child_prompts` (`remote.listing`, `remote.placed`) always run, so a hub restarted with
+the switch off still serves the children placed before, and `remote_children` keeps an ended child for an hour
+(`remote.RECENT`). Its device state sends no `capacity_move` before implementation step 5.
 """
 
 from __future__ import annotations
