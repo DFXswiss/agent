@@ -63,6 +63,10 @@ runs the task's model as a required model (never the access default instead). Th
 (`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`) while an active device assigned to a workgroup of the org
 has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outdated`); clearing it is always allowed.
 
+`login.cli_missing`: the runner's login program (`LOGIN_ARGV`, default `claude setup-token`) is not found in its
+`PATH`; it is announced instead of `subscriptions` and `subscriptions.parallel`, and the hub chooses no such device for
+a subscription login (`agent_hub.requests.purposes.can`).
+
 `prompt.withdraw` (KOR-46, ADR-083 section 3): the runner withdraws a pending prompt listed in `prompt_queue.withdrawn`
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).

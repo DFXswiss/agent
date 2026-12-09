@@ -122,6 +122,41 @@ describe('SubscriptionManager', () => {
     noToken();
   });
 
+  it('names a missing login program when the only device has none (2026-12-07)', async () => {
+    const { d } = await page({ features: ['login.cli_missing'] });
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'X' } });
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    const none = await screen.findByTestId('sublogin.no-device');
+    expect(none).toHaveAttribute('data-code', 'login_cli_missing');
+    expect(none).toHaveTextContent('the login program is missing on the device');
+    expect(d.sent).toHaveLength(0);
+  });
+
+  it('names no cause while the device that can run the login is offline', async () => {
+    const { t, d } = await page();
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: t.device.id,
+          kind: 'platform',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: false,
+          last_seen_at: null,
+          features: ['subscriptions'],
+        },
+      ],
+    }));
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'X' } });
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    const none = await screen.findByTestId('sublogin.no-device');
+    expect(none).toHaveAttribute('data-code', '');
+    expect(none).toHaveTextContent('No platform device can log a subscription in right now.');
+    expect(d.sent).toHaveLength(0);
+  });
+
   it('closes the form, reports a missing device and a refused start', async () => {
     const { d } = await page({ features: [] });
     fireEvent.click(await screen.findByTestId('submanage.add'));
@@ -129,7 +164,7 @@ describe('SubscriptionManager', () => {
     fireEvent.click(screen.getByTestId('submanage.add'));
     fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'X' } });
     fireEvent.click(screen.getByTestId('subadd.start'));
-    expect(await screen.findByTestId('sublogin.no-device')).toBeVisible();
+    expect(await screen.findByTestId('sublogin.no-device')).toHaveAttribute('data-code', 'device_outdated');
     fireEvent.click(screen.getByTestId('sublogin.close'));
     expect(screen.getByTestId('submanage.add')).toBeVisible();
     expect(d.sent).toHaveLength(0);

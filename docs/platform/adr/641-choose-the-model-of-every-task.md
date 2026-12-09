@@ -4,12 +4,7 @@ Status: Accepted (2026-12-04)
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
-- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default
-  `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new
-  --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of
-  its own run on it, as a required model, from the next turn. The models one may choose come from one list of the hub,
-  `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model
-  and access whether it is offered now and why not. Quota and billing follow the model.
+- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of its own run on it, as a required model, from the next turn. The models one may choose come from one list of the hub, `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model and access whether it is offered now and why not. Quota and billing follow the model.
 
 Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/README.md`.)
 
@@ -50,8 +45,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    `Desired.model_required` and resolves the access exactly as for a subagent that asked for a model: only accesses
    whose catalog allows the model, in the order of the person's access preference; no access that serves it fails the
    session `model_access_unavailable` (it is never run on another model), a used-up one makes it wait as before
-   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31); one that names none runs on the
-   task's model (its entry of the device state carries it; until it is listed, the parent's entry).
+   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31) - at its start, at every resume
+   and when the startguard sets a stalled start up again (`prompts.resume.child_model`) -; one that names none runs on
+   the task's model (its entry of the device state carries it; until it is listed, the parent's entry).
 3. **From the next turn.** A main session whose task's model differs from the model it runs on gets the new model at
    its next turn: the runner suspends it while it is idle (the guest action `suspend` of the idle rule, at once instead
    of after `SESSION_IDLE_SECONDS`) and resumes it with the next prompt (`claude --resume` with the new `--model`: the
@@ -72,7 +68,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    it answers the caller's `default` (`settings`), every model of the catalog in catalog order with `label`, `retires`,
    context window, output limit and list prices, and per access - `subscription` (the caller's own), `operator` (the
    organization's pool as the runner serves it: the DFX subscriptions it is granted and the subscriptions shared with
-   it or, while granted, with the operator's pool, ADR-090 section 3, each with its own reading), `api_key` (the caller's own), `platform` (DFX access over OpenRouter) -
+   it or, while granted, with the operator's pool, ADR-090 section 3, each with its own reading; amended by
+   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): those the one rule of the list and the
+   placement releases for the organization - shared by an owner who is an active member of it, or with the pool by an
+   owner with the platform role `operator`), `api_key` (the caller's own), `platform` (DFX access over OpenRouter) -
    `available` and the reason it is not: `not_offered` (the catalog does not allow the model on that access),
    `no_access` (the caller has no such access for the organization), `quota_used_up` with `until` (every subscription
    of that access has used up a window that counts for the model, for Fable the week of Fable) or `not_preferred` (the

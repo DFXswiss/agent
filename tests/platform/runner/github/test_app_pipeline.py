@@ -446,7 +446,9 @@ def test_an_app_client_drops_a_refused_token_and_passes_other_failures(start_git
             async with ops.app_client(context, found, scope):
                 raise GitHubError("unauthorized")
         async with ops.app_client(context, found, scope) as client:
-            assert client.cache_key != first  # dropped and minted again
+            # dropped and minted again; the new token keeps the answers of the one before (ADR-809 section 1)
+            assert client.cache_key == first
+        assert len(minted(github)) == 2
         broken = app.App(APP_ID, SLUG, BROKEN_KEY, (), BOT, BOT_ID)
         with pytest.raises(ops.NotConnected):
             async with ops.jwt_client(context, broken):
@@ -474,10 +476,10 @@ def test_an_executor_ends_repo_not_accessible_when_the_app_is_not_installed(
         async def __aenter__(self) -> Any:
             raise app.NotInstalled(HIDDEN, SLUG)
 
-        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+        async def __aexit__(self, *_exc: object) -> None:  # never entered
             return None
 
-    async def unused(_ctx: Any, _client: Any) -> dict[str, Any]:  # pragma: no cover - never called
+    async def unused(_ctx: Any, _client: Any) -> dict[str, Any]:  # never called
         return {}
 
     monkeypatch.setattr(ops, "data_client", lambda *_args: NotInstalledClient())
@@ -499,7 +501,7 @@ def test_the_next_step_of_an_app_token_is_to_install_the_app() -> None:
 
 
 def test_the_poster_of_an_app_is_its_bot_without_asking_github() -> None:
-    def answer(_request: httpx.Request) -> httpx.Response:  # pragma: no cover - never asked
+    def answer(_request: httpx.Request) -> httpx.Response:  # never asked
         raise AssertionError("GET /user asked")
 
     async def main() -> int:
@@ -582,12 +584,11 @@ def test_a_rebased_commit_of_the_app_leaves_author_committer_and_signature_to_gi
         async with ops.app_client(context, found, app.Scope("github.rebase", REPO)) as client:
             head = (await client.request("GET", f"/repos/{REPO}/git/ref/heads/main")).data["object"]["sha"]
             tree = (await client.request("GET", f"/repos/{REPO}/git/commits/{head}")).data["tree"]["sha"]
-            content = {"content": "x\n", "encoding": "utf-8"}
-            blob = await client.request("POST", f"/repos/{REPO}/git/blobs", body=content)
-            entries = [{"path": "new.txt", "mode": "100644", "type": "blob", "sha": blob.data["sha"]}]
+            entries = [{"path": "new.txt", "mode": "100644", "type": "blob", "content": "x\n"}]
+            made = await client.request("POST", f"/repos/{REPO}/git/trees", body={"base_tree": tree, "tree": entries})
             ctx: Any = SimpleNamespace(params={"repo": REPO}, data={"commit": {"signing": "github"}})
             item = {"commit": {"message": "Replayed.\n\n" + PERSON}}
-            sha, _tree = await rebase._replay(ctx, client, item, parent=head, tree=tree, entries=entries)
+            sha = await rebase._replay(ctx, client, item, parent=head, tree=made.data["sha"])
             assert verification(github, sha) == (True, "valid")
             assert made_commit(github, sha).author.name == BOT
 

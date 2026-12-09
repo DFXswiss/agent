@@ -42,7 +42,9 @@ unknown revision the selection is the whole of `tests/platform`.
 
 `plan(paths)` is what the platform suite of a pull request that changes code runs (`scripts/ci_plan.py` writes it as
 the outputs of the job `plan` of `platform-runner.yml`): the platform targets and how many shards they need, the
-changed platform modules whose coverage is gated and whether the Linux guest tests run. A push to `develop` does not
+changed platform modules whose coverage is gated and whether the Linux guest tests run. The shards are the fewest among
+which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds.json`) keeps each within
+`SHARD_SECONDS`, at most `SHARDS`, the count of the whole suite. A push to `develop` does not
 use it: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`) choose by
 the file list and the path filter of their own workflows.
 """
@@ -51,11 +53,13 @@ from __future__ import annotations
 
 import ast
 import functools
-import math
+import importlib.util
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from types import ModuleType
+from typing import cast
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TESTS = "tests/platform"
@@ -94,10 +98,17 @@ WHOLE_READ = ("contracts", "images")
 DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh", ".in")
 """Source files besides modules that can name other files (`ORIGIN.json` names the hub files the runner copies)."""
 DATA_LIMIT = 1_000_000
-SHARDS = 12
-"""The shards of the whole platform suite (`.github/workflows/platform-runner.yml`)."""
-FILES_PER_SHARD = math.ceil(1100 / SHARDS)
-"""About as many test files as one shard of the whole suite has (about 1,100 files in 12 shards)."""
+SHARD_SECONDS = 675.0
+"""The measured worker-seconds of `tests/platform/shard_seconds.json` (under coverage, `scripts/pytest_shard.py`) one
+platform shard may hold. On GitHub's runners the tests of a shard took about 112 s + 0.313 s per worker-second (fit on
+the passing shards of the push run of 8 December; 0.442 s per worker-second without the fixed part), so 675 stay under
+324 s either way: 10 % below the 360 s of tests the 9-minute job leaves after about 2.5 minutes of setup."""
+SHARDS = 19
+"""The shards of the whole platform suite (`.github/workflows/platform-runner.yml`: a push, and every run that tests
+everything): the fewest that keep each shard of the committed table within `SHARD_SECONDS` (668 worker-seconds each,
+about 321 s of tests on GitHub's runners; eighteen would hold 705, about 333 s). It is also the most a pull request
+gets. A full run then starts more jobs than the organization's 20 concurrent GitHub jobs; the rest wait for a runner,
+which no job's time limit counts (ADR-552)."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (
@@ -451,12 +462,46 @@ def changed(since: str, root: Path = REPO_ROOT) -> list[str] | None:
     return [line for line in done.stdout.splitlines() if line]
 
 
-def _count(root: Path, targets: list[str]) -> int:
-    files = 0
+def _shard_plugin() -> ModuleType:
+    """`scripts/pytest_shard.py`, whose assignment the shards use (`scripts/` is no package and not on mypy's path)."""
+    path = Path(__file__).with_name("pytest_shard.py")
+    spec = importlib.util.spec_from_file_location("affected_tests_pytest_shard", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SHARD_PLUGIN = _shard_plugin()
+
+
+def _test_files(root: Path, targets: list[str]) -> list[str]:
+    """The test files of `targets` as pytest names them under `tests/platform/pytest.ini` (the keys of the table)."""
+    files: list[str] = []
     for item in targets:
         found = root / item
-        files += 1 if found.is_file() else sum(1 for _ in found.rglob("test_*.py"))
+        paths = [found] if found.is_file() else sorted(found.rglob("test_*.py"))
+        files += [path.relative_to(root / TESTS).as_posix() for path in paths]
     return files
+
+
+def shard_count(files: list[str], seconds: dict[str, float]) -> int:
+    """The fewest shards, at most `SHARDS`, among which `pytest_shard.assign` keeps every shard within `SHARD_SECONDS`
+    (a file the table lacks counts the plugin's default)."""
+    for count in range(1, SHARDS):
+        loads = [0.0] * count
+        for name, shard in SHARD_PLUGIN.assign(files, count, seconds).items():
+            loads[shard - 1] += seconds.get(name, SHARD_PLUGIN.DEFAULT_SECONDS)
+        if max(loads) <= SHARD_SECONDS:
+            return count
+    return SHARDS
+
+
+def _seconds(root: Path) -> dict[str, float]:
+    """The committed table of `root`; none (the default for every file) in a tree without it."""
+    table = root / TESTS / "shard_seconds.json"
+    return cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_file() else {}
 
 
 def _cover(paths: list[str], root: Path) -> list[str]:
@@ -474,7 +519,7 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     if paths is None:
         return {"targets": [TESTS], "shards": SHARDS, "cover": [], "guest_linux": True}
     targets = affected(paths, root)
-    shards = SHARDS if targets == [TESTS] else min(SHARDS, max(1, math.ceil(_count(root, targets) / FILES_PER_SHARD)))
+    shards = SHARDS if targets == [TESTS] else shard_count(_test_files(root, targets), _seconds(root))
     cover = [] if targets == [TESTS] else _cover(paths, root)
     used = dependents(paths, root)
     linux = "tests/platform/guest_linux"

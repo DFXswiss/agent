@@ -189,7 +189,10 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 ### 7. Feature, older clients and older runners
 - **Feature `subscriptions.parallel`** (ADR-060 decision 6): a runner that keys logins by slot, reads the record's
-  mailbox, understands `account`, `extended`, `click`, `relay` and `mailbox.check {subscription_id}` announces it.
+  mailbox, understands `account`, `extended`, `click`, `relay` and `mailbox.check {subscription_id}` announces it -
+  as long as its login program is found (2026-12-08: while it is missing the runner announces `login.cli_missing`
+  instead of `subscriptions` and `subscriptions.parallel`, so such a device takes neither a login nor a mailbox check
+  of a subscription, which serves that login; 05-runner.md section 11.2).
   Clients send `slot`, `account`, `extended`, a record with `mailbox` (also its new login) and several logins at once
   only to a device that announced it; with an older device they keep the single login of ADR-090 (one at a time, the
   single mailbox).

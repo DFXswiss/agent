@@ -594,6 +594,42 @@ describe('the tab Consumption', () => {
   });
 });
 
+describe('an overview task list row', () => {
+  it('renders an unnamed workgroup as an empty labelled cell without workgroup attributes', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { task_id: TASK }) as TaskRow;
+    mount(
+      t,
+      [
+        {
+          path: '/',
+          element: (
+            <TaskItem
+              item={{
+                org: t.org,
+                row,
+                title: { status: 'verified', text: 'Task' },
+                owner: 'Ada',
+                workgroup: null,
+                now: Date.parse('2026-11-21T12:00:00.000Z'),
+                attention: undefined,
+                overview: true,
+              }}
+            />
+          ),
+        },
+      ],
+      '/',
+    );
+    await waitFor(() => expect(screen.getByTestId('tasks.row.title')).toBeVisible());
+    const workgroup = document.querySelector('[data-label="Workgroup"]');
+    expect(screen.queryByTestId('tasks.row.wg')).toBeNull();
+    expect(workgroup).toBeInTheDocument();
+    expect(workgroup).not.toHaveAttribute('data-wg');
+    expect(workgroup).toHaveAttribute('aria-label', 'Workgroup: ');
+  });
+});
+
 describe('a task list row ordered by consumption', () => {
   it('shows the six figures, and nothing without them', async () => {
     const t = await taskWorld();
@@ -605,6 +641,7 @@ describe('a task list row ordered by consumption', () => {
       owner: null,
       workgroup: null,
       now: Date.parse('2026-11-21T12:00:00.000Z'),
+      attention: undefined,
       figures: ordered,
     });
     const figures = {

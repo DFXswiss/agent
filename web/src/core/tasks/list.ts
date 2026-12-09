@@ -1,7 +1,7 @@
 // The task list of a workgroup (06-web.md section 5.1, 03-api.md section 4.6): `GET /v1/workgroups/{wg}/tasks`
 // newest first by latest activity (`order=activity`, KOR-32) with optional hub filters (state and the ticket fields of
 // ADR-107, `filters.ts`; `filter` is the list's key), page by page (`before` = the previous page's `next_before`, infinite
-// scroll). Rows enter the `tasks` slice, the attention record each row carries (the hub's state word of the row,
+// scroll). Rows enter the `tasks` slice, the attention record each row carries (the hub's state of the row,
 // contracts/changes/ATTENTION-STATE.md) the `attention` slice; later changes arrive as `task` and `attention` frames
 // and move rows between the loaded lists.
 // Titles are encrypted: `titles` pulls the `task.meta` events of tasks whose title is not in the store yet (newest
@@ -89,7 +89,7 @@ export async function loadTasks(
       (body.next_before === null || typeof body.next_before === 'string');
     if (!valid) throw new HubError('unavailable', 200);
     if (store.generation !== generation) return [];
-    // each row brings its attention record (the hub's state word of the row): it enters the `attention` slice, where
+    // each row brings its attention record (the hub's state of the row): it enters the `attention` slice, where
     // live frames keep it current; the task row is kept without it
     const listed = body.tasks as ListedRow[];
     const rows = listed.map(({ attention: _attention, ...row }): TaskRow => row);
@@ -131,10 +131,10 @@ export const titleList = (org: string, wg: string): PagedList => ({ org, scope: 
 /**
  * Pulls the title events of tasks whose title is not in the store, once per list (ADR-086 section 1): per workgroup
  * the `task.meta` pages newest first, continuing where the previous call stopped, while a wanted title is missing –
- * at most `TITLE_PAGES` pages per call, never a pull per row. Where the next read goes on is the list's `before` in the
- * `pages` slice: the event store raises it above an evicted title (`slices/events.ts`), so an evicted title is read
- * again. Later titles arrive over the live channel. Failed pulls only leave titles missing (the deterministic title is
- * shown).
+ * at most `TITLE_PAGES` pages per call, never the same page twice in a row, never a pull per row. Where the next read
+ * goes on is the list's `before` in the `pages` slice: the event store raises it above an evicted title
+ * (`slices/events.ts`), so an evicted title is read again. Later titles arrive over the live channel. Failed pulls only
+ * leave titles missing (the deterministic title is shown).
  */
 export function titles(context: TasksContext, rows: readonly TitleTarget[]): Promise<void> {
   return pullMissing(
@@ -180,8 +180,13 @@ export async function pullMissing(
       };
       current.tail = current.tail
         .then(async () => {
+          let last: number | null = null;
           for (let page = 0; page < pages && next() !== null && missing(wg); page += 1) {
             const before = next()!;
+            // back at the page this call just read: the store evicted that page's own events again (it cannot hold
+            // them with what it holds), so a further read makes no progress; a later call reads them again
+            if (before === last) break;
+            last = before;
             const read = await eventsBefore(context.client, wg, list.query, before, PAGE_MAX);
             if (store.generation !== current.generation) return;
             // the cursor moves on before the events arrive (an eviction meanwhile raises it again)

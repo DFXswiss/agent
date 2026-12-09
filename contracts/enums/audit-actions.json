@@ -722,6 +722,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.session_starts",
+      "group": "read"
+    },
+    {
       "action": "read.org.people.agents",
       "group": "read"
     },
@@ -1070,6 +1074,14 @@
       "group": "read"
     },
     {
+      "action": "task.pin",
+      "group": "task"
+    },
+    {
+      "action": "task.unpin",
+      "group": "task"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },
@@ -1091,6 +1103,10 @@
     },
     {
       "action": "session.model_switched",
+      "group": "session"
+    },
+    {
+      "action": "session.skills",
       "group": "session"
     },
     {

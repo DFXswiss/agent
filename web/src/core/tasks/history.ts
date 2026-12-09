@@ -26,10 +26,13 @@ import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import { memoize } from '../store/selectors';
 import type { ScopeEvents } from '../store/slices/events';
-import type { StoreState } from '../store/store';
+import { show } from '../store/focus';
+import { setPage } from '../store/slices/pages';
+import type { Store, StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
 import { type FieldValue, parseSet, setComplete, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
 import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
+import { pagesKey } from './paged-list';
 import { readEvents } from './org-events';
 import type { TasksContext } from './pull';
 import { loadTask, sendErrorCode } from './send';
@@ -39,6 +42,47 @@ export const HISTORY_PAGES = 20;
 export const HISTORY_LIMIT = 200;
 /** Event pages of the task read at most. */
 export const EVENT_PAGES = 20;
+
+/** The event kinds of the history, each read on its own (module comment). */
+export const HISTORY_KINDS = [TITLE_KIND, TASK_FIELDS_KIND] as const;
+
+/**
+ * The key of the paged list of one kind of the task's history events in the `pages` slice (`slices/pages.ts`):
+ * `loadHistory` records how far it read, and the tab registers the keys while it is shown (`core/store/focus.ts`), so
+ * the bounded event store keeps those events before everything else – else title pages pulled for other views evict
+ * them and the shown history empties (ADR-086 section 1).
+ */
+export const historyKey = (wg: string, task: string, kind: string): string =>
+  // a key of its own: the same query is the task's field list of `fields.ts` (`taskFieldsList`), whose `before: null`
+  // means "read to the start" there (`knownTaskFields`); the store keeps events by a list's query, not by its key
+  `history ${pagesKey({ org: '', scope: wg, query: { kinds: [kind], task } })}`;
+
+/**
+ * The shown tab's paged lists of the task's history events (`historyKey`): created and registered by key while the tab
+ * is shown (`core/store/focus.ts`; by key only, the task's bulk events stay skipped); the returned function ends the
+ * registrations and removes the lists. Only the tab creates them: `loadHistory` records its reads into lists that
+ * exist, so a reading that ends after the tab closed leaves none behind.
+ */
+export function showHistory(store: Store, wg: string, task: string): () => void {
+  const keys = HISTORY_KINDS.map((kind) => historyKey(wg, task, kind));
+  HISTORY_KINDS.forEach((kind, index) =>
+    setPage(store, keys[index]!, {
+      status: 'ready',
+      code: null,
+      before: null,
+      list: { scope: wg, query: { kinds: [kind], task } },
+    }),
+  );
+  const releases = keys.map((key) => show(store, { scope: wg, key }));
+  return () => {
+    for (const release of releases) release();
+    store.update('pages', (pages) => {
+      const rest = { ...pages };
+      for (const key of keys) delete rest[key];
+      return rest;
+    });
+  };
+}
 
 export type HistoryValue =
   | { readonly type: 'none' }
@@ -417,6 +461,11 @@ export async function loadHistory(
   // each kind on its own: a hub that does not know `task.fields` (ADR-455 section 9) still gives the title's history
   const unverifiedEvents: UnverifiedEvent[] = [];
   const readKind = async (kind: string) => {
+    const key = historyKey(wg, task, kind);
+    // the read is the shown tab's paged list (`showHistory`) from the start of its first page on: the event store keeps
+    // its events, and raises its boundary when it still drops one (no silent gap, ADR-086 section 1); without a shown
+    // tab there is no list, and none is created
+    if (context.store.getState().pages[key] !== undefined) setPage(context.store, key, { before: null });
     let before: number | null = NEWEST;
     let count = 0;
     for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
@@ -430,7 +479,14 @@ export async function loadHistory(
       count += read.events.length;
       before = read.nextBefore;
     }
-    return { count, complete: before === null };
+    // the boundary: where the read stopped (null: at the start), or above an event the store dropped meanwhile (the
+    // boundary it raised), whichever is higher; a list the closed tab removed is not written again
+    const known = context.store.getState().pages[key];
+    if (known === undefined) return { count, complete: before === null };
+    const raised = known.before;
+    const boundary = before === null ? raised : raised === null ? before : Math.max(before, raised);
+    setPage(context.store, key, { before: boundary });
+    return { count, complete: boundary === null };
   };
   const meta = await readKind(TITLE_KIND);
   let values = { count: 0, complete: true };

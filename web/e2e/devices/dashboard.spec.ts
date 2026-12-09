@@ -1,7 +1,7 @@
 // The task dashboard (ADR-108) against the real hub, on the desktop and on the phones: one click from Home and
 // from the menu; the tasks of two organizations of the user in one list with "organization · workgroup"; the counters
-// of the start page's three groups (in progress, waiting for a question, no agent - captured tasks have no agent),
-// per status and per urgency on top (a click filters, a second click clears; the hub counts); the filters by
+// of the start page's hub situations, then per status and urgency in "More filters and figures" (a click filters, a
+// second click clears; the hub counts); the filters by
 // organization, person (Zuständig), urgency (Prio) and status; the order "most urgent first" and the title search.
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
@@ -15,6 +15,13 @@ async function openTasks(page: Page): Promise<void> {
   if (await bottom.isVisible()) await bottom.click();
   else await openPage(page, 'tasks');
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
+}
+
+/** Opens the card that owns the counters and the secondary task filters. */
+async function openMoreFilters(page: Page): Promise<void> {
+  const more = page.getByTestId('tasks.filters.more');
+  await more.locator('summary').click();
+  await expect(more).toHaveAttribute('open', '');
 }
 
 /** Captures a task without an agent on the dashboard (E-41). */
@@ -65,6 +72,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   const acme = /\/o\/([0-9a-f-]{36})$/.exec(page.url())![1]!;
   await openTasks(page);
   await capture(page, 'Write the docs', { urgency: 'high' });
+  await openMoreFilters(page);
 
   // both organizations in one list, newest activity first, with their place
   const rows = page.getByTestId('tasks.row');
@@ -77,14 +85,15 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await expect(count(page, 'urgency.high')).toHaveAttribute('data-count', '1');
   await expect(count(page, 'urgency.normal')).toHaveAttribute('data-count', '1');
   await expect(page.getByTestId('dashboard.counts.total')).toHaveText('Tasks: 3');
-  // the start page's tiles of the open tasks (HOT-53): captured and never started, so no agent works on any of them -
-  // nobody booked them done, their "result" is up to a person
-  await expect(count(page, 'overview.result')).toHaveAttribute('data-count', '3');
+  // the start page's tiles of the open tasks (HOT-53, 06-web.md section 4.0): captured and never started, so nobody
+  // started an agent on any of them - "No agent started" (`done/unstarted`), not "Result ready"
+  await expect(count(page, 'overview.todo')).toHaveAttribute('data-count', '3');
+  await expect(count(page, 'overview.result')).toHaveAttribute('data-count', '0');
   await expect(count(page, 'overview.working')).toHaveAttribute('data-count', '0');
   await expect(count(page, 'overview.answer')).toHaveAttribute('data-count', '0');
-  await count(page, 'overview.result').click();
+  await count(page, 'overview.todo').click();
   await expect(rows).toHaveCount(3);
-  await expect(page.getByTestId('tickets.filter.overview')).toHaveValue('result');
+  await expect(page.getByTestId('tickets.filter.overview')).toHaveValue('todo');
   await count(page, 'overview.working').click();
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await count(page, 'overview.working').click();
@@ -140,8 +149,9 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await page.getByTestId('task.fields.status').selectOption('inProgress');
   await expect(page.getByTestId('task.fields.status')).toHaveValue('inProgress');
   await openTasks(page);
+  await openMoreFilters(page);
   await expect(count(page, 'status.inProgress')).toHaveAttribute('data-count', '1');
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '2');
-  // a status set by hand starts no agent: still no agent works on it
-  await expect(count(page, 'overview.result')).toHaveAttribute('data-count', '3');
+  // a status set by hand starts no agent: still nobody started an agent on any of them
+  await expect(count(page, 'overview.todo')).toHaveAttribute('data-count', '3');
 });

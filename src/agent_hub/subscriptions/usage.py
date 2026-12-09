@@ -49,8 +49,8 @@ running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_trun
 out; only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest
 slot, as `last_at` of `by_session`). Nothing else about the owner (no name - the caller's client reads it in the
 organization's member list -, no address, no device, no owner ID of a pool-only one) and nothing of other people but
-the measured percentage of the whole subscription. Beside it
-`shared_truncated`: whether the bound of `usable_by` (`MAX_SHARED`) left some of them out (ADR-086 section 2).
+the measured percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
+may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 """
 
 from __future__ import annotations
@@ -370,11 +370,10 @@ def _tasks(
 
 
 def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: PlatformState | None) -> dict[str, Any]:
-    """`shared` and `shared_truncated` of `GET /v1/me/subscriptions` (ADR-703; module docstring)."""
-    usable = usable_by(connection, caller, platform)
+    """`shared` of `GET /v1/me/subscriptions` (ADR-703; module docstring)."""
     found = []
     readable: dict[UUID, bool] = {}
-    for shared in usable.found:
+    for shared in usable_by(connection, caller, platform):
         reading = reading_of(connection, shared.id, shared.owner, False)
         spans = {name: window_span(name, reading, now) for name in WINDOWS}
         tasks, cut = _tasks(connection, shared, spans["week"], caller, readable)
@@ -391,4 +390,4 @@ def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: P
                 "tasks_truncated": cut,
             }
         )
-    return {"shared": found, "shared_truncated": usable.truncated}
+    return {"shared": found}

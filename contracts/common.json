@@ -317,7 +317,8 @@
         "stalled",
         "local_unreachable",
         "local_session_removed",
-        "device_short"
+        "device_short",
+        "skills_unavailable"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -707,6 +708,7 @@
         "whiteboard.edit",
         "whiteboard.delete",
         "settings.workgroup",
+        "settings.skills",
         "rules.org",
         "rules.workgroup",
         "support.info",
@@ -1224,6 +1226,7 @@
             "whiteboard.edit",
             "whiteboard.delete",
             "settings.workgroup",
+            "settings.skills",
             "rules.org",
             "rules.workgroup",
             "support.info",
@@ -4483,6 +4486,23 @@
         "driver"
       ],
       "additionalProperties": false
+    },
+    "skill_error": {
+      "type": "string",
+      "description": "why a session's organization skill set could not be used (ADR-433 section 5)",
+      "enum": [
+        "settings_unreadable",
+        "github_not_connected",
+        "source_unreachable",
+        "source_not_found",
+        "tree_truncated",
+        "manifest_invalid",
+        "path_invalid",
+        "symlink",
+        "skill_invalid",
+        "size_exceeded",
+        "guest_outdated"
+      ]
     },
     "ci_cancel_reason": {
       "type": "string",

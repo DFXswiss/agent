@@ -10,7 +10,7 @@
   "main.about": "Du kannst beliebig viele Orchestratoren verbinden, auf deinen Computern und auf der Plattform. Ein neuer kommt zu den anderen hinzu; jeder bleibt verbunden, bis du ihn trennst.",
   "main.none": "Kein Orchestrator ist verbunden.",
   "history.title": "Frühere Agenten",
-  "kind.local": "Lokal",
+  "kind.computer": "Lokal",
   "kind.platform": "Auf der Plattform",
   "created": "Verbunden {time}",
   "last-used": "Zuletzt genutzt {time}",

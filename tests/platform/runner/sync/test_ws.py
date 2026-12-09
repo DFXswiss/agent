@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -382,6 +384,70 @@ def test_push_failures_on_connect_do_not_end_the_session(harness: Harness, error
             assert line in env.log()
 
     run(body)
+
+
+LOGINS = SimpleNamespace(login_argv=("claude", "setup-token"), subscription_login_argv=("claude", "auth", "login"))
+"""The login settings of a daemon with the default programs (`Config.login_argv`, `subscription_login_argv`)."""
+
+
+def executable(path: Path) -> Path:
+    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_a_device_without_its_login_program_announces_no_logins_until_it_is_installed(
+    harness: Harness, tmp_path: Path
+) -> None:
+    """Production 2026-12-07: a device without Claude Code on its host announced `subscriptions`, the hub chose it for
+    every login and each ended at once with `login_cli_failed`. While the program is missing in the daemon's `PATH`
+    the device announces `login.cli_missing` instead of the login features; once it is installed the session ends at
+    the next heartbeat and the new connection announces the logins again."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            env.context.config = LOGINS
+            env.context.host.env = {**env.context.host.env, "PATH": str(tmp_path)}
+            env.clock.real[HEARTBEAT_S] = 0.05
+            task = asyncio.ensure_future(env.sync.ws.run(env.context.stopping))
+            await until(lambda: len(env.hub.frames) >= 2)
+            first = (env.hub.ws_features[0] or "").split(",")
+            assert ws_module.LOGIN_CLI_MISSING in first
+            assert not set(ws_module.LOGIN_FEATURES) & set(first)
+            assert len(env.hub.ws_features) == 1  # nothing changed: the connection stays
+            executable(tmp_path / "claude")
+            await until(lambda: len(env.hub.ws_features) == 2)
+            second = (env.hub.ws_features[1] or "").split(",")
+            assert set(ws_module.LOGIN_FEATURES) <= set(second)
+            assert ws_module.LOGIN_CLI_MISSING not in second
+            assert "runner.sync features_changed\n" in env.log()
+            env.context.stopping.set()
+            await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tmp_path: Path) -> None:
+    host = SimpleNamespace(env={"PATH": str(tmp_path)})
+    assert ws_module.login_ready(SimpleNamespace()) is True  # no login settings: nothing to check
+    assert ws_module.login_ready(SimpleNamespace(config=SimpleNamespace(login_argv=None))) is True
+    assert ws_module.login_ready(SimpleNamespace(config=LOGINS)) is False  # no host environment: no `PATH`
+    assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
+    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host))[-1] == ws_module.LOGIN_CLI_MISSING
+    (tmp_path / "claude").mkdir()  # a directory has the execute bit, but is no program
+    assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
+    (tmp_path / "claude").rmdir()
+    executable(tmp_path / "claude")
+    assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is True
+    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host)) == ws_module.FEATURES
+    # a double as `LOGIN_ARGV` (absolute, as the end-to-end tests set it) decides alone, as in the doctor check
+    double = tmp_path / "double"
+    double.write_text("", encoding="utf-8")  # not executable
+    (tmp_path / "claude").unlink()
+    replaced = SimpleNamespace(login_argv=(str(double), "setup-token"), subscription_login_argv=("claude", "auth"))
+    assert ws_module.login_ready(SimpleNamespace(config=replaced, host=host)) is False
+    double.chmod(0o755)
+    assert ws_module.login_ready(SimpleNamespace(config=replaced, host=host)) is True
 
 
 def test_default_heartbeat_frame(harness: Harness) -> None:

@@ -76,8 +76,8 @@ def test_a_budget_is_low_below_the_reserve_or_while_used_up() -> None:
     assert not quota.Budget().low(100.0)  # GitHub named nothing yet
     assert quota.Budget(blocked_until=200.0).low(100.0)
     assert not quota.Budget(blocked_until=50.0, limit=5000, remaining=4000).low(100.0)
-    assert quota.Budget(limit=5000, remaining=999, reset=200.0).low(100.0)
-    assert not quota.Budget(limit=5000, remaining=1000, reset=200.0).low(100.0)
+    assert quota.Budget(limit=5000, remaining=1499, reset=200.0).low(100.0)  # the reserve is 30 % (ADR-798)
+    assert not quota.Budget(limit=5000, remaining=1500, reset=200.0).low(100.0)
     assert not quota.Budget(limit=5000, remaining=10, reset=99.0).low(100.0)  # the window has ended
     assert quota.Budget(limit=5000, remaining=10).low(100.0)
     assert not quota.Budget(limit=0, remaining=0).low(100.0)
@@ -392,6 +392,30 @@ def test_a_check_waits_for_the_quota_and_goes_on_by_itself(store_dsn: str, githu
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_check_held_longer_than_half_an_hour_still_runs_at_the_reset(
+    store_dsn: str, github: GitHub, tmp_path: Path
+) -> None:
+    """ADR-798: on 2026-12-07 operations held for the quota from 21:17 were registered at the reset (21:56) and then
+    expired at once as `timeout`, because the 29 min of an `accepted` operation were counted from the request."""
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        github.faults({"route": "GET /repos/{owner}/{repo}", **LIMITED})
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert op.held_reason == "github_quota"
+        async with r.ok.env.pool.connection() as conn:  # the request was 40 min ago
+            await conn.execute(
+                "UPDATE runner.operation SET created_at = created_at - interval '40 minutes' WHERE id = %s", (op.id,)
+            )
+        github.clock.now += 601
+        r.ok.pipeline._quota_until[op.id] = ("github_quota", 0.0, sid)
+        op = await processed(r, op.id)
+        assert op.state == "succeeded", op.answer
+        assert op.age > pipeline_module.ACCEPTED_EXPIRY_S
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_a_check_that_waits_too_long_for_the_quota_is_rejected(store_dsn: str, github: GitHub, tmp_path: Path) -> None:
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -478,9 +502,10 @@ def test_a_second_checkout_of_a_commit_downloads_nothing(store_dsn: str, github:
         assert (r.guest.work(second) / "repos" / "octo-org" / "hello" / "README.md").read_text() == "hello\nworld\n"
         meter = r.ok.env.context.github_settings.meter
         counted = {key: value for key, value in meter.calls.items() if key[2] == "counted"}
-        # the second checkout: the repository and the branch answered 304, the archive was kept
+        # the second checkout: the repository was fresh (ADR-798: not even asked), the branch answered 304, the
+        # archive was kept
         assert counted[("github.checkout", "GET /repos/{r}/tarball/*", "counted")] == 1
-        assert meter.calls[("github.checkout", "GET /repos/{r}", "not_modified")] >= 1
+        assert meter.calls[("github.checkout", "GET /repos/{r}", "fresh")] >= 1
         assert set(meter.sessions) == {first}  # the second checkout cost the account nothing
         snap = SimpleNamespace(github=sampler.github_sample(r.ok.env.context))
         lines = textfile.render(textfile._github(snap))  # type: ignore[arg-type]
@@ -614,9 +639,12 @@ def test_a_round_names_a_github_refusal(store_dsn: str, start_github: Any, tmp_p
 
     async def body(r: R10) -> None:
         _sid, deliverer = await ready(r)
-        github.faults({"route": "GET /repos/{owner}/{repo}/pulls/{number}", **LIMITED})
+        # the round's GraphQL query fails, so the REST read of the pull request (the fallback) meets the refusal
+        unbatched = {"route": "POST /graphql", "kind": "error", "status": 502, "times": 1}
+        github.faults(unbatched, {"route": "GET /repos/{owner}/{repo}/pulls/{number}", **LIMITED})
         await keeper.run_once(deliverer)
-        github.faults({"route": "GET /repos/{owner}/{repo}/pulls/{number}", "kind": "error", "status": 502, "times": 1})
+        refused = {"route": "GET /repos/{owner}/{repo}/pulls/{number}", "kind": "error", "status": 502, "times": 1}
+        github.faults(unbatched, refused)
         github.clock.now += 601
         await keeper.run_once(deliverer)
         skipped = [line for line in r.ok.lines if "keeper skipped" in line]

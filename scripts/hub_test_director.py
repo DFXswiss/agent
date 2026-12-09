@@ -147,6 +147,7 @@ FEATURES = (
     "log.policy",
     "log.support",
     "log.trust",
+    "log.agents_alongside",
     "vm.choice",
     "github.identities",
     "subscriptions",
@@ -332,7 +333,7 @@ class Director:
             connection.execute(
                 "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
                 " VALUES (%s, 'web-test-director', %s, %s) ON CONFLICT (device_id) DO UPDATE SET"
-                " last_heartbeat_at = EXCLUDED.last_heartbeat_at",
+                " last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL",
                 (device_id, moment, moment),
             )
 
@@ -354,7 +355,12 @@ class Director:
             reschedule(self.context, wgs)
         else:
             with self.pool.connection() as connection, connection.transaction():
-                connection.execute("DELETE FROM hub.device_presence WHERE device_id = %s", (device_id,))
+                # the hub keeps the row with the last contact time and ends its connection (agent_hub.stream.presence)
+                connection.execute(
+                    "UPDATE hub.device_presence SET disconnected_at = %s"
+                    " WHERE device_id = %s AND disconnected_at IS NULL",
+                    (now(), device_id),
+                )
 
     def beat_forever(self) -> None:
         while True:

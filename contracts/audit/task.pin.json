@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.pin.json",
+  "title": "audit detail task.pin",
+  "description": "detail of audit rows with action task.pin: the actor pinned the task (task_id of the row) to the top of its view \"Who started whom\" (ADR-715); a repeated pin writes no row. Metadata only (02-data-model.md section 2.9).",
+  "$ref": "../common.json#/$defs/empty"
+}

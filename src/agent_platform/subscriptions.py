@@ -36,15 +36,16 @@ measure only). The token is created on the device and never printed here.
   is shared with), the
   last reading as above without the measuring device, `state`, `mine` (per running window, `five_hour` and `week`, the
   user's requests, tokens, sessions, `token_share` and `estimated_percent`) and `tasks` (the user's tasks with their
-  sessions on it in the running week); `shared_truncated` says the hub listed only the 100 most recently changed of
-  them (ADR-086 section 2). Nothing here changes another owner's subscription: every write above takes an own record.
+  sessions on it in the running week); every one the user's sessions may use, never cut (ADR-788 section 2 l). Nothing
+  here changes another owner's subscription: every write above takes an own record.
 - `subscriptions add --name [--note] [--automatic [--email]]`: a new record ID and `claude.login` with
   `subscription_id`, `name`, `note` (and `email`) to the device the hub prefers for the purpose `subscription_login`
   (`subscription_parallel` for a login side by side, `subscription_screen` with `--vnc`; `GET /v1/me/devices`, the
   default workgroup first, online only; rule E-58: the hub chooses, the tool shows). Without one `no_device` with
   `reason`: `device_offline` when a device can serve the purpose but none is online (the web's "no device"),
-  `device_outdated` when no device can serve it, `device_not_assigned` without any device or when the verified logs
-  do not confirm the chosen one; the answer is the
+  `login_cli_missing` when a device cannot only because its login program is missing (it announced
+  `login.cli_missing`), `device_outdated` when no device can serve it, `device_not_assigned` without any device or
+  when the verified logs do not confirm the chosen one; the answer is the
   authorization link to open in the user's browser; the result names it as `next` with the command that sends the
   code (`claude login --request <id> --code`). With `--automatic` the device signs in through the user's mailbox
   credential and needs no browser.
@@ -300,16 +301,16 @@ def _shared_meta(item: object) -> dict[str, Any]:
     return item
 
 
-def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
-    """`GET /v1/me/subscriptions`: the own records, `shared` - the subscriptions of other owners the user's sessions
-    may use (ADR-703; none from an older hub) - and whether the hub's bound left some of them out
-    (`shared_truncated`); `response_invalid` when malformed."""
+def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """`GET /v1/me/subscriptions`: the own records and `shared` - every subscription of other owners the user's sessions
+    may use (ADR-703, ADR-788; none from an older hub, whose `shared_truncated` is not read); `response_invalid` when
+    malformed."""
     answer = account.call("GET", "/v1/me/subscriptions")
-    shared, truncated = answer.get("shared", []), answer.get("shared_truncated", False)
-    if not isinstance(shared, list) or not isinstance(truncated, bool):
+    shared = answer.get("shared", [])
+    if not isinstance(shared, list):
         raise unverified("response_invalid")
     own = [_meta(item) for item in rows_of(answer, "subscriptions")]
-    return own, [_shared_meta(item) for item in shared], truncated
+    return own, [_shared_meta(item) for item in shared]
 
 
 def listed(account: Account) -> list[dict[str, Any]]:
@@ -528,18 +529,16 @@ def _shared_groups(account: Account, shared: list[dict[str, Any]], named: bool) 
 
 def overview(account: Account, named: bool = True) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
-    user's sessions may use apart, under `shared` grouped by organization (`_shared_groups`, ADR-754), and
-    `shared_truncated` when the hub's bound left some out. Without `named` the organizations and owners of `shared` are
-    not read (the callers that need the own entries only: `subsummary` for `summary` and `history`, `OwnNames`,
-    `kas_mailbox`)."""
-    found, shared, truncated = listing(account)
+    user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
+    Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
+    `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`)."""
+    found, shared = listing(account)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner)) is not None]
     return {
         "subscriptions": sorted(entries, key=_most_room),
         "shared": _shared_groups(account, shared, named),
-        "shared_truncated": truncated,
     }
 
 
@@ -550,20 +549,11 @@ def _device(account: Account, device: str | None, *, parallel: bool = False, scr
     """The named device when it can serve the login, else the one the hub prefers for it (`devicereq.for_purpose`:
     `subscription_login`, with `parallel` `subscription_parallel`, with `screen` `subscription_screen`; the default
     workgroup first, online only), with its keys from the verified logs (module docstring). Without one: `no_device`
-    with `device_not_assigned` (no device at all, or the verified logs do not confirm the chosen one),
-    `device_offline` (a device can serve the login but none is online: the web's "no device") or `device_outdated`
-    (no device can serve it, or the named one cannot)."""
+    with the reason of `devicereq.serving_reason` (`device_not_assigned`, `device_offline`, `login_cli_missing` or
+    `device_outdated`)."""
     purpose = SCREEN_LOGIN if screen else PARALLEL_LOGIN if parallel else LOGIN
-    rows, preferred = devicereq.for_purpose(account, purpose, wg=devicereq.home_wg(account))
-    able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`devicereq.for_purpose`)
-    chosen = preferred if device is None else uuid_argument(device)
-    serves = chosen is not None and purpose in able.get(chosen, [])
-    found = devicereq.confirmed(account, chosen) if serves else None
-    if found is None:
-        offline = device is None and any(purpose in can for can in able.values())
-        reason = "device_not_assigned" if serves or not rows else "device_offline" if offline else "device_outdated"
-        raise PlatformError("no_device", reason=reason)
-    return found[0], found[1], PARALLEL_LOGIN in able[found[0]]
+    found, keys, able = devicereq.serving_device(account, device, purpose)
+    return found, keys, PARALLEL_LOGIN in able
 
 
 def _shown(found: dict[str, Any]) -> dict[str, Any]:
@@ -1123,7 +1113,7 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
 
 def foreign_label(shown: dict[str, Any]) -> dict[str, Any]:
     """`shown` of another owner's record (`subscription_id`, `owner_id`, `primary`): a further one - the user's sessions
-    may use it only as one of `shared`, also when `list` does not hold it (cut by its bound, or no longer shared) - is
+    may use it only as one of `shared`, also when `list` does not hold it (no longer shared) - is
     named by its `label` as `list` names those, never by its owner (no `owner_id`, ADR-703); another person's primary
     record keeps its `owner_id` (ADR-103 section 3)."""
     if shown["primary"]:

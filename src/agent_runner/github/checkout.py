@@ -6,18 +6,19 @@ ref - branch, tag or (short) SHA - is resolved with `GET /repos/{r}/commits/{ref
 resolved SHA is the dedupe field `ref` and the executor's commit. The data also notes whether the session's guest keeps
 file modes (`modes`, `guest_features.FILE_MODES`, HOT-62): only then does the imported directory hold git's modes.
 
-Executor: the plain tar of the commit from `archives.plain` (HOT-52: downloaded once per token, repository and commit
-and kept on the runner's disk; a checkout of a commit read before costs no request): `GET /repos/{r}/tarball/{sha}`
-(one redirect to the codeload host, without the token) streamed to disk, at most `ARCHIVE_LIMIT` (512 MiB,
-`size_exceeded`, counted by the writer so the client's own bound never hides the code); `tarsafe.repack` reads it as
-an untrusted archive (regular files and directories only - links and devices are skipped, absolute, `..` and `.git`
-paths refuse the archive with `path_invalid`, at most 100 000 members and 512 MiB of content) and writes a plain tar
-without the top directory; `files/import?dir=repos/<owner>/<name>&replace=true` puts it into the workspace (the guest
-checks everything again, ATK-40). The plain tar is streamed from its scratch file in `CHUNK` pieces, so a checkout
-never holds the archive in the runner's memory (decisions KOR-03, AUD-01 A-27). The directory uses the repository
-name in lower case, as the allow-list does, so `github.commit` finds it whatever case the session writes. The scratch
-directory is made and removed outside the event loop's thread (HOT-52, `bulkio`). A file whose owner may execute it
-(git's `100755`) is `0700` in the plain tar, so the guest's import keeps that bit (HOT-62).
+Executor: the plain tar of the commit from `archives.plain` (HOT-52: downloaded once per key of the kept answers - the
+token, or an App's installation, repository and permission set (ADR-809) -, repository and commit and kept on the
+runner's disk; a checkout of a commit read before costs no request): `GET /repos/{r}/tarball/{sha}` (one redirect to the
+codeload host, without the token) streamed to disk, at most `ARCHIVE_LIMIT` (512 MiB, `size_exceeded`, counted by the
+writer so the client's own bound never hides the code); `tarsafe.repack` reads it as an untrusted archive (regular files
+and directories only - links and devices are skipped, absolute, `..` and `.git` paths refuse the archive with
+`path_invalid`, at most 100 000 members and 512 MiB of content) and writes a plain tar without the top directory;
+`files/import?dir=repos/<owner>/<name>&replace=true` puts it into the workspace (the guest checks everything again,
+ATK-40). The plain tar is streamed from its scratch file in `CHUNK` pieces, so a checkout never holds the archive in the
+runner's memory (decisions KOR-03, AUD-01 A-27). The directory uses the repository name in lower case, as the allow-list
+does, so `github.commit` finds it whatever case the session writes. The scratch directory is made and removed outside
+the event loop's thread (HOT-52, `bulkio`). A file whose owner may execute it (git's `100755`) is `0700` in the plain
+tar, so the guest's import keeps that bit (HOT-62).
 
 Result `{repo, commit_sha, dir, files, bytes}` (the guest's counts). The base SHA per (session, repository) that
 `github.commit` needs when its branch does not exist yet is this stored result (`base_sha`), so it survives restarts
