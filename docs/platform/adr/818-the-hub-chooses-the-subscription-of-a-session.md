@@ -6,7 +6,7 @@ six steps of section 14, all of them built.
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
-- Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start, at every resume and whenever the access must change; a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out. Among the subscriptions a session may use, the one with the most free quota wins: the figure "net free" of the page "My subscriptions", less 10 points for each session the hub placed on it since its reading. The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change. The hub decides on metadata only and opens no credential; the runner opens only the ordered record after its own check of the sealed use. Every decision is logged centrally with all candidates and shown on the session.
+- Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start and whenever the access of a live session must change, also while it is suspended, so a resume and a continuation carry out the order that is current then; a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out. Among the subscriptions a session may use, the one with the most free quota wins: the figure "net free" of the page "My subscriptions", less 10 points for each session the hub placed on it since its reading. The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change. The hub decides on metadata only and opens no credential; the runner opens only the ordered record after its own check of the sealed use. Every decision is logged centrally with all candidates and shown on the session.
 
 The owner, 2026-12-08: „es kann nicht sein, dass ein Gerät selber entscheidet, welches Abo es benutzt. Das ist alles
 Hub-Arbeit, nicht Gerätearbeit. Die ganze Logik gehört in den Hub, sicher nicht auf das lokale Gerät. […] Die
@@ -50,8 +50,16 @@ decides
 
 - at the start of a main session, in the transaction that places it (`agent_hub.sessions.lifecycle.place`),
 - at the start of a child session, in the transaction that creates it (`agent_hub.operations.children.create_child`),
-- at every resume and continuation, and
-- whenever the access of a running session must change (section 6).
+  and
+- whenever the access of a live session must change (section 6) - of a running session and of a suspended one
+  alike: every session that is not stopped or failed.
+
+**A resume and a continuation make no decision of their own.** The runner provisions the order that is current when
+the session resumes or continues (section 14, steps 3 to 5); the hub is not asked at that moment. What keeps that
+order the hub's current decision is the third point: the occasions of section 6 and the job `models.access_review`
+(every 60 s) decide again for suspended sessions as for running ones, so the order a resume finds follows the facts
+the hub holds - at once where an occasion reports the fact, within the job's period where only time passed. Whether
+the hub should decide again at the moment of a resume is open decision (i) of section 13.
 
 The decision is one function, `decide`, of the new hub module `agent_hub/models/access.py`. A runner device contains
 no choice, no ranking, no estimate and no fallback order. It carries out the order it gets (section 5) and reports
@@ -78,7 +86,7 @@ These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `w
 copying them: it calls the same implementation as `decide`, so the list of models and the decision have one source.
 
 "Unchanged" is proven by a frozen table: `tests/platform/hub/models/walk-vectors.json` holds what the runner's walk
-and `resolve` of the base commit `53d4d1b6` answered for 7546 cases - every preference, the state of each access,
+and `resolve` of the base commit `53d4d1b6` answered for 9346 cases - every preference, the state of each access,
 the crossing rules, the catalog of a required model, the release times, the hosted orchestrator, as a main session
 and as a subagent, with credit and without -, and `test_walk_parity.py` expects the hub's `walk`, `pooled` and
 `order_of` to answer each case the same. `walk_vectors.py` next to it generated the table from the base's sources
@@ -342,6 +350,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
 | f | A new runner towards an old hub? | Starts no session on a model access and says so. |
 | g | Should the room of the subscriptions influence the choice of the device (token files exist per device)? | No. The device is chosen as before. |
 | h | Should the hub order a quota read on demand? | Not yet: the hub orders no read. The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed) and sends the reading with the items of the polls (`quota`, `operator_quota`). It marks nothing; the hub decides on the reading it is sent and on the observations. |
+| i | Should the hub decide again at the moment a session resumes or continues? | Not built: a resume and a continuation provision the session's current order and do not ask the hub. The hub keeps that order current for every live session, suspended ones included, with the occasions of section 6 and its job every 60 s, so the order a resume finds follows the facts the hub holds. A decision at the resume itself would make every resume wait for the hub's answer. |
 
 ### 14. Implementation steps
 
@@ -384,9 +393,10 @@ Each is applied in its simplest reading until the owner decides otherwise.
    one state. **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
    a start, a resume and a continuation provision exactly the ordered access after the runner's own check
    (`ordered.provide`), only the ordered records are opened (`operator.refresh_shared`), a failed check provisions
-   nothing and reports `access_refused` - the start then waits up to 90 s for the hub's next order (longer than
+   nothing and reports `access_refused` - the session then takes the hub's next order for up to 90 s (longer than
    the period of the job `models.access_review`, which makes a decision that failed after the push), at most three
-   orders -, a session without an order gets no access (new session failure reason `access_order_missing`), an
+   orders; a start passes that time in the session's own task, a resume answers `retry` and is tried again with the
+   next run, never waiting inside a reconcile step (`ordered.attempt`) -, a session without an order gets no access (new session failure reason `access_order_missing`), an
    order with a wait starts a main session on the named access with the hub's `until` and `dfx_choice`. A running
    session follows its order: the same kind is provisioned in place (`gateways.ordered_target`), another kind is
    suspended and resumed (`model.fallback`, sentence `ORDERED`), an order without an access and an ordered access the
@@ -492,7 +502,8 @@ Each is applied in its simplest reading until the owner decides otherwise.
    (section 7). The rule [E-69](../KONZEPT.md#e-69) is built; its open deviation in
    [KONZEPT part D](../KONZEPT.md#d-offen) is closed. **What stays open, and
    where:** the rows of `runner.access_limit` go with the strip of ADR-538 section 6 (rule E-62); a resume
-   provisions the current order without asking the hub for a new decision; the open decisions of section 13 are
+   provisions the current order without asking the hub for a new decision (section 1; open decision (i) of
+   section 13); the open decisions of section 13 are
    applied in their simplest reading until the owner decides.
 
 The migrations these steps need (a table of decisions, a table of limits) are named by their purpose here and take

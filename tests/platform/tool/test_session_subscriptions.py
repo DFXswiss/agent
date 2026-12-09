@@ -200,28 +200,6 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
         " could serve it with your consent."
     )
     assert (waiting["chosen"], waiting["candidates"], waiting["wait"]) == (None, [], wait)
-    # a session that waits on a used-up subscription, as the hub sends it (the chosen one is not eligible and
-    # carries its reason, `most_free` is false): it does not run on it, and the sentence says why it waits
-    until = " Waits for model quota until 2026-12-04T14:05:00.000Z."
-    plain = shown(_decision(used_up, wait={**wait, "dfx_choice": False}, most_free=False))
-    assert plain["text"] == f"The subscription it waits on, max-02, is used up.{until}"
-    assert "Runs on" not in plain["text"]
-    refusing = {**used_up, "reason": "refuses_model", "free_percent": 40.0, "rank": 40.0}
-    uncovered = shown(_decision(refusing, wait={**wait, "dfx_choice": False}, most_free=False))
-    assert uncovered["text"] == f"The subscription it waits on, max-02, does not cover its model right now.{until}"
-    other = shown(_decision({**used_up, "reason": "blocked"}, wait={**wait, "dfx_choice": False}, most_free=False))
-    assert other["text"] == f"The subscription it waits on, max-02, cannot be used right now.{until}"
-    # the starts in flight decided (the hub's scenario of `test_explain`: 75 % free chosen, 80 % with one placement
-    # ranked behind it): the hub says so, and the sentence does not call the chosen one the freest
-    behind = _candidate(80.0, subscription_id=theirs, placements=1, rank=70.0)
-    flight = shown(_decision(_candidate(75.0, source="file", label="max-01"), behind, in_flight=True))
-    assert (flight["most_free"], flight["in_flight"]) == (True, True)
-    assert flight["text"] == (
-        "Runs on max-01 - 75% free. Another subscription it may use had more free quota; the sessions started on that"
-        " one since its reading were counted against it."
-    )
-    assert "the most" not in flight["text"]
-    assert found["in_flight"] is False
     # an order no runner carries out says so, as the page does - after the wait when there is one
     unapplied = "The device of this session does not carry out the hub's choice yet."
     assert shown(_decision(None, kind="platform", applied=False))["text"] == f"Runs on DFX platform access. {unapplied}"
@@ -251,6 +229,46 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     ):
         sessions_of(hub).served[session] = {**_block("subscription", None), "decision": broken}
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
+
+
+def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-818 sections 4 and 8, with the shapes the hub sends (`agent_hub.models.explain`, `test_explain.py`). A
+    session that waits on a subscription does not run on it: the chosen one is not eligible and carries its reason,
+    the order has a wait and `most_free` is false - the line says why it waits. When the starts in flight decided
+    (`in_flight`: 75 % free chosen, 80 % free with one placement ranked behind it), the line says so and does not
+    call the chosen one the freest."""
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+
+    def text(decision: Json) -> str:
+        sessions_of(hub).served[session] = {**_block("subscription", None), "decision": decision}
+        code, found = tool.run("session", "show", "--session", session)
+        assert code == 0, found
+        shown = found["subscriptions"]["decision"]
+        assert (shown["most_free"], shown["in_flight"]) == (decision["most_free"], decision["in_flight"])
+        return str(shown["text"])
+
+    wait = {"until": "2026-12-04T14:05:00.000Z", "dfx_choice": False}
+    until = " Waits for model quota until 2026-12-04T14:05:00.000Z."
+    used_up = _candidate(0, source="file", label="max-02", eligible=False, reason="used_up", until=wait["until"])
+    plain = text(_decision(used_up, wait=wait, most_free=False))
+    assert plain == f"The subscription it waits on, max-02, is used up.{until}"
+    assert "Runs on" not in plain
+    refusing = {**used_up, "reason": "refuses_model", "free_percent": 40.0, "rank": 40.0}
+    assert text(_decision(refusing, wait=wait, most_free=False)) == (
+        f"The subscription it waits on, max-02, does not cover its model right now.{until}"
+    )
+    assert text(_decision({**used_up, "reason": "blocked"}, wait=wait, most_free=False)) == (
+        f"The subscription it waits on, max-02, cannot be used right now.{until}"
+    )
+    behind = _candidate(80.0, subscription_id=uuid7(), placements=1, rank=70.0)
+    flight = text(_decision(_candidate(75.0, source="file", label="max-01"), behind, in_flight=True))
+    assert flight == (
+        "Runs on max-01 - 75% free. Another subscription it may use had more free quota; the sessions started on that"
+        " one since its reading were counted against it."
+    )
+    assert "the most" not in flight
 
 
 MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
