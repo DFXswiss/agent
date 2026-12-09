@@ -1,4 +1,4 @@
--- 0106_context_chunk_autovacuum: autovacuum frees the space of pruned checkpoint chunks promptly (ADR-111 addendum).
+-- 0101_context_chunk_autovacuum: autovacuum frees the space of pruned checkpoint chunks promptly (ADR-111 addendum).
 --
 -- A checkpoint is rewritten whole on every save (2 MiB chunks, sealed, stored out of line in the table's TOAST) and the
 -- commit deletes the one it supersedes, so `hub.context_chunk` turns over gigabytes per hour while only a few tasks
