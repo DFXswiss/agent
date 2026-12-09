@@ -12,7 +12,9 @@ one - and the runner carries the order out. This suite turns red as soon as a ch
 - **a ranking**: a function anywhere in `src/agent_runner` orders or picks among subscriptions, pool entries, quota
   readings or access kinds - it calls `min`, `max`, `sorted`, `.sort()` or a `heapq` selection and speaks of them
   (`VOCABULARY`) -, or carries a name of choosing (`CHOOSING`). The whole runner is scanned, not only the model
-  area: a choice of the access could come back in any module (the start of a session, a reconcile step);
+  area: a choice of the access could come back in any module (the start of a session, a reconcile step). A choice
+  needs no `def` either: the code outside the functions is scanned as well - a constant computed by a ranking at the
+  top of a module or of a class (`<file>::<module>`) - and so is a lambda bound to a name of choosing;
 - **the former marks**: a module reads or writes the table `runner.access_limit` (`MARKS_SQL`), where the runner kept
   the accesses it had found used up, blocked or deferred - the hub keeps the limits (`hub.access_limit`).
 
@@ -140,6 +142,7 @@ ALLOWED: dict[str, str] = {
     "model/tasks.py::run_fallback": "runs the daemon task `model_fallback`, which carries out the orders",
     "dfxkeys/issuer.py::fallback_api": "reads whether the hub takes the items of ADR-081; no access is chosen",
     # outside the model area: what is ordered or chosen there is no model access
+    "credentials/cache.py::<module>": "the credential kinds of the record format (github, mailbox, ...) by name",
     "admission.py::Admission.estimate_s": "the waiting time of a VM request in the admission queue",
     "assignments/teardown.py::revoke": "the workgroups of the live VMs in a stable order for the teardown",
     "cfpages/files.py::_assets": "the files of a Cloudflare Pages upload in path order",
@@ -344,26 +347,65 @@ def _spoken(node: ast.AST) -> str:
     return " ".join(words)
 
 
+def _ranking_call(node: ast.AST) -> bool:
+    """The node is a call of a ranking (`RANKING_CALLS`) over something of the model access (`VOCABULARY`)."""
+    if not isinstance(node, ast.Call):
+        return False
+    called = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
+    # `min(a, b)` and `max(a, b)` of two values bound a number; over one iterable (or with `key`) they pick
+    bounds = called in ("min", "max") and len(node.args) > 1 and not node.keywords
+    return called in RANKING_CALLS and not bounds and VOCABULARY.search(_spoken(node)) is not None
+
+
 def _ranks(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """The function calls a ranking (`RANKING_CALLS`) over something of the model access (`VOCABULARY`)."""
-    for node in ast.walk(function):
-        if not isinstance(node, ast.Call):
-            continue
-        called = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
-        # `min(a, b)` and `max(a, b)` of two values bound a number; over one iterable (or with `key`) they pick
-        bounds = called in ("min", "max") and len(node.args) > 1 and not node.keywords
-        if called in RANKING_CALLS and not bounds and VOCABULARY.search(_spoken(node)):
-            return True
-    return False
+    """The function - its lambdas and inner functions included - calls a ranking over something of the model
+    access."""
+    return any(_ranking_call(node) for node in ast.walk(function))
+
+
+def _outside(tree: ast.Module) -> list[ast.AST]:
+    """Every node of a module outside its functions: the statements of the module and of its classes - constants,
+    defaults, decorators - and the lambdas bound there. A choice needs no `def`."""
+    found: list[ast.AST] = []
+
+    def visit(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.append(child)
+                visit(child)
+
+    visit(tree)
+    return found
+
+
+def _bound_lambdas(tree: ast.Module) -> set[str]:
+    """The names a lambda is bound to anywhere in the module (`pick = lambda entries: ...`): functions without a
+    `def`, which `_functions` does not list."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Lambda):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            found.update(target.id for target in targets if isinstance(target, ast.Name))
+    return found
+
+
+MODULE_LEVEL = "<module>"
+"""The name of a module's code outside its functions in a finding (`<file>::<module>`)."""
 
 
 def rankings(name: str, tree: ast.Module) -> set[str]:
-    """`<file>::<function>` of every function of the module that ranks or says it chooses."""
-    return {
+    """`<file>::<function>` of every function of the module that ranks or says it chooses, `<file>::<name>` of every
+    lambda bound to a name of choosing, and `<file>::<module>` when the code outside the functions ranks - a
+    constant computed by a ranking, a default, a lambda bound at the top of the module or of a class."""
+    found = {
         f"{name}::{qualified}"
         for qualified, function in _functions(tree)
         if _ranks(function) or CHOOSING.search(function.name)
     }
+    found.update(f"{name}::{bound}" for bound in _bound_lambdas(tree) if CHOOSING.search(bound))
+    if any(_ranking_call(node) for node in _outside(tree)):
+        found.add(f"{name}::{MODULE_LEVEL}")
+    return found
 
 
 MARKS_SQL = re.compile(
@@ -457,6 +499,20 @@ def freest_subscription(readings):
 
 def best(kinds):
     return kinds[0]
+
+
+PREFERRED_KINDS = sorted(KINDS, key=lambda kind: COST[kind])
+pick_entry = lambda entries: entries[0]
+
+
+class Kinds:
+    order: tuple = tuple(sorted(ACCESS_KINDS))
+    fallback_kind = lambda self: self.order[-1]
+"""
+PLANTED_INNER = """
+def carry_out(entries):
+    prefer = lambda found: found[0]
+    return prefer(entries)
 """
 PLANTED_MEASURE = """
 from agent_runner.model import limits, pauses
@@ -497,6 +553,7 @@ def test_the_scan_catches_a_planted_choice() -> None:
             "model/pauses.py": '"""The table `runner.access_limit` is neither read nor written."""\n',
             "quota/after_limit.py": PLANTED_MEASURE,
             "quota/reader.py": "RATE_LIMIT_MIN_S = 300.0\nSTATUS = 429\n",
+            "model/gateways.py": PLANTED_INNER,
         }
     )
     assert found["module"] == {"model/exhaustion.py"}
@@ -528,15 +585,25 @@ def test_the_scan_catches_a_planted_choice() -> None:
     callers = {f"{name} -> {hit}" for name in ("sessions/start.py", "quota/further.py") for hit in caller}
     assert found["used"] == callers | {"model/operator.py -> model/operator.py::Pool.load"}
     # a ranking is found in every module of the runner - the start of a session as well as the quota area; a name
-    # of choosing counts without a ranking call
+    # of choosing counts without a ranking call. A choice needs no `def`: a constant computed by a ranking at the
+    # top of a module or of a class is found as the module's own code, and a lambda bound to a name of choosing
+    # as a function of that name - at the top of a module, in a class and inside a function
+    without_def = {"<module>", "pick_entry", "fallback_kind"}
     assert found["ranking"] == {
         "model/operator.py::Pool.choose",
         "model/operator.py::pick",
-        "sessions/start.py::freest_subscription",
-        "sessions/start.py::best",
-        "quota/further.py::freest_subscription",
-        "quota/further.py::best",
+        "model/gateways.py::prefer",
+        *(
+            f"{name}::{hit}"
+            for name in ("sessions/start.py", "quota/further.py")
+            for hit in {"freest_subscription", "best", *without_def}
+        ),
     }
+    # code outside the functions that ranks nothing of the model access, and a lambda of another name, are none
+    plain = "LIMITS = sorted(SIZES)\nORDER = min(3, 4)\nread = lambda entries: entries[0]\nkept: object = lambda: 1\n"
+    assert rankings("vm/sizes.py", ast.parse(plain)) == set()
+    annotated = "choose: object = lambda entries: entries[0]\nnamed: object = 1\n"
+    assert rankings("vm/sizes.py", ast.parse(annotated)) == {"vm/sizes.py::choose"}
 
 
 def test_the_real_pool_ranks_nothing() -> None:
