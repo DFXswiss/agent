@@ -266,20 +266,25 @@ its directory went, and the cached chunk left in place, open with no key after t
   session's directory (transcript, workspace, the staged context of a restore, the deferred initial prompt) in an
   fscrypt v2 directory (`agent_guest.fscrypt`: contents AES-256-XTS, names AES-256-CTS) under a key of the session that
   the runner derives from the task key (`taskwipe.folders.session_key`) and sends with every start and resume (`fs_key`)
-  and with the stage of a restored context (header `X-Folder-Key`); the kernel holds it in memory only, the purge
-  removes it, and a restart of the VM leaves the folder ciphertext until the next resume brings the key again. A
-  session writes nowhere else on the disk (its `/tmp` is a tmpfs, its only writable path its folder). A work, browser
-  or test VM opens its task volume before the task writes anything (`WorkVms.open_volume`, `workvm-job crypt`): a
-  plain dm-crypt device (aes-xts-plain64, no header, no key material on any disk) under a key of the VM derived from the
-  task key (`taskwipe.folders.volume_key`), passed on stdin and held only in the kernel; the workspace, `/tmp`,
-  `/var/tmp`, `/root`, `/home`, the container runtime's directories and the helper's jobs with their output lie on it.
-  So the destroyed task key ends both: the blocks of a purged folder in the VM disk's free space and of a deleted VM's
-  disk in the host's free space are ciphertext no key opens. What stays outside: the guest's metadata of a session
-  (IDs, digests, the fact lines of its harness, a pending notice) in its meta directory and its journal rows, which the
-  purge zeroes (§2 step 2); and on a work VM what the task installs outside those directories (`/usr`, `/etc`, `/opt`,
-  package caches). A guest of an older golden and a VM of an older work image get no key and keep their files as
-  before (logged as `volume_unsupported`); the new golden (ext4 `encrypt` feature) and work image (`cryptsetup`,
-  helper version 4) roll out only with the owner's approval. Until #776 and #866 are live on every runner,
+  and with the stage of a restored context and the export of a checkpoint (header `X-Folder-Key`); the kernel holds it
+  in memory only, the purge and every removal of a staging remove it, and a restart of the VM leaves the folder
+  ciphertext until the next resume - or, for a session that ended with the restart, its checkpoint's export - brings
+  the key again. A file export serves only a live session, whose start or resume brought the key. A session writes
+  nowhere else on the disk (its `/tmp` is a tmpfs, its only writable path its folder). A work, browser or test VM opens
+  its task volume before the task writes anything and again after every start (`WorkVms.open_volume`, `volume_ready`,
+  `workvm-job crypt`): a preallocated plain dm-crypt device (aes-xts-plain64, no header, no key material on any disk)
+  whose key is the key of the VM derived from the task key (`taskwipe.folders.volume_key`), passed as a key file on
+  stdin and held only in the kernel; the workspace, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's
+  directories and the platform helpers' files of the task (`/var/lib/workvm`: the jobs with their output and the
+  screenshots of `workvm-browse`; `/var/lib/workvm-browser`: the platform browser's profile, uploads, downloads and
+  screenshots) lie on it. So the destroyed task key ends both: the blocks of a purged folder in the VM disk's free
+  space and of a deleted VM's disk in the host's free space are ciphertext no key opens. What stays outside: the
+  guest's metadata of a session (IDs, digests, the fact lines of its harness, a pending notice) in its meta directory
+  and its journal rows, which the purge zeroes (§2 step 2); and on a work VM what the task installs or writes outside
+  those directories (`/usr`, `/etc`, `/opt`, package caches, other services' data under `/var/lib`). A guest of an older
+  golden gets no key and keeps its folders as before (its guest version names it); a VM of an older work image keeps
+  its files as before and is logged once (`volume_unsupported`); the new golden (ext4 `encrypt` feature) and work image
+  (`cryptsetup`, helper version 4) roll out only with the owner's approval. Until #776 and #866 are live on every runner,
   production-log access (`loki.query`, ADR-775) stays off for every workgroup.
 - On the device of a child whose parent runs on another device (ADR-631): the kept instruction of the parent
   (`child_params`), named by the parent's session and operation, which this device does not hold, until its retention

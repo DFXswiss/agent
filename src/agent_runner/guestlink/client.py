@@ -363,12 +363,18 @@ class GuestClient:
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
+        folder_key: str | None = None,
     ) -> None:
-        """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `await write`."""
+        """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `await write`. `folder_key`
+        (ADR-776 section 4, a guest with `GUEST-FSCRYPT`): the session folder's key, which the guest adds before it
+        reads - the folder of a session that ended with a restart of its VM is locked until then."""
         path = f"/v1/sessions/{_segment(session_id, 'context_export')}/context/export"
         body = {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes}
+        headers = {} if folder_key is None else {FOLDER_KEY_HEADER: folder_key}
         try:
-            async with self._client.stream("POST", path, json=body, timeout=CONTEXT_TIMEOUT_S) as response:
+            async with self._client.stream(
+                "POST", path, json=body, headers=headers, timeout=CONTEXT_TIMEOUT_S
+            ) as response:
                 await self._check("context_export", response)
                 async for chunk in response.aiter_bytes():
                     await write(chunk)

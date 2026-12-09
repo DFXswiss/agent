@@ -15,10 +15,10 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.taskwipe import folders
 from agent_runner.workvm import jobs, records
-from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_ID, VOLUME_FAILED, CallFailed, WorkVms
 
-from .kit import TASK, World, session
+from .kit import TASK, World, pack_tar, session
 
 
 @pytest.fixture
@@ -97,6 +97,41 @@ def test_a_volume_that_does_not_open_when_the_vm_is_obtained_tears_the_vm_down(w
     assert world.run(body) == ["deleted failed"]  # never left assigned to its scope
     assert world.started == []
     assert any("volume_failed" in line for line in world.logs)
+
+
+def test_a_resumed_vm_opens_its_volume_again_before_any_tool_reads_it(world: World, tmp_path: Path) -> None:
+    """After a stop the bind mounts are gone: the first call of any tool, the status and a pack open the volume again
+    (`volume_ready`), once per start; a refusal there is the closed answer of each."""
+    world.scripts["make test"] = (b"done\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> None:
+        started = await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        [row] = await records.live(vms.deps.db)
+        assert await vms.stop(row, reason="session_paused")
+        opened = len(world.volumes)
+        await vms.call(None, session(), "workvm_output", {"job_id": started["job_id"]})  # starts it again
+        assert len(world.volumes) == opened + 1
+        await vms.call(None, session(), "workvm_output", {"job_id": started["job_id"]})
+        assert len(world.volumes) == opened + 1  # once per start
+        vms.volumes.opened.clear()  # a restarted runner does not know whether the VM restarted meanwhile
+        await vms.call(None, session(), "workvm_status", {})
+        assert len(world.volumes) == opened + 2
+        vms.volumes.opened.clear()
+        world.helper.pack = pack_tar({"index.html": b"<html>"})
+        await vms.pack_into(session(), "deploy/build", tmp_path / "dir.tar")
+        assert len(world.volumes) == opened + 3
+        vms.volumes.opened.clear()
+        world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+        with pytest.raises(CallFailed) as refused:
+            await vms.call(None, session(), "workvm_output", {"job_id": started["job_id"]})
+        assert refused.value.message == VOLUME_FAILED
+        with pytest.raises(WorkVmError) as closed:
+            await vms.pack_into(session(), "deploy/build", tmp_path / "dir.tar")
+        assert closed.value.code == "workvm_volume_failed"
+        status = await vms.call(None, session(), "workvm_status", {})
+        assert status["jobs"] == []  # nothing read from the image's directories
+
+    world.run(body)
 
 
 def test_a_vm_of_no_task_opens_no_volume(world: World) -> None:

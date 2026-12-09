@@ -105,6 +105,8 @@ class ContextGuest(PromptGuest):
     staged: dict[str, bytes] = field(default_factory=dict)
     folder_keys: dict[str, str | None] = field(default_factory=dict)
     """The folder key each stage named (`taskwipe.folders`, ADR-776 section 4)."""
+    export_keys: dict[str, str | None] = field(default_factory=dict)
+    """The folder key each export named."""
 
     async def export_context(
         self,
@@ -113,8 +115,10 @@ class ContextGuest(PromptGuest):
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
+        folder_key: str | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
+        self.export_keys[sid] = folder_key
         data = self.archives[sid]
         for start in range(0, len(data), 65536):
             await write(data[start : start + 65536])

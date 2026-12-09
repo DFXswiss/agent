@@ -998,12 +998,19 @@ LOCK = f"{VOLUME_DIR}/lock"
 MAPPER = "workvm-task"
 DEVICE = f"/dev/mapper/{MAPPER}"
 MOUNT = f"{VOLUME_DIR}/mnt"
-BOUND = ("/workspace", "/tmp", "/var/tmp", "/root", "/home", "/var/lib/docker", "/var/lib/containerd", ROOT)
+STATE_DIR = os.path.dirname(ROOT)
+"""`/var/lib/workvm`: the jobs with their output and the helpers' other files of the task (`workvm-browse` screenshots)."""
+BROWSER_DIR = "/var/lib/workvm-browser"
+"""The platform browser's profile, cookies, uploads, downloads and screenshots (`workvm-browser`)."""
+BOUND = (
+    "/workspace", "/tmp", "/var/tmp", "/root", "/home", "/var/lib/docker", "/var/lib/containerd", STATE_DIR, BROWSER_DIR,
+)  # fmt: skip
 """What the task writes, on the volume: the workspace, temporary files, homes, the container runtime's images and
-layers, and the jobs with their output."""
+layers, and the platform helpers' files of the task. Outside stays what the task installs elsewhere (`/usr`, `/etc`,
+`/opt`, other services' data under `/var/lib`)."""
 PARTIAL = ".partial"
 """A directory's copy is made under `<inside>.partial` and renamed only once complete."""
-SERVICES = ("docker.service", "docker.socket", "containerd.service")
+SERVICES = ("docker.service", "docker.socket", "containerd.service", "workvm-browser.service")
 """Stopped while their directories move onto the volume, started again afterwards."""
 VOLUME_KEY_BYTES = 64
 GIB = 1024**3
@@ -1057,9 +1064,11 @@ def volume_bytes(size_gib: int) -> int:
 
 
 def _open_device(path: str, key: bytes) -> None:
+    """`path` as the plain dm-crypt device `MAPPER` under `key` itself: read as a key file (`/dev/stdin`, never `-`,
+    which plain mode would hash as a passphrase), so the device key is the 64 bytes the runner derived."""
     if not _run_quiet(
         "cryptsetup", "open", "--type", "plain", "--cipher", "aes-xts-plain64", "--key-size", "512",
-        "--key-file", "-", "--keyfile-size", str(VOLUME_KEY_BYTES), path, MAPPER, stdin=key,
+        "--key-file", "/dev/stdin", "--keyfile-size", str(VOLUME_KEY_BYTES), path, MAPPER, stdin=key,
     ):  # fmt: skip
         crypt_fail("open")
 

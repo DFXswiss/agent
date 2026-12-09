@@ -41,10 +41,35 @@ from agent_guest.files import FilesError
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 
 
+def header_key(request: Request) -> bytes | None:
+    """The session folder's key a request names (``X-Folder-Key``, ADR-776 section 4); ``request_invalid`` for a
+    malformed one."""
+    text = request.headers.get(fscrypt.KEY_HEADER)
+    try:
+        return None if text is None else fscrypt.decode_key(text)
+    except ValueError:
+        raise HttpError("request_invalid") from None
+
+
+def unlock_folder(context: ControlContext, request: Request) -> None:
+    """A reading request's folder key into the file system's keyring (ADR-776 section 4): an ended session's folder
+    whose key left the kernel with a restart of the VM - only a start or resume brings it otherwise - is read again for
+    its checkpoint or a file export. The session's purge removes it again. ``unavailable`` (cause ``folder_key``) when
+    the kernel refuses it."""
+    key = header_key(request)
+    if key is None:
+        return
+    try:
+        fscrypt.add_key(sessions.manager(context).paths.sessions_root, key)
+    except fscrypt.FscryptError:
+        raise HttpError("unavailable", cause="folder_key") from None
+
+
 def export_context(context: ControlContext, request: Request) -> Response:
     session = context.state.session(request.params["id"])
     if session is None:
         raise HttpError("not_found")
+    unlock_folder(context, request)
     manager = sessions.manager(context)
     task_id = manager.task_id(session.id)
     if task_id is None:
@@ -104,11 +129,7 @@ def stage_context(context: ControlContext, request: Request) -> Response:
     stream = request.stream
     assert stream is not None
     root = sessions.manager(context).paths.sessions_root
-    text = request.headers.get(fscrypt.KEY_HEADER)
-    try:
-        key = None if text is None else fscrypt.decode_key(text)
-    except ValueError:
-        raise HttpError("request_invalid") from None
+    key = header_key(request)
     try:
         done = contexts.stage(root, session_id, stream, now=time.time(), key=key)
     except FilesError as error:

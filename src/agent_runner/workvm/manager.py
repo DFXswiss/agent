@@ -602,6 +602,17 @@ class CallFailed(Exception):
         self.message = message
 
 
+@dataclass
+class TaskVolumes:
+    """What this process knows of the task volumes of its VMs (ADR-776 section 4, `WorkVms.open_volume`)."""
+
+    plain: set[str] = field(default_factory=set)
+    """VMs whose helper has no `crypt` (an older work image): their task writes on the VM's disk as before."""
+    opened: set[str] = field(default_factory=set)
+    """VMs whose task volume this process opened since their last start; a resume forgets it, so the first call after
+    it opens the volume again whatever the tool (`WorkVms.volume_ready`)."""
+
+
 @dataclass(frozen=True)
 class Identity:
     """Where an event of a work VM belongs: organization, workgroup, task and session (header of 11 section 8)."""
@@ -822,9 +833,8 @@ class WorkVms:
         self.enlarged: dict[str, str] = {}
         """Per VM begun in place of a smaller one: that one's size, until its first job records `enlarged` (ADR-390)."""
         self.claimed: set[str] = set()
-        # VMs whose helper has no `crypt` (an older work image): their task writes on the VM's disk as before
-        self.plain_volumes: set[str] = set()
         """The VMs of `enlarged` whose first job is being started by a call: a concurrent job is not the first one."""
+        self.volumes = TaskVolumes()  # the task volumes of the VMs (ADR-776 section 4)
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -1292,7 +1302,7 @@ class WorkVms:
         VM, so it runs for every call that writes and after a restart of the VM opens the volume again. A VM of no task
         (a login) and a VM whose helper has no `crypt` (an older work image: logged once per VM) are used as before;
         a refusal is `WorkVmError` `workvm_volume_failed` - nothing is written unencrypted then."""
-        if task_id == NO_ID or vm.id in self.plain_volumes:
+        if task_id == NO_ID or vm.id in self.volumes.plain:
             return
         key = await operation_records.task_key(task_id)
         assert key is not None  # made on its first use
@@ -1301,12 +1311,31 @@ class WorkVms:
             jobs.crypt_argv(vm.disk_gib), stdin=folders.volume_key(key, vm.id), timeout=CRYPT_TIMEOUT, limit=4096
         )
         if result.returncode == jobs.UNKNOWN_COMMAND:
-            self.plain_volumes.add(vm.id)
+            self.volumes.plain.add(vm.id)
             self.deps.log(f"runner.workvm volume_unsupported workvm_id={vm.id}")
             return
         if result.returncode != 0:
             self.deps.log(f"runner.workvm volume_failed workvm_id={vm.id} code={result.returncode}")
             raise WorkVmError("workvm_volume_failed")
+        self.volumes.opened.add(vm.id)
+
+    async def volume_ready(self, vm: WorkVm, task_id: str) -> None:
+        """The task volume of a VM that reads what the task wrote (`workvm_output`, `workvm_kill`, `workvm_status`, the
+        other tools): opened unless this process opened it since the VM's last start (`TaskVolumes.opened`) - after a
+        stop and resume the bind mounts are gone and the image's empty directories would answer."""
+        if vm.id not in self.volumes.opened:
+            await self.open_volume(vm, task_id)
+
+    async def _volume_for_call(self, vm: WorkVm, task_id: str, tool: str) -> None:
+        """The task volume before a tool call: opened again before every tool that writes (`VOLUME_TOOLS`), else once
+        per start of the VM (`volume_ready`); a refusal is the call's `unavailable` with `VOLUME_FAILED`."""
+        try:
+            if tool in VOLUME_TOOLS:
+                await self.open_volume(vm, task_id)
+            else:
+                await self.volume_ready(vm, task_id)
+        except WorkVmError:
+            raise CallFailed("unavailable", VOLUME_FAILED) from None
 
     async def _obtain(
         self,
@@ -2621,6 +2650,7 @@ class WorkVms:
         with `NO_VOLUME` while it stays away, the VM stopped with its disk. The resume is a start in flight of the VM
         (`_resuming`, `_held_by`) until it returns - also after it left the queue -, and a call counts itself in
         `calls` right after, without a wait between (`_call`)."""
+        self.volumes.opened.discard(vm.id)  # a start leaves the task volume closed (`volume_ready`)
         with self._resuming(vm.id):
             await self._volume_back(wait=wait)
             return await self._resume_queued(vm, session_id)
@@ -3573,11 +3603,7 @@ class WorkVms:
                 vm = await self.ensure_running(found)
             except WorkVmError:
                 raise CallFailed("unavailable", NOT_RUNNING) from None
-            if tool in VOLUME_TOOLS:
-                try:
-                    await self.open_volume(vm, session.task_id)
-                except WorkVmError:
-                    raise CallFailed("unavailable", VOLUME_FAILED) from None
+            await self._volume_for_call(vm, session.task_id, tool)
             self.last_call[vm.id] = self.deps.now()
             # the VM that replaced a smaller one: also when an earlier call began its start (`enlarged`); only a job
             # (`workvm_exec`) records it, another tool leaves the mark for the job, and `_exec` drops it only once
@@ -4126,6 +4152,7 @@ class WorkVms:
         vm = await self._scoped_vm(session, self._own_scope(session))
         if vm is None or vm.state != "running":
             raise WorkVmError("workvm_not_running")
+        await self.volume_ready(vm, session.task_id)  # `workvm_volume_failed`: nothing packed from the image's disk
         shell = self.deps.shell_for(vm)
         result = await shell(
             ["sudo", "-n", jobs.HELPER, "pack", root], stdin=None, timeout=SYNC_TIMEOUT, limit=SYNC_LIMIT, out=out
@@ -4183,7 +4210,8 @@ class WorkVms:
             vm = start.vm
         found: list[dict[str, Any]] = []
         if vm.state == "running":
-            with contextlib.suppress(WorkVmError):
+            with contextlib.suppress(WorkVmError):  # the jobs lie on the task volume (`volume_ready`)
+                await self.volume_ready(vm, session.task_id)
                 found = [{**job, "started_at": _time(job["started_at"])} for job in await self._jobs(vm)]
         state = vm.state if vm.state in ("starting", "running", "stopped") else "stopping"
         last = max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))

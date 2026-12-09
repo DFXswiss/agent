@@ -14,6 +14,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -310,7 +311,35 @@ def test_the_runner_and_the_helper_agree() -> None:
     module = load_helper()
     assert (module.HELPER_VERSION, module.CRYPT_FAILED) == (jobs.HELPER_VERSION, jobs.CRYPT_FAILED)
     assert jobs.crypt_argv(50) == ["sudo", "-n", jobs.HELPER, "crypt", "50"]
-    assert module.ROOT in module.BOUND  # the jobs and their output lie on the volume too
+
+
+def test_every_state_directory_of_the_platform_s_helpers_lies_on_the_volume() -> None:
+    from agent_runner.workvm import browser_helper  # noqa: PLC0415
+
+    module = load_helper()
+    files = HELPER.parents[2]  # images/workvm/files/usr
+    browse = (files / "local" / "bin" / "workvm-browse").read_text()
+    browser = (files / "local" / "bin" / "workvm-browser").read_text()
+    found = {
+        module.ROOT,  # the jobs and their output
+        browser_helper.STATE_DIR.rstrip("/"),  # the platform browser's profile, uploads, downloads, screenshots
+        *re.findall(r"'(/var/lib/[^']+)'", browse),  # `workvm-browse` screenshots
+        *re.findall(r"'(/var/lib/[^']+)'", browser),
+    }
+    assert len(found) >= 3
+    for path in found:
+        assert any(path == bound or path.startswith(bound + "/") for bound in module.BOUND), path
+    assert "workvm-browser.service" in module.SERVICES  # stopped while its directory moves
+
+
+def test_the_system_calls_of_the_helper(tmp_path: Path) -> None:
+    module = load_helper()
+    assert module._run_quiet("true") is True
+    assert module._run_quiet("false") is False
+    assert module._run_quiet("cat", stdin=b"key") is True
+    if shutil.which("mountpoint") is not None:
+        assert module._mounted("/") is True
+    assert module._mounted(str(tmp_path)) is False
 
 
 def test_the_allocation_reserves_the_blocks(tmp_path: Path) -> None:
@@ -347,6 +376,10 @@ def test_on_a_real_device_nothing_the_task_wrote_is_on_the_disk(
     monkeypatch.setattr(module.sys, "stdin", reader)
     try:
         module.cmd_crypt("1")
+        table = subprocess.run(
+            ["dmsetup", "table", "--showkeys", module.MAPPER], capture_output=True, text=True, check=True
+        ).stdout
+        assert key.hex() in table  # the device key is the derived key itself, never a hash of it
         (Path(bound[0]) / "notes.txt").write_text("SECRET OF THE TASK\n" * 5000)
     finally:
         for path in (*bound, module.MOUNT):

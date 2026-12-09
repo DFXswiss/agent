@@ -32,6 +32,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS
 from agent_runner.sessions.records import LocalSession
+from agent_runner.workvm.manager import VOLUME_FAILED
 from tests.platform.runner.credentials.kit import ALICE, BOB, Env, kit_env, pid
 from tests.platform.runner.mail.kit import OpEnv
 
@@ -617,6 +618,9 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
         workvms.error = "workvm_not_running"
         stopped = await _fails(env, op_env)
         assert (stopped.code, stopped.message) == ("workvm_unavailable", executors.NO_VM)
+        workvms.error = "workvm_volume_failed"  # the task volume did not open (ADR-776 section 4)
+        closed = await _fails(env, op_env)
+        assert (closed.code, closed.message) == ("workvm_unavailable", VOLUME_FAILED)
         monkeypatch.setattr(executors, "workvms_for", lambda _context: None)
         absent = await _fails(env, op_env)
         assert absent.code == "workvm_unavailable"
@@ -625,6 +629,7 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
             "params_invalid",
             "params_invalid",
             "upstream_error",
+            "workvm_unavailable",
             "workvm_unavailable",
             "workvm_unavailable",
         ]

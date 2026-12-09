@@ -33,7 +33,13 @@ class StreamingGuest(ContextGuest):
     """Streams the archive in pieces with a turn of the loop between them, as the guest client does."""
 
     async def export_context(
-        self, sid: str, write: Callable[[bytes], Any], *, workspace_max_bytes: int, transcript_max_bytes: int
+        self,
+        sid: str,
+        write: Callable[[bytes], Any],
+        *,
+        workspace_max_bytes: int,
+        transcript_max_bytes: int,
+        folder_key: str | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
         await loopprobe.stream(self.archives[sid], write)

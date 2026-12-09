@@ -12,6 +12,10 @@ the task wipe of ADR-776, which destroys the task key, leaves only ciphertext of
   before.
 - `POST /v1/contexts/{id}/stage`: new optional header `X-Folder-Key` (the same key): the staging directory is encrypted
   with it; a malformed key is `400 request_invalid`, a refusal of the kernel `503 unavailable`.
+- `POST /v1/sessions/{id}/context/export`: the same optional header `X-Folder-Key`: the guest adds the key before it
+  reads, so the checkpoint of a session that ended with a restart of the VM (its folder locked until then) is taken; a
+  malformed key is `400 request_invalid`, a refusal of the kernel `503 unavailable` with `detail.cause` `folder_key`.
+  The file export serves only a live session (`409` otherwise), whose start or resume brought the key.
 - `guest/session-control.request.json` (`purge`, ADR-776): `503 unavailable` has the new `detail.cause` `key_left`
   while the kernel keeps the folder key of the session's directory or staging (files still in use); the runner asks
   again as for `journal_unacked` and `user_left`.

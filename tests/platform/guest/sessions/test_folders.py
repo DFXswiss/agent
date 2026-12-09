@@ -19,12 +19,12 @@ from typing import Any
 
 import pytest
 
-from agent_guest import contexts, fscrypt, sessions
+from agent_guest import contexts, files, fscrypt, sessions
 from agent_guest.control import ControlContext
 from agent_guest.state import StateError
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import SESSION, request
-from tests.platform.guest.sessions.test_contexts import exported_archive
+from tests.platform.guest.sessions.test_contexts import LIMITS, OLD, build_session, exported_archive
 
 RESUME = "01a1ee56-5e00-7003-8f1b-340691d99fd1"
 
@@ -239,6 +239,61 @@ def test_an_unfinished_extraction_names_its_session_and_takes_its_key_with_it(
     fscrypt.set_policy(str(unfinished), identifier)
     assert contexts.prune(root, time.time() + contexts.STAGE_TTL_SECONDS + 1) == [unfinished.name]
     assert identifier not in kernel.keys
+
+
+def test_the_export_of_an_ended_session_brings_its_folder_key_back(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, kernel: FakeKernel
+) -> None:
+    """After a restart of the VM only a start or resume brings the key; the checkpoint of an ended session names it."""
+    build_session(manager, context)
+    key = secrets.token_bytes(64)
+    path = f"/v1/sessions/{OLD}/context/export"
+    reply = control_client.request("POST", path, LIMITS, headers={fscrypt.KEY_HEADER: key_text(key)})
+    assert reply.status == 200
+    assert key in kernel.keys.values()
+    bad = control_client.request("POST", path, LIMITS, headers={fscrypt.KEY_HEADER: "short"})
+    assert bad.json() == {"error": "request_invalid"}
+    kernel.fail[fscrypt.ADD_KEY] = errno.EIO
+    refused = control_client.request("POST", path, LIMITS, headers={fscrypt.KEY_HEADER: key_text(key)})
+    assert refused.status == 503
+    assert refused.json()["error"] == "unavailable"
+    del kernel.fail[fscrypt.ADD_KEY]
+    assert control_client.request("POST", path, LIMITS).status == 200  # an older runner: no key, as before
+
+
+def test_an_ended_session_whose_key_the_kernel_keeps_is_removed_by_a_later_run(
+    manager: sessions.SessionManager, kernel: FakeKernel, context: ControlContext
+) -> None:
+    manager.create(request(fs_key=key_text(secrets.token_bytes(64))))
+    manager.stop(SESSION)
+    [session] = [found for found in [context.state.session(SESSION)] if found is not None]
+    kernel.busy = True
+    assert manager._remove(session) is False  # the cleanup asks again
+    assert Path(manager.paths.session_dir(SESSION)).exists()
+    kernel.busy = False
+    assert manager._remove(session) is True
+    assert kernel.keys == {}
+
+
+def test_a_stage_whose_key_the_kernel_refuses_or_whose_session_folder_exists_keeps_other_keys(
+    manager: sessions.SessionManager, kernel: FakeKernel
+) -> None:
+    root = manager.paths.sessions_root
+    staging = Path(contexts.stage_root(root)) / "new"
+    staging.mkdir(parents=True)
+    kernel.fail[fscrypt.ADD_KEY] = errno.EPERM  # nothing was added: nothing to remove
+    with pytest.raises(files.FilesError, match="unavailable"):
+        contexts._encrypt_staging(root, str(staging), RESUME, secrets.token_bytes(64))
+    del kernel.fail[fscrypt.ADD_KEY]
+    (Path(root) / RESUME).mkdir()  # the session's folder uses the key: it stays
+    kernel.fail[fscrypt.SET_POLICY] = errno.EIO
+    with pytest.raises(files.FilesError, match="unavailable"):
+        contexts._encrypt_staging(root, str(staging), RESUME, secrets.token_bytes(64))
+    assert len(kernel.keys) == 1
+    (Path(root) / RESUME).rmdir()
+    kernel.fail[fscrypt.REMOVE_KEY] = errno.EIO  # a key that cannot be removed: the refusal stays
+    with pytest.raises(files.FilesError, match="unavailable"):
+        contexts._encrypt_staging(root, str(staging), RESUME, secrets.token_bytes(64))
 
 
 def test_a_stage_whose_policy_the_kernel_refuses_takes_the_added_key_with_it(
