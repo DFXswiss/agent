@@ -18,7 +18,7 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import limits, retry
+from agent_runner.model import limits, ordered, retry
 from agent_runner.model import session_state as model_state
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY
@@ -28,7 +28,7 @@ from agent_runner.sessions.extensions import state_observers
 from agent_runner.subagents import instructions
 
 from ..sessions.kit import session_id
-from .fallback_kit import T0, FKit, fallback_kit
+from .fallback_kit import T0, FKit, fallback_kit, listed, on_file, on_platform, state
 from .kit import ALICE, model_env
 
 
@@ -400,6 +400,38 @@ def test_a_suspended_session_is_resumed_first(store_dsn: str, monkeypatch: Any) 
         await retry.run_once(found.deliverer)
         assert found.guest.texts() == [retry.CONTINUATION]
         assert resume.await_count == 2
+
+    run(store_dsn, body)
+
+
+def test_a_resume_that_waits_for_the_hubs_next_order_is_tried_again(store_dsn: str, monkeypatch: Any) -> None:
+    """ADR-818 section 5, through the real resume: the runner's own check refuses the order of a suspended session
+    whose turn is due for its continuation, so the resume answers `retry` (`order_pending`). The session must be
+    `suspended` again afterwards: this step resumes suspended sessions only and drops the retry of any other state.
+    Red before: the session stayed `resuming`, the next run dropped its retry and nothing continued the turn."""
+    monkeypatch.setattr(ordered, "NEXT_S", 90.0)  # the daemon's time for the hub's next order (the suites run with 0)
+
+    async def body(found: FKit) -> None:
+        found.kit.session_env.clock = lambda: 5000.0
+        sid = await started(found, state_="suspended")
+        await failed(found, sid)
+        found.wall.now = T0 + 60
+        # the hub orders a token file this device does not have
+        found.set_desired(state(listed(1, on_file("gone", 2))))
+        for _run in range(2):
+            await retry.run_once(found.deliverer)
+            assert (await found.stored(sid)).state == "suspended"
+            assert await row(found, sid) == ("rate_limit", 0, at(T0 + 60), None)  # still due
+        assert found.log().count(f"resume_deferred session_id={sid} reason=order_pending") == 2
+        assert await found.kit.of_kind("access_refused") == [{"session_id": sid, "seq": 2, "reason": "missing"}]
+        assert (found.guest.texts(), found.guest.names().count("create_session")) == ([], 0)
+        assert sid in found.deliverer.resumer.unsent
+        # the hub's next order arrives with the next device state: the run resumes the session and continues its turn
+        found.set_desired(state(listed(1, on_platform(3))))
+        await retry.run_once(found.deliverer)
+        assert (await found.stored(sid)).state == "resuming"
+        assert found.guest.texts() == [retry.CONTINUATION]
+        assert (await row(found, sid) or ())[1] == 1
 
     run(store_dsn, body)
 

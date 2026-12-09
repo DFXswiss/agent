@@ -2153,8 +2153,10 @@ the feature `model.access_order`.
   where no new device state - the only thing that brings the next order - can arrive: one try answers at once
   (`ordered.attempt`, `Pending`); a start tries again in the session's own task (`ordered.resolve`, every 0.2 s), and
   a resume - which the steps `model_fallback` and `billing` run - answers `retry` before anything went to the guest
-  (`resume_deferred ... reason=order_pending`), keeps an open pause open and is tried again by the next run with
-  the order the device state names then. A session without an order starts on no model access and fails with
+  (`resume_deferred ... reason=order_pending`), puts a session it took out of `suspended` back to `suspended` (so
+  every caller that resumes suspended sessions - also the continuation after a rate limit and the GitHub keeper -
+  tries it again), keeps an open pause open and is tried again by the next run with the order the device state
+  names then. A session without an order starts on no model access and fails with
   `access_order_missing`; an order without an access fails it with the hub's reason. An order with a wait starts a
   main session on the named access and records its pause with the hub's `until` and `dfx_choice` (§10.7).
 - **Running sessions** (`model.gateways.ordered_target`, `model.fallback`): a new order of the same kind is
@@ -2193,8 +2195,11 @@ What stays on the runner is execution, its own check, measurement and reporting:
   the file is its own and readable. The access is reported as `claude_subscription` (`session_transition`, web); only
   the runner log and the textfile metrics show the file.
 - **Further subscriptions** (KOR-69, ADR-090 §3, ADR-788): the entries `sub-<record ID>` of `subscriptions.shared`.
-  Only the records an access order of this device names are fetched and opened; a listed record nobody is ordered
-  onto is never opened. The ordered record is used only when its row's `orgs` names an organization the session is
+  Only the records an access order of this device names and the records its live sessions are bound to are fetched
+  and opened; a listed record nobody is ordered onto and no session runs on is never opened. A bound record is
+  opened also without an order (a hub that sends none, a subagent whose order waits without an access): the
+  session's gateway holds its token, and only the opened record says whether its sealed use still allows the
+  session's organization. The ordered record is used only when its row's `orgs` names an organization the session is
   served for (its own; for the hosted orchestrator one of its owner, `model.hosted.served_for`) and the record's
   **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
   and the organization may use the operator's files); a record without a token or a use, one that does not verify and

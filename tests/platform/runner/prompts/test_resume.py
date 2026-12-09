@@ -268,7 +268,9 @@ def test_a_resume_whose_order_is_refused_answers_retry_and_never_waits(rig: Rig)
     """ADR-818 section 5: the runner's own check refuses the ordered access (this device has no key of DFX access).
     The hub's next order comes with a device state, and a resume runs inside reconcile steps - so it never waits: it
     answers `retry` before anything went to the guest, which is no attempt, and the next resume takes the order the
-    device state names then or, when none came in time, fails the session with the reason people see."""
+    device state names then or, when none came in time, fails the session with the reason people see. A session
+    that was `suspended` is `suspended` again afterwards, so the callers that resume suspended sessions only try it
+    again; one that was `resuming` already (left so by a daemon restart) stays as it is."""
 
     async def body(env: Any) -> None:
         pk = await setup(env, key=None)
@@ -277,10 +279,15 @@ def test_a_resume_whose_order_is_refused_answers_retry_and_never_waits(rig: Rig)
         assert await resumer.resume(await pk.session(sid)) == "retry"
         assert any(f"resume_deferred session_id={sid} reason=order_pending" in line for line in pk.lines)
         assert (sid in resumer.unsent, resumer.attempts) == (True, {})
-        assert (await pk.session(sid)).state == "resuming"
+        assert (await pk.session(sid)).state == "suspended"
+        assert [state for state, _reason in await pk.kit.transitions(sid)][-2:] == ["resuming", "suspended"]
         assert "create_session" not in [name for name, _value in pk.guest.calls]
         # no next order came in time (the suites run with no time for it): the next resume fails the session
         assert await resumer.resume(await pk.session(sid)) == "model_access_unavailable"
+        # a session left `resuming` by a restart of the daemon is not put back: its guest may have taken a request
+        left = await pk.add_session(2, state="resuming")
+        assert await resumer.resume(await pk.session(left)) == "retry"
+        assert (await pk.session(left)).state == "resuming"
 
     run(rig, body)
 

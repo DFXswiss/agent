@@ -313,12 +313,12 @@ def test_the_step_never_waits_for_the_next_order_of_a_refused_resume(
         refused = [{"session_id": sid, "seq": 2, "reason": "missing"}]
         assert await found.kit.of_kind("access_refused") == refused
         assert f"resume_deferred session_id={sid} reason=order_pending" in found.log()
-        # the pause stays open, the session holds its prompts and waits in `resuming`; nothing went to the guest
+        # the pause stays open, the session holds its prompts and is `suspended` again; nothing went to the guest
         pause = await found.pause_row(sid)
         assert pause is not None
         assert (pause.kind, pause.interrupted) == (pauses.SWITCH, True)
         assert pauses.held(context, sid)
-        assert (await found.stored(sid)).state == "resuming"
+        assert (await found.stored(sid)).state == "suspended"
         assert found.guest.names().count("create_session") == 1  # the start's
         assert sid in found.deliverer.resumer.unsent
         assert orders.memory(context).refusals == {sid: orders.Refusal(2, 1, now[0])}
@@ -372,7 +372,7 @@ def test_an_order_of_another_kind_that_does_not_serve_the_required_model_is_neve
         assert pause is not None
         assert (pause.kind, pause.interrupted, pause.from_access) == (pauses.SWITCH, True, "platform")
         assert pauses.held(context, sid)
-        assert (await found.stored(sid)).state == "resuming"
+        assert (await found.stored(sid)).state == "suspended"
         assert controls(found, sid) == ["interrupt", "suspend"]
         # the same order at the next run: the pause stays open, the refusal is reported once
         await fallback.run_once(found.deliverer)

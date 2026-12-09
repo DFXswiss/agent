@@ -25,7 +25,8 @@
    answers `retry` (`resume_deferred ... reason=order_pending`, not counted as an attempt) before anything went to
    the guest: it never waits for the hub's next order - a resume runs inside reconcile steps, and only the next
    device state brings that order -, the next resume takes it, and `model.ordered` fails the session when none
-   came in time. The model is the entry's (the task's model as a required model when the
+   came in time. A session that was `suspended` goes back to `suspended` with that answer, so every caller that
+   resumes suspended sessions tries it again. The model is the entry's (the task's model as a required model when the
    entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
    does not list its recorded model; a child that asked for a model at its start keeps it as a required model
    (`Desired.model_required`);
@@ -206,13 +207,18 @@ class Resumer:
         or hand-over whose request may have reached the guest), also when this attempt's request never went out."""
         outcome = await self.resume(session, amend, TERMINAL_WAKE)
         if outcome == RETRY and session.state == "suspended" and session.id in self.unsent:
-            async with self.env.transaction() as conn:
-                current = await records.get(conn, session.id)
-                if current is not None and current.state == "resuming":
-                    fields = {"resume_reason": None}
-                    at = self.env.at()
-                    await records.advance(conn, self.env.outbox, session.id, "suspended", at=at, fields=fields)
+            await self._suspended_again(session.id)
         return outcome
+
+    async def _suspended_again(self, sid: str) -> None:
+        """Put a session this resume moved from `suspended` to `resuming` back to `suspended`: its request never
+        went to a guest, so no guest session was created or changed (`wake`, `_not_resumed`). A session that is not
+        `resuming` any more (stopped, failed, or back already) is left alone."""
+        async with self.env.transaction() as conn:
+            current = await records.get(conn, sid)
+            if current is not None and current.state == "resuming":
+                fields = {"resume_reason": None}
+                await records.advance(conn, self.env.outbox, sid, "suspended", at=self.env.at(), fields=fields)
 
     async def _gone(self, sid: str) -> bool:
         """The session ended or is stopping before its resume began: no VM is restarted or cloned for it."""
@@ -277,7 +283,7 @@ class Resumer:
                 raise placed
             await self._resume(session, desired, placed, amend, made)
         except (StartFailed, OrderPending) as exc:
-            return await self._not_resumed(sid, exc)
+            return await self._not_resumed(session, exc)
         except PoolTimeout:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
@@ -287,16 +293,22 @@ class Resumer:
         env.line(f"resumed session_id={sid}")
         return RESUMED
 
-    async def _not_resumed(self, sid: str, exc: StartFailed | OrderPending) -> str:
+    async def _not_resumed(self, session: LocalSession, exc: StartFailed | OrderPending) -> str:
         """The outcome of a resume whose steps 3-4 ended early. `OrderPending`: the runner's check refused the
         session's order and the hub's next one is not here yet - nothing went to the guest, and the resume answers
         `retry`. It is never waited for here - a resume runs inside reconcile steps, and only the next device state
         brings the order - and it is not counted as an attempt: `model.ordered` bounds it (`NEXT_S`, `TRIES`). A
-        failed step: `retry` for a guest that cannot be reached, `MAX_ATTEMPTS` times, else the session fails with
-        the step's reason."""
+        session this resume took out of `suspended` goes back to `suspended` (`_suspended_again`): the callers that
+        resume a `suspended` session only - the continuation after a rate limit (`model.retry`), the GitHub keeper,
+        the next prompt - try again with the hub's next order, where a session left `resuming` would be tried by
+        none of them. A failed step: `retry` for a guest that cannot be reached, `MAX_ATTEMPTS` times, else the
+        session fails with the step's reason."""
         env = self.env
+        sid = session.id
         if isinstance(exc, OrderPending):
             env.line(f"resume_deferred session_id={sid} reason=order_pending")
+            if session.state == "suspended":
+                await self._suspended_again(sid)
             return RETRY
         attempts = self.attempts.get(sid, 0) + 1
         self.attempts[sid] = attempts
