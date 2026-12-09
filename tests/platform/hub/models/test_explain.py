@@ -170,6 +170,44 @@ def test_a_session_without_an_access_names_the_reason(keys: Keys) -> None:
     assert (found["wait"], found["most_free"]) == (None, False)
 
 
+def test_a_session_that_waits_on_a_used_up_subscription_does_not_run_on_the_most_free_one(keys: Keys) -> None:
+    """A session that finds every subscription used up waits on the one with the earliest release. That one has a
+    figure and no eligible candidate ranks before it - there is none -, but the session does not run on it: the hub
+    never says it had the most free quota."""
+    writer = keys.bill.scene.writer
+    _settings(keys, "subscription")
+    used = _further(keys, writer.id, 100)
+    session = _session(keys)
+    assert _decide(keys, session, AT, applied=True) is not None
+    found = _get(writer, session)["decision"]
+    assert (found["kind"], found["source"]) == ("subscription", "shared")
+    assert found["wait"] == {"until": format_time(LATER), "dfx_choice": False}
+    chosen = found["chosen"]
+    assert (chosen["subscription_id"], chosen["eligible"], chosen["reason"]) == (used, False, "used_up")
+    assert (chosen["free_percent"], chosen["until"]) == (pytest.approx(0.0), format_time(LATER))
+    assert found["candidates"] == []
+    assert found["most_free"] is False
+    # each of the two alone is enough: a chosen one that was not eligible, and an order with a wait
+    copied = (
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) SELECT %s, session_id, %s, org_id, device_id, trigger, kind,"
+        " source, chosen, {wait}, reason, {candidates}, applied, decided_at FROM hub.access_decision"
+        " WHERE session_id = %s AND seq = 1"
+    )
+    keys.execute(copied.format(wait="NULL", candidates="candidates"), uuid7(), 2, session)
+    excluded = _get(writer, session)["decision"]
+    assert (excluded["seq"], excluded["wait"], excluded["chosen"]["eligible"]) == (2, None, False)
+    assert excluded["most_free"] is False
+    eligible = "jsonb_set(candidates, '{0,eligible}', 'true')"
+    keys.execute(copied.format(wait="wait", candidates=eligible), uuid7(), 3, session)
+    waits = _get(writer, session)["decision"]
+    assert (waits["seq"], waits["wait"], waits["chosen"]["eligible"]) == (3, found["wait"], True)
+    assert waits["most_free"] is False
+    # and a session that runs on it: eligible, no wait, a figure, nobody before it
+    keys.execute(copied.format(wait="NULL", candidates=eligible), uuid7(), 4, session)
+    assert _get(writer, session)["decision"]["most_free"] is True
+
+
 def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_is_still_named(keys: Keys) -> None:
     """A decision whose log names no candidate for the subscription the session was placed on (it kept the one it
     ran on) still names it, by its key alone; the answer is always the newest decision of the session."""
@@ -182,7 +220,7 @@ def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_
     for seq, source, key, waits in ((2, "shared", record, None), (3, "file", "operator:max-09", wait)):
         keys.execute(
             "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
-            " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, %s, %s, %s, 'review', 'subscription', %s,"
+            " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, %s, %s, %s, 'timer', 'subscription', %s,"
             " %s, %s::jsonb, NULL, '[]'::jsonb, true, %s)",
             uuid7(),
             session,
@@ -195,7 +233,7 @@ def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_
             later,
         )
         found = _get(writer, session)["decision"]
-        assert (found["seq"], found["trigger"], found["decided_at"]) == (seq, "review", format_time(later))
+        assert (found["seq"], found["trigger"], found["decided_at"]) == (seq, "timer", format_time(later))
         assert found["candidates"] == []
         assert found["wait"] == waits
         chosen = found["chosen"]

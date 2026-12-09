@@ -10,10 +10,12 @@ is the one the decision was made with and logged.
   recorded and is no placement, ADR-818 section 7), `kind` and `source` of the ordered access, `wait` and `reason`
   (why the session got no access or waits);
 - `chosen`: the subscription of the organization the session was placed on (`source` `shared` or `file`), else null;
-- `most_free`: the chosen one had a figure and no eligible candidate ranked before it - it had the most free quota of
-  the subscriptions the session may use. False for a session that keeps the subscription it runs on while another one
-  has become freer (ADR-818 section 6: it is moved only when its access must change), for a chosen one without a
-  figure and without a chosen one. The hub says it, so no client compares figures (E-58);
+- `most_free`: the session runs on the chosen one - it was eligible and the order has no wait -, it had a figure and
+  no eligible candidate ranked before it: it had the most free quota of the subscriptions the session may use. False
+  for a session that keeps the subscription it runs on while another one has become freer (ADR-818 section 6: it is
+  moved only when its access must change), for a session that waits on a subscription that is used up or refuses its
+  model (the one with the earliest release, not the freest), for a chosen one without a figure and without a chosen
+  one. The hub says it, so no client compares figures (E-58);
 - `candidates`: every other subscription the decision looked at, the eligible ones first in the order of the choice
   (the rank descending, then those without a figure by the fewest placements), then the excluded ones.
 
@@ -148,7 +150,9 @@ def decision(
     names = shown(connection, reader, org, platform, records)
     # the others are in the order of the choice: the chosen one had the most free quota when none of them is before it
     rival = next((item for item in others if item["eligible"]), None)
-    most = chosen is not None and chosen["free"] is not None and (rival is None or _order(chosen) <= _order(rival))
+    # only of a subscription the session runs on: one it waits on is used up or refuses its model, not the freest
+    runs_on = chosen if wait is None and chosen is not None and chosen["eligible"] else None
+    most = runs_on is not None and runs_on["free"] is not None and (rival is None or _order(runs_on) <= _order(rival))
     return {
         "seq": int(seq),
         "trigger": trigger,

@@ -100,7 +100,7 @@
     "unattributed_tokens": 50,
     "decision": {
       "seq": 3,
-      "trigger": "review",
+      "trigger": "timer",
       "decided_at": "2026-11-21T12:00:00.000Z",
       "applied": false,
       "kind": null,

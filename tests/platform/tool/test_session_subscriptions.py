@@ -193,10 +193,22 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     for kind, text in texts.items():
         assert shown(_decision(None, kind=kind))["text"] == text
     waiting = shown(_decision(None, kind=None, wait=wait, reason="model_quota_exhausted"))
+    # the wait as the page says it: with the choice of DFX access when the hub offers it
     assert waiting["text"] == (
-        "No model access (model_quota_exhausted). Waits for model quota until 2026-12-04T14:05:00.000Z."
+        "No model access (model_quota_exhausted). Waits for model quota until 2026-12-04T14:05:00.000Z; DFX access"
+        " could serve it with your consent."
     )
     assert (waiting["chosen"], waiting["candidates"], waiting["wait"]) == (None, [], wait)
+    plain = shown(_decision(used_up, wait={**wait, "dfx_choice": False}, most_free=False))
+    assert plain["text"] == (
+        "Runs on max-02 - 0% free; it keeps the subscription it runs on while that stays usable."
+        " Waits for model quota until 2026-12-04T14:05:00.000Z."
+    )
+    # an order no runner carries out says so, as the page does - after the wait when there is one
+    unapplied = "The device of this session does not carry out the hub's choice yet."
+    assert shown(_decision(None, kind="platform", applied=False))["text"] == f"Runs on DFX platform access. {unapplied}"
+    old = shown(_decision(None, kind=None, wait=wait, reason="model_quota_exhausted", applied=False))
+    assert old["text"] == f"{waiting['text']} {unapplied}"
     assert shown(_decision(None, kind=None))["text"] == "No model access (no reason named)."
     # a session the hub never decided for
     assert shown(None) is None

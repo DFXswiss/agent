@@ -464,8 +464,9 @@ Each is applied in its simplest reading until the owner decides otherwise.
    chosen subscription with the figure "net free" the decision was made with (`figure.free_percent` of
    `GET /v1/me/subscriptions/summary`), the placements counted and its rank, the trigger and the time, the wait and
    the reason, and every other candidate with its figure or the reason it was excluded. `most_free` is the hub's
-   statement that no eligible candidate ranked before the chosen one - false for a session that keeps its
-   subscription while another became freer (section 6) -, so no client compares figures (E-58). A subscription
+   statement that the session runs on the chosen one and no eligible candidate ranked before it - false for a
+   session that keeps its subscription while another became freer (section 6) and for a session that waits on a
+   used-up one -, so no client compares figures (E-58). A subscription
    carries its name only where the pages show it to the reader: the record ID of a further subscription that is the
    reader's own or that the list of "My subscriptions" shows the reader (ADR-703, ADR-788), the label of a token
    file for an active member of the session's organization while the platform log grants it the operator's

@@ -1266,8 +1266,17 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
 
 
 def decision_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
-    """Why the session runs on its model access, in one line (the line of the session's page in the web client)."""
+    """Why the session runs on its model access, in one line (the line of the session's page in the web client,
+    `SessionAccess.tsx`): the sentence of the ordered access, then the wait - with the choice of DFX access when the
+    hub offers it - and, for an order no runner carries out (`applied` false), that the device does not carry out
+    the hub's choice yet."""
     wait, kind = found["wait"], found["kind"]
+    more = []
+    if wait is not None:
+        choice = "; DFX access could serve it with your consent" if wait.get("dfx_choice") is True else ""
+        more.append(f"Waits for model quota until {wait['until']}{choice}.")
+    if not found["applied"]:
+        more.append("The device of this session does not carry out the hub's choice yet.")
     if chosen is not None:
         name = chosen["name"] or chosen["label"] or "a subscription of the organization"
         free = chosen["net_free"]
@@ -1283,7 +1292,7 @@ def decision_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
         text = f"Runs on {OWN_ACCESS.get(kind, kind)}."
     else:
         text = f"No model access ({found['reason'] or 'no reason named'})."
-    return text if wait is None else f"{text} Waits for model quota until {wait['until']}."
+    return " ".join([text, *more])
 
 
 def session_decision(found: object, names: OwnNames) -> dict[str, Any] | None:
