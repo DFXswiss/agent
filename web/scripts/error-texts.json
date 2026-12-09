@@ -1009,14 +1009,14 @@
   },
   "access_order_missing": {
     "en": {
-      "title": "No model access was assigned",
-      "body": "The platform did not tell the device which model access this session runs on, so the device started it on none.",
-      "action": "Send the message again. If it happens again, tell the operator: the platform and the device run different versions."
+      "title": "No model access assigned",
+      "body": "The platform did not tell the device which model access this session runs on.",
+      "action": "Send the prompt again. If it happens again, contact support with the error code."
     },
     "de": {
       "title": "Kein Modellzugang zugewiesen",
-      "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft; das Gerät hat sie deshalb auf keinem gestartet.",
-      "action": "Sende die Nachricht erneut. Passiert es wieder, melde es dem Betreiber: Plattform und Gerät laufen mit verschiedenen Versionen."
+      "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft.",
+      "action": "Sende den Prompt noch einmal. Wenn es wieder passiert, melde dich mit dem Fehlercode beim Support."
     }
   },
   "model_quota_exhausted": {

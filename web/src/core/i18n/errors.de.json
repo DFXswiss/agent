@@ -1,8 +1,8 @@
 {
   "access_order_missing": {
     "title": "Kein Modellzugang zugewiesen",
-    "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft; das Gerät hat sie deshalb auf keinem gestartet.",
-    "action": "Sende die Nachricht erneut. Passiert es wieder, melde es dem Betreiber: Plattform und Gerät laufen mit verschiedenen Versionen."
+    "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft.",
+    "action": "Sende den Prompt noch einmal. Wenn es wieder passiert, melde dich mit dem Fehlercode beim Support."
   },
   "account_code_invalid": {
     "title": "Kennung ungültig",

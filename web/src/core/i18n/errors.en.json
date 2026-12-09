@@ -1,8 +1,8 @@
 {
   "access_order_missing": {
-    "title": "No model access was assigned",
-    "body": "The platform did not tell the device which model access this session runs on, so the device started it on none.",
-    "action": "Send the message again. If it happens again, tell the operator: the platform and the device run different versions."
+    "title": "No model access assigned",
+    "body": "The platform did not tell the device which model access this session runs on.",
+    "action": "Send the prompt again. If it happens again, contact support with the error code."
   },
   "account_code_invalid": {
     "title": "Code not valid",

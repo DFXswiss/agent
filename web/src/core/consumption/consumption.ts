@@ -122,12 +122,15 @@ export interface ServedBy {
 
 /** The subscriptions that served a session: `access` its model access (only `subscription` is served by one), the one
  * in use now (null: none, the session runs on another access or was served by none yet), every one that served it, the
- * latest use first, and the tokens no subscription holds. */
+ * latest use first, and the tokens no subscription holds. `decision`: why the session runs on its model access, the
+ * hub's newest decision - only the block of `GET /v1/sessions/{id}` carries it (ADR-818 section 8; null for a session
+ * the hub never decided for and for a malformed one, absent in every other block). */
 export interface SessionSubscriptions {
   readonly access: string | null;
   readonly current: string | null;
   readonly served: readonly ServedBy[];
   readonly unattributedTokens: number;
+  readonly decision?: AccessDecision | null;
 }
 
 export interface SessionRow extends Ai, Measured, Priced {
@@ -238,7 +241,10 @@ export function sessionSubscriptions(value: unknown): SessionSubscriptions | nul
   const served = value.served.map(servedBy);
   if (access === undefined || unattributedTokens === null || served.includes(null)) return undefined;
   if (current !== null && typeof current !== 'string') return undefined;
-  return { access, current, served: served as ServedBy[], unattributedTokens };
+  const found = { access, current, served: served as ServedBy[], unattributedTokens };
+  // the decision of the model access comes in the block of the session's detail answer only; a malformed one is
+  // none, and the rest of the block stays
+  return 'decision' in value ? { ...found, decision: accessDecision(value.decision) ?? null } : found;
 }
 
 /** One subscription of the organization a decision of the model access looked at (ADR-818 section 8): named by its

@@ -61,7 +61,7 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const texts = useTexts();
   const { error } = useI18n();
   const { t, locale, rowName, sharedName } = texts;
-  const found = useStore((state) => state.sessions.details[session]?.decision ?? null, app.store);
+  const found = useStore((state) => state.sessions.details[session]?.subscriptions?.decision ?? null, app.store);
   // a record is named as "My subscriptions" names it: its rows are read once, only when the chosen one is a record
   const rows = useSubscriptionRows(found?.chosen?.subscriptionId != null);
   const now = useNow(true, 60_000);

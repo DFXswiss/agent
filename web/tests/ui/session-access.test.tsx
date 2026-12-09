@@ -5,7 +5,7 @@
 // An older hub and a malformed decision show nothing while the rest of the detail stays.
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { accessDecision } from '../../src/core/consumption/consumption';
+import { accessDecision, sessionSubscriptions } from '../../src/core/consumption/consumption';
 import errors from '../../src/core/i18n/errors.en.json';
 import { setPhase } from '../../src/core/store/slices/session';
 import { loadSession } from '../../src/core/store/slices/sessions';
@@ -202,13 +202,13 @@ describe('why a session runs on its subscription', () => {
 
   it('keeps the decision while the session is read again and after a failed read', async () => {
     const t = await page(decision(candidate(72.46, { source: 'file', label: 'max-01' })));
-    await waitFor(() => expect(t.store.getState().sessions.details[MAIN]?.decision?.seq).toBe(2));
+    await waitFor(() => expect(t.store.getState().sessions.details[MAIN]?.subscriptions?.decision?.seq).toBe(2));
     t.client.on(`GET /v1/sessions/${MAIN}`, () => {
       throw new Error('offline');
     });
     await loadSession(t.context, MAIN);
     expect(t.store.getState().sessions.details[MAIN]).toMatchObject({ status: 'error' });
-    expect(t.store.getState().sessions.details[MAIN]?.decision?.chosen?.label).toBe('max-01');
+    expect(t.store.getState().sessions.details[MAIN]?.subscriptions?.decision?.chosen?.label).toBe('max-01');
   });
 });
 
@@ -221,8 +221,8 @@ describe('a record of the reader', () => {
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...row, created_at: at, updated_at: at }] }));
     const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
     t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
-    const found = accessDecision(decision(candidate(40, { subscription_id: SUB })))!;
-    const detail = { status: 'ready' as const, code: null, children: [], subscriptions: null, decision: found };
+    const block = { ...SERVED, decision: decision(candidate(40, { subscription_id: SUB })) };
+    const detail = { status: 'ready' as const, code: null, children: [], subscriptions: sessionSubscriptions(block)! };
     t.store.update('sessions', () => ({ details: { [MAIN]: detail } }));
     mount(t, [{ path: '/', element: <SessionAccess session={MAIN} /> }], '/');
     await waitFor(() =>
