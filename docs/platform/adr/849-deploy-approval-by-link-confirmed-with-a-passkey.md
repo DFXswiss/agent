@@ -1,7 +1,7 @@
 # ADR-849: A session asks a person for a deploy approval by link – the person confirms on agent.dfx.swiss with a dedicated approval passkey, whose WebAuthn assertion the deploy target verifies itself as an OpenSSH signature
 
-Status: Proposed (2026-12-09). Amends [ADR-076](076-situation-view-and-attention-categories.md) §2 rule 3a, §5 and §8
-for the type `deploy.approval_request` (section 3).
+Status: Proposed (2026-12-09). Amends [ADR-076](076-situation-view-and-attention-categories.md) §2 (rule 3a and the
+follow-up prompt), §5, §7 and §8 for the type `deploy.approval_request` (section 3).
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -183,11 +183,18 @@ says so to its person, or asks another approver.
   sealed request is stored. The session ends its turn; it does not poll.
 
 **Notification – an amendment of [ADR-076](076-situation-view-and-attention-categories.md) for this type.** The rules of
-ADR-076 match `human.approval` only, so this decision amends three of them for `deploy.approval_request`:
+ADR-076 match `human.approval` only, so this decision amends five of them for `deploy.approval_request`:
 
 - **§2 rule 3a:** the newest operation of the ended turn that matters may also be a `deploy.approval_request` that
   `succeeded` and whose request is open (not decided, not expired) → `needs_decision/approval` (ref: the operation; the
   record names the request).
+- **§2, the follow-up prompt:** "a follow-up prompt is a new human input: everything before it no longer counts" does
+  not apply to an open request. A `deploy.approval_request` of the task whose request is open keeps the record at
+  `needs_decision/approval` until the request is decided or expires, whatever prompts come in between; a chat line of
+  the person neither approves nor declines it.
+- **§7:** for such a record `agent-platform task prompt --task T --approve` sends no prompt; it names the approval page
+  (`/approve/<request_id>`), because only the passkey ceremony in the browser signs. `--decline [--text …]` writes the
+  `deploy.decision` `declined` with the text as its reason, as the view's "Decline" does, and only for the approver.
 - **§5:** for such a record `task.attention` goes to the request's `approver_id` while that person reads the workgroup,
   and to the task owner only when the owner is the approver; the "once per occasion" rule is unchanged.
 - **§8:** for such a record the view does not offer approve / decline as a prompt `Approved.` / `Declined.`. It offers
@@ -205,7 +212,8 @@ the decision. The prompt names only the request ID and the decision, and says wh
 `deploy.approval_deliver` after an approval, nothing after a decline (the reason is in the sealed decision).
 
 A continuation is no human prompt, so it does not end the turn bound of ADR-076 §2. The record leaves
-`needs_decision` through the amended rule 3a alone: that rule matches only while the request is open. The hub
+`needs_decision` through the amended rules of ADR-076 §2 alone: they keep it while the request is open, also across
+human prompts, and drop it once it is decided or expired. The hub
 refreshes the task's attention when it accepts a decision (a writer of an input, ADR-076 §4), and a hub job
 refreshes the tasks whose requests expired, so an expired request leaves `needs_decision` without any prompt.
 
@@ -383,12 +391,12 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    started by the test).
 5. **`deploy.approval_request` and `deploy.status`**: contracts in `contracts/ops/`, classes, pre-checks, the GitHub
    checks, compare, sealed `deploy.request` with its registration metadata, the waiting `deploy.status`, the
-   amendment of ADR-076 (rule 3a, `task.attention` to the approver), rows of 15-prerequisites.md for every new refusal.
+   amendment of ADR-076 (rule 3a, the open request kept across prompts, `task.attention` to the approver), rows of 15-prerequisites.md for every new refusal.
    Tests: `tests/platform/runner/deployapproval/test_request.py`, `tests/platform/runner/deployapproval/test_status.py`,
    a hub test of the attention derivation next to the existing ones; `tests/platform/test_prerequisites.py` stays
    green.
 6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check,
-   the ceremony, decline, the view's actions of the amended ADR-076 §8, `request_closed` with its enum entry and its
+   the ceremony, decline, the view's actions of the amended ADR-076 §8 and the agent tool's `--approve`/`--decline` of §7, `request_closed` with its enum entry and its
    row, the continuation cause `deploy` in `credentials.acting` with the runner migration
    `NNNN_deploy_continuation` that widens `platform_prompt_cause_check` (`NNNN` the next free number of the runner
    series on develop when step 6 is written), the attention refresh at a decision and the expiry
