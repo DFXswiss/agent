@@ -244,8 +244,8 @@ Operation types and parameter examples:
   `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
 - `github.close_pull_request` – close a pull request that another one replaced (section "A task that changes a
   repository"): only an open one that is not merged and that the acting GitHub account opened; one another account
-  opened only with `quote`, the words of the person's instruction of this turn that ask to close it and name it
-  (`#41` or its address). `comment`
+  opened only by an account with the role triage or higher and with `quote`, the words of the person's instruction of
+  this turn that ask to close it and name it (`#41` or its address). `comment`
   (optional, one line under the comment rules) names the successor and is posted before the close. It never
   reopens a pull request and never deletes a branch:
   `{"type": "github.close_pull_request", "params": {"repo": "example-org/example-repo", "number": 41, "comment": "Superseded by #42."}}`

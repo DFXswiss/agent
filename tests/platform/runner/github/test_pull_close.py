@@ -196,7 +196,7 @@ def test_another_accounts_pull_request_needs_the_persons_quote(
         without = await refusal(env, {})
         assert (without.code, without.message) == ("rights_denied", pull_close.NOT_OWN)
         # a quote that does not name the pull request never reaches the instruction
-        for vague in ("close the old ones", "close #11", "close /pull/12"):
+        for vague in ("close the old ones", "close #11", "close /pull/1", "close other-org/other-repo#1"):
             unnamed = await refusal(env, {"quote": vague})
             assert (unnamed.code, unnamed.message) == ("rights_denied", pull_close.NOT_NAMED), vague
         # the real check: no instruction of the person in this turn quotes it
@@ -236,6 +236,36 @@ def test_the_comment_keeps_the_comment_rules(store_dsn: str, github: GitHub, com
         assert [line for line in github.paths() if line != "GET /user"] == []  # refused before any read
 
     with_env(store_dsn, github, body)
+
+
+@pytest.mark.parametrize(
+    ("role", "params", "message"),
+    [
+        ({"pull": True}, {"quote": "close #1", "comment": SUCCESSOR}, pull_close.NOT_PERMITTED),
+        ({"pull": True, "triage": True}, {"comment": SUCCESSOR}, pull_close.NOT_OWN),
+    ],
+)
+def test_a_read_only_account_is_refused_before_the_quote_and_before_any_write(
+    store_dsn: str, role: dict[str, bool], params: dict[str, Any], message: str
+) -> None:
+    """Review 2: an account that may only read (or comment on) the repository would post the comment and then fail
+    the close; the pre-check refuses it first, only for another account's pull request."""
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/user":
+            return httpx.Response(200, json={"id": 101, "login": "octo-user"})
+        if request.url.path == f"/repos/{REPO}":
+            return httpx.Response(200, json={"full_name": REPO, "permissions": role})
+        return httpx.Response(200, json={"number": 1, "state": "open", "merged": False, "user": {"id": 102}})
+
+    async def body(env: Env) -> None:
+        failed = await refusal(env, params)
+        assert (failed.code, failed.message) == ("rights_denied", message)
+        assert all(line.startswith("GET ") for line in seen)
+
+    with_github(store_dsn, cast(Any, handle), body)
 
 
 def test_a_failed_read_of_the_pull_request_is_an_upstream_error(store_dsn: str) -> None:
@@ -322,17 +352,39 @@ def test_answers_outside_the_contract(store_dsn: str) -> None:
     ("text", "named"),
     [
         ("close #41", True),
+        ("close (#41)", True),
         ("close example-org/example-repo#41 now", True),
+        ("close Example-Org/Example-Repo#41", True),
         ("close https://github.com/example-org/example-repo/pull/41", True),
         ("close #41.", True),
+        ("close other-org/other-repo#41 and #41", True),  # the bare one names this repository's
         ("close #410", False),
         ("close #4", False),
         ("close 41", False),
         ("close /pulls/41", False),
+        ("close abc#41", False),
+        ("close other-org/other-repo#41", False),
+        ("close https://github.com/other-org/other-repo/pull/41", False),
+        ("close /pull/41", False),
     ],
 )
-def test_a_quote_names_the_pull_request_by_number_or_address(text: str, named: bool) -> None:
-    assert pull_close.names(text, 41) is named
+def test_a_quote_names_the_pull_request_of_this_repository(text: str, named: bool) -> None:
+    assert pull_close.names(text, 41, "example-org/example-repo") is named
+
+
+@pytest.mark.parametrize(
+    ("answer", "may"),
+    [
+        ({"permissions": {"admin": False, "maintain": False, "push": False, "triage": True, "pull": True}}, True),
+        ({"permissions": {"push": True}}, True),
+        ({"permissions": {"admin": False, "maintain": False, "push": False, "triage": False, "pull": True}}, False),
+        ({"permissions": {"triage": "yes"}}, False),
+        ({"permissions": None}, False),
+        ({}, False),
+    ],
+)
+def test_only_triage_or_higher_closes_another_accounts_pull_request(answer: dict[str, Any], may: bool) -> None:
+    assert pull_close.may_close(answer) is may
 
 
 def test_the_account_of_a_company_app_is_its_bot_user() -> None:

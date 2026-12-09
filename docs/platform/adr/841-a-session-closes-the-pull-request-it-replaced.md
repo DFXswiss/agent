@@ -32,9 +32,13 @@ change because a README named a replaced pull request that was still open.
    (`repo_not_accessible`), the pull request exists (`not_found`), is not merged and is open (`rights_denied`
    otherwise: the type never reopens a pull request, so also none that was closed for public-repository hygiene) and
    was opened by the acting GitHub account: its `user.id` is the account's - the bot user of a company account's App
-   (ADR-681 §5) or `GET /user`. A pull request another account opened passes only with `quote`, the words of the
-   person's verified instruction of this turn that ask to close it. The quote must name the pull request - `#<number>`
-   or its address with `/pull/<number>` - so a fragment such as "the" proves nothing, and it is checked exactly as
+   (ADR-681 §5) or `GET /user`. A pull request another account opened needs an account that may close it - the
+   repository answer names the role triage or higher (a company account's App, whose installation writes pull
+   requests, has no such answer) - so no comment is posted for a close GitHub would refuse; and it passes only with
+   `quote`, the words of the person's verified instruction of this turn that ask to close it. The quote must name the
+   pull request - a bare `#<number>`, or `owner/name#<number>` or its address `/owner/name/pull/<number>` of this
+   repository, never the same number of another repository - so a fragment such as "the" proves nothing, and it is
+   checked exactly as
    `task.mode` checks its quote (ADR-098 §3, `modes.quote.instructed`: a main session, the acting person's newest
    accepted prompt, white space and case folded). A subagent has no instruction of a person, so it closes only its own
    account's pull requests.

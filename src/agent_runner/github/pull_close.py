@@ -15,12 +15,15 @@ Pre-check `close_check` (after the identity resolution, `identity.resolved`):
 3. A merged pull request is `rights_denied` (`MERGED`), one that is not open `rights_denied` (`NOT_OPEN`): the type
    never reopens a pull request, so also not one closed for public-repository hygiene.
 4. The pull request was opened by the acting GitHub account: its `user.id` is the account's (`account_id`: the App's
-   bot user of a company account, `client.bot_id`, else `GET /user`). Otherwise only `quote` lets it pass: the words of
-   the person's verified instruction of this turn that ask for it and name the pull request (`#<number>` or its
-   address, `names`), checked like the quote of `task.mode` (ADR-098 section 3, `modes.quote.instructed`: a main
-   session, the acting person's newest accepted prompt). Without a quote `rights_denied` (`NOT_OWN`), with one that
-   does not name the pull request `rights_denied` (`NOT_NAMED`), with one that is not part of that instruction
-   `rights_denied` (`NOT_INSTRUCTED`).
+   bot user of a company account, `client.bot_id`, else `GET /user`). Another account's pull request needs, first, an
+   account that may close it - the repository answer's `permissions` name triage or higher (`may_close`; a company
+   account's App, whose installation writes pull requests, has none to read) - else `rights_denied` (`NOT_PERMITTED`),
+   so no comment is posted for a close GitHub would refuse; and then `quote`: the words of the person's verified
+   instruction of this turn that ask for it and name the pull request (a bare `#<number>`, or `owner/name#<number>` or
+   its address of this repository, `names`), checked like the quote of `task.mode` (ADR-098 section 3,
+   `modes.quote.instructed`: a main session, the acting person's newest accepted prompt). Without a quote
+   `rights_denied` (`NOT_OWN`), with one that does not name the pull request `rights_denied` (`NOT_NAMED`), with one
+   that is not part of that instruction `rights_denied` (`NOT_INSTRUCTED`).
 
 Executor `close_pull_request`: the pull request is read again. A merged one is `rights_denied` (`MERGED`). An open one
 gets the comment first, unless a comment of the acting account with exactly that text is already on it (an earlier
@@ -62,6 +65,15 @@ NOT_NAMED = (
     "The quote does not name the pull request: quote the words of the person's instruction that name it as #<number>"
     " or by its address."
 )
+NOT_PERMITTED = (
+    "The acting GitHub account may not close a pull request another account opened in this repository: that needs the"
+    " role triage or higher."
+)
+CLOSERS = ("triage", "push", "maintain", "admin")
+"""The repository permissions that may close another account's pull request (GitHub's roles triage and higher)."""
+REPO_PART = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+BARE = r"(?<![A-Za-z0-9_./-])"
+"""A `#` that does not follow a name: a bare reference to the repository's own pull request."""
 NOT_INSTRUCTED = (
     "The quote is not part of the person's instruction of this turn; only a person's instruction lets a session close a"
     " pull request another account opened - ask with human.question."
@@ -91,10 +103,23 @@ def opener(pull: dict[str, Any]) -> int | None:
     return found if type(found) is int else None
 
 
-def names(text: str, number: int) -> bool:
-    """Whether `text` names pull request `number`: `#<number>` (also `owner/name#<number>`) or an address with
-    `/pull/<number>`, not followed by another digit."""
-    return re.search(rf"(?:#|/pull/){number}(?![0-9])", text) is not None
+def names(text: str, number: int, repo: str) -> bool:
+    """Whether `text` names pull request `number` of `repo`: a bare `#<number>`, or `owner/name#<number>` or an
+    address `/owner/name/pull/<number>` whose `owner/name` is `repo` (any case); never followed by another digit. A
+    reference to the same number in another repository does not count."""
+    pattern = rf"(?:(?P<qualified>{REPO_PART})#|{BARE}#|/(?P<address>{REPO_PART})/pull/){number}(?![0-9])"
+    for match in re.finditer(pattern, text):
+        named = match.group("qualified") or match.group("address")
+        if named is None or named.lower() == repo.lower():
+            return True
+    return False
+
+
+def may_close(answer: dict[str, Any]) -> bool:
+    """Whether the repository answer gives the account a role that closes another account's pull request
+    (`CLOSERS`); an answer without `permissions` gives none."""
+    permissions = answer.get("permissions")
+    return isinstance(permissions, dict) and any(permissions.get(name) is True for name in CLOSERS)
 
 
 async def instructed(request: PrecheckRequest) -> bool:
@@ -113,7 +138,7 @@ async def close_check(request: PrecheckRequest) -> PrecheckResult:
         judge(str(params["comment"]))
     repo, number = str(params["repo"]), int(params["number"])
     async with access.client(request) as github:
-        await access.repository(github, repo)
+        found = await access.repository(github, repo)
         try:
             answer = await github.request("GET", f"/repos/{repo}/pulls/{number}")
         except GitHubError as error:
@@ -126,10 +151,13 @@ async def close_check(request: PrecheckRequest) -> PrecheckResult:
         if pull.get("state") != "open":
             raise CheckFailed("rights_denied", message=NOT_OPEN)
         own = opener(pull) == await account_id(github)
+        app = github.bot_id is not None
     if not own:
+        if not app and not may_close(found):
+            raise CheckFailed("rights_denied", message=NOT_PERMITTED)
         if "quote" not in params:
             raise CheckFailed("rights_denied", message=NOT_OWN)
-        if not names(str(params["quote"]), number):
+        if not names(str(params["quote"]), number, repo):
             raise CheckFailed("rights_denied", message=NOT_NAMED)
         if not await instructed(request):
             raise CheckFailed("rights_denied", message=NOT_INSTRUCTED)
