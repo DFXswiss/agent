@@ -395,15 +395,16 @@ def test_short_and_room_are_the_terms_of_the_schedulers_candidate(ops: Ops) -> N
     near = {**fits, "cpus": 2, "cpu_load_pct": 70, "cpu_load_max_pct": 80}
     assert placement.short(candidate(near, waits=True)) is False
     assert placement.short(candidate(near, waits=True, starting=1)) is True
+    now = ops.hub.clock()
     with ops.hub.pool.connection() as connection:
         step = {**fits, "cpu_load_pct": 80 - CPU_STEP_PCT, "cpu_load_max_pct": 80}
-        assert placement.room(connection, candidate(step)) is True
+        assert placement.room(connection, candidate(step), now) is True
         less = {**fits, "cpu_load_pct": 81 - CPU_STEP_PCT, "cpu_load_max_pct": 80}
-        assert placement.room(connection, candidate(less)) is False  # less than one step below the bound
-        assert placement.room(connection, candidate(fits)) is False  # no CPU reported: on its bound
-        assert placement.room(connection, candidate(memory_short)) is False
+        assert placement.room(connection, candidate(less), now) is False  # less than one step below the bound
+        assert placement.room(connection, candidate(fits), now) is False  # no CPU reported: on its bound
+        assert placement.room(connection, candidate(memory_short), now) is False
         tight = {**fits, **CPU_ROOM, "memory_free_mib": placement.CHILD_MIB - 1}
-        assert placement.room(connection, candidate(tight)) is False
+        assert placement.room(connection, candidate(tight), now) is False
 
 
 def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops, moving: None) -> None:
