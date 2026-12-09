@@ -131,7 +131,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 | R-7.5 | [§7 b4](../KONZEPT.md#k-7-b4) | Monitoring systems may run separately but must be technologically consistent. | Same exposition format, label and file conventions; patch for the infrastructure repo prepared, not pushed. | MON | 08 | E2E-17 |
 | R-7.6 | [§7 b5](../KONZEPT.md#k-7-b5) | Relevant metrics are shown in `agent.dfx.swiss`. | | WEB, HUB | 03 §4.11 | E2E-17 |
 | R-7.7 | [§7 b6](../KONZEPT.md#k-7-b6) (optional) | Bottleneck warnings. | **Decided, basic version in v1**: `capacity_low` flag + Grafana alert rule. ADR-018. | HUB, WEB, MON | 03 §4.6.2 | E2E-17 |
-| R-7.8 | [§7 b6](../KONZEPT.md#k-7-b6) (optional) | Capacity-based task distribution. | **Decided, basic version in v1**: deterministic scheduler orders by free capacity. ADR-013. | HUB | 03 §4.6.2 | E2E-38 |
+| R-7.8 | [§7 b6](../KONZEPT.md#k-7-b6) (optional) | Capacity-based task distribution. | **Decided, basic version in v1**: deterministic scheduler; free capacity is a yes-or-no check of the eligibility (room for the session), and among the eligible devices the lowest stored load score wins, the smallest device ID among equal scores (rule E-69). ADR-013, ADR-819. | HUB | 03 §4.6.2 | E2E-38 |
 
 ## R-8 Permissions
 
