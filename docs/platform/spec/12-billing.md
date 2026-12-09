@@ -12,7 +12,8 @@ field says USD.
   runtime; (3) own hardware + DFX model access: tokens, through a limited OpenRouter key per org device (the
   **provider key**, ADR-081 §7), booked from the provider's own figures (§4a); (4) own hardware + own access: free.
 - **Cost class** (ADR-081 §1): `own` (own subscription or API key) and `dfx` (operator subscription, platform access
-  or a provider key). Inside a class the runner falls back by itself; from `own` to `dfx` only with the owner's
+  or a provider key). Inside a class the hub moves a session by itself (ADR-818: the hub decides the model access,
+  the runner carries its order out); from `own` to `dfx` only with the owner's
   setting `fallback.own_to_dfx` or the task's consent, so no charge arises without consent.
 - **Charge**: one booking of tokens or runtime, priced by one price list version.
 - **Cost bearer**: the organization of the session.
