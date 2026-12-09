@@ -7,14 +7,18 @@
   owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the task's model when one is chosen
   for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), then also `model_required: true` (the session runs
   only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
-  parent runs on (`hub.session.model_id`, as the parent's device reported it), as a local child takes its parent's
-  model (`agent_runner.subagents.controller.child_desired`, ADR-631 section 7; not required, and a `model_id` of its
-  `subagent.request` still wins on its device, also after a resume), else the owner's default model. `binding`
-  `{family, model_id}` once
+  parent runs on (`hub.session.model_id`, as the parent's device reported it; not required, ADR-631 section 7), else
+  the owner's default model. `binding` `{family, model_id}` once
   the session is bound (ADR-791: `bound_family`/`bound_model_id`, set by its first transition that reported a model
   access), else the binding of the session it continues after a device failure or a failed attempt (`failover_of`),
-  absent while neither is bound: the runner then serves the session only from that family and on that model, whatever
-  the preferences say. A main session names
+  else - for a child whose parent runs on another device and whose task has no model - its parent's binding as the
+  parent's own device state lists it (ADR-791 section 2: the parent's own, else that of its `failover_of`), absent while
+  none is bound: the runner then serves the session only from that family and on that model, whatever the preferences
+  say. A local child takes its parent's binding on its parent's device instead
+  (`agent_runner.subagents.controller.inherited`). The hub never sees the parameters of a `subagent.request`: a child
+  whose request named a `model_id` keeps that model as a required model on its device, which takes a listed binding to
+  another model as its parent's and drops it (`agent_runner.prompts.resume.requested`, also after a resume), so the
+  child binds itself to its requested model's family at its first resolution. A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
@@ -74,6 +78,18 @@ PARENT_MODEL = (
 )
 """SQL over a session `s`: the model its parent runs on when that parent runs on another device (a child placed
 elsewhere, `agent_hub.operations.remote.ELSEWHERE`), else NULL (module docstring)."""
+BINDING_OF = (
+    "WHEN s.bound_family IS NOT NULL THEN s.bound_family WHEN f.bound_family IS NOT NULL THEN f.bound_family"
+    " WHEN ps.bound_family IS NOT NULL THEN ps.bound_family ELSE pf.bound_family"
+)
+"""The `CASE` branches of the family of `binding` of a session `s` (module docstring): its own, else that of the
+session it continues (`f`, `failover_of`), else - for a child placed on another device than its parent whose task has
+no model (`ps`) - its parent's own, else that of the session its parent continues (`pf`); NULL while none is bound."""
+BINDING_MODEL_OF = (
+    "WHEN s.bound_family IS NOT NULL THEN s.bound_model_id WHEN f.bound_family IS NOT NULL THEN f.bound_model_id"
+    " WHEN ps.bound_family IS NOT NULL THEN ps.bound_model_id ELSE pf.bound_model_id"
+)
+"""The `CASE` branches of the model of that `binding`, from the same session as `BINDING_OF`."""
 
 
 def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | None:
@@ -165,12 +181,14 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
         " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
-        " CASE WHEN s.bound_family IS NOT NULL THEN s.bound_family ELSE f.bound_family END,"
-        " CASE WHEN s.bound_family IS NOT NULL THEN s.bound_model_id ELSE f.bound_model_id END"
+        f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
         " LEFT JOIN hub.session f ON f.id = s.failover_of"
+        " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
+        " AND t.model_id IS NULL"
+        " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
         " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",
         (request.device_id,),

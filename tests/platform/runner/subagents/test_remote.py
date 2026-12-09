@@ -1344,6 +1344,63 @@ def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
     run(rig, body)
 
 
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [
+        (None, PRO),  # no model of its own: the parent's binding the hub lists, over the listed preference
+        (FLASH, FLASH),  # a requested model: the listed binding to another model is its parent's and dropped
+        (PRO, PRO),  # a requested model the listed binding names: the binding stays
+    ],
+)
+def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_requested_a_model(
+    rig: Rig, requested: str | None, expected: str
+) -> None:
+    """ADR-791 section 2 for a child whose parent runs on another device, as a local child
+    (`controller.inherited`): the hub lists the parent's binding as the child's `binding`
+    (`agent_hub.sessions.device_state`); the child starts on that family and model and is bound to them. A `model_id`
+    of its request is one a person chose: the child runs on it and binds itself to it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        child, request = uuid7(), uuid7()
+        params: dict[str, Any] = {"purpose": PURPOSE, "prompt": PROMPT}
+        if requested is not None:
+            params["model_id"] = requested
+        state(found)
+        event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
+        item = main_desired(
+            1,
+            session_id=child,
+            parent_session_id=ELSEWHERE_PARENT,
+            depth=1,
+            model_access_pref="platform",
+            model_id_pref=FLASH,
+            bound_family="openrouter",
+            bound_model_id=PRO,
+        )
+        found.controller.remote.place(item, [remote.ChildPrompt(request, event, None)], known=False)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        await found.service.idle()
+        (created,) = [value for name, value in found.guest.calls if name == "create_session"]
+        assert created["model"]["model_id"] == expected
+        async with env.pool.connection() as conn:
+            row = await (
+                await conn.execute("SELECT bound_family, bound_model_id FROM runner.session WHERE id = %s", (child,))
+            ).fetchone()
+        assert row == ("openrouter", expected)
+        # a resume keeps it so (`resume.child_model`): the requested model, the parent's binding otherwise
+        senv = found.ops.kit.session_env
+        listed = desired_of(senv, await found.stored(child))
+        resumed = await child_model(senv, dataclasses.replace(listed, bound_family="openrouter", bound_model_id=PRO))
+        assert (resumed.model_id_pref if requested else resumed.bound_model_id, resumed.bound_family) == (
+            expected,
+            None if requested == FLASH else "openrouter",
+        )
+
+    run(rig, body)
+
+
 def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None:
     """HOT-31, ADR-641 section 6 for a child whose parent runs on another device: this device has no operation row of
     the request, so the start keeps its `model_id` with the first instruction (`instructions.requested_model`); a

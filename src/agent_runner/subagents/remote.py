@@ -52,7 +52,11 @@ exactly that child.
 
 - `place` starts a listed child that is still `requested` with its request, as `start_child` does for a local child
   (`controller.Subagents.specs`, so its amender takes it, kept until its agent started: `forget_started`), and answers
-  step `accepted` once the start ran.
+  step `accepted` once the start ran. A child whose request named no model and whose task has none starts bound to
+  its parent's family and model (ADR-791 section 2), which the hub lists as its `binding`
+  (`agent_hub.sessions.device_state`), as a local child takes its parent's binding (`controller.inherited`); one whose
+  request named a model starts with that model as a required model and without a listed binding to another model
+  (`prompts.resume.requested`).
 - `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
   the parent (`turns.Turns.hand_over_waiting`), and answers step `accepted` for each, or step `refused` with the code
   of a hand-over that failed for good (a retryable failure is tried again at the next reconcile), or with
@@ -94,6 +98,7 @@ from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import retention as prompt_retention
+from agent_runner.prompts.resume import requested as requested_model
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.events import session_event
@@ -905,11 +910,11 @@ class Remote:
             await self._overdue(item)
             return
         self._forget(item.session_id)
-        desired = item
+        desired = item  # the hub lists the parent's binding for a child without a model of its own (ADR-791 section 2)
         model = found.get("model_id")
         requested = model if isinstance(model, str) and model else None
         if requested is not None:
-            desired = replace(item, model_id_pref=requested, model_required=True)
+            desired = requested_model(item, requested)
         self.c.specs[item.session_id] = ChildSpec(
             operation_id=first.operation_id,
             parent_id=parent_id,

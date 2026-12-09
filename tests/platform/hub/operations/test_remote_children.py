@@ -225,6 +225,44 @@ def test_a_child_on_another_device_runs_on_its_parents_model_unless_its_task_has
     assert "parent_elsewhere" not in local[child]
 
 
+def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has_a_model(
+    ops: Ops, moving: None
+) -> None:
+    """ADR-791 section 2, as a local child (`agent_runner.subagents.controller.inherited`): the child's device lists a
+    child placed there without a binding of its own with its parent's binding - the parent's own, else that of the
+    session the parent continues -, not with a model of its task (a model a person chose) and not on its parent's
+    device (its device binds it itself). The hub never sees the `model_id` of the request: the child's device drops a
+    listed binding to another model for a child that named one (`tests/platform/runner/subagents/test_remote.py`)."""
+    task, parent, _operation, child = _remote_child(ops)
+    _other_task, earlier = ops.session()
+
+    def binding(device: Actor | None = None) -> Any:
+        listed = {item["session_id"]: item for item in _state(ops, device or ops.scene.other_device)["sessions"]}
+        return listed[child].get("binding")
+
+    def bind(session: str, model: str) -> None:
+        ops.desk.execute(
+            "UPDATE hub.session SET bound_family = 'openrouter', bound_model_id = %s WHERE id = %s", model, session
+        )
+
+    assert binding() is None  # nothing bound
+    bind(earlier, "deepseek/deepseek-v4.1-flash-1017")
+    ops.desk.execute("UPDATE hub.session SET failover_of = %s WHERE id = %s", earlier, parent)
+    assert binding() == {"family": "openrouter", "model_id": "deepseek/deepseek-v4.1-flash-1017"}
+    bind(parent, "deepseek/deepseek-v4-pro")
+    assert binding() == {"family": "openrouter", "model_id": "deepseek/deepseek-v4-pro"}
+    ops.desk.execute("UPDATE hub.task SET model_id = 'claude-opus-5-5' WHERE id = %s", task)
+    assert binding() is None  # the task's model: the child binds itself to its family
+    ops.desk.execute("UPDATE hub.task SET model_id = NULL WHERE id = %s", task)
+    # on its parent's device the child is listed with its own binding only
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, child)
+    assert binding(ops.device) is None
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.scene.other_device.id, child)
+    # its own binding wins over its parent's
+    bind(child, "deepseek/deepseek-v4.1-flash-1017")
+    assert binding() == {"family": "openrouter", "model_id": "deepseek/deepseek-v4.1-flash-1017"}
+
+
 def test_a_child_leaves_a_parents_device_without_room_even_when_it_is_not_short(ops: Ops, moving: None) -> None:
     _task, parent = ops.session()
     _capacity(ops, ops.device, children=0.5)

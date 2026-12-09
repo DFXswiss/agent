@@ -3422,9 +3422,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   answers `stopping`. A restarted parent's device pings such an end of the last hour again once it settled, with the
   same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
   (a turn is closed before its ping, so a daemon that stopped between the two sent none). The child's device starts a child listed with `parent_elsewhere` from its listed
-  request, on the model a local child takes (above): the `model_id` of its request, required, else the task's model
-  (its entry's `model_id_pref` with `model_required`), else its parent's, which the hub lists as its `model_id_pref`
-  (the model the parent's device reported for the parent, `agent_hub.sessions.device_state`); it keeps the `model_id`
+  request: the `model_id` of its request, required (a listed `binding` to another model is its parent's and is
+  dropped: the child binds itself to its requested model's family, `prompts.resume.requested`), else the task's model
+  (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
+  its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
+  reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - a local child takes its
+  parent's binding on its parent's device (`subagents.controller.inherited`); it keeps the `model_id`
   of the request with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
   no operation row of the request), so the resumed child keeps its requested model and its model family's week counts
   (HOT-31, ADR-641 §6) as a local child's, and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
