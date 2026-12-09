@@ -2,7 +2,7 @@
 for browsers stay off the bus as in a hub process, `publish` returns at once, one sender thread sends every message in
 order on the hub's bus channel in batches of up to `SEND_BATCH` per connection - as the hub's own bus sender - and a
 batch that cannot be sent is reported while the next one is still sent. One connection and transaction per message
-held the volume gate's live load to about 5 events per second."""
+held the volume gate's live load to about 5 events per second. Every test that sends uses a real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.events.watched import EVENT_FRAME
 from agent_hub.events.watched import FRAMES as WATCHED_FRAMES
-from agent_hub.stream.bus import STREAM_CHANNEL, decode
+from agent_hub.stream.bus import STREAM_CHANNEL, decode, encode
 from agent_hub.stream.publish import Audience, Published
 from tests.platform.hub.conftest import HubDatabase
 
@@ -162,45 +162,45 @@ def test_close_sends_what_is_queued_and_ends_the_sender(director: ModuleType, mi
     assert [message.item.data["scope_seq"] for message in messages] == list(range(director.SEND_BATCH + 10))
 
 
-def test_the_end_of_the_queue_stays_queued_for_the_sender(director: ModuleType) -> None:
-    class Sent:
-        def __init__(self) -> None:
-            self.texts: list[str] = []
-
-        @contextmanager
-        def connection(self) -> Any:
-            yield self
-
-        @contextmanager
-        def cursor(self) -> Any:
-            yield self
-
-        def executemany(self, _query: str, params: list[tuple[str, str]]) -> None:
-            self.texts.extend(text for _channel, text in params)
-
+def unsent(director: ModuleType, pool: ConnectionPool[psycopg.Connection[Any]]) -> Any:
+    """A publisher whose sender thread does not run, so the test calls `send` itself on a queue it fills."""
     publisher = director.BusPublisher.__new__(director.BusPublisher)
-    publisher.pool = Sent()
+    publisher.pool = pool
+    publisher.instance = "web-test-director-test"
     publisher._queue = director.queue.SimpleQueue()
-    for item in ("second", None, "after the end"):
-        publisher._queue.put(item)
-    publisher.send("first")
-    # the batch ends at the end of the queue, which is put back behind what was still queued
-    assert publisher.pool.texts == ["first", "second"]
-    assert [publisher._queue.get_nowait(), publisher._queue.get_nowait()] == ["after the end", None]
+    return publisher
+
+
+def test_the_end_of_the_queue_stays_queued_for_the_sender(director: ModuleType, migrated_db: HubDatabase) -> None:
+    device = uuid.uuid4()
+    with (
+        psycopg.connect(migrated_db.writer_url, autocommit=True) as listener,
+        ConnectionPool(migrated_db.writer_url, min_size=1, max_size=1, open=True) as pool,
+    ):
+        listener.execute(f"LISTEN {STREAM_CHANNEL}")
+        publisher = unsent(director, pool)
+        first, second, after = (encode(publisher.instance, hint(device, index)) for index in range(3))
+        for item in (second, None, after):
+            publisher._queue.put(item)
+        publisher.send(first)
+        # the batch ends at the end of the queue, which is put back behind what was still queued
+        messages = [decode(text) for text in received(listener, 3, timeout=2.0)]
+    assert [message.item.data["scope_seq"] for message in messages] == [0, 1]
+    assert [publisher._queue.get_nowait(), publisher._queue.get_nowait()] == [after, None]
     assert publisher._queue.empty()
 
 
 def test_the_sender_reports_a_lost_batch_with_its_size(
-    director: ModuleType, capsys: pytest.CaptureFixture[str]
+    director: ModuleType, migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    class Broken:
-        def connection(self) -> Any:
-            raise psycopg.OperationalError("no server")
-
-    publisher = director.BusPublisher.__new__(director.BusPublisher)
-    publisher.pool = Broken()
-    publisher.instance = "web-test-director-test"
-    publisher._queue = director.queue.SimpleQueue()
-    publisher._queue.put("second")
-    publisher.send("first")
-    assert "director: 2 bus message(s) could not be sent: no server" in capsys.readouterr().out
+    # a pool whose database does not exist: no connection can be had within its timeout
+    missing = migrated_db.url(
+        migrated_db.writer_role, migrated_db.writer_password, database=f"{migrated_db.name}_missing"
+    )
+    with ConnectionPool(missing, min_size=1, max_size=1, timeout=1.0, open=True) as pool:
+        publisher = unsent(director, pool)
+        device = uuid.uuid4()
+        publisher._queue.put(encode(publisher.instance, hint(device, 1)))
+        publisher.send(encode(publisher.instance, hint(device, 0)))
+    assert "director: 2 bus message(s) could not be sent: " in capsys.readouterr().out
+    assert publisher._queue.empty()
