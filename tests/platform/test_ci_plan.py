@@ -96,7 +96,7 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert capsys.readouterr().out == (
         "targets=tests/platform/test_top.py\nshards=1\nshard_list=[1]\ncover=none\nguest_linux=false\n"
     )
-    # a push to develop runs every suite in full, with the whole gate, whatever it changed
+    # every event but a pull request (a manual run, ADR-854) runs every suite in full, with the whole gate
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, root) == 0
     assert capsys.readouterr().out == (
