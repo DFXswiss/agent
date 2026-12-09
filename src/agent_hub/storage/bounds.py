@@ -53,7 +53,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
             " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire)",
         ),
-        "context_chunk": ("retention", "the chunks of context_object (cascade)"),
+        "context_chunk": (
+            "retention",
+            "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
+            " (0101_context_chunk_autovacuum)",
+        ),
         "context_start_failure": (
             "entity",
             "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
