@@ -2355,6 +2355,12 @@ class WorkVms:
         self.runs[job_id] = run
         return run
 
+    def job_sessions(self) -> set[str]:
+        """The sessions with a job of this daemon still running in one of their work VMs (`runs`: from a job's start
+        until its final state is recorded); the device of a child on another device reports it (ADR-631 section 5,
+        `subagents.remote`)."""
+        return {run.identity.session_id for run in self.runs.values()}
+
     async def _record(
         self, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False, silent: bool = False
     ) -> None:

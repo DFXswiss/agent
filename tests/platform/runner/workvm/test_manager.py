@@ -1766,6 +1766,22 @@ def test_a_subagent_asking_for_the_task_vm_gets_its_own(world: World) -> None:
     assert [row["scope"] for row in rows(world)] == ["session"]
 
 
+def test_the_sessions_with_a_running_job_are_known_until_it_ends(world: World) -> None:
+    """ADR-631 section 5: the device of a child on another device reports whether a job runs for it."""
+    world.scripts["serve"] = (b"line\n", "running", None)
+
+    async def body(vms: WorkVms) -> tuple[set[str], set[str]]:
+        assert vms.job_sessions() == set()
+        await vms.call(None, session(), "workvm_exec", {"command": "serve", "sync": "none"})
+        running = vms.job_sessions()
+        [vm] = await records.live(vms.deps.db)
+        await records.update(vms.deps.db, vm.id, state="stopping")
+        await vms.delete(vm, reason="failed")
+        return running, vms.job_sessions()
+
+    assert world.run(body) == ({SESSION}, set())
+
+
 def test_deleting_a_vm_that_no_longer_runs_drops_its_open_runs(world: World) -> None:
     world.scripts["serve"] = (b"line\n", "running", None)
 
@@ -2551,6 +2567,44 @@ def test_a_leftover_whose_step_failed_is_tried_again_until_it_is_settled(world: 
 
     assert world.run(body) == (False, True)
     assert [row["state"] for row in rows(world)] == ["deleted"]
+
+
+def test_a_leftover_beyond_the_slot_count_whose_step_failed_is_tried_again(world: World) -> None:
+    """HOT-57 and HOT-59 together: the VM of a slot this daemon does not have stays a leftover when its step fails."""
+
+    async def body(vms: WorkVms) -> tuple[bool, list[int]]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+        plain = fewer._take_up
+
+        async def broken_beyond(vm: Any, statuses: Any, held: Any, evidence: Any) -> None:
+            if vm.slot == 1:
+                raise RuntimeError("once")
+            await plain(vm, statuses, held, evidence)
+
+        fewer._take_up = broken_beyond  # type: ignore[method-assign]
+        await fewer.reconcile()
+        return fewer.reconciled, [vm.slot for vm in fewer.left or []]
+
+    assert world.run(body) == (False, [1])
+
+
+def test_whether_a_vm_would_start_looks_at_the_offer_and_the_free_slots(world: World) -> None:
+    """`can_start` (the CI controller's `capacity`): no while the device offers no work VM (here: the boundary does
+    not hold) or every slot is taken."""
+
+    async def body(vms: WorkVms) -> list[bool]:
+        found = [await vms.can_start("standard")]
+        world.boundary = False
+        found.append(await vms.can_start("standard"))
+        world.boundary = True
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # both slots taken
+        found.append(await vms.can_start("standard"))
+        return found
+
+    assert world.run(body) == [True, False, False]
 
 
 def test_a_work_vm_whose_slot_home_is_gone_counts_as_deleted(world: World) -> None:

@@ -51,6 +51,12 @@ every prompt. The chain in the code (develop at 861a62dd):
    the bound model as a required model. The preference, the fallback settings and the task's consent decide only inside
    the family; a session bound to `openrouter` is already on DFX access, so the crossing rule of ADR-081 §1 does not
    hold it back. A new main session of the task after the former ended (not a successor) gets a new binding.
+
+   *Changed 2026-12-09 by ADR-631 section 7 (implementation step 4, #675): for a child whose parent runs on another
+   device, whose task has no model and that has no binding of its own, `binding` names its parent's binding (the
+   parent's own, else that of the session the parent continues), as a local child takes its parent's binding on its
+   parent's device; the child's device drops it for a child whose `subagent.request` named a `model_id`
+   (`prompts.resume.requested`).*
 4. **No access of the family.** A bound session without an access of its family waits like any session on a used-up
    access (ADR-081 §3, a release time, `quota_wait`) or fails `model_access_unavailable`; it is never served from the
    other family. The DFX choice of a wait counts only accesses of the session's family.

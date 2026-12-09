@@ -435,6 +435,33 @@ def test_an_identity_the_hub_or_the_device_cannot_open_is_unread(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_pull_request_not_reported_this_round_keeps_its_row(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The hub does not know the link of the merged pull request; the other pull request of the task is still open
+    (GitHub does not know it yet): it was not reported, so the answer writes nothing for it."""
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub(queued=[{"items": [{"epoch": 1, "tag": TAG, "found": False}]}])
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        first = await opened(r, sid)
+        second = await opened(r, sid, 99, link=(1, "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrk"))
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 1
+        assert [len(sent["items"]) for sent in hub.sent] == [1]
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT operation_id, outcome, task_state FROM runner.pr_outcome WHERE operation_id IN (%s, %s)",
+                (first, second),
+            )
+            found = {str(row[0]): (row[1], row[2]) for row in await cur.fetchall()}
+        assert found == {first: ("merged", "unknown"), second: (None, None)}
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 @pytest.mark.parametrize(
     "failure",
     [

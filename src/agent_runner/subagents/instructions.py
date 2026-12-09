@@ -17,7 +17,8 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
   there its result is the `ceiling_message`: the guest counts the turns of one agent start only, in the transcript
   file it reads (after a resume that followed a `/clear` in the pane it counts from 1 again), and one whose own turn
   wrote no text has no answer of its own, so the message before the next prompt is the best one there is;
-- `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended;
+- `turn_ended` (the state observer, guest `idle`; `model.retry` when it gives up a turn): every accepted instruction
+  of the child whose turn had not ended;
 - `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled.
 
 **Live** instructions are the delivered ones and those whose operation is still `executing` (its executor waits for
@@ -87,22 +88,28 @@ async def add(
     actor_id: str | None,
     created_at: datetime,
     delivered_at: datetime | None = None,
+    requested_model: str | None = None,
 ) -> None:
-    """Record an instruction once (a repeated call keeps the first row)."""
+    """Record an instruction once (a repeated call keeps the first row); `requested_model` is the `model_id` of the
+    request of a child whose parent runs on another device (`remote.Remote._start`, `0079_remote_children`)."""
     await conn.execute(
         "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, actor_id,"
-        " created_at, delivered_at) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (operation_id) DO NOTHING",
-        (operation_id, child_id, parent_id, actor_id, created_at, delivered_at),
+        " created_at, delivered_at, requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (operation_id) DO NOTHING",
+        (operation_id, child_id, parent_id, actor_id, created_at, delivered_at, requested_model),
     )
 
 
 async def requested_model(conn: AsyncConnection[Any], child_id: str) -> str | None:
     """The `model_id` the `subagent.request` that started the child asked for, None without one (or when the
-    operation row is gone)."""
+    operation row is gone): its operation's parameter on the parent's device, or the `requested_model` kept with the
+    first instruction of a child placed here for a parent on another device, which has no operation row here (ADR-631
+    section 7, HOT-31)."""
     cursor = await conn.execute(
-        "SELECT o.params->>'model_id' FROM runner.subagent_instruction i"
-        " JOIN runner.operation o ON o.id = i.operation_id"
-        " WHERE i.child_session_id = %s AND o.type = 'subagent.request' ORDER BY i.created_at LIMIT 1",
+        "SELECT COALESCE(o.params->>'model_id', i.requested_model) FROM runner.subagent_instruction i"
+        " LEFT JOIN runner.operation o ON o.id = i.operation_id"
+        " WHERE i.child_session_id = %s AND (o.type = 'subagent.request' OR i.requested_model IS NOT NULL)"
+        " ORDER BY i.created_at LIMIT 1",
         (child_id,),
     )
     row = await cursor.fetchone()
@@ -141,6 +148,33 @@ async def newest(conn: AsyncConnection[Any], children: list[str]) -> dict[str, I
     return {row["child_session_id"]: Instruction(**row) for row in await cursor.fetchall()}
 
 
+async def newest_delivered(conn: AsyncConnection[Any], children: list[str]) -> dict[str, Instruction]:
+    """The newest handed-over instruction of each of `children` that has one (a child on another device, whose
+    instruction counts as handed over once its device accepted it, ADR-631 section 7)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT DISTINCT ON (i.child_session_id) {COLUMNS} FROM runner.subagent_instruction i"
+        " WHERE i.child_session_id = ANY(%s::uuid[]) AND i.delivered_at IS NOT NULL"
+        " ORDER BY i.child_session_id, i.created_at DESC, i.operation_id DESC",
+        (children,),
+    )
+    return {row["child_session_id"]: Instruction(**row) for row in await cursor.fetchall()}
+
+
+async def open_delivered(conn: AsyncConnection[Any], children: list[str]) -> list[Instruction]:
+    """The handed-over instructions of `children` whose turn has not ended, oldest first per child (a child on another
+    device, ADR-631 section 7: its device may accept a later instruction before this device saw the end of an earlier
+    turn)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {COLUMNS} FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
+        " AND i.delivered_at IS NOT NULL AND i.ended_at IS NULL"
+        " ORDER BY i.child_session_id, i.created_at, i.operation_id",
+        (children,),
+    )
+    return [Instruction(**row) for row in await cursor.fetchall()]
+
+
 async def ended_before_newest(conn: AsyncConnection[Any], children: list[str], since: datetime) -> list[Instruction]:
     """The instructions of `children` whose turn ended at or after `since` and that are not their child's newest one
     (a later instruction followed quickly), oldest first."""
@@ -150,6 +184,17 @@ async def ended_before_newest(conn: AsyncConnection[Any], children: list[str], s
         " AND i.ended_at IS NOT NULL AND i.ended_at >= %s AND EXISTS (SELECT 1 FROM runner.subagent_instruction j"
         " WHERE j.child_session_id = i.child_session_id AND (j.created_at, j.operation_id) > (i.created_at,"
         " i.operation_id)) ORDER BY i.ended_at, i.operation_id",
+        (children, since),
+    )
+    return [Instruction(**row) for row in await cursor.fetchall()]
+
+
+async def ended_since(conn: AsyncConnection[Any], children: list[str], since: datetime) -> list[Instruction]:
+    """The instructions of `children` whose turn ended at or after `since`, oldest end first."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {COLUMNS} FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
+        " AND i.ended_at >= %s ORDER BY i.ended_at, i.operation_id",
         (children, since),
     )
     return [Instruction(**row) for row in await cursor.fetchall()]
@@ -205,9 +250,14 @@ async def ceiling(conn: AsyncConnection[Any], child_id: str, prompt_id: str, tur
     )
 
 
-async def turn_ended(conn: AsyncConnection[Any], child_id: str, at: datetime) -> None:
-    await conn.execute(
-        "UPDATE runner.subagent_instruction SET ended_at = %s WHERE child_session_id = %s AND accepted_at IS NOT NULL"
-        " AND ended_at IS NULL",
+async def turn_ended(conn: AsyncConnection[Any], child_id: str, at: datetime) -> list[tuple[str, int | None]]:
+    """The turn of every accepted instruction of the child whose turn had not ended ended at `at`; `(operation_id,
+    turn_ceiling)` of each, oldest first (for the end mark of a child whose parent runs on another device,
+    `remote.mark_ended`)."""
+    cursor = await conn.execute(
+        "WITH ended AS (UPDATE runner.subagent_instruction SET ended_at = %s WHERE child_session_id = %s"
+        " AND accepted_at IS NOT NULL AND ended_at IS NULL RETURNING operation_id, turn_ceiling, created_at)"
+        " SELECT operation_id::text, turn_ceiling FROM ended ORDER BY created_at, operation_id",
         (at, child_id),
     )
+    return [(str(row[0]), row[1]) for row in await cursor.fetchall()]

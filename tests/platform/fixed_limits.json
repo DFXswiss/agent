@@ -489,6 +489,9 @@
    "LIST_MAX": "page",
    "TRANSITIONS_MAX": "page"
   },
+  "src/agent_hub/operations/remote.py": {
+   "LIST_MAX": "answer"
+  },
   "src/agent_hub/orgs/admit.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -1358,6 +1361,9 @@
    "max_depth": "setting",
    "max_runtime_seconds": "setting",
    "max_total": "setting"
+  },
+  "src/agent_runner/subagents/remote.py": {
+   "MAX_ENDED_AGE": "time"
   },
   "src/agent_runner/subagents/rules.py": {
    "FINAL_TEXT_MAX_BYTES": "size"

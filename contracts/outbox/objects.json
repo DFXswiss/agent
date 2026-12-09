@@ -93,7 +93,7 @@
             },
             "jobs": {
               "type": "boolean",
-              "description": "ADR-631 section 5, only for a child the hub placed on this device for a parent on another device (parent_elsewhere) and only to a hub that lists it so: whether a job runs in one of the child's work VMs; the device sends it with every change, also as the current state again. The hub counts such a child as keeping its task on its device, also while it is idle. Absent: unchanged"
+              "description": "ADR-631 section 5, only for a child the hub placed on this device for a parent on another device (parent_elsewhere) and only to a hub that lists it so: whether a job runs in one of the child's work VMs; the device sends it with every change, also as the current state again. The hub counts such a child as keeping its task on its device until it ends, also while it is idle. Absent: unchanged"
             }
           },
           "required": [
