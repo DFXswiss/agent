@@ -1,10 +1,11 @@
 # ADR-849: A session asks a person for a deploy approval by link – the person confirms on agent.dfx.swiss with a dedicated approval passkey, whose WebAuthn assertion the deploy target verifies itself as an OpenSSH signature
 
-Status: Proposed (2026-12-09)
+Status: Proposed (2026-12-09). Amends [ADR-076](076-situation-view-and-attention-categories.md) §2 rule 3a, §5 and §8
+for the type `deploy.approval_request` (section 3).
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
-- Summary: A session that needs a release of a signed-approval deploy target rolled out requests `deploy.approval_request`; the central executor checks the commit on `main`, reads the target's status, builds the compare and stores a sealed request; the person gets a link, sees every detail and the exact text to be signed on agent.dfx.swiss and confirms with a dedicated approval passkey (ES256, user verification); the WebAuthn challenge is the OpenSSH SSHSIG signed-data blob, so the assertion is wrapped unchanged as a `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature that the target host verifies with `ssh-keygen -Y verify` against its own allowed-signers list; the platform can deliver an approval but never make one; the executor delivers bundle and signature with the owner's sealed delivery credential `deploy_target` and follows the rollout; passkey approvals count as at most one of the target's required approvals
+- Summary: A session that needs a release of a signed-approval deploy target rolled out requests `deploy.approval_request`; the central executor checks the commit on `main`, reads the target's status, builds the compare and stores a sealed request; the person gets a link, sees every detail and the exact text to be signed on agent.dfx.swiss and confirms with a dedicated approval passkey (ES256, user verification); the WebAuthn challenge is the OpenSSH SSHSIG signed-data blob, so the assertion is wrapped unchanged as a `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature that the target host verifies with `ssh-keygen -Y verify` against its own allowed-signers list; for an honestly enrolled key the platform can deliver an approval but never make one (the enrollment residual is stated); after the decision the session requests `deploy.approval_deliver`, which pushes bundle and signature with the owner's sealed delivery credential `deploy_target`, and follows the rollout with `deploy.status`; passkey approvals count as at most one of the target's required approvals
 
 ## Context
 - The owner asked for it: a session that needs a release of a deploy target rolled out sends its person a link; the
@@ -74,10 +75,11 @@ Status: Proposed (2026-12-09)
   (base64url of the signed-data blob), in that order, as the browsers produce it (the WebAuthn "limited verification"
   form). The executor checks the same before delivery, so a browser that writes another form fails with a clear text
   on the platform instead of a refusal on the target.
-- **What the platform can and cannot do.** The private key never leaves the authenticator. The hub, the central
-  executor, the runner devices and every session can carry, store and deliver an approval, never make one: without the
-  authenticator and the person's gesture no signature exists, and the target accepts only what verifies against its own
-  allowed-signers list. The residual of the page that the platform serves is section 2.
+- **What the platform can and cannot do.** The private key never leaves the authenticator. For a key that was enrolled
+  honestly, the hub, the central executor, the runner devices and every session can carry, store and deliver an
+  approval, never make one: without the authenticator and the person's gesture no signature exists, and the target
+  accepts only what verifies against its own allowed-signers list. Two residuals remain, both stated in section 2: the
+  page that the platform serves at approval, and the page that shows the key at enrollment.
 - **Rejected:** an SSH approval key sealed under the passkey's PRF output ([ADR-006](006-passkey-prf-key-management.md))
   and opened in the browser to sign with `ssh-keygen`'s format. The key would exist in the memory of a page the platform
   serves, so a compromised hub could serve a page that takes it, and from then on approve anything without the person.
@@ -100,10 +102,33 @@ challenge off as a sign-in. The authenticator shows the person no content, only 
 - **The commit must be on `main` of the target repository**, checked by the executor against GitHub before anything is
   shown or sent (section 3), and again by the target, which takes only bundles of `main`.
 
+**The enrollment residual.** The allowed-signers line and its fingerprint (section 5) are shown by a page the hub
+serves. A compromised hub at enrollment can show the line of a key it holds itself instead of the person's passkey;
+once the operators install that line, the hub makes approvals under the person's principal without the authenticator
+or the person. Platform passkeys offer no source the hub does not serve: their managers show no public key, and they
+mostly give no attestation a target could check. So for this residual "the platform can never make an approval" does
+not hold. What answers it:
+
+- **T3 again:** such a key is a passkey key (`sk-ecdsa-sha2-nistp256@openssh.com`), so it counts as at most one
+  approval, and the other one still comes from an approver device outside the platform. A compromised hub can add one
+  approval, never deploy alone, also with a substituted key.
+- **The fingerprint is compared outside the platform** (section 5), which catches a substitution only when the person
+  reads the fingerprint on a device and at a time where the hub is not yet compromised; this narrows the window, it does
+  not close it.
+- **The target's own record** names the principal of every approval it holds; operators who see a passkey approval the
+  person does not know of remove the line (T4).
+
 ### 3. Operations
-Two operation types, executed by the central executor ([ADR-538](538-a-runner-is-only-hardware.md) §4; the hub routes
-them there like `dfx.debug`), and one person action on the approval page. Neither the delivery credential nor any of its
-values (section 4) reaches a session, a VM, an event, a log line or an audit row.
+Three operation types, each short, executed by the central executor ([ADR-538](538-a-runner-is-only-hardware.md) §4;
+the hub routes them there like `dfx.debug`), and one person action on the approval page between them. No operation
+stays open while a person decides, and none runs longer than the 10 minutes of a waiting `deploy.status`.
+
+**Which values of the record leave the executor.** `host`, `host_key`, `ssh_key`, `access_client_id`,
+`access_client_secret` and `template` (section 4) never leave the central executor: no session, VM, event, log line or
+audit row carries them. Three values are needed to show and to sign an approval and travel in the sealed request
+(`deploy.request` below, sealed under the workgroup key, so readable by the readers of the workgroup and never by the
+hub): `repository`, `namespace` and the approval **text** rendered from the template (the four lines, not the
+template). The session's results name the `repository` as well; the audit names none of the three.
 
 **`deploy.approval_request` `{target, commit_sha, approver?, note?}`** – class `merge` (ADR-524 §7: releasing to
 production belongs with merging). `target` names a target of the owner's `deploy_target` records by its label
@@ -137,16 +162,29 @@ request for the same commit and person is the same request, `duplicate` answers 
   `{branch}` = `main`, `{commit}`; the result must be the target's fixed four lines, at most 1024 bytes, printable
   ASCII), computes the signed-data blob and stores the request sealed under the workgroup key as an event of the task
   (`deploy.request`: `{request_id, operation_id, target, repository, commit_sha, deployed_sha, compare, status, namespace,
-  text, blob_sha256, approver, note, expires}`), so the hub sees its metadata only (§5). The request expires after
-  24 h.
-- **Notification: `human.approval`'s path, not a second mechanism.** The task enters the attention category
-  `needs_decision/approval` with the request as its `ref`; the approver gets the existing notification. The situation
-  view and the chat show, in place of approve and decline, one action "Review and approve" that opens the approval
-  page (`/approve/<request_id>`); decline stays where it is.
-- **The session's answer** is `pending` with `waiting: approval`, the link and the expiry; the session ends its turn
-  (it does not poll). The operation stays open until the decision; its final result wakes the session with an
-  instruction from the platform (not a person) naming the finished operation, as the drivers of working modes do
-  (18-working-modes.md).
+  text, blob_sha256, approver, note, expires}`), so the hub sees its metadata only (§5). The registration carries, as
+  plaintext metadata the hub needs, `request_id`, `approver_id` and `expires` (as `person.request` carries its
+  `assignee_id`). The request expires after 24 h.
+- **The session's answer** ends the operation: `succeeded` with `{request_id, url, expires, deployed_sha}` once the
+  sealed request is stored. The session ends its turn; it does not poll.
+
+**Notification – an amendment of [ADR-076](076-situation-view-and-attention-categories.md) for this type.** The rules of
+ADR-076 match `human.approval` only, so this decision amends three of them for `deploy.approval_request`:
+
+- **§2 rule 3a:** the newest operation of the ended turn that matters may also be a `deploy.approval_request` that
+  `succeeded` and whose request is open (not decided, not expired) → `needs_decision/approval` (ref: the operation; the
+  record names the request).
+- **§5:** for such a record `task.attention` goes to the request's `approver_id` while that person reads the workgroup,
+  and to the task owner only when the owner is the approver; the "once per occasion" rule is unchanged.
+- **§8:** for such a record the view does not offer approve / decline as a prompt `Approved.` / `Declined.`. It offers
+  "Review and approve", which opens the approval page (`/approve/<request_id>`), and "Decline", which writes the
+  `deploy.decision` below; both only to the approver.
+
+**After the decision** the hub writes one continuation instruction for the task's main session, from the platform (not
+a person), as for the drivers of working modes ([18-working-modes.md](../spec/18-working-modes.md)). It names only the
+request ID and the decision, and says what to do next: `deploy.approval_deliver` after an approval, nothing after a
+decline (the reason is in the sealed decision). Like every prompt it moves the task out of `needs_decision` (ADR-076
+§2). An expired request moves the record out of `needs_decision` at its expiry and writes no instruction.
 
 **The approval page** (web client, signed in as the approver; another person gets `forbidden`). It opens the sealed
 request and shows: target label and repository, branch `main`, the **full** new commit and the deployed commit, the
@@ -161,50 +199,62 @@ with its namespace. It recomputes the blob from that text and refuses to continu
 - **Decline**, with an optional reason (≤ 500 characters): `deploy.decision` `{request_id, decision: "declined",
   reason?}`. Declining needs no passkey. It is recorded and ends the request.
 
-A decision on an expired or already decided request is refused (`409 event_conflict`). Only the approver's first
-decision counts.
+The hub accepts `deploy.decision` only from the request's `approver_id`, only while the request is open, and only once
+(the request's state is metadata of the registration). A decision on an expired or already decided request is refused
+with the new code `request_closed` (409, "the approval request is already decided or has expired"; the client shows the
+request's state and sends nothing again). It is not `event_conflict`, whose handling, a new event ID, would send a
+second decision. Step 6 adds `request_closed` to `contracts/enums/error-codes.json` and its row to
+[15-prerequisites.md](../spec/15-prerequisites.md) (class `input`, handling: the page shows the decided or expired
+request).
 
-**Delivery – the completion of `deploy.approval_request`.** On an approved decision the executor, still in the same
-operation:
+**`deploy.approval_deliver` `{request_id}`** – class `merge`, requested by the session after the continuation
+instruction. Dedupe field: request_id; window 24 h. The same access check as the request; the request must be approved
+(`params_invalid` otherwise, naming its state). The executor:
 
-1. re-checks the access of the request and that `main` still contains the commit;
+1. re-checks that `main` still contains the commit and that the target still deploys the `deployed_sha` of the request
+   or an ancestor of the commit (otherwise `params_invalid`: "ask for a new approval");
 2. checks the signature form before delivery (section 1: type, public key = the approver's registered approval key,
    namespace, flags `0x01` and `0x04` set and `0x80` clear, RP ID hash, origin = the platform's origin, the
    `clientDataJSON` prefix and challenge = the stored blob) and verifies the P-256 signature itself; a failure is
    `params_invalid` with its reason and nothing is delivered;
-3. builds a Git bundle from the deployed commit (exclusive) to the approved commit with the owner's GitHub identity
-   (the code path of `github.bundle`);
+3. builds the **bundle** the target takes: it fetches the approved commit with the Git fetch of `github.bundle`
+   (`gitwire`, the owner's identity), which returns its whole history, into a scratch repository of its own; from it
+   `git bundle create` writes a bundle with the target's deployed commit as its only prerequisite and the one ref
+   `refs/heads/main` at the approved commit. At most 512 MiB (the limit of `github.bundle`), otherwise
+   `params_invalid` naming the size. The bundle never enters a session's workspace or a VM and is deleted after the
+   push;
 4. pushes the bundle and the armored signature through the intake account, using exactly the forced-command interface
-   of the target (bundle, signature, status), and reports the target's answer: accepted with `n of m` approvals, or
-   refused with the target's reason (printable ASCII, bounded, every value of the record replaced by `[hidden]`);
-5. when the target holds enough approvals, follows the rollout with the status query every 30 s for at most 20 minutes:
-   `rolled_out` when the deployed commit equals the approved one, `failed` with the target's reason, or
-   `still_rolling` at the end of the wait with the last status. When approvals are still missing, the result says so
-   (`waiting_for_approvals`, `n of m`) and names that the other approver signs on their own device.
+   of the target (bundle, signature, status), and answers the target's word: accepted with `n of m` approvals, or
+   refused with the target's reason (printable ASCII, bounded, every value of the record replaced by `[hidden]`).
 
-Result: `{request_id, target, commit_sha, deployed_sha, decision, delivered, approvals: {n, m}, rollout:
-"rolled_out"|"failed"|"still_rolling"|"waiting_for_approvals"|null, reason, previous_deployed_sha}`. A declined request
-ends `succeeded` with `decision: "declined"` and the reason; an expired one ends `expired`. Retries: steps 1–3 are
-retryable; a repeated push of step 4 adds nothing on the target (it counts distinct principals per commit), so a lost
-answer is retried once and then read with the status query; the following of step 5 never pushes again.
+Result: `{request_id, target, repository, commit_sha, delivered, approvals: {n, m}, reason}`. When approvals are still
+missing it says that the other approver signs on their own device. Steps 1–3 are retryable. `deploy.approval_deliver`
+joins `INTERRUPTED_ACTIONS` ("deliver the approval", as the deploys of ADR-524 §6): found `executing` after a restart, or
+with a lost answer to the push, it ends `timeout` without a retry, and the message says to read `deploy.status` first.
+A drain holds it like every executor, and it never runs longer than the push.
 
-**`deploy.status` `{target}`** – class `read`, the same access check: the target's status (deployed commit, dirty
-marks, approvals per pending commit with `n of m`, rollout state) for a session that wants to look before it asks. No
-dedupe.
+**`deploy.status` `{target, commit_sha?, wait_seconds?}`** – class `read`, the same access check, no dedupe: the
+target's status (deployed commit, dirty marks, approvals per pending commit with `n of m`, rollout state). With
+`commit_sha` and `wait_seconds` (0–600) it waits, querying every 30 s, until the deployed commit is `commit_sha`
+(`rollout: "rolled_out"`) or the target reports the rollout failed (`"failed"` with its reason), and otherwise answers
+the last state at the end of the wait (`"rolling"` or `"waiting_for_approvals"`). It changes nothing outside, so a
+restart retries it. The session follows the rollout with it after the delivery.
 
-**Audit.** Every request that passed the access check writes the audit item `deploy.approval` (target kind
-`credential`, target the `deploy_target` record): `{operation_id, request_id, requester_id, approver_id, commit_sha,
-deployed_sha, decision, key_fingerprint, approvals_n, approvals_m, rollout, result}` – who asked (the owner, whose
-instruction it was), who confirmed or declined, which commit on which target (the record), the SHA-256 fingerprint of
-the approval key and the outcome. Never the signature, the template, the host, the repository name, the SSH key or the
-Access token; the audit chain takes no free text, so neither the decline reason nor the note.
+**Audit.** The executor writes the audit item `deploy.approval` (target kind `credential`, target the `deploy_target`
+record) for every `deploy.approval_request` and `deploy.approval_deliver` that passed the access check:
+`{operation_id, kind: request|deliver, request_id, requester_id, approver_id, commit_sha, deployed_sha,
+key_fingerprint, approvals_n, approvals_m, result}`. The hub writes `deploy.decision` `{request_id, approver_id,
+decision}` when it accepts a decision. Together they name who asked (the owner, whose instruction it was), who
+confirmed or declined, which commit on which target (the record), the SHA-256 fingerprint of the approval key and the
+outcome. Never the signature, the template, the host, the repository name, the SSH key or the Access token; the audit
+chain takes no free text, so neither the decline reason nor the note.
 
-**Rights profiles.** `deploy.approval_request` is class `merge`: the built-in role `merge` and sessions without a
-profile may request it; `development`, `review`, `security` and `read_only` may not (`rights_denied`, ADR-094 §3).
-`deploy.status` is class `read`.
+**Rights profiles.** `deploy.approval_request` and `deploy.approval_deliver` are class `merge`: the built-in role
+`merge` and sessions without a profile may request them; `development`, `review`, `security` and `read_only` may not
+(`rights_denied`, ADR-094 §3). `deploy.status` is class `read`.
 
-**What a session sees.** The pending answer with the link and expiry; then the final result above. Never the approval
-text's namespace or template values beyond what the result names, never the signature.
+**What a session sees.** The request's result with the link and the expiry, the continuation instruction with the
+decision, the delivery's result and the status. Never the namespace, the approval text or the signature.
 
 ### 4. The delivery credential `deploy_target`
 - A new credential kind `deploy_target`, **one record per target** (several per user, each with its record ID, like
@@ -238,8 +288,9 @@ text's namespace or template values beyond what the result names, never the sign
 - The page then shows the **allowed-signers line** for the target's operators – `<principal>
   namespaces="<namespace>" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>`, the principal and namespace left for
   the operators to fill – and the key's SHA-256 fingerprint. The operators install it by hand on the target host after
-  comparing the fingerprint with the person on a channel outside the platform (the hub serves the page that shows the
-  line). **The platform never writes a target's allowed-signers list.**
+  comparing the fingerprint with the person on a channel outside the platform. The hub serves the page that shows the
+  line, so this comparison narrows but does not close the enrollment residual of section 2. **The platform never
+  writes a target's allowed-signers list.**
 - Deleting the approval credential is possible at any time; the page says that the line must also be removed from
   every target, because the platform cannot do it.
 
@@ -280,16 +331,21 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    `tests/platform/runner/deployapproval/test_client.py` against a fake intake (an SSH server with a forced command,
    started by the test).
 5. **`deploy.approval_request` and `deploy.status`**: contracts in `contracts/ops/`, classes, pre-checks, the GitHub
-   checks, compare, sealed `deploy.request`, `needs_decision/approval` with the link, rows of 15-prerequisites.md for
-   every new refusal. Tests: `tests/platform/runner/deployapproval/test_request.py`;
-   `tests/platform/test_prerequisites.py` stays green.
-6. **Approval page and `deploy.decision`** (web client, hub event kind): the page, the blob check, the ceremony,
-   decline. Tests: `web/e2e/deploy-approval.spec.ts` with the Chromium virtual authenticator,
-   `web/tests/core/deploy/page.test.ts`, and a hub test of the event (only the approver, only once, not after expiry)
-   next to the existing event tests.
-7. **Delivery and rollout following**: the completion of section 3 with retries, the result and the audit item
-   `deploy.approval`. Tests: `tests/platform/runner/deployapproval/test_delivery.py` against the fake intake of step 4,
-   which verifies with `ssh-keygen -Y verify` and counts principals as T3 says.
+   checks, compare, sealed `deploy.request` with its registration metadata, the waiting `deploy.status`, the
+   amendment of ADR-076 (rule 3a, `task.attention` to the approver), rows of 15-prerequisites.md for every new refusal.
+   Tests: `tests/platform/runner/deployapproval/test_request.py`, `tests/platform/runner/deployapproval/test_status.py`,
+   a hub test of the attention derivation next to the existing ones; `tests/platform/test_prerequisites.py` stays
+   green.
+6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check,
+   the ceremony, decline, the view's actions of the amended ADR-076 §8, `request_closed` with its enum entry and its
+   row, the continuation instruction. Tests: `web/e2e/deploy-approval.spec.ts` with the Chromium virtual
+   authenticator, `web/tests/core/deploy/page.test.ts`, and a hub test of the event (only the approver, only once,
+   `request_closed` after a decision and after expiry, one continuation instruction) next to the existing event tests.
+7. **`deploy.approval_deliver`**: the bundle with its one prerequisite and ref, the push, `INTERRUPTED_ACTIONS`, the
+   result and the audit items. Tests: `tests/platform/runner/deployapproval/test_delivery.py` against the fake intake
+   of step 4, which verifies with `ssh-keygen -Y verify`, counts principals as T3 says and checks the bundle
+   (`git bundle verify` against a repository at the deployed commit, the one ref `refs/heads/main`); a delivery found
+   `executing` at a restart ends `timeout` without a second push.
 8. **Spec and guide**: 03-api.md (types, events), 04-crypto.md (what the hub sees), the operation list of the guide and
    `agent-parity.md`. Tests: `tests/platform/test_docs.py`, `tests/platform/test_konzept.py`.
 
@@ -303,8 +359,9 @@ Each is answered with yes or no; this decision assumes yes for all three.
 ## Consequences
 - A person approves a rollout from any browser where their approval passkey is available, without a terminal, an SSH
   key or a Cloudflare login; the rollout follows without manual steps once the target holds enough approvals.
-- The platform can deliver and display approvals but not make them; a compromised platform can at most trick a person
-  into one approval per gesture, and with T3 that alone never deploys.
+- For an honestly enrolled key the platform can deliver and display approvals but not make them; a compromised
+  platform can at most trick a person into one approval per gesture, or, by substituting the key at enrollment, make
+  approvals under that person's principal. With T3 neither alone ever deploys.
 - The hub learns from metadata and the audit that a target of a user exists (record ID), when which commit was
   requested, approved or declined by whom, and the outcome; not the repository, the host or the template.
 - Synced passkeys bring the approval key to every device of the person's passkey provider; that is the provider's
