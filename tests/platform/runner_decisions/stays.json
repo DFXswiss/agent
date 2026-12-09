@@ -149,7 +149,7 @@
     "agent_runner.prompts.deliver": {
       "BACKOFF_MAX_S": "SE-29",
       "BACKOFF_MIN_S": "SE-29",
-      "Deliverer._backoff": "SE-29",
+      "Deliverer.backoff": "SE-29",
       "PERIOD_S": "SE-29",
       "REFRESH_TIMEOUT_S": "SE-29",
       "TYPED_RETRY_S": "SE-29"

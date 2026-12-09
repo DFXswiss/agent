@@ -34,6 +34,7 @@ def test_the_tool_prints_the_task_facts_of_the_shared_fixture() -> None:
         "device_id": main["device_id"],
         "vm_id": main["vm_id"],
         "model_id": main["model_id"],
+        "binding": None,  # the shared fixture names no binding (ADR-791)
     }
     assert tasks.device_failure(main) is None
 

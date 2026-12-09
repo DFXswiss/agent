@@ -144,7 +144,8 @@
       "JOURNAL_MARGIN_S": "transport",
       "JOURNAL_WAIT_MAX_S": "transport",
       "ORCHESTRATOR_TIMEOUT_S": "transport",
-      "RESTORE_CREATE_TIMEOUT_S": "transport"
+      "RESTORE_CREATE_TIMEOUT_S": "transport",
+      "TELEGRAM_MARGIN_S": "transport"
     },
     "agent_runner.hardware": {
       "PROFILER_TIMEOUT_S": "transport"
@@ -313,6 +314,14 @@
       "EARLY_BEAT_S": "transport",
       "OPEN_TIMEOUT_S": "transport",
       "STABLE_S": "transport"
+    },
+    "agent_runner.telegram.bridge": {
+      "POLL_TIMEOUT_S": "transport"
+    },
+    "agent_runner.telegram.client": {
+      "MAX_POLL_TIMEOUT_S": "bound",
+      "POLL_MARGIN_S": "transport",
+      "TIMEOUT_S": "transport"
     },
     "agent_runner.terminal.requests": {
       "POLL_SECONDS": "transport"

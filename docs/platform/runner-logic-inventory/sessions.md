@@ -487,8 +487,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-29  Retries of a prompt hand-over to the guest
-- where: `src/agent_runner/prompts/deliver.py` `Deliverer._backoff` (278), `_head` (596-602), `_guest_refused` (877), `loop` (1065)
-- names: agent_runner.prompts.deliver:Deliverer._backoff, agent_runner.prompts.deliver:Deliverer._guest_refused, agent_runner.prompts.deliver:BACKOFF_MIN_S, agent_runner.prompts.deliver:BACKOFF_MAX_S, agent_runner.prompts.deliver:TYPED_RETRY_S, agent_runner.prompts.deliver:PERIOD_S, agent_runner.prompts.deliver:REFRESH_TIMEOUT_S, agent_runner.prompts.deliver:GUEST_REFUSED
+- where: `src/agent_runner/prompts/deliver.py` `Deliverer.backoff` (261, renamed by develop #706, which also calls it from `telegram.inbound`), `_head` (596-602), `_guest_refused` (877), `loop` (1065)
+- names: agent_runner.prompts.deliver:Deliverer.backoff, agent_runner.prompts.deliver:Deliverer._guest_refused, agent_runner.prompts.deliver:BACKOFF_MIN_S, agent_runner.prompts.deliver:BACKOFF_MAX_S, agent_runner.prompts.deliver:TYPED_RETRY_S, agent_runner.prompts.deliver:PERIOD_S, agent_runner.prompts.deliver:REFRESH_TIMEOUT_S, agent_runner.prompts.deliver:GUEST_REFUSED
 - kind: retry-policy, fallback
 - decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result) and what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`).
 - inputs: guest answers, row ages, the session's backoff state in memory.
