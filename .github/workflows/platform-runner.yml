@@ -34,6 +34,13 @@
 # A fork's pull request runs here on GitHub-hosted runners, with the read-only token of `permissions` below and no
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
 # review gate.
+#
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a release pull
+# request, which runs here as before) is held until that status is `success`, whatever its label; then the
+# job `review 1` answers `delegated`, the shards, the guest tests and the docs job are skipped and `combine` passes
+# without them, since the platform ran the same suite. Only a
+# head of this repository's own branches is delegated; a fork's head is tested here, and the platform CI never runs
+# a pull request a person opened (spec 16 D-12).
 name: platform-runner
 
 # staging and main are the branches of the STG and production environments (ADR-758): their release pull requests and
@@ -44,13 +51,14 @@ on:
   push:
     branches: [develop, staging, main]
 
-# actions, pull-requests and issues: the job `review 1` reads whether the release workflow is active, the pull request
-# and its comments
+# actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull
+# request, its comments and the head's commit statuses (ADR-817)
 permissions:
   contents: read
   actions: read
   pull-requests: read
   issues: read
+  statuses: read
 
 # one group per workflow and pull request (a push: per branch): a newer head cancels the run of the older one
 concurrency:
@@ -150,6 +158,8 @@ jobs:
     timeout-minutes: 3
     outputs:
       released: ${{ steps.gate.outputs.released }}
+      # `true`: the platform CI passed this head (ADR-817)
+      delegated: ${{ steps.gate.outputs.delegated }}
     steps:
       - name: Sources of the review hold (default branch)
         if: github.event_name == 'pull_request'
@@ -197,9 +207,12 @@ jobs:
     # shard count can be lowered to what the measurements allow. A held run skips the shards (ADR-823). A pull
     # request runs the targets of `plan` in its shard count, a push all of tests/platform in nineteen. The image is
     # pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
-    # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages.
+    # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages. A head the platform CI
+    # passed skips the shards (ADR-817).
     needs: [review-1, scope, plan]
-    if: needs.review-1.outputs.released == 'true' && needs.scope.outputs.code != 'false'
+    if: >-
+      needs.review-1.outputs.released == 'true' && needs.scope.outputs.code != 'false'
+      && needs.review-1.outputs.delegated != 'true'
     name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -286,11 +299,11 @@ jobs:
   guest-linux:
     # a held run skips it (ADR-823); when the job `review 1` could not decide, it runs with `held` and fails at once;
     # documentation alone skips it, and so does a code change `plan` answered `false` for (a failed `plan` answers
-    # nothing, and then it runs)
+    # nothing, and then it runs); a head the platform CI passed skips it (ADR-817)
     needs: [review-1, scope, plan]
     if: >-
       ${{ !cancelled() && needs.review-1.outputs.released != 'false' && needs.scope.outputs.code != 'false'
-      && needs.plan.outputs.guest_linux != 'false' }}
+      && needs.plan.outputs.guest_linux != 'false' && needs.review-1.outputs.delegated != 'true' }}
     uses: ./.github/workflows/platform-guest-linux.yml
     with:
       held: ${{ needs.review-1.result != 'success' }}
@@ -300,9 +313,11 @@ jobs:
     # key model, text rules, the repository's rules) and the test files `scope` found that name a changed file (at most
     # 15, and no product module, test helper or conftest.py naming it, else the shards run; on 4 December 388 of the 463
     # Markdown files under docs/platform took this path), without coverage. A held run skips it (ADR-823); when the
-    # job `review 1` could not decide, it runs and fails at once.
+    # job `review 1` could not decide, it runs and fails at once. A head the platform CI passed skips it (ADR-817).
     needs: [review-1, scope]
-    if: ${{ !cancelled() && needs.review-1.outputs.released != 'false' && needs.scope.outputs.code == 'false' }}
+    if: >-
+      ${{ !cancelled() && needs.review-1.outputs.released != 'false' && needs.scope.outputs.code == 'false'
+      && needs.review-1.outputs.delegated != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 9
     services:
@@ -375,14 +390,20 @@ jobs:
         run: |
           echo "scope: ${{ needs.scope.result }}"
           exit 1
+      - name: The platform CI passed this head
+        if: needs.review-1.outputs.delegated == 'true'
+        run: echo "The platform CI ran the platform suite of this head and passed it (agent/ci success, ADR-817)."
       - name: Documentation only, its tests passed
-        if: needs.scope.outputs.code == 'false' && needs.docs.result != 'success'
+        if: >-
+          needs.scope.outputs.code == 'false' && needs.review-1.outputs.delegated != 'true'
+          && needs.docs.result != 'success'
         run: |
           echo "docs: ${{ needs.docs.result }}"
           exit 1
       - name: The plan, every shard and the guest tests passed (a skip of the guest tests only where plan left them out)
         if: >-
-          needs.scope.outputs.code != 'false' && (needs.plan.result != 'success' || needs.runner.result != 'success'
+          needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
+          && (needs.plan.result != 'success' || needs.runner.result != 'success'
           || (needs.guest-linux.result != 'success'
           && (needs.guest-linux.result != 'skipped' || needs.plan.outputs.guest_linux != 'false')))
         run: |
@@ -390,30 +411,30 @@ jobs:
           echo "guest-linux: ${{ needs.guest-linux.result }} (selected: ${{ needs.plan.outputs.guest_linux }})"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.scope.outputs.code != 'false'
+        if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: needs.scope.outputs.code != 'false'
+        if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
         with:
           python-version: "3.12"
       - run: pip install "coverage>=7.10.7"
-        if: needs.scope.outputs.code != 'false'
+        if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.scope.outputs.code != 'false'
+        if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
         with:
           pattern: coverage-*
           merge-multiple: true
       - run: coverage combine --rcfile=.coveragerc-platform .
-        if: needs.scope.outputs.code != 'false'
+        if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
       # the whole gate on a push and for a change the selection cannot narrow (COVER empty); on a pull request the gate
       # of the modules it changed (`none`: it changed none), each of which must be in the data of this run: a changed
       # module the data does not name fails here instead of dropping out of the report
       - name: Every changed module is in the coverage data
-        if: needs.scope.outputs.code != 'false'
+        if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
         run: python scripts/ci_plan.py measured
       - name: Coverage gate
-        if: needs.scope.outputs.code != 'false'
+        if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
         run: |
           if [ "$COVER" = none ]; then echo "the pull request changed no platform module: nothing to gate"; exit 0; fi
           coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"}

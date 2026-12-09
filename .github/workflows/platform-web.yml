@@ -8,6 +8,9 @@
 # label `CI`, is ready for review, or has the defect-free Review 1 comment of its head (which sets the label);
 # otherwise it is skipped - not started, so never failed or cancelled by the hold - and platform-review-hold re-runs
 # the held run once the trigger is met.
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head or
+# a release pull request) is held until that status is `success`, whatever its label; then the job `review 1` answers
+# `delegated` and `web` passes without its steps: the platform ran the web client's checks.
 name: platform-web
 
 # A pull request runs it only when it touches what the web client's checks read: the web client, the contracts it
@@ -26,13 +29,14 @@ on:
   push:
     branches: [develop, staging, main]
 
-# actions, pull-requests and issues: the job `review 1` reads whether the release workflow is active, the pull request
-# and its comments
+# actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull
+# request, its comments and the head's commit statuses (ADR-817)
 permissions:
   contents: read
   actions: read
   pull-requests: read
   issues: read
+  statuses: read
 
 # one group per workflow and pull request (a push: per branch): a newer head cancels the run of the older one
 concurrency:
@@ -49,6 +53,8 @@ jobs:
     timeout-minutes: 3
     outputs:
       released: ${{ steps.gate.outputs.released }}
+      # `true`: the platform CI passed this head (ADR-817)
+      delegated: ${{ steps.gate.outputs.delegated }}
     steps:
       - name: Sources of the review hold (default branch)
         if: github.event_name == 'pull_request'
@@ -105,17 +111,29 @@ jobs:
         run: |
           echo "::error title=review 1::the job review 1 could not decide whether the heavy CI starts"
           exit 1
+      - name: The platform CI passed this head
+        if: needs.review-1.outputs.delegated == 'true'
+        working-directory: .
+        run: echo "The platform CI ran the web client's checks of this head and passed them (agent/ci success, ADR-817)."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.review-1.outputs.delegated != 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.review-1.outputs.delegated != 'true'
         with:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run build:check
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run lint
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run typecheck
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run test:coverage
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run build
+        if: needs.review-1.outputs.delegated != 'true'
