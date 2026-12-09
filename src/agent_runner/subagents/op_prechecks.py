@@ -4,7 +4,8 @@
 
 Before the registration the runner checks the subagent limits of the platform (`limits.current`, the section `limits`
 of the last desired state; 0 = no limit) with what it knows: the depth of the requesting session, and the children of
-the task on this device in total - sessions with `depth` > 0 plus accepted requests whose child has not started yet.
+the task on this device in total - sessions with `depth` > 0, the children the hub placed on another device
+(`runner.remote_child`, ADR-631 section 7) and accepted requests whose child has neither row yet (`store.counts`).
 How many run at once is no fixed number (ADR-075 addendum 2), and a child is never refused because its parent's VM is
 full (HOT-32: it takes another VM of the workgroup, ADR-075 addendum 9). Without the section (an older hub) the depth
 and total checks are left to the hub. On a VM whose guest is older than ADR-088 (`guest_features`) a child deeper than

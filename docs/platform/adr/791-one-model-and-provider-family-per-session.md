@@ -37,7 +37,7 @@ every prompt. The chain in the code (develop at 861a62dd):
 2. **The binding.** The first resolution of a session binds it to the family of the access it chose and to the model
    it chose (none: the family's default, Claude Code's own model): `runner.session.bound_family`/`bound_model_id`
    (runner migration `0078_session_model_binding`). The hub binds the session from its first transition that reports a
-   model access (`hub.session.bound_family`/`bound_model_id`, hub migration `0100_session_model_binding`); the trigger
+   model access (`hub.session.bound_family`/`bound_model_id`, hub migration `0101_session_model_binding`); the trigger
    `session_binding_fixed` refuses every change. A subagent is a session of its own with its own binding: one that names
    no model and runs no task's model takes its parent's binding (family and model: the parent's binding on the device,
    else the hub's; `subagents.controller.inherited`), so a task never mixes families without a model someone chose;
@@ -51,6 +51,12 @@ every prompt. The chain in the code (develop at 861a62dd):
    the bound model as a required model. The preference, the fallback settings and the task's consent decide only inside
    the family; a session bound to `openrouter` is already on DFX access, so the crossing rule of ADR-081 §1 does not
    hold it back. A new main session of the task after the former ended (not a successor) gets a new binding.
+
+   *Changed 2026-12-09 by ADR-631 section 7 (implementation step 4, #675): for a child whose parent runs on another
+   device, whose task has no model and that has no binding of its own, `binding` names its parent's binding (the
+   parent's own, else that of the session the parent continues), as a local child takes its parent's binding on its
+   parent's device; the child's device drops it for a child whose `subagent.request` named a `model_id`
+   (`prompts.resume.requested`).*
 4. **No access of the family.** A bound session without an access of its family waits like any session on a used-up
    access (ADR-081 §3, a release time, `quota_wait`) or fails `model_access_unavailable`; it is never served from the
    other family. The DFX choice of a wait counts only accesses of the session's family.
@@ -76,12 +82,12 @@ every prompt. The chain in the code (develop at 861a62dd):
    family on the device). A checkpoint of a session from before the binding whose model belongs to the other family
    than the access it reported counts as crossed, on the hub and for a cached checkpoint on the device
    (`contexts.restore._crossed_unbound`); on the hub so does one of a session bound to a model of the other family
-   than its bound family (migration `0100_session_model_binding` bound such live sessions, section 6), however it
+   than its bound family (migration `0101_session_model_binding` bound such live sessions, section 6), however it
    ended.
    The runner checks this before every renewal of a running session and for every `suspended` one
    (`model.gateways.misbound`). The hub gives such a failure no automatic next attempt (`agent_hub.sessions.recovery`):
    a prompt starts the task again in a new session with its own binding.
-6. **Sessions that were mis-bound before.** Migration `0100_session_model_binding` binds every live session to the
+6. **Sessions that were mis-bound before.** Migration `0101_session_model_binding` binds every live session to the
    family of the access it reported and the model it reported. A session that already ran across families (a model of
    DFX access next to the access `subscription`) is so bound to a family that does not serve its model, and the runner
    ends it with `model_not_allowed` at its next renewal or check, also while it is paused: its owner sees a failed

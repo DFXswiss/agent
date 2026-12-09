@@ -500,6 +500,7 @@ def test_a_sealed_body_of_another_form_is_never_shown_linked_or_unlinked(
         {"telegram": {"bot_id": 0, "state": "ok", "state_at": None, "refused": 0, "blocked": 0}},
         {"telegram": {"bot_id": 1, "state": "odd", "state_at": None, "refused": 0, "blocked": 0}},
         {"telegram": {"bot_id": 1, "state": "ok", "state_at": 5, "refused": 0, "blocked": 0}},
+        {"telegram": {"bot_id": 1, "state": "ok", "refused": 0, "blocked": 0}},  # `state_at` missing: no `internal`
         {"telegram": {"bot_id": 1, "state": "ok", "state_at": "yesterday", "refused": 0, "blocked": 0}},
         {"telegram": {"bot_id": 1, "state": "ok", "state_at": None, "refused": 2**31, "blocked": 0}},
         {"telegram": {"bot_id": 1, "state": "ok", "state_at": None, "refused": 0, "blocked": 2**31}},
@@ -652,6 +653,7 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
     _org, _wg, device = assign_device(tool, hub, account)
     assert connect(tool, "--confirm-notice")[0] == 0
     hosted(hub, account, device)
+    fake.state(hub).reports[account.id] = {"state": "ok", "state_at": LINKED_AT, "refused": 0, "blocked": 0}
     code, started = tool.run("telegram", "link")
     assert code == 0, started
     found = started["code"]
@@ -678,6 +680,27 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
         "state": "linked",
     }
     no_token_anywhere(hub, started)
+
+
+def test_link_gives_the_deep_link_only_while_the_bot_is_ok(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-706 sections 3 and 7: the username is never checked against `getMe`, so the deep link waits for the state
+    `ok`; in every other state the answer has `link` null and keeps the line to send."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hosted(hub, account, device)
+    for state in forms.STATES:
+        fake.state(hub).reports[account.id] = {"state": state, "state_at": LINKED_AT, "refused": 0, "blocked": 0}
+        code, started = tool.run("telegram", "link")
+        assert code == 0, (state, started)
+        assert started["send"] == f"/start {started['code']}", state
+        expected = f"https://t.me/my_orchestrator_bot?start={started['code']}" if state == "ok" else None
+        assert started["link"] == expected, state
+    # a refused read of the state sends no request: no code is lost on its way
+    fake.state(hub).raw[account.id] = {"other": True}
+    pending = dict(relay_of(hub).requests)
+    code, refused = tool.run("telegram", "link")
+    assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "response_invalid")
+    assert relay_of(hub).requests.keys() == pending.keys()
 
 
 def test_link_runs_inside_the_upkeep_of_a_writing_command(
@@ -744,21 +767,29 @@ def test_a_link_that_expired_or_failed(tool: Tool, hub: HubFake, account: User) 
         assert (code, failed["error"], failed["failure"]) == (1, "device_request_failed", failure)
 
 
-def test_link_waits_for_the_device_and_keeps_the_code_off_stderr(
+def test_link_answers_the_code_at_once_and_keeps_it_off_stderr(
     tool: Tool, hub: HubFake, account: User, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The link code is a bearer secret: in the answer under `secret_fields` only, never on stderr."""
+    """The link code is a bearer secret: in the answer under `secret_fields` only, never on stderr. A new link answers
+    at once - a wait first would hold back the code the user must send -, so `--wait` without `--request` sends
+    nothing; `--request <id> --wait N` follows the request."""
     _org, _wg, device = assign_device(tool, hub, account)
     assert connect(tool, "--confirm-notice")[0] == 0
     hosted(hub, account, device, "connecting")
-    relay_of(hub).script["telegram.link"] = [[({"step": "done"}, True)]]
-    code, done = tool.run("telegram", "link", "--wait", "5")
-    assert (code, done["state"]) == (0, "linked")
+    sent = len(hub.requests)
+    code, refused = tool.run("telegram", "link", "--wait", "5")
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "wait_needs_request")
+    assert [found.path for found in hub.requests[sent:] if found.method != "GET"] == []  # nothing was sent
+    code, started = tool.run("telegram", "link")
+    assert (code, started["state"]) == (0, "waiting")
     err = capfd.readouterr().err
-    assert f"waiting up to 5 s for the link (request {done['request_id']})" in err
-    assert done["code"] not in err
-    assert done["secret_fields"] == ["code", "send", "link"]
-    no_token_anywhere(hub, done)
+    assert started["code"] not in err
+    assert started["secret_fields"] == ["code", "send", "link"]
+    respond(hub, started["request_id"], {"step": "done"}, final=True)
+    code, done = tool.run("telegram", "link", "--request", started["request_id"], "--wait", "5")
+    assert (code, done["state"], done["request_id"]) == (0, "linked", started["request_id"])
+    assert "code" not in done
+    no_token_anywhere(hub, started)
 
 
 def test_a_wait_out_of_range_sends_nothing(tool: Tool, hub: HubFake, account: User) -> None:

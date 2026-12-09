@@ -55,6 +55,11 @@ device failure): no prompt now, but the runner keeps the text (`orchestrator_sta
 the orchestrator does not run - the hub's view may lag the runner's."""
 
 
+PHASES = ("closed", "ended", "stopping", "waiting", "starting", "paused", "connecting", "running")
+"""Every phase `status.phase` of `GET /v1/me/orchestrator` may name (the enum of
+`contracts/api/me-orchestrator-get.response.json`); another phase is an answer of another shape."""
+
+
 def _invalid() -> PlatformError:
     return PlatformError("hub_refused", reason="response_invalid")
 
@@ -72,7 +77,7 @@ def named_phase(answer: object, session_id: str, task_id: str) -> str | None:
     if not isinstance(found, dict) or not isinstance(found.get("task_id"), str):
         raise _invalid()
     session, status = found.get("session"), found.get("status")
-    if not isinstance(status, dict) or not isinstance(status.get("phase"), str):
+    if not isinstance(status, dict) or status.get("phase") not in PHASES:
         raise _invalid()
     if session is not None and not (isinstance(session, dict) and isinstance(session.get("session_id"), str)):
         raise _invalid()

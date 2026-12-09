@@ -214,7 +214,7 @@ stands beside are named below in this section).
 - A device without a fresh score is **not eligible**. The hub never falls back to an older score, to another figure
   or to a default.
 - It is visible: the placement log names it (`<device>:stale` with the age, or `<device>:none` for a device that
-  never reported one, section 7), and the device lists show it (section 10).
+  never reported one, section 11), and the device lists show it (section 10).
 - When devices are online, have the keys and are paid, and none of them has a fresh score, the task waits with the new
   reason **`load_unknown`** (category `waiting_for_device`; German "Kein Gerät meldet seine Auslastung", English "No
   device reports its load"); for a chosen device the same reason. It is placed by the re-scheduling that every
@@ -422,7 +422,7 @@ The text is not part of the decision.
 | [ADR-471](471-platform-devices-serve-every-organization.md) | §4 "Placement: the device with the most free room" with both amendments, and the addendum of 2026-12-07 (`work_waits`). | §1-§3, §5-§7: a platform device joins by itself and is a candidate without an assignment. |
 | [ADR-075](075-resource-choice.md) | §3: the sentence "Order: (level, most free slots, most free VM memory, smallest device ID)" and its two amendments. | §3's candidates, the room of a VM, the pending sessions and the booking of a round (now eligibility); §2, §4-§7. |
 | ADR-049 / KOR-14 (refusals) | Level 4, "asked again only when no other device can take the session". | A refusal is answered `capacity_exhausted` and the next attempt is placed again; the device-wide rule until its next heartbeat. |
-| [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) §1 (behind `AGENT_HUB_CAPACITY_MOVE`) | "Short" and "room" in ADR-626's terms (`cpu_over`, the headroom step, `host_free_mib` as a rank). | The existing definition of `03-api.md` §4.6.2, unchanged: a device is short while its capacity warning is on and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not stale) holds a work start (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s). "Short" is ADR-631's term for moving what a task already has, not a key of the placement. A device has room for a task as `03-api.md` §4.6.2 says (a candidate of the scheduler for the task's main session, its capacity warning off, its `memory_free_mib` covering the task's work VMs plus everything booked there); a candidate is a device that is eligible (section 5), and among several devices with room the one with the lowest score is the target. The open pull requests #672, #674 and #675 build ADR-631 and are told through their tasks, not changed from here. |
+| [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) §1 (behind `AGENT_HUB_CAPACITY_MOVE`) | "Short" and "room" in ADR-626's terms (`cpu_over`, the headroom step, `host_free_mib` as a rank). | The existing definition of `03-api.md` §4.6.2, unchanged: a device is short while its capacity warning is on and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not stale) holds a work start (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s). "Short" is ADR-631's term for moving what a task already has, not a key of the placement. A device has room for a task as `03-api.md` §4.6.2 says (a candidate of the scheduler for the task's main session, its capacity warning off, its `memory_free_mib` covering the task's work VMs plus everything booked there); a candidate is a device that is eligible (section 5), and among several devices with room the one with the lowest score is the target. The pull requests #672, #674 and #675 built ADR-631 in ADR-626's terms and were merged before this one; the merge of `develop` into this pull request moved their code to these terms: `agent_hub.capacity.room` (`is_short`, `eligible`, `has_room`, and the judging of a queue entry with `SLOW_QUEUE_SECONDS`, `waited_long`, that the scheduler no longer needs), `agent_hub.handover.target` and `agent_hub.operations.placement`, with their tests. |
 | [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md) step F1, DEVICE-CPU, CAPACITY-STATE | `cpu_load_pct`, `cpu_load_max_pct`, the reason `cpu`, the CPU bar against the bound. | The memory counters, `capacity_low` with its memory reasons, the admission by physically free RAM. |
 | [ADR-013](013-device-assignment-and-offline-sync.md):15 | Its pointer to ADR-471 §4 and ADR-626 for the order. | The rest. |
 
@@ -556,7 +556,10 @@ statement (REVIEW.md, "A changed rule, an old text"):
   names this pull request as its package WP-LOAD and lists the runner items it expects here (the host check, the CPU
   bound, the capacity report). Section 8 covers the session placement; the work and CI VM queue stays with #820.
 - **#672, #674, #675** (ADR-631 steps 3-5): `scheduler/load.py`, `spec/03-api.md`, `spec/05-runner.md`,
-  `storage/bounds.py`, the texts of ADR-075, ADR-626 and ADR-631, and a hub migration `0097_…` each.
+  `storage/bounds.py`, the texts of ADR-075, ADR-626 and ADR-631, and a hub migration `0097_…` each. They were
+  merged first (hub migrations `0103_task_move_marks`, `0104_child_prompts`, `0105_handed_runs`), in ADR-626's terms;
+  this pull request's merge of `develop` moved their code to the terms of this decision (the row of ADR-631 in "What
+  this replaces in other decisions").
 - **#760** (each device once in the web): `web/src/ui/screens/devices/{Capacity,CapacityBadge,DeviceCard}.tsx`,
   `web/src/core/org/devices.ts`, the monitoring screens, `spec/06-web.md`, ADR-364. The score goes onto its device
   card.

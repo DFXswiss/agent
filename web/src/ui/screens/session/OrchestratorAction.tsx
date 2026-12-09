@@ -51,7 +51,7 @@ export function OrchestratorAction({ entry, depth }: { readonly entry: SessionEn
     };
   }, [app, session, offered, open, state]);
   if (!offered || view === null) return null;
-  // no braces: only Vitest reaches this return (merged coverage, decision WEB-03 18 c)
+  // only Vitest reaches this return; the branches of src/ui count from Vitest alone (decision WEB-03 18 d)
   if (view.reason === 'analysis') return <AnalysisReason />;
   if (!view.available) return null;
   if (view.pairing?.state === 'active') {

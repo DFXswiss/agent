@@ -231,4 +231,5 @@ room while another device has room) adds a second reason to move, with the same 
   repeats a cut turn as well (03-api.md §4.6.5).
 
 All of it only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, which stays off until implementation step 5 of
-ADR-631 (test runs and CI checks on a device with room) is merged; until then this ADR is unchanged in effect.
+ADR-631 (test runs and CI checks on a device with room) is merged; until then this ADR is unchanged in effect. A
+session released before the gate went off still ends with the carry-over of its move, also by a device failure.

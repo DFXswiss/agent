@@ -244,6 +244,7 @@ MALFORMED: dict[str, object] = {
     "NO_STATUS": _without("status"),
     "STATUS_NOT_OBJECT": {"orchestrator": {**_without("status")["orchestrator"], "status": "running"}},
     "PHASE_NOT_TEXT": {"orchestrator": {**_without("status")["orchestrator"], "status": {"phase": 1}}},
+    "PHASE_NOT_IN_ENUM": {"orchestrator": {**_without("status")["orchestrator"], "status": {"phase": "odd"}}},
     "SESSION_NOT_OBJECT": {"orchestrator": {**_without("session")["orchestrator"], "session": "s"}},
     "SESSION_WITHOUT_ID": {"orchestrator": {**_without("session")["orchestrator"], "session": {"state": "idle"}}},
 }
@@ -275,6 +276,14 @@ def test_the_phases_split_the_contracts_phases() -> None:
     assert set(telegrambot.LINK_PHASES) == {"running", "connecting", "paused"}
     assert set(telegrambot.LINK_PHASES) | set(REFUSED_PHASES) == set(found)
     assert set(telegrambot.LINK_PHASES).isdisjoint(REFUSED_PHASES)
+    assert list(telegramprompt.PHASES) == found
+
+
+def test_named_phase_refuses_a_phase_outside_the_contracts_enum() -> None:
+    """A phase the contract does not name is an answer of another shape (`response_invalid`), not `not_orchestrator`."""
+    with pytest.raises(PlatformError) as refused:
+        telegramprompt.named_phase(view(OTHER, SESSION, "odd"), SESSION, OTHER)
+    assert (refused.value.code, refused.value.fields.get("reason")) == ("hub_refused", "response_invalid")
 
 
 @pytest.mark.parametrize("phase", REFUSED_PHASES)
