@@ -6,8 +6,7 @@ device, or - for the job of a CI check, which runs on the controller's device un
 request, wherever that session runs (spec 16 section 18.6) - it is a session of a workgroup the device is assigned to
 that registered a pull-request link. An unknown session is `404 not_found`, any other `403 forbidden`. The same job
 reported twice by the same device keeps its first row. The row is
-plaintext monitoring data (IDs, times, byte counts, ratios), kept 90 days like the rollups
-(`agent_hub.monitoring.rollup`).
+plaintext monitoring data (IDs, times, byte counts, ratios), kept (E-66: the hub deletes no timeline).
 """
 
 from __future__ import annotations

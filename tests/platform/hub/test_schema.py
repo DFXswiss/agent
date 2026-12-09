@@ -1395,7 +1395,6 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0101_cpu_health
         ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
-        ("job_memory", "(ended_at)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("subscription_usage", "(session_id)"),  # ADR-103 section 5, migration 0078_subscription_usage_session
@@ -1660,6 +1659,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
+            assert granted == {"SELECT", "INSERT"}, table
+        elif table == "job_memory":
+            # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 0101_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_pin":
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)

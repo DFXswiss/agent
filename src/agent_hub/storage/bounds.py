@@ -30,7 +30,6 @@ GROWING = frozenset(
         "outbox_receipt",
         "metric_sample",
         "metric_rollup",
-        "job_memory",
         "subscription_sample",
         "operator_sample",
     }
@@ -61,7 +60,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
-        "job_memory": ("retention", "memory timelines of jobs 90 days after their end (monitoring rollup pass)"),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -216,6 +214,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "job_memory": (
+            "record",
+            "the memory and CPU timeline of one ended job of a work VM, one row per job, kept (E-66, JOB-TIMELINE)",
+        ),
         "session_transition": ("record", "the state changes of a session"),
         "operation_transition": ("record", "the state changes of an operation"),
         "usage_daily": ("record", "usage per org and day"),

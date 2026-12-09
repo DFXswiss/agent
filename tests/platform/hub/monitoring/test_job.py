@@ -150,20 +150,19 @@ def test_the_newest_readable_row_of_a_job_id_from_two_devices(watch: Watch) -> N
     assert get(watch.other.founder, RUN).status_code == 404
 
 
-def test_a_timeline_is_kept_90_days_after_its_job_ended(watch: Watch) -> None:
-    """The rollup pass prunes the timelines of jobs that ended longer ago than the rollups' retention (90 days,
-    `ROLLUP_RETENTION`); a younger one stays readable."""
+def test_a_timeline_is_kept_after_every_retention_of_the_rollups(watch: Watch) -> None:
+    """E-66: the hub deletes no job timeline. The rollup pass, which prunes rollups older than `ROLLUP_RETENTION`,
+    leaves the timeline of a job that ended long before readable, as a younger one."""
     _, session = watch.session(watch.own, watch.mine.default_wg)
     day = 24 * 3600
     store(watch, watch.own, session, ended_ago=ROLLUP_RETENTION.total_seconds() + day, job_id="j-00000000000a")
     store(watch, watch.own, session, ended_ago=ROLLUP_RETENTION.total_seconds() - day, job_id=JOB, run_id=None)
     with watch.hub.pool.connection() as connection:
-        done = roll_up(connection, watch.now())
+        roll_up(connection, watch.now())
         left = connection.execute("SELECT job_id FROM hub.job_memory ORDER BY job_id").fetchall()
-    assert done.jobs_pruned == 1
-    assert left == [(JOB,)]
+    assert left == [("j-00000000000a",), (JOB,)]
     assert get(watch.member, JOB).status_code == 200
-    assert get(watch.member, "j-00000000000a").status_code == 404
+    assert get(watch.member, "j-00000000000a").status_code == 200
 
 
 def test_the_hub_orders_the_points_and_computes_what_the_clients_show(watch: Watch) -> None:

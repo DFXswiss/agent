@@ -18,8 +18,8 @@ The samples of a work VM that did not run (`RAN`) are left out: a bucket with on
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
-short steps), rollups older than 90 days and the timelines of jobs that ended more than 90 days ago (the same
-retention, JOB-TIMELINE). Recomputing is
+short steps) and rollups older than 90 days; the timelines of jobs (`hub.job_memory`, JOB-TIMELINE) are kept (E-66).
+Recomputing is
 idempotent; after an outage the pass catches up with everything received meanwhile. A bucket that already has a rollup
 is only replaced while all its raw samples are still kept (bucket start within the raw retention): a late sample of an
 older bucket would otherwise replace the complete rollup by one built from that sample alone.
@@ -280,8 +280,6 @@ class RollupPass:
     samples_pruned: int
     rollups_pruned: int
     folded: int = 0
-    jobs_pruned: int = 0
-    """Job timelines (`hub.job_memory`, JOB-TIMELINE) of jobs that ended more than 90 days ago."""
 
 
 def fold(connection: Connection, through: datetime) -> int:
@@ -338,5 +336,4 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         folded = fold(connection, final)
         samples = prune_samples(connection, final, PRUNE_BATCH)
         rollups = connection.execute("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - ROLLUP_RETENTION,)).rowcount
-        jobs = connection.execute("DELETE FROM hub.job_memory WHERE ended_at < %s", (now - ROLLUP_RETENTION,)).rowcount
-    return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups, jobs_pruned=jobs, folded=folded)
+    return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups, folded=folded)

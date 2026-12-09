@@ -17,8 +17,8 @@
 -- timeline its job helper sampled inside the VM from start to end: `samples` is a JSON array of `[offset_ms, job_bytes,
 -- available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` (memory PSI in percent 0..100; all values but the
 -- offset NULL: a missed sample), `peak_bytes` the cgroup's `memory.peak`, `oom_kills` its `memory.events oom_kill`.
--- Plaintext metadata (IDs, times, byte counts), no command and no output. Kept 90 days like the rollups (pruned by the
--- rollup pass). The outbox receipts accept the item kind `job_memory`.
+-- Plaintext metadata (IDs, times, byte counts), no command and no output. Kept (E-66: the hub deletes no row of it; the
+-- writer may only read and insert). The outbox receipts accept the item kind `job_memory`.
 --
 -- Every change is additive; the previous hub code starts on this schema (the new columns are NULL, the table unused).
 
@@ -72,7 +72,6 @@ CREATE TABLE hub.job_memory (
 );
 CREATE INDEX job_memory_job ON hub.job_memory (job_id);
 CREATE INDEX job_memory_run ON hub.job_memory (run_id) WHERE run_id IS NOT NULL;
-CREATE INDEX job_memory_ended ON hub.job_memory (ended_at);
 
 ALTER TABLE hub.outbox_receipt DROP CONSTRAINT outbox_receipt_item_kind_check;
 ALTER TABLE hub.outbox_receipt ADD CONSTRAINT outbox_receipt_item_kind_check CHECK (item_kind IN (
@@ -81,4 +80,4 @@ ALTER TABLE hub.outbox_receipt ADD CONSTRAINT outbox_receipt_item_kind_check CHE
   'session_release', 'child_prompt', 'job_memory'));
 
 REVOKE ALL ON hub.job_memory FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE, DELETE ON hub.job_memory TO {writer};
+GRANT SELECT, INSERT ON hub.job_memory TO {writer};
