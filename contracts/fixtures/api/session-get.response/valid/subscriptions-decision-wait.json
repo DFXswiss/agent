@@ -111,6 +111,7 @@
       },
       "reason": "model_quota_exhausted",
       "chosen": null,
+      "most_free": false,
       "candidates": []
     }
   }

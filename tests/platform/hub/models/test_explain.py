@@ -94,6 +94,7 @@ def test_a_session_says_why_it_runs_on_its_subscription(keys: Keys) -> None:
         "wait": None,
         "reason": None,
         "chosen": _shared(high, 90.0),
+        "most_free": True,
         # the others in the order of the choice: by rank, then the one without a figure
         "candidates": [_shared(low, 40.0), _shared(never, None)],
     }
@@ -121,6 +122,17 @@ def test_a_second_placement_counts_and_a_runner_that_does_not_obey_is_named(keys
     # the first one carries a placement since its reading: 80 less 10 points ranks below 75
     assert (found["applied"], found["chosen"]) == (False, _shared(second, 75.0))
     assert found["candidates"] == [_shared(first, 80.0, placements=1, rank=pytest.approx(70.0))]
+    assert found["most_free"] is True  # by the rank the choice goes by
+    # a freer subscription is released, and the runner of the second session starts to obey: the hub decides again,
+    # the session keeps the subscription it runs on (it is moved only when its access must change) and the order is
+    # recorded because it counts as a placement now. The hub says that the kept one is not the one with the most
+    # free quota, so no client has to compare the figures
+    freer = _further(keys, writer.id, 5)
+    assert _decide(keys, session, AT + timedelta(seconds=2), applied=True, again=True, trigger="runner") is not None
+    kept = _get(writer, session)["decision"]
+    assert (kept["seq"], kept["trigger"], kept["applied"]) == (2, "runner", True)
+    assert (kept["chosen"]["subscription_id"], kept["most_free"]) == (second, False)
+    assert [item["subscription_id"] for item in kept["candidates"]] == [freer, first]
 
 
 def test_token_files_are_named_for_the_members_of_a_granted_organization(keys: Keys) -> None:
@@ -155,7 +167,7 @@ def test_a_session_without_an_access_names_the_reason(keys: Keys) -> None:
     found = _get(writer, session)["decision"]
     assert (found["kind"], found["source"], found["chosen"], found["candidates"]) == (None, None, None, [])
     assert found["reason"] == "model_access_unavailable"
-    assert found["wait"] is None
+    assert (found["wait"], found["most_free"]) == (None, False)
 
 
 def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_is_still_named(keys: Keys) -> None:
@@ -188,6 +200,7 @@ def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_
         assert found["wait"] == waits
         chosen = found["chosen"]
         assert (chosen["free_percent"], chosen["rank"], chosen["placements"]) == (None, None, 0)
+        assert found["most_free"] is False  # no figure: nothing is claimed
         if source == "shared":
             assert chosen["subscription_id"] == record
         else:

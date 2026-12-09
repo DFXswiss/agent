@@ -10,6 +10,10 @@ is the one the decision was made with and logged.
   recorded and is no placement, ADR-818 section 7), `kind` and `source` of the ordered access, `wait` and `reason`
   (why the session got no access or waits);
 - `chosen`: the subscription of the organization the session was placed on (`source` `shared` or `file`), else null;
+- `most_free`: the chosen one had a figure and no eligible candidate ranked before it - it had the most free quota of
+  the subscriptions the session may use. False for a session that keeps the subscription it runs on while another one
+  has become freer (ADR-818 section 6: it is moved only when its access must change), for a chosen one without a
+  figure and without a chosen one. The hub says it, so no client compares figures (E-58);
 - `candidates`: every other subscription the decision looked at, the eligible ones first in the order of the choice
   (the rank descending, then those without a figure by the fewest placements), then the excluded ones.
 
@@ -142,6 +146,9 @@ def decision(
     looked_at = others if chosen is None else [chosen, *others]
     records = [str(item["key"]) for item in looked_at if item["source"] == SHARED]
     names = shown(connection, reader, org, platform, records)
+    # the others are in the order of the choice: the chosen one had the most free quota when none of them is before it
+    rival = next((item for item in others if item["eligible"]), None)
+    most = chosen is not None and chosen["free"] is not None and (rival is None or _order(chosen) <= _order(rival))
     return {
         "seq": int(seq),
         "trigger": trigger,
@@ -152,5 +159,6 @@ def decision(
         "wait": wait,
         "reason": reason,
         "chosen": None if chosen is None else _candidate(chosen, names),
+        "most_free": most,
         "candidates": [_candidate(item, names) for item in others],
     }

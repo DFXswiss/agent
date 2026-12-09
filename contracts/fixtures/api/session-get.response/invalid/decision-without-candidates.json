@@ -110,7 +110,8 @@
         "dfx_choice": true
       },
       "reason": "model_quota_exhausted",
-      "chosen": null
+      "chosen": null,
+      "most_free": false
     }
   }
 }
