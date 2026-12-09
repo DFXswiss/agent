@@ -209,8 +209,10 @@ def need_mib(connection: Connection, task_id: UUID | str, now: datetime) -> int:
 def booked_mib(connection: Connection, device_id: str, now: datetime, *, without: UUID | str | None = None) -> int:
     """What is booked on the device (module docstring): the need of the task of every open release mark whose target
     it is and of every main session a move created there that has no VM yet (`need_mib`: at least the need stored at
-    the release request, also after the device withdrew the start that caused a cut, however long ago); `without`
-    leaves one task out (the task that is being placed)."""
+    the release request, also after the device withdrew the start that caused a cut, however long ago), plus the
+    starts handed to it (`unstarted_mib`: the children placed there and the test runs and CI checks handed to it);
+    `without` leaves one task's move out (the task that is being placed). A child placement adds this whole sum to its
+    child's size (`agent_hub.operations.placement.room`)."""
     tasks = connection.execute(
         "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
         " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
