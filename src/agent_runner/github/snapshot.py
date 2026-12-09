@@ -7,7 +7,7 @@ attempt uses it). A commit pre-check deletes the export once it is read and keep
 (`trim`, at most 50 MiB), because operations the hub refuses or finds duplicate never execute; `sweep` removes
 directories older than `SCRATCH_MAX_AGE_S` (2 h) and runs before every new snapshot or checkout. The files of the
 directory are sealed with the key of the operation's task (`fresh`, `ensure`, `agent_runner.sealfile`, ADR-776 section
-4), but the links of kept GitHub archives in its subdirectory `repository/` (plain repository content).
+2b), but the links of kept GitHub archives in its subdirectory `repository/` (plain repository content).
 
 Guest access: the VM of the operation's session (`runner.vm`) through the session area's client factory; a pre-check
 reaches it through the pipeline of the daemon (`operations.pipeline.existing`).
@@ -99,7 +99,7 @@ REPOSITORY = "repository"
 
 def fresh(context: Any, operation_id: str, task_id: str | None) -> Path:
     """An empty scratch directory of the operation (a previous attempt's content is removed); its files are sealed
-    with the key of the task `task_id` (`sealfile`, ADR-776 section 4; None: an operation of no task, plain files).
+    with the key of the task `task_id` (`sealfile`, ADR-776 section 2b; None: an operation of no task, plain files).
     File work: in the pool."""
     path = scratch_dir(context, operation_id)
     shutil.rmtree(path, ignore_errors=True)

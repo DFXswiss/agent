@@ -623,7 +623,7 @@ class Restorer:
         env = self.env
         await self._refuse(session, object_id, cached, family)
         expanded: gitpart.Expanded | None = None
-        # sealed with the task's key (`sealfile`, ADR-776 section 4)
+        # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"

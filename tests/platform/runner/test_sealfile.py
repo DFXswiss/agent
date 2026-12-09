@@ -1,4 +1,4 @@
-"""Sealed scratch files (`agent_runner.sealfile`, ADR-776 section 4)."""
+"""Sealed scratch files (`agent_runner.sealfile`, ADR-776 section 2b)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from agent_runner import bulkio, sealfile, taskkeys
+from agent_runner.contexts import cache as cache_module
+from agent_runner.contexts.cache import Cache
 from agent_runner.crypto.errors import CryptoError
 
 TASK = "0193000a-0000-7000-8000-0000000000a1"
@@ -115,6 +117,109 @@ def test_a_tar_written_and_read_through_the_seal(tmp_path: Path) -> None:
         extracted = archive.extractfile(member)
         assert extracted is not None
         assert extracted.read() == b"answer"
+
+
+def test_the_writer_and_the_reader_as_file_objects(tmp_path: Path) -> None:
+    seal = sealfile.task_seal(TASK)
+    path = tmp_path / "f"
+    out = sealfile.open_write(path, seal)
+    assert (out.writable(), out.seekable()) == (True, False)
+    out.write(b"abc")
+    assert out.tell() == 3
+    out.close()
+    out.close()  # a second close does nothing
+    with pytest.raises(ValueError, match="closed"):
+        out.write(b"x")
+    source = sealfile.open_read(path, seal)
+    with pytest.raises(ValueError, match="negative"):
+        source.seek(-1)
+    assert source.seek(100) == 100
+    assert source.read() == b""  # past the end
+    source.close()
+    source.close()
+
+
+def test_a_refusal_carries_no_context(tmp_path: Path) -> None:
+    """`crypto.errors.fail`: a refusal is raised outside the `except` block, so it holds nothing of the input."""
+    seal = sealfile.task_seal(TASK)
+    path = tmp_path / "f"
+    sealfile.write_bytes(path, b"content", seal)
+    raw = bytearray(path.read_bytes())
+    raw[-1] ^= 1
+    path.write_bytes(bytes(raw))
+    with pytest.raises(CryptoError) as refused:
+        sealfile.read_bytes(path, seal)
+    assert refused.value.__context__ is None
+
+
+def test_sizes_no_writer_makes_are_refused(tmp_path: Path) -> None:
+    seal = sealfile.task_seal(TASK)
+    sealed = tmp_path / "sealed"
+    sealfile.write_bytes(sealed, b"", seal)
+    header = len(sealed.read_bytes()) - sealfile.TAG
+    whole = sealfile.SEGMENT + sealfile.TAG
+    for name, body in (("short", 5), ("empty_last", whole + sealfile.TAG)):
+        path = tmp_path / name
+        path.write_bytes(sealed.read_bytes()[:header] + bytes(body))
+        with pytest.raises(CryptoError):
+            sealfile.plain_size(path, seal)
+    plain = tmp_path / "plain"
+    plain.write_bytes(b"not sealed at all")
+    with pytest.raises(CryptoError):  # no header
+        sealfile.plain_size(plain, seal)
+    assert sealfile.plain_size(plain, None) == len(b"not sealed at all")
+
+
+def test_no_opener_follows_a_symbolic_link(tmp_path: Path) -> None:
+    seal = sealfile.task_seal(TASK)
+    target = tmp_path / "target"
+    sealfile.write_bytes(target, b"content", seal)
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    for call in (
+        lambda: sealfile.plain_size(link, seal),
+        lambda: sealfile.read_bytes(link, seal),
+        lambda: sealfile.write_bytes(link, b"x", seal),
+    ):
+        with pytest.raises(OSError, match="symbolic link"):
+            call()
+
+
+def test_a_writer_that_cannot_start_closes_its_file(tmp_path: Path) -> None:
+    before = len(os.listdir("/proc/self/fd"))
+    with pytest.raises(CryptoError):  # a task key that is not 32 bytes: the file key cannot be wrapped
+        sealfile.open_write(tmp_path / "f", sealfile.Seal(TASK, b"short"))
+    assert len(os.listdir("/proc/self/fd")) == before
+
+
+def test_forget_drops_every_binding_of_the_task(tmp_path: Path) -> None:
+    seal, other = sealfile.task_seal(TASK), sealfile.task_seal(OTHER)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    sealfile.bind(tmp_path / "a", seal)
+    sealfile.bind(tmp_path / "b", other)
+    try:
+        sealfile.forget(TASK)
+        assert sealfile.seal_for(tmp_path / "a" / "f") is None
+        assert sealfile.seal_for(tmp_path / "b" / "f") == other
+    finally:
+        sealfile.unbind(tmp_path / "b")
+
+
+def test_a_cached_chunk_is_sealed_with_the_task_key_and_one_cached_before_reads_as_it_is(tmp_path: Path) -> None:
+    cache = Cache(tmp_path / "contexts")
+    object_id, old = "0193000a-0000-7000-8000-0000000000b1", "0193000a-0000-7000-8000-0000000000b2"
+    cache.write_chunk(TASK, object_id, 0, b"plain chunk content")
+    stored = (cache.directory(object_id) / "0").read_bytes()
+    assert stored.startswith(cache_module.MAGIC)
+    assert b"plain chunk content" not in stored
+    assert cache.read_chunk(TASK, object_id, 0) == b"plain chunk content"
+    assert cache.read_chunk(OTHER, object_id, 0) is None  # another task's key does not open it
+    cache.directory(old).mkdir(parents=True)
+    (cache.directory(old) / "0").write_bytes(b"nonce and ciphertext of before")  # no prefix: cached before
+    assert cache.read_chunk(TASK, old, 0) == b"nonce and ciphertext of before"
+    assert taskkeys.current().destroy(TASK)
+    assert cache.read_chunk(TASK, object_id, 0) is None
 
 
 def test_the_scratch_of_a_task_is_sealed_and_the_wipe_s_key_destruction_ends_every_copy(tmp_path: Path) -> None:

@@ -140,7 +140,7 @@ async def _talk(process: Any, stdin: bytes | Path | None, limit: int, out: Path 
     feeder = asyncio.ensure_future(_feed(process, stdin))
     kept = bytearray()
     size, truncated = 0, False
-    # sealed below a task's scratch directory (`sealfile`, ADR-776 section 4)
+    # sealed below a task's scratch directory (`sealfile`, ADR-776 section 2b)
     sink = sealfile.open_write(out) if out is not None else None
     try:
         while chunk := await process.stdout.read(CHUNK):

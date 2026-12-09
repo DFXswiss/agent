@@ -201,7 +201,7 @@ async def run[T](work: Callable[..., T], *args: Any, **keywords: Any) -> T:
 
 
 def _open_write(path: Path) -> BinaryIO:
-    return sealfile.open_write(path)  # sealed below a task's scratch directory (`sealfile`, ADR-776 section 4)
+    return sealfile.open_write(path)  # sealed below a task's scratch directory (`sealfile`, ADR-776 section 2b)
 
 
 class FileSink:
@@ -278,7 +278,7 @@ def remove_scratch(path: Path) -> None:
 @contextlib.asynccontextmanager
 async def scratch_dir(parent: Path, task_id: str | None) -> AsyncIterator[Path]:
     """A new private directory below `parent`, removed with its content afterwards (both in the pool); the files
-    below it are sealed with the key of the task `task_id` (`make_scratch`, ADR-776 section 4)."""
+    below it are sealed with the key of the task `task_id` (`make_scratch`, ADR-776 section 2b)."""
     path = await run(make_scratch, parent, task_id)
     try:
         yield path

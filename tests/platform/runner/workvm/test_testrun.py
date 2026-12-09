@@ -480,7 +480,7 @@ def test_the_host_mirror_keeps_the_last_part(tmp_path: Path) -> None:
 def test_the_host_mirror_writes_sealed_pieces_and_drops_whole_ones_from_the_front(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-776 section 4: the output on the host is written only as pieces sealed with the task's key."""
+    """ADR-776 section 2b: the output on the host is written only as pieces sealed with the task's key."""
     monkeypatch.setattr(testrun_module, "SPOOL_PIECE", 4)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
@@ -502,6 +502,18 @@ def test_the_host_mirror_writes_sealed_pieces_and_drops_whole_ones_from_the_fron
             assert b"output" not in path.read_bytes()
     finally:
         sealfile.unbind(scratch)
+
+
+def test_the_host_mirror_reads_from_a_later_piece_and_without_a_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(testrun_module, "SPOOL_PIECE", 4)
+    spool = Spool(tmp_path / "output", keep=100)
+    for at in range(0, 12, 4):
+        spool.add(at, b"abcdefghijkl"[at : at + 4])
+    assert (len(spool.stored), bytes(spool.tail)) == (3, b"")  # every byte in a piece file, none in memory
+    assert spool.last(3) == b"jkl"  # the first two pieces lie wholly before the bytes asked for
+    assert b"".join(asyncio.run(_pieces(spool))) == b"abcdefghijkl"
 
 
 async def _pieces(spool: Spool) -> list[bytes]:

@@ -247,7 +247,7 @@ class Checkpointer:
             raise _Stop("vm_gone")
         if vm.state != "running":
             raise _Stop("vm_not_running", wait=True)
-        # sealed with the task's key (`sealfile`, ADR-776 section 4)
+        # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"

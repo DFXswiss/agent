@@ -196,7 +196,9 @@ key in step 4 makes every copy of it - the removed file, its blocks in free spac
   (§2a).
 
 The seal of a directory lives in the daemon's memory only, and the daemon empties `<home>/tmp` at its start, so no
-scratch file outlives the binding that opens it. Tested in the proof of §2a and in `test_sealfile.py`: a result line written as a scratch file of the task and as a cached chunk is in
+scratch file outlives the binding that opens it. The wipe drops the binding of every directory it removes and, with
+the destruction of the key in step 4, every binding to the task's seal (`sealfile.forget`), so no copy of the key
+stays in the daemon's memory either. Tested in the proof of §2a and in `test_sealfile.py`: a result line written as a scratch file of the task and as a cached chunk is in
 neither file in plaintext and reads back whole while the task's key exists; a byte copy of the scratch file kept after
 its directory went, and the cached chunk left in place, open with no key after the wipe.
 

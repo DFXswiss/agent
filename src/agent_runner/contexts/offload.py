@@ -14,7 +14,7 @@ walk fails and its caller retries it as any failed checkpoint or restore). The w
 values and opens the files itself. The blob store (`gitpart.Blobs`) is opened in the worker with the root, key and
 limit of the daemon's store; its shared file lock (`in_use`) holds across processes, so the daemon's `evict` still
 removes nothing while a worker reads or writes blobs. The archives are scratch files sealed with the task's key
-(`sealfile`, ADR-776 section 4); the worker gets the `Seal` of their directory with its arguments and binds it for the
+(`sealfile`, ADR-776 section 2b); the worker gets the `Seal` of their directory with its arguments and binds it for the
 walk.
 """
 
@@ -40,7 +40,7 @@ _pool: ProcessPoolExecutor | None = None
 
 def _bind(path: Path, seal: sealfile.Seal | None) -> None:
     """Bind the scratch directory of `path` in this worker process to the seal the daemon bound it to (`sealfile`:
-    the binding lives in a process's memory, so the worker gets it with its arguments, ADR-776 section 4)."""
+    the binding lives in a process's memory, so the worker gets it with its arguments, ADR-776 section 2b)."""
     if seal is not None:
         sealfile.bind(path.parent, seal)
 

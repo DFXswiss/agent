@@ -131,7 +131,7 @@ def asset_key(data: bytes, path: str) -> str:
 
 
 def _read(source: Path, offset: int, size: int) -> bytes:
-    with sealfile.open_read(source) as handle:  # the pack of a task's scratch is sealed (ADR-776 section 4)
+    with sealfile.open_read(source) as handle:  # the pack of a task's scratch is sealed (ADR-776 section 2b)
         handle.seek(offset)
         return handle.read(size)
 

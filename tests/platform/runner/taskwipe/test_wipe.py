@@ -725,7 +725,7 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         for copy in copies:  # while the task's key exists, each copy opens to the log line
             assert line in copy.opened(), copy.where
         assert task.result_event in await local_drafts(rig)  # the readers of the local drafts see it
-        disk = await file_copies(tmp_path, task.task, line.encode())
+        disk = await file_copies(rig, tmp_path, task, line.encode())
 
         await wiper(rig).note([task.task], [])
         assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "waiting"  # the hub lacks an item
@@ -751,10 +751,7 @@ def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store
         # the workgroup's epoch key - none of them opens to the log line any more
         for copy in copies:
             assert copy.opened() == "", copy.where
-        # the copies of the files: the cached chunk reads as missing, the scratch file opens with no key of the task
-        assert disk.cache.read_chunk(task.task, disk.object_id, 0) is None
-        with pytest.raises(CryptoError):
-            sealfile.read_bytes(disk.scratch, sealfile.task_seal(task.task))  # a new key of the task opens nothing
+        disk.assert_gone(task.task)
 
     run(store_dsn, tmp_path / "home", body)
 
@@ -766,13 +763,27 @@ class FileCopies:
     cache: Cache
     object_id: str
     """The cached chunk `<cache>/<object_id>/0`: left in place, as its blocks would be."""
+    bound: tuple[Path, Path]
+    """A commit pre-check's scratch of the task the operation never used, and a directory bound to the task that went
+    without `unbind`."""
+
+    def assert_gone(self, task_id: str) -> None:
+        """After the wipe: the cached chunk reads as missing, the scratch file opens with no key of the task (a new
+        one included), the pre-check's scratch is gone and no seal of the task - its key - stays in memory."""
+        assert self.cache.read_chunk(task_id, self.object_id, 0) is None
+        with pytest.raises(CryptoError):
+            sealfile.read_bytes(self.scratch, sealfile.task_seal(task_id))
+        pre_check, stray = self.bound
+        assert not pre_check.exists()
+        assert (sealfile.seal_for(pre_check / "blobs"), sealfile.seal_for(stray / "file")) == (None, None)
 
 
-async def file_copies(tmp_path: Path, task_id: str, content: bytes) -> FileCopies:
-    """ADR-776 section 4 on files: `content` written as the runner writes a scratch file of the task (a checkpoint's
+async def file_copies(rig: Rig, tmp_path: Path, task: TaskIds, content: bytes) -> FileCopies:
+    """ADR-776 section 2b: `content` written as the runner writes a scratch file of the task (a checkpoint's
     export, `bulkio.scratch_dir` and `FileSink`) and as a cached checkpoint chunk, each read back whole while the
     task's key exists; a copy of the scratch file's bytes is kept after its directory went. Neither holds `content` in
     plaintext."""
+    task_id = task.task
     disk = tmp_path / "disk"
     disk.mkdir()
     async with bulkio.scratch_dir(disk, task_id) as scratch:
@@ -788,7 +799,12 @@ async def file_copies(tmp_path: Path, task_id: str, content: bytes) -> FileCopie
     assert cache.read_chunk(task_id, object_id, 0) == content
     for raw in (copy.read_bytes(), (cache.directory(object_id) / "0").read_bytes()):
         assert content not in raw
-    return FileCopies(copy, cache, object_id)
+    pre_check, stray = rig.roots[0] / f"op-{task.op_main}", tmp_path / "stray"
+    for directory in (pre_check, stray):
+        directory.mkdir(parents=True)
+        sealfile.bind(directory, sealfile.task_seal(task_id))
+    stray.rmdir()
+    return FileCopies(copy, cache, object_id, (pre_check, stray))
 
 
 AUDIT = {

@@ -1,5 +1,5 @@
 """Sealed scratch files: what the runner writes of a task below `<home>/tmp` is ciphertext under a key of the file that
-the task's key wraps (ADR-776 section 4).
+the task's key wraps (ADR-776 section 2b).
 
 A removed file's bytes stay on the disk until its blocks are reused, and on a copy-on-write file system (APFS) or an
 SSD that wears its cells evenly an overwrite before the removal may land in other blocks: overwriting is no guarantee
@@ -92,6 +92,14 @@ def unbind(directory: Path | str) -> None:
             del _bound[bound]
 
 
+def forget(task_id: str) -> None:
+    """Drop every binding to the task's seal (the task's wipe, with the destruction of its key): no `Seal` of a wiped
+    task stays in this process's memory, also not of a directory removed without `unbind`."""
+    with _lock:
+        for bound in [bound for bound, seal in _bound.items() if seal is not None and seal.task_id == task_id]:
+            del _bound[bound]
+
+
 def seal_for(path: Path | str) -> Seal | None:
     """The seal of the nearest bound directory above `path`, None when it is bound to plain files or no directory
     above it is bound."""
@@ -123,7 +131,11 @@ def open_write(path: Path | str, seal: Seal | None = _FROM_PATH) -> BinaryIO:
     raw = open(path, "wb", opener=_private)  # noqa: SIM115 - returned open; the builtin, so wrappers of `open` see it
     if chosen is None:
         return raw
-    return _Writer(raw, chosen)  # type: ignore[return-value]
+    try:
+        return _Writer(raw, chosen)  # type: ignore[return-value]
+    except BaseException:
+        raw.close()
+        raise
 
 
 def open_read(path: Path | str, seal: Seal | None = _FROM_PATH) -> BinaryIO:
@@ -143,10 +155,10 @@ def open_read(path: Path | str, seal: Seal | None = _FROM_PATH) -> BinaryIO:
 def plain_size(path: Path | str, seal: Seal | None = _FROM_PATH) -> int:
     """The size of the file's content: its size on disk without header and tags for a sealed file."""
     chosen = seal_for(path) if seal is _FROM_PATH else seal
-    size = os.stat(path).st_size
-    if chosen is None:
-        return size
-    with open(path, "rb") as source:
+    with open(path, "rb", opener=_private) as source:  # never through a symbolic link, as the other openers
+        size = os.fstat(source.fileno()).st_size
+        if chosen is None:
+            return size
         header = _header_size(source)
     return _layout(size - header)[1]
 
@@ -286,9 +298,12 @@ class _Reader(io.RawIOBase):
         final = index == self._count - 1
         self._raw.seek(self._start + index * (SEGMENT + TAG))
         stored = self._raw.read(SEGMENT + TAG)
+        plain: bytes | None
         try:
             plain = self._aead.decrypt(_nonce(index), stored, _aad(index, final))
         except InvalidTag:
+            plain = None
+        if plain is None:  # refused outside the `except` block: the refusal carries no context (`crypto.errors.fail`)
             fail("decrypt_failed")
         self._cached = (index, plain)
         return plain
@@ -305,7 +320,6 @@ class _Reader(io.RawIOBase):
         return done
 
     def close(self) -> None:
-        if not self.closed:
-            self._raw.close()
-            self._cached = None
+        self._raw.close()  # closing a closed file does nothing
+        self._cached = None
         super().close()

@@ -107,7 +107,7 @@ from typing import IO, Any
 from psycopg import AsyncConnection, sql
 from psycopg.rows import dict_row
 
-from agent_runner import bulkio, taskkeys, taskseal
+from agent_runner import bulkio, sealfile, taskkeys, taskseal
 from agent_runner.contexts import gitpart
 from agent_runner.errors import RunnerError
 from agent_runner.queries import refetch
@@ -525,6 +525,7 @@ def remove_files(roots: Sequence[Path], ids: frozenset[str]) -> tuple[int, int]:
             count, total = _measure(entry)
             if entry.is_dir(follow_symlinks=False):
                 shutil.rmtree(entry.path)
+                sealfile.unbind(entry.path)  # a scratch directory bound to a seal (`sealfile`, ADR-776 section 2b)
             else:
                 os.unlink(entry.path)
             paths += count
@@ -772,6 +773,7 @@ class Wiper:
             # dead row versions, WAL, a clone of the store - is ciphertext no key opens any more; a failed commit
             # leaves rows nobody can open, and the next attempt deletes them
             await bulkio.run(self.keys.destroy, task_id)
+            sealfile.forget(task_id)  # and no seal of a scratch directory keeps it in memory (ADR-776 section 2b)
             await conn.execute("DELETE FROM runner.task_wipe WHERE task_id = %s", (task_id,))
             detail = {
                 "rows": rows,

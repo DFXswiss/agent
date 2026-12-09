@@ -8,7 +8,7 @@ here.
 A chunk is sealed with the workgroup's epoch key, which the device keeps after a task's wipe; a removed chunk's bytes
 stay on the disk until its blocks are reused. So each chunk is stored sealed once more with the key of its task
 (`taskkeys`, purpose `task`, context `context_chunk:<object>:<index>`): once the wipe destroyed that key, no copy of a
-cached chunk - the removed file, its blocks in free space - opens with any key the device holds (ADR-776 section 4).
+cached chunk - the removed file, its blocks in free space - opens with any key the device holds (ADR-776 section 2b).
 The stored form is `MAGIC` and the sealed chunk; a chunk that does not open (the key is gone) reads as missing. A chunk
 cached before this change has no `MAGIC` and is read as it is, so an upload pending across the update still completes;
 it goes with its object (eviction, or the wipe of its task).

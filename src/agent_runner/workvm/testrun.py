@@ -192,7 +192,7 @@ class Spool:
     most about `keep` of the last ones (the front goes once twice as much is there). Bytes that do not continue at
     `end` are not taken (the answers come from the VM, which the session controls).
 
-    The output is a result of the task, so it never reaches the disk in plaintext (ADR-776 section 4): the newest bytes
+    The output is a result of the task, so it never reaches the disk in plaintext (ADR-776 section 2b): the newest bytes
     (at most `SPOOL_PIECE`) stay in memory, the older ones are piece files `<path>.<offset>` sealed with the task's key
     (`sealfile`, below the run's scratch directory). A sealed file cannot be appended to, so the mirror is a list of
     such pieces; the front goes a whole piece at a time."""
