@@ -124,6 +124,18 @@ def test_a_fork_the_task_may_not_write_is_refused_with_a_short_reason(
     run10(store_dsn, MockDouble(), tmp_path, body)
 
 
+@pytest.mark.parametrize("routed", [None, {"repo": None, "create": True}, {"repo": "octo-user/hello-mine"}])
+def test_a_head_outside_the_fork_the_writes_go_to_is_refused(routed: dict[str, Any] | None) -> None:
+    """The writes of the identity go to the repository (None), to a fork still to be created, or to its own fork: a
+    head in `fork/hello` is in none of them, refused before the task's commits are read."""
+    request = SimpleNamespace(params={"repo": REPO, "number": 3})
+    pull = {"head_ref": "feature", "head_sha": HEAD, "base_ref": "main", "fork": "fork/hello"}
+    with pytest.raises(CheckFailed) as raised:
+        asyncio.run(merge_base._own_fork(request, routed, pull))  # type: ignore[arg-type]
+    assert raised.value.code == "merge_unsupported"
+    assert raised.value.message == merge_base.fork_refusal(merge_base.OTHER_FORK, 3, "fork/hello")
+
+
 def test_a_fork_refusal_stays_within_its_limit() -> None:
     long = "o" * 39 + "/" + "r" * 1100
     assert len(merge_base.fork_refusal(merge_base.NOT_OWN, 99999, long)) == 1024

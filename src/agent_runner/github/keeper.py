@@ -279,9 +279,9 @@ TEXTS = {
         "Pull request #{number} ({repo}) from the fork {fork} no longer merges into the current head of {base} without"
         " conflicts. Conflicting files ({count}): {paths}. If this task still works on the pull request, fix them now,"
         " as part of your work, with a signed merge commit of {base} into its branch {branch} in the fork, never with a"
-        " rebase or a forced push: github.merge_base, resolve, github.commit with merge: true, github.push. Then run the"
-        " checks your repository's rules require for the new head, and go on with your work; never wait for {base} to"
-        " stop moving."
+        " rebase or a forced push: github.merge_base, resolve, github.commit with merge: true, github.push. Then run"
+        " the checks your repository's rules require for the new head, and go on with your work; never wait for {base}"
+        " to stop moving."
     ),
     BEHIND: (
         "The migrations of the branch {branch} of pull request #{number} ({repo}) have to be renamed against {base}"
