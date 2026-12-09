@@ -90,7 +90,6 @@ from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions.transitions import apply
 from agent_hub.stream.bus import STREAM_CHANNEL, encode
 from agent_hub.stream.publish import Published, set_publisher
-from agent_hub.stream.service import EVENT_FRAMES
 
 
 def _sibling(name: str) -> ModuleType:
@@ -165,14 +164,13 @@ SEND_BATCH = 100
 class BusPublisher:
     """Publishes every frame and hint of this process on the hub's bus channel (like another hub process).
 
-    As in a hub process (`agent_hub.stream.service.StreamService.publish`): a browser frame of an event
-    (`EVENT_FRAMES`) is not put on the bus - every hub process reads events from `hub_events`, so a copy on the bus
-    would reach each browser twice -, and `publish` only queues the message; one sender thread sends the queue in
-    batches of up to `SEND_BATCH` on one pooled connection (`agent_hub.stream.bus.Bus`), pipelined, so a caller never
-    waits for the database and the sender keeps up with the live load of the volume gate (`POST /volume/live`, 200
-    events per second with a hint to each of the org's 150 devices: about 30 000 messages per second). One connection
-    and transaction per message held that load to about 5 events per second. The hub's `Bus` itself is not used because
-    it also starts a listener that would read every message of the run in this process.
+    As in a hub process (`agent_hub.stream.bus.Bus`), `publish` only queues the message and one sender thread sends the
+    queue in batches of up to `SEND_BATCH` on one pooled connection, pipelined, so a caller never waits for the database
+    and the sender keeps up with the live load of the volume gate (`POST /volume/live`, 200 events per second with a
+    hint to each of the org's 150 devices: about 30 000 messages per second). One connection and transaction per message
+    held that load to about 5 events per second. Every frame goes on the bus, the browser frames of events included:
+    the volume chat (`web/e2e/volume/task-chat.spec.ts`) misses chat kinds without them. The hub's `Bus` itself is not
+    used because it also starts a listener that would read every message of the run in this process.
     """
 
     def __init__(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
@@ -183,8 +181,6 @@ class BusPublisher:
         self._sender.start()
 
     def publish(self, item: Published) -> None:
-        if item.audience.kind != "device" and item.frame in EVENT_FRAMES:
-            return  # events reach every hub process through hub_events
         self._queue.put(encode(self.instance, item))
 
     def close(self, timeout: float = 5.0) -> None:

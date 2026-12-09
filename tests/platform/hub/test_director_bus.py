@@ -1,8 +1,8 @@
-"""The bus publisher of the web suite's device double (`scripts/hub_test_director.py`, `BusPublisher`): event frames
-for browsers stay off the bus as in a hub process, `publish` returns at once, one sender thread sends every message in
-order on the hub's bus channel in batches of up to `SEND_BATCH` per connection - as the hub's own bus sender - and a
-batch that cannot be sent is reported while the next one is still sent. One connection and transaction per message
-held the volume gate's live load to about 5 events per second. Every test that sends uses a real PostgreSQL."""
+"""The bus publisher of the web suite's device double (`scripts/hub_test_director.py`, `BusPublisher`): `publish`
+returns at once, one sender thread sends every message - the browser frames of events included - in order on the hub's
+bus channel in batches of up to `SEND_BATCH` per connection, as the hub's own bus sender, and a batch that cannot be
+sent is reported while the next one is still sent. One connection and transaction per message held the volume gate's
+live load to about 5 events per second. Every test that sends uses a real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -94,23 +94,26 @@ def test_publish_returns_at_once_and_every_message_arrives_in_order_in_batches(
     assert 3 <= checkouts < total // 10
 
 
-def test_event_frames_for_browsers_stay_off_the_bus_like_in_a_hub_process(director: ModuleType) -> None:
-    # every hub process reads events from hub_events (StreamService.publish): a copy on the bus would reach a browser
-    # twice; a device's hint of new events, and every other frame for browsers, goes on the bus
-    org, device = uuid.uuid4(), uuid.uuid4()
-    publisher = director.BusPublisher.__new__(director.BusPublisher)
-    publisher.instance = "web-test-director-test"
-    publisher._queue = director.queue.SimpleQueue()
-    assert {EVENT_FRAME, *WATCHED_FRAMES} <= director.EVENT_FRAMES
-    for frame in sorted(director.EVENT_FRAMES):
-        for kind in ("org", "user"):
-            publisher.publish(Published(audience=Audience(kind, org), frame=frame, data={}))
-    publisher.publish(hint(device, 1))
-    publisher.publish(Published(audience=Audience("org", org), frame="task", data={}))
-    queued = []
-    while not publisher._queue.empty():
-        queued.append(decode(publisher._queue.get_nowait()).item)
-    assert [(item.audience.kind, item.frame) for item in queued] == [("device", "events"), ("org", "task")]
+def test_the_browser_frames_of_events_go_on_the_bus_too(director: ModuleType, migrated_db: HubDatabase) -> None:
+    # unlike a hub process, the double puts the browser frames of its events on the bus as well: the volume chat
+    # (web/e2e/volume/task-chat.spec.ts) misses chat kinds without them
+    org = uuid.uuid4()
+    frames = sorted({EVENT_FRAME, *WATCHED_FRAMES})
+    with (
+        psycopg.connect(migrated_db.writer_url, autocommit=True) as listener,
+        ConnectionPool(migrated_db.writer_url, min_size=1, max_size=2, open=True) as pool,
+    ):
+        listener.execute(f"LISTEN {STREAM_CHANNEL}")
+        publisher = director.BusPublisher(pool)
+        try:
+            for frame in frames:
+                publisher.publish(Published(audience=Audience("org", org), frame=frame, data={"scope_seq": 1}))
+            messages = [decode(text) for text in received(listener, len(frames))]
+        finally:
+            publisher.close()
+    assert [(message.item.audience, message.item.frame) for message in messages] == [
+        (Audience("org", org), frame) for frame in frames
+    ]
 
 
 def test_a_batch_that_cannot_be_sent_is_reported_and_the_next_one_is_sent(
