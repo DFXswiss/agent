@@ -12,7 +12,9 @@
   noticed it - also a guest that refused the request before it made a session, which writes no journal record: the
   next start of the task takes the reported emergency path instead of the same checkpoint (`contexts.restore`). To a
   hub that reads it (`reports_restore`) the `failed` transition of such a start names that checkpoint
-  (`restored_object`), so the hub keeps the same rule on every device of the workgroup.
+  (`restored_object`), so the hub keeps the same rule on every device of the workgroup. A failure with
+  `model_not_allowed` (ADR-791: served across provider families - at a renewal, a start or a resume) marks the session
+  `model_crossed`.
 """
 
 from __future__ import annotations
@@ -27,6 +29,10 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession, Outbox
 from agent_runner.sync.outbox import event_draft
+
+CROSSED_REASON = "model_not_allowed"
+"""A session served across provider families (ADR-791): its failure marks it (`runner.session.model_crossed`), so no
+cached checkpoint of it is restored again (`contexts.store.crossed`), on whichever path it failed."""
 
 
 async def session_event(
@@ -69,6 +75,8 @@ async def fail(
     """`failed` with `reason` plus its `session.status` event; None when the session had already ended.
     `report_restore` (`reports_restore`): the hub reads `restored_object` of the transition."""
     extra: dict[str, object] = {}
+    if reason == CROSSED_REASON:
+        fields = {**(fields or {}), "model_crossed": True}
     if report_restore and reason in contexts.START_FAILURES:
         restored = await contexts.unstarted_restore(conn, session_id)
         if restored is not None:

@@ -53,7 +53,7 @@ def test_the_textfile_names_the_size_per_active_task(store: Store, tmp_path: Pat
 
 
 def test_the_checkpoint_tables_are_vacuumed_early(store: Store) -> None:
-    """Migration 0099_context_chunk_autovacuum: storage parameters only (ADR-111 addendum 2026-12-07)."""
+    """Migration 0100_context_chunk_autovacuum: storage parameters only (ADR-111 addendum 2026-12-07)."""
     with store.hub.pool.connection() as connection:
         rows = dict(
             connection.execute(

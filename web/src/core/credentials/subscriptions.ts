@@ -528,7 +528,7 @@ export const START_ATTEMPTS = 3;
 
 /** The wait before the next attempt when a `rate_limited` refusal names no `Retry-After` (seconds): the session
  *  bucket refills 10 requests a second, so one second frees two starts (the agent tool waits the same,
- *  `agent_platform.subscriptions.RATE_RETRY_FALLBACK_S`; `community/engine.ts` `RETRY_FALLBACK_S` waits 6 s for the
+ *  `agent_platform.hub.RATE_FALLBACK_S`; `community/engine.ts` `RETRY_FALLBACK_S` waits 6 s for the
  *  community bucket, which refills one post every 6 s, ADR-069). */
 export const RATE_RETRY_FALLBACK_S = 1;
 
