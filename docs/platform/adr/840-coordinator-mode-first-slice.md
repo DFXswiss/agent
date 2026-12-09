@@ -85,7 +85,7 @@ the session requests the operation it hands over last, so the wake carries it: a
 | `checks` | Checks of the head: `success` → a wake → `done`; `failure` → one round counted, a wake → `fixing`; `pending`, `none` or unknown longer than `CHECKS_WAIT` → `asked`. | `done`, `fixing`, `asked`, `observe`, `closed` |
 | `fixing`, `conflict` | Waits for a head other than the one of the wake → `observe`. Once the turn has ended on the same head: a conflict that GitHub no longer reports → `observe`; checks of a head whose run 2 passed are judged again as in `checks` (a local CI report the session posted turns a guard's check green without a new head); otherwise no new head `FIX_WAIT` after the wake → `asked`. | `observe`, `checks`, `done`, `asked`, `closed` |
 | `asked` | One `human.question` with a fixed text naming the pull request and the reason (round limit, no verdict, a run that could not start, checks, no push after a wake); the person answers the session as always. A new head resets the rounds → `observe`. To have the same head reviewed again, a person switches the mode off and on: the driver starts over (`epoch`). | `observe`, `closed` |
-| `closed` | The pull request is merged or closed: one read every `CLOSED_POLL`; reopened → `observe`. | `observe` |
+| `closed` | The pull request is merged or closed: one read every `CLOSED_POLL`; reopened → `observe` with a new `epoch`, so the review runs of the head start again (their children were stopped). | `observe` |
 
 - A round that would exceed `ROUNDS` goes to `asked` instead of waking the session. A review run whose
   `subagent.request` failed goes to `asked` too.
