@@ -61,7 +61,7 @@ src/core/                 framework-free, runs unchanged in Node (Vitest) and th
   i18n/                   message catalogs `de.json`, `en.json`, error-code catalog
 src/ui/                   React components, routes, hooks (`useStore(selector)` via useSyncExternalStore)
 src/main.tsx              bootstrap: config check (§10.4), restore session, router
-tests/                    Vitest unit tests (core 100 % on its own, ui via Testing Library)
+tests/                    Vitest unit tests (core and ui 100 % on their own, ui via Testing Library)
 e2e/                      Playwright specs for web-only flows against a hub test server (full E2E in e2e/platform)
 ```
 
@@ -2700,8 +2700,9 @@ after the configuration check (`ui/app/boot.tsx`).
 - No test-only code paths in production builds: no `import.meta.env.MODE === 'test'` branches in `src/`; test
   configuration only through the public config and the hub test server. A build check fails if the production bundle
   contains the string `__TEST__` or exposes globals on `window`.
-- Coverage: `src/core` 100 % lines/branches in Vitest alone; whole `src` 100 % lines/branches merged from Vitest and
-  Playwright (monocart), gate details in `07-testing.md`.
+- Coverage: `src/core` and `src/ui` 100 % lines/branches in Vitest alone; whole `src` 100 % lines merged from
+  Vitest and Playwright (monocart), branches merged outside `src/core` and `src/ui` (whose branches count from Vitest
+  alone, decision WEB-03 18), gate details in `07-testing.md`.
 - Playwright coverage per screen (web-level specs; full-chain scenarios in `07-testing.md`): invitation (user/platform,
   PRF/no PRF, cancel variants), login/unlock, recovery, passkey add/remove, first task countdown (on time, delayed,
   offline), chat and controls, read-only rights, terminal follow/history, whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,

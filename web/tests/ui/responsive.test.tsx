@@ -258,6 +258,18 @@ describe('connection announcements', () => {
     expect(screen.getByTestId('shell.skip')).toHaveAttribute('href', '#content');
     expect(document.getElementById('content')).not.toBeNull();
   });
+
+  it('moves the keyboard focus to the screen with "Skip to content", without changing the address', async () => {
+    await renderApp('/settings', {}, async (made) => {
+      await onboard(made);
+    });
+    await screen.findByTestId('settings.page');
+    const before = window.location.href;
+    // the link's own navigation (`#content`) is prevented: the fragment may hold an invitation code
+    expect(fireEvent.click(screen.getByTestId('shell.skip'))).toBe(false);
+    expect(document.activeElement).toBe(document.getElementById('content'));
+    expect(window.location.href).toBe(before);
+  });
 });
 
 describe('unsupported browser', () => {

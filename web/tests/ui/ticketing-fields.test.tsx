@@ -135,6 +135,8 @@ describe('the field kit', () => {
     expect(valueError(tt, title, 'ticketing_unsupported')).toBe('ticketing.unsupported');
     expect(valueError(tt, title, 'view_name_taken')).toBe('ticketing.views.name-taken');
     expect(valueError(tt, title, 'names_unchecked')).toBe('ticketing.names.unchecked');
+    // the hub refuses a view whose range filter is not a range: the filter's own text, not a generic failure
+    expect(valueError(tt, title, 'range_invalid')).toBe('ticketing.filters.range-invalid');
     expect(valueError(tt, title, 'values_too_many', undefined, 'de')).toBe(
       `ticketing.value.too-many {"max":"${formatNumber(VALUES_MAX, 'de')}"}`,
     );
