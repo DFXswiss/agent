@@ -200,7 +200,7 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
    read-only mount in the hub's container suffices); the job `storage.textfile` writes its size, free bytes and used
    ratio into `agent_hub.prom`. Rules `agent-hub-data-volume-warning` (above 80 % for 10 minutes) and
    `agent-hub-data-volume-critical` (above 90 % for 5 minutes).
-5. **Autovacuum of the checkpoint tables** (hub migration `0103_context_chunk_autovacuum`): scale factor 0.02 and
+5. **Autovacuum of the checkpoint tables** (hub migration `0104_context_chunk_autovacuum`): scale factor 0.02 and
    threshold 1000 on `context_chunk`, its TOAST table and `context_object`, cost limit 2000 on the chunks. Storage
    parameters only: no rewrite, no `VACUUM FULL`, a lock that blocks neither reads nor writes.
 
@@ -236,6 +236,13 @@ stops the hub from storing what it does not need. Two changes:
   only: a log (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit
   `AGENT_HUB_LOG_MAX_OBJECT_BYTES` (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the
   limit that applied.
+- **C. A checkpoint holds no bundle of `github.bundle`** (owner's decision of 2026-12-09). The runner leaves
+  `bundles/<owner>/<name>/git.bundle` out before sealing and keeps its directory (`agent_runner.contexts.gitpart`):
+  GitHub holds its commits, and one bundle of this repository (44 MB, gzip does not shrink it) is above 32 MiB on its
+  own. A restore names every bundle it left out in the restore note, to fetch again with `github.bundle` before a
+  clone (`archive.Context.bundles`, `restore.pending_text`); nothing else reads the file (the A38 hold and the
+  public-repository check read the operations). The log line `checkpoint_taken` counts it (`bundle_files`,
+  `bundle_bytes`).
 
 No migration and no change of the hub API or the contracts; the guest and the runner leave the file history out
 (ADR-072 addendum 2026-12-08). Nothing is deleted: the checkpoints already stored stay under the rules of section 1,
