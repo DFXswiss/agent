@@ -20,7 +20,10 @@ requests of every repository an event named before and judges those whose head i
 
 **What it judges** (`evaluate`, a pure function of `Facts`): the pull request is open and no draft; its base is a base
 of the policy and its head may target it (the release rule `develop` -> `staging` -> `main`, a listed head only from
-the repository itself, never a fork's branch of that name); no other open pull request has the same head commit (a
+the repository itself, never a fork's branch of that name); into a base that asks reviews, no change below
+`.github/workflows/` or `.github/actions/` (`changes_ci`: a workflow could post any commit status, and such a change is
+the A38 guard's policy migration, which a person decides; a list GitHub cuts refuses too); no other open pull request
+has the same head commit (a
 check run belongs to a commit, so a shared head would share the verdict); GitHub reports no conflict (`mergeable`
 true); every check the base branch's rulesets require (as check run or status; GitHub matches its App at the merge)
 and every `required_checks` of the policy (only as a commit status, which a workflow of the pull request cannot post
@@ -94,6 +97,10 @@ UNSETTLED = "GitHub has not computed whether the pull request merges yet"
 NO_CHECKS = "no CI check ran on the head"
 RUNNING = "CI on the head is still running"
 TRUNCATED = "the checks of the head could not be read whole"
+CI_PATHS = (".github/workflows/", ".github/actions/")
+MAX_FILES = 3000
+CI_CHANGED = "the pull request changes CI workflows; a person decides (the A38 guard's policy migration)"
+FILES_UNREAD = "the files of the pull request could not be read whole"
 UNREADABLE = "the facts of the head could not be read"
 
 
@@ -117,6 +124,8 @@ class Facts:
     truncated: bool = False
     same_repo: bool = True
     shared: bool = False
+    ci_changed: bool | None = False
+    """Whether the pull request changes CI workflows (`changes_ci`, read for reviewed bases only); None: unread."""
     review_reasons: tuple[str, ...] = ()
     waiver: bool = False
 
@@ -163,6 +172,10 @@ def evaluate(rule: approval_policy.Rule, facts: Facts) -> Decision:
         reasons.append(f"the release rule does not allow {facts.head_ref}{source} -> {facts.base_ref}")
     if facts.shared:
         reasons.append(SHARED)
+    if facts.ci_changed is None:
+        reasons.append(FILES_UNREAD)
+    elif facts.ci_changed:
+        reasons.append(CI_CHANGED)
     if facts.mergeable is False:
         reasons.append(CONFLICT)
     elif facts.mergeable is None:
@@ -173,7 +186,8 @@ def evaluate(rule: approval_policy.Rule, facts: Facts) -> Decision:
         left = [reason for reason in facts.review_reasons if not (facts.waiver and reason == SECOND_REVIEW_MISSING)]
         reasons.extend(f"review: {reason}" for reason in left)
         review1 = set(facts.review_reasons) <= {SECOND_REVIEW_MISSING}
-    release = rule.release_held_runs and facts.open and allowed and not facts.shared and review1
+    unchanged_ci = facts.ci_changed is False
+    release = rule.release_held_runs and facts.open and allowed and not facts.shared and unchanged_ci and review1
     return Decision(not reasons, tuple(reasons[:MAX_REASONS]), release, None if base is None else base.merge)
 
 
@@ -309,6 +323,21 @@ async def required_of(client: GitHubClient, repo: str, base_ref: str, check_name
     return tuple(found)
 
 
+async def changes_ci(client: GitHubClient, repo: str, number: int) -> bool | None:
+    """Whether the pull request changes a path below `CI_PATHS` (its files, `GET /pulls/{n}/files`); None when the
+    list cannot be read whole (GitHub lists at most `MAX_FILES`)."""
+    files = await client.items(f"/repos/{repo}/pulls/{number}/files", max_pages=MAX_FILES // 100)
+    if len(files) >= MAX_FILES:
+        return None
+    for raw in files:
+        item = ops.obj(raw)
+        for key in ("filename", "previous_filename"):
+            name = item.get(key)
+            if isinstance(name, str) and name.startswith(CI_PATHS):
+                return True
+    return False
+
+
 async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
     """Open pull requests of a list (`/pulls`, `/commits/{sha}/pulls`) with their head commits."""
     found: dict[int, str] = {}
@@ -338,7 +367,9 @@ async def read_facts(
         + [status["context"] for status in statuses if status["state"] in ("failure", "error")]
     )
     # a ruleset's check is also matched by GitHub with its App at the merge; the policy's (the A38 guard's report) only
-    # here, so only a commit status counts for it - a check run of a workflow the pull request adds could bear its name
+    # here, and only as a commit status: a check run can be named anything. A status can be posted by any workflow
+    # whose token may write statuses, so a reviewed base never takes a head that changes workflows (`ci_changed`), and
+    # the repositories' default workflow token is read-only (ADR-871 section 2)
     contexts = {status["context"] for status in statuses}
     present = {run["name"] for run in runs} | contexts
     ruleset = await required_of(client, repo, base_ref, check_name)
@@ -351,8 +382,10 @@ async def read_facts(
     sharing = await _open_numbers(client, f"/repos/{repo}/commits/{head_sha}/pulls")
     reasons: tuple[str, ...] = ()
     waiver = False
+    ci_changed: bool | None = False
     base_rule = rule.base(base_ref)
     if base_rule is not None and base_rule.reviews == "a38":
+        ci_changed = await changes_ci(client, repo, number)
         api = GateApi(client, asyncio.get_running_loop())
         try:
             reasons, waiver = await asyncio.to_thread(reviews_sync, api, rule, repo, number)
@@ -373,6 +406,7 @@ async def read_facts(
         missing=missing,
         truncated=found["truncated"] is True,
         same_repo=isinstance(head_repo, str) and isinstance(base_repo, str) and head_repo.lower() == base_repo.lower(),
+        ci_changed=ci_changed,
         shared=any(other != number for other in sharing),
         review_reasons=reasons,
         waiver=waiver,

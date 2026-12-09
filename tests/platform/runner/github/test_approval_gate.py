@@ -108,9 +108,11 @@ def routes_of(
     *,
     rules: list[Any] | None = None,
     sharing: list[Any] | None = None,
+    files: list[Any] | None = None,
 ) -> dict[tuple[str, str], Any]:
     base = data["base"]["ref"]
     return {
+        ("ITEMS", f"/repos/{REPO}/pulls/5/files"): files or [{"filename": "src/app.py"}],
         ("GET", f"/repos/{REPO}/pulls/5"): data,
         ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/check-runs"): runs,
         ("GET", f"/repos/{REPO}/commits/{HEAD}/status"): {"sha": HEAD, "statuses": statuses or []},
@@ -153,6 +155,8 @@ def test_every_condition_met_approves_and_releases() -> None:
         ({"open": False}, approval_gate.CLOSED),
         ({"draft": True}, approval_gate.DRAFT),
         ({"shared": True}, approval_gate.SHARED),
+        ({"ci_changed": True}, approval_gate.CI_CHANGED),
+        ({"ci_changed": None}, approval_gate.FILES_UNREAD),
         ({"base_ref": "release"}, "the base release is no base of the approval policy"),
         ({"base_ref": "main", "head_ref": "develop"}, "the release rule does not allow develop -> main"),
         (
@@ -183,6 +187,8 @@ def test_held_runs_need_review_1_but_not_review_2() -> None:
     assert not approval_gate.evaluate(RULE, facts(review_reasons=("review completion comment missing",))).release_runs
     assert not approval_gate.evaluate(RULE, facts(open=False)).release_runs
     assert not approval_gate.evaluate(RULE, facts(shared=True)).release_runs
+    assert not approval_gate.evaluate(RULE, facts(ci_changed=True)).release_runs
+    assert not approval_gate.evaluate(RULE, facts(ci_changed=None)).release_runs
     assert not approval_gate.evaluate(RULE, facts(base_ref="main", head_ref="feature-x")).release_runs
     assert not approval_gate.evaluate(POLICY.rule, facts()).release_runs  # off in the shipped policy
 
@@ -409,6 +415,32 @@ def test_facts_of_a_list_of_checks_read_only_in_part_are_marked(monkeypatch: pyt
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
     assert found.truncated is True
     assert approval_gate.TRUNCATED in approval_gate.evaluate(RULE, found).reasons
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ([{"filename": "src/app.py"}, {"filename": "README.md"}], False),
+        ([{"filename": ".github/workflows/ci.yml"}], True),
+        ([{"filename": ".github/actions/setup/action.yml"}], True),
+        ([{"filename": "ci/old.yml", "previous_filename": ".github/workflows/old.yml"}], True),
+        ([{"filename": 7}], False),
+        ([{"filename": f"f{index}"} for index in range(approval_gate.MAX_FILES)], None),
+    ],
+)
+def test_a_change_of_ci_workflows_is_found_and_a_cut_list_is_unread(files: list[Any], expected: bool | None) -> None:
+    client: Any = FakeClient({("ITEMS", f"/repos/{REPO}/pulls/5/files"): files})
+    assert asyncio.run(approval_gate.changes_ci(client, REPO, 5)) is expected
+
+
+def test_facts_of_a_reviewed_base_read_the_workflow_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False))
+    workflows = [{"filename": ".github/workflows/ci.yml"}]
+    status = [{"context": A38, "state": "success"}]
+    client: Any = FakeClient(routes_of(pull(), [run("build")], status, files=workflows))
+    found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval"))
+    assert found.ci_changed is True
+    assert approval_gate.evaluate(RULE, found).reasons == (approval_gate.CI_CHANGED,)
 
 
 def test_a_policy_check_counts_only_as_a_commit_status(monkeypatch: pytest.MonkeyPatch) -> None:

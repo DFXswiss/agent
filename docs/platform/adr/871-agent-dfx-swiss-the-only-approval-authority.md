@@ -119,12 +119,19 @@ counts an App's approval like any other. So the merge gate is not a review but a
   person or token can satisfy it;
 - `required_approving_review_count` 0 in those rulesets: review approvals no longer gate anything, so nobody else's
   approval matters;
-- no bypass actors in those rulesets, except for `main` (below);
+- one bypass actor in those rulesets, the organization's admin role in "pull requests only" mode: what the gate leaves
+  to a person by design (a change of CI workflows, every merge into `main`) is merged by a person who holds that role,
+  on GitHub's page, and GitHub records the bypass; no App, workflow or other account bypasses;
 - the organization setting "Allow GitHub Actions to create and approve pull requests" off, so no workflow token can
   submit an approval anyway;
-- `main` stays human-only: its ruleset also restricts updates with the organization's admin role as the only bypass
-  actor in "pull requests only" mode, and the workgroup keeps `main` as a protected branch, so neither `github.merge`
-  nor any other token merges into it.
+- the organization's default workflow permissions "Read repository contents and packages permissions": a workflow's
+  token can then write commit statuses only where its file asks for `statuses: write`, so a test of a pull request
+  cannot post the A38 guard's status, and a pull request that changes a workflow file is not approved by the gate
+  (section 4). Residual: an existing workflow that grants `statuses: write` to a job running the pull request's code
+  could still post one; on 2026-12-09 only the five guard workflows and one release-status workflow ask it, all run
+  from the default branch and none checks out or runs the pull request's code;
+- `main` stays human-only: its ruleset also restricts updates (the rule "Restrict updates"), so only that bypass
+  actor merges into it, and the workgroup keeps `main` as a protected branch, so `github.merge` refuses it as well.
 
 ### 3. The approval policy as code
 
@@ -168,6 +175,10 @@ no session can ask for an approval, and a person or session influences it only t
   those whose head it has not judged, or not within an hour, so a lost delivery costs at most 10 minutes for a new head
   and an hour for a changed fact of a known head. Nothing polls while nothing changes.
 - **What** (`evaluate`, a pure function): open and no draft; a base of the policy and a head the release rule allows;
+  into a base that asks reviews, no change below `.github/workflows/` or `.github/actions/` (a workflow can post any
+  commit status, the A38 report included, and such a change is the guard's policy migration, which a person decides;
+  a file list GitHub cuts at 3 000 refuses too; a release pull request carries only workflows reviewed in their own
+  pull requests);
   no other open pull request with the same head commit (a check run belongs to a commit, so a shared head would share
   the verdict); `mergeable` true (unknown is not approved); every check the base branch's rulesets require
   (`GET /repos/{r}/rules/branches/{b}`; GitHub also matches its App at the merge) and every `required_checks` of the
@@ -190,7 +201,8 @@ no session can ask for an approval, and a person or session influences it only t
   cannot (no installation token), the success stays until the next round that can write.
 - **Held runs.** With `release_held_runs` the gate approves the initial `pull_request` runs of the head that GitHub
   holds for a fork (`action_required`, attempt 1) once the base asks no reviews or Review 1 of the head exists
-  (ADR-692), never a workflow of `never`, never a run of another commit, never for a shared head. It never dispatches,
+  (ADR-692), never a workflow of `never`, never a run of another commit, never for a shared head or a pull request
+  that changes workflows. It never dispatches,
   re-runs or cancels a run, so a heavy suite (ADR-863: manual start only) is never started by it.
 - **State.** What the daemon remembers (verdicts published, heads judged, runs released) is bounded at 10 000 entries
   per map, the oldest dropped first.
