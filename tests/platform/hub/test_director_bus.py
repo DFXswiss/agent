@@ -1,8 +1,8 @@
-"""The bus publisher of the web suite's device double (`scripts/hub_test_director.py`, `BusPublisher`): `publish`
-returns at once, one sender thread sends every message in order on the hub's bus channel in batches of up to
-`SEND_BATCH` per connection - as the hub's own bus sender - and a batch that cannot be sent is reported while the next
-one is still sent. One connection and transaction per message held the volume gate's live load to about 5 events per
-second."""
+"""The bus publisher of the web suite's device double (`scripts/hub_test_director.py`, `BusPublisher`): event frames
+for browsers stay off the bus as in a hub process, `publish` returns at once, one sender thread sends every message in
+order on the hub's bus channel in batches of up to `SEND_BATCH` per connection - as the hub's own bus sender - and a
+batch that cannot be sent is reported while the next one is still sent. One connection and transaction per message
+held the volume gate's live load to about 5 events per second."""
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+from agent_hub.events.watched import EVENT_FRAME
+from agent_hub.events.watched import FRAMES as WATCHED_FRAMES
 from agent_hub.stream.bus import STREAM_CHANNEL, decode
 from agent_hub.stream.publish import Audience, Published
 from tests.platform.hub.conftest import HubDatabase
@@ -92,6 +94,25 @@ def test_publish_returns_at_once_and_every_message_arrives_in_order_in_batches(
     assert 3 <= checkouts < total // 10
 
 
+def test_event_frames_for_browsers_stay_off_the_bus_like_in_a_hub_process(director: ModuleType) -> None:
+    # every hub process reads events from hub_events (StreamService.publish): a copy on the bus would reach a browser
+    # twice; a device's hint of new events, and every other frame for browsers, goes on the bus
+    org, device = uuid.uuid4(), uuid.uuid4()
+    publisher = director.BusPublisher.__new__(director.BusPublisher)
+    publisher.instance = "web-test-director-test"
+    publisher._queue = director.queue.SimpleQueue()
+    assert {EVENT_FRAME, *WATCHED_FRAMES} <= director.EVENT_FRAMES
+    for frame in sorted(director.EVENT_FRAMES):
+        for kind in ("org", "user"):
+            publisher.publish(Published(audience=Audience(kind, org), frame=frame, data={}))
+    publisher.publish(hint(device, 1))
+    publisher.publish(Published(audience=Audience("org", org), frame="task", data={}))
+    queued = []
+    while not publisher._queue.empty():
+        queued.append(decode(publisher._queue.get_nowait()).item)
+    assert [(item.audience.kind, item.frame) for item in queued] == [("device", "events"), ("org", "task")]
+
+
 def test_a_batch_that_cannot_be_sent_is_reported_and_the_next_one_is_sent(
     director: ModuleType, migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -150,8 +171,12 @@ def test_the_end_of_the_queue_stays_queued_for_the_sender(director: ModuleType) 
         def connection(self) -> Any:
             yield self
 
-        def execute(self, _query: str, params: tuple[str, str]) -> None:
-            self.texts.append(params[1])
+        @contextmanager
+        def cursor(self) -> Any:
+            yield self
+
+        def executemany(self, _query: str, params: list[tuple[str, str]]) -> None:
+            self.texts.extend(text for _channel, text in params)
 
     publisher = director.BusPublisher.__new__(director.BusPublisher)
     publisher.pool = Sent()
