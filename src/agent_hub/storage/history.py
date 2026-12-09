@@ -5,10 +5,10 @@ database trigger into an append-only keep table before it is lost, so the rule h
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API and no reader reads a keep table: a removed passkey, credential, agent or link stays unusable.
 
-- `HISTORY` (pattern H, migration `0099_row_history`): small and medium tables. The trigger `hub.keep_row()` writes
+- `HISTORY` (pattern H, migration `0101_row_history`): small and medium tables. The trigger `hub.keep_row()` writes
   one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per update that changed a
   watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's arguments.
-- `ARCHIVED` (pattern A, migration `0100_removed_archives`): the bulk tables. Every deleted row moves to its typed twin
+- `ARCHIVED` (pattern A, migration `0102_removed_archives`): the bulk tables. Every deleted row moves to its typed twin
   `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as they are
   and are moves now: a live table stays small for its readers, nothing is lost.
 - `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
