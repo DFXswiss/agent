@@ -1369,10 +1369,9 @@
    "MAX_SKEW_S": "time"
   },
   "src/agent_runner/sync/http.py": {
-   "MAX_CONNECTIONS": "rate",
-   "MAX_IDLE_CONNECTIONS": "rate",
    "MAX_RESPONSE_BYTES": "size",
-   "RETRY_AFTER_MAX_S": "time"
+   "RETRY_AFTER_MAX_S": "time",
+   "max_connections": "rate"
   },
   "src/agent_runner/sync/lease.py": {
    "MAX_FAILOVER_SECONDS": "time"
