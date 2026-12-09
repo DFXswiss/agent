@@ -426,6 +426,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["device_kind"],
     },
     "device.pause": {"properties": {}, "required": []},
+    "github_hook.create": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "rotated": [{"type": "integer", "minimum": 0, "maximum": 20}],
+        },
+        "required": ["owner", "rotated"],
+    },
+    "github_hook.retire": {
+        "properties": {"owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}]},
+        "required": ["owner"],
+    },
     "device.resume": {
         "properties": {
             "since": [
@@ -1707,6 +1718,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.pr_watch": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
+    "read.device.github_events": {"properties": {}, "required": []},
+    "read.platform.github_hooks": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},

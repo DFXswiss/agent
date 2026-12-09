@@ -3329,6 +3329,12 @@
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1800,
+          "description": "ADR-798 addendum 1:wait up to this long while the checks are pending; GitHub's webhooks end the wait when they finish, the session learns of the answer with operation.finished"
         }
       },
       "required": [
@@ -3449,6 +3455,22 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "waited_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400,
+          "description": "ADR-798 addendum 1:only with wait_seconds; how long the operation waited"
+        },
+        "wait_ended": {
+          "type": "string",
+          "enum": [
+            "finished",
+            "no_checks",
+            "timed_out",
+            "restart"
+          ],
+          "description": "ADR-798 addendum 1: only with wait_seconds; finished: the checks are no longer pending; no_checks: the commit still has no check after the fallback time (it runs no CI); timed_out: wait_seconds ran out; restart: a planned restart of the platform ended the wait, ask again"
         }
       },
       "required": [

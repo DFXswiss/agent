@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-hooks.response.json",
+  "title": "GET /v1/platform/github-hooks response",
+  "description": "Every GitHub webhook of the platform, newest first, at most 100 (`truncated` when older ones were left out), with its deliveries and the last one (ADR-798 addendum 1); never a secret.",
+  "type": "object",
+  "properties": {
+    "hooks": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "owner": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "retired_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "deliveries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_delivery_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "id",
+          "owner",
+          "created_at",
+          "active",
+          "deliveries"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "Older hooks were left out of this answer."
+    }
+  },
+  "required": [
+    "hooks",
+    "truncated"
+  ],
+  "additionalProperties": false
+}

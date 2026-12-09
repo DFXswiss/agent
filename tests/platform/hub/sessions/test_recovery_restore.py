@@ -151,7 +151,7 @@ def test_a_conversation_that_crossed_families_before_the_binding_is_not_offered(
 
 
 def test_a_conversation_the_migration_bound_across_families_is_not_offered(desk: Desk) -> None:
-    """Migration `0099_session_model_binding` bound a live session that already ran across families to the family of
+    """Migration `0100_session_model_binding` bound a live session that already ran across families to the family of
     its access (`claude`) and its model of DFX access. However it ended afterwards - here a person stopped it -, its
     checkpoint is refused with the reason `model_family`; one bound to the family's default is offered."""
     task, first = desk.started()

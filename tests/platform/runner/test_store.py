@@ -130,7 +130,7 @@ TABLES = {
         # subagent's last accepted prompt
         "resume_reason",
         "prompt_turn",
-        # 0077_session_model_binding (ADR-791): the provider family and model the session is bound to, and whether
+        # 0078_session_model_binding (ADR-791): the provider family and model the session is bound to, and whether
         # this device ended it for being served across families
         "bound_family",
         "bound_model_id",

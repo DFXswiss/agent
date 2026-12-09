@@ -338,6 +338,22 @@
       "group": "device"
     },
     {
+      "action": "github_hook.create",
+      "group": "github_hook"
+    },
+    {
+      "action": "github_hook.retire",
+      "group": "github_hook"
+    },
+    {
+      "action": "read.device.github_events",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.github_hooks",
+      "group": "read"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
