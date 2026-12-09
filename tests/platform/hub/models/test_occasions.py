@@ -845,9 +845,11 @@ def test_the_periodic_job_asks_for_a_session_whose_access_got_a_limit_after_its_
     assert _current(keys, session)[:2] == (3, "platform")
     refused(limits.platform_key(device.id))
     assert (undecided(), occasions.review(hub)) == ([session], 1)
-    # no access is left: an order without one is no placement, and nothing asks for the session any more
+    # no access is left: an order without one is no placement, so no limit asks for the session any more - the job
+    # looks at every live session without an access itself, and its order stays while nothing serves it
     assert _current(keys, session)[:2] == (4, None)
-    assert (undecided(), occasions.review(hub)) == ([], 0)
+    assert (undecided(), occasions.review(hub)) == ([], 1)
+    assert _current(keys, session)[:2] == (4, None)
 
 
 def test_the_review_looks_without_a_lock_and_decides_only_what_changes(

@@ -51,7 +51,8 @@ Readers: `active`, `states` and `of` give the limits that hold now; `state` is t
 "My subscriptions", the model picker and the decision alike (`blocked` before `exhausted` before `deferred`:
 `agent_hub.models.quotas.further_usage`, `own_release`, `operator_files`); `marks` the reasons that hold for one
 session only (`refuses_model` for its model, `runner_refused` on its device); `sessions_on` the live sessions on an
-access and `undecided` those whose order is older than a limit of its access that holds.
+access and `undecided` those whose order is older than a limit of its access that holds; `unserved` whether a live
+session has an order without an access, which neither of them finds.
 """
 
 from __future__ import annotations
@@ -514,6 +515,19 @@ def refused(connection: Connection, key: str, device: UUID, now: datetime) -> da
         if limit.kind == RUNNER_REFUSED and limit.device == device
     ]
     return max(ends, default=None)
+
+
+_UNSERVED = (
+    "SELECT 1 FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
+    " WHERE a.kind IS NULL AND s.state NOT IN ('stopped', 'failed') LIMIT 1"
+)
+
+
+def unserved(connection: Connection) -> bool:
+    """A live session has an order without an access. Such an order is no placement and names no access key
+    (`ACCESS_KEY`), so `sessions_on` and `undecided` never find its session: the periodic job and the occasions of a
+    record and of a reading ask for it by its organization (`agent_hub.models.occasions`)."""
+    return connection.execute(_UNSERVED).fetchone() is not None
 
 
 def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = False) -> list[UUID]:

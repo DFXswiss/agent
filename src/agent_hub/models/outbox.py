@@ -57,9 +57,16 @@ fails there is logged and leaves the stored fact. What decides again then:
   no other occasion would decide), with the trigger `timer`. A start or resume whose order the runner refused takes
   the next one for longer than that period (`agent_runner.model.ordered.NEXT_S`);
 - after a reading, which makes no limit: the periodic job for the sessions on a subscription of the organization
-  (it looks at them in every pass) and for every session when its wait ends; a session that runs on its owner's
-  own subscription is decided again with the limit its next refused requests make. The next reading of the access
-  decides again as well.
+  and for the sessions without an access (it looks at them in every pass) and for every session when its wait ends;
+  a session that runs on its owner's own subscription is decided again with the limit its next refused requests
+  make. The next reading of the access decides again as well.
+
+**A session without an access** has an order that names none: it is no placement (`access.applies`) and has no access
+key, so `limits.sessions_on` never finds it. A reading may end what left it without an access (the block of a token
+file, a subscription used up without a known release), so every reading also leaves the decision for the live
+sessions without an access that its access may serve (`_serve`, `occasions.read`: the owner's sessions for an own
+subscription, the sessions of the organizations a further subscription is released for or the operator's token files
+are granted to) - only while such a session exists, and after a look without locks.
 """
 
 from __future__ import annotations
@@ -117,7 +124,8 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
     """New readings of some accesses (ADR-818 section 6): each ends the limits a newer fact ends (`limits.read`: the
     block of a token file, and a streak mark once the reading shows the whole subscription used up), and the hub
     decides again for the sessions on an access a reading shows used up - a window at 100 % or more, also the week of
-    one model - or freed of a limit, else only for the sessions that wait on it."""
+    one model - or freed of a limit, else only for the sessions that wait on it; and for the live sessions without an
+    access that one of the accesses may serve (`_serve`)."""
     changed: list[str] = []
     other: list[str] = []
     for key, windows, fetched in readings:
@@ -130,6 +138,20 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
         *limits.sessions_on(item.connection, other, waiting=True),
     }
     _again(item, access.READING, sorted(found))
+    _serve(item, [*changed, *other])
+
+
+def _serve(item: ItemContext, keys: Sequence[str]) -> None:
+    """Leave for after the commit of the push the decision for the live sessions without an access that a reading of
+    the accesses `keys` may serve (`occasions.read`): an order without an access names no access key, so
+    `limits.sessions_on` never finds its session. Nothing is left while no live session is without an access."""
+    now = item.now
+
+    def decide(context: Any) -> None:
+        occasions.read(context, keys, now)
+
+    if keys and limits.unserved(item.connection):
+        item.later.append(decide)
 
 
 def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:

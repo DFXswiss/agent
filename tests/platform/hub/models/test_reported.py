@@ -297,4 +297,7 @@ def test_the_periodic_job_decides_for_a_refused_own_subscription_whose_decision_
     assert _current(keys, session)[:2] == (2, None)
     assert _log(keys, session)[-1][1] == "timer"
     assert _reconciled(published) == [keys.device.id]
-    assert occasions.review(keys.hub) == 0
+    # a session without an access is looked at in every pass; its order stays while the refusal holds
+    assert occasions.review(keys.hub) == 1
+    assert _current(keys, session)[:2] == (2, None)
+    assert _reconciled(published) == [keys.device.id]

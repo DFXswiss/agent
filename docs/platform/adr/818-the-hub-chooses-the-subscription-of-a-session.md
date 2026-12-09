@@ -107,7 +107,7 @@ and says how to do it again; the runner's walk itself is gone with step 5.
 |---|---|
 | `used_up` | used up for the session's model: `quotas.subscription_state` with the model's family names a release |
 | `blocked` | the provider refused its credential (`401`/`403`), until a new login or a new file content |
-| `deferred` | the provider answered `429`, for 300 s, for new placements only |
+| `deferred` | the provider answered `429`, for 300 s, for new placements only: a session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one |
 | `refuses_model` | the provider refused the session's model on it ("not in the plan") |
 | `token` | its token is expired or refused, as the measuring device reported it (`quota.need`, `hub.subscription_need`: the record's `expires_at` is sealed, the hub knows only that report; a report from before the record's newest version is about the token that version replaced and does not count), or the device cannot read the file |
 | `not_released` | the rule of ADR-788 does not release it for O (any more) |
@@ -229,7 +229,12 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   never because another subscription has more free quota now. The same holds between the kinds: a running session
   keeps the access it runs on while the owner's preference names it, the crossing rules allow it and it is free -
   it is never moved back because an access before it in the order is free again (ADR-081 §4: no flapping); a
-  session that waits takes any free access. A deferral holds for new placements only and moves nobody.
+  session that waits takes any free access. A deferral holds for new placements only and moves nobody: whatever
+  decides again for a session on a deferred subscription - also the periodic job, which looks at it every 60 s -
+  keeps it there, with or without another candidate. A live session whose order names no access and no wait is
+  decided again as well: its order is no placement and names no access, so no limit and no reading of an access
+  leads to it - the periodic job looks at every such session in each pass, and a stored record and a reading of an
+  access ask for those of the organizations that access may serve.
 - **What the runner does with a new order.** Same kind: it provisions the ordered entry in place (the gateway
   renewal, the model stays). Another kind: interrupt, suspend and resume as today (ADR-081 §4 point 2). None with a
   `wait`: it withdraws the access and pauses the session with the hub's `wait`. An order that ends an access is
