@@ -47,6 +47,14 @@ class PushContext:
     now: datetime
     root_key: bytes
     _view: DeviceView | None = None
+    capacity_move: bool = False
+    """The gate of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): the handlers ask for no release while it is off (the end of a
+    session released before still completes its move)."""
+    online_seconds: int = 30
+    """`AGENT_HUB_DEVICE_ONLINE_SECONDS` (the room of a move counts online devices only)."""
+    rooms: dict[tuple[str, str], Any] = field(default_factory=dict)
+    """ADR-631 section 1: the rooms the push's session transitions need, computed before the push takes the audit lock
+    (`agent_hub.outbox.handlers_session.prepare`), by kind and session."""
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""

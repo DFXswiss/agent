@@ -219,6 +219,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the memory and CPU timeline of one ended job of a work VM, one row per job, kept (E-66, JOB-TIMELINE)",
         ),
         "session_transition": ("record", "the state changes of a session"),
+        "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
