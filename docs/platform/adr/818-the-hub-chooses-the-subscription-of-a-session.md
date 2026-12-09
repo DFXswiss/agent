@@ -77,6 +77,13 @@ These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `w
 `model.policy`, `model.hosted`) into the hub **unchanged**. The model picker (`agent_hub.models.choice`) stops
 copying them: it calls the same implementation as `decide`, so the list of models and the decision have one source.
 
+"Unchanged" is proven by a frozen table: `tests/platform/hub/models/walk-vectors.json` holds what the runner's walk
+and `resolve` of the base commit `53d4d1b6` answered for 7546 cases - every preference, the state of each access,
+the crossing rules, the catalog of a required model, the release times, the hosted orchestrator, as a main session
+and as a subagent, with credit and without -, and `test_walk_parity.py` expects the hub's `walk`, `pooled` and
+`order_of` to answer each case the same. `walk_vectors.py` next to it generated the table from the base's sources
+and says how to do it again; the runner's walk itself is gone with step 5.
+
 ### 3. Within the organization's subscriptions: the most free quota wins
 
 **Candidates** for a session of organization O on device D:
