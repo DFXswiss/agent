@@ -101,7 +101,8 @@ def test_without_the_mode_nothing_is_read(store_dsn: str, rig: Any) -> None:
     rig["local"].add((REPO, 7))
     assert _check(store_dsn, pull("other"), mode=None) is GATE
     assert _check(store_dsn, pull("other"), mode="test") is GATE
-    assert rig["asked"] == [] and rig["github"].calls == []
+    assert rig["asked"] == []
+    assert rig["github"].calls == []
 
 
 def test_the_first_pull_request_of_the_task_goes_through(store_dsn: str, rig: Any) -> None:
@@ -149,7 +150,10 @@ def test_a_github_error_fails_the_check_and_never_refuses_as_a_replacement(
     monkeypatch.setattr(reach, "refusal", lambda _client, _repo, _error: None)
     with pytest.raises(CheckFailed) as failed:
         _check(store_dsn, pull("other"))
-    assert (failed.value.code, failed.value.message) == ("upstream_error", "The repository could not be checked at GitHub.")
+    assert (failed.value.code, failed.value.message) == (
+        "upstream_error",
+        "The repository could not be checked at GitHub.",
+    )
     access_refused = CheckFailed("repo_not_accessible", message="no access")
     monkeypatch.setattr(reach, "refusal", lambda _client, _repo, _error: access_refused)
     rig["github"] = GitHub({7: GitHubError("not_found", status=404)})

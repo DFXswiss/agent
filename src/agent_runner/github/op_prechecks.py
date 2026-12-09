@@ -6,8 +6,8 @@ connection needed; its pre-check only notes the task owner and the identity the 
 that write a comment or a pull request text pass the comment gate after the repository check (`text_gate.checked`,
 ADR-382). Every type that writes a text - comments, pull requests, issues, commit messages - refuses a vendor or model
 name of AI in it first (`text_gate.vendor_free`, ADR-657). `github.create_pull_request` then refuses a replacement of
-the task's pull request while the working mode `coordinator` is on (`replacement.checked`, ADR-840). `github.rerun` checks that the run belongs to a pull request
-of the task (`actions.rerun_check`, ADR-552)."""
+the task's pull request while the working mode `coordinator` is on (`replacement.checked`, ADR-840). `github.rerun`
+checks that the run belongs to a pull request of the task (`actions.rerun_check`, ADR-552)."""
 
 from __future__ import annotations
 
