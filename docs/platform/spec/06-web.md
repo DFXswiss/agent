@@ -2685,12 +2685,12 @@ of them (`14-community.md` §4.2).
 ### 12.8b Production logs (ADR-775, LOKI-01)
 
 - **Workgroup settings, section "Production logs"** (readers of the workgroup; the switch only for admins of the
-  organization): whether the workgroup's sessions may query the production logs through the hub, who released it and
-  since when, whether the platform holds a login at the log store, and the record of the workgroup's log queries newest
-  first - the query text, time range, limit, direction, outcome and number of entries, never a log line
-  (`GET /v1/workgroups/{wg}/logs`, paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`;
-  `web/src/core/wg-settings/productionLogs.ts`). The agent tool does the same with
-  `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.
+  organization): whether the workgroup's sessions may query the production logs through the hub and since when,
+  whether the platform holds a login at the log store, and the record of the workgroup's log queries newest first -
+  per query its text, start, outcome, number of entries and task, never a log line (`GET /v1/workgroups/{wg}/logs`,
+  paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`). The
+  answer also carries who released the workgroup and each query's time range, limit and direction; the agent tool
+  shows them with `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.
 
 ### 12.9 UI health (early warning, ADR-086 §5)
 
