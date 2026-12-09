@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-loki-query.response.json",
   "title": "POST /v1/device/loki/query response",
-  "description": "Body of a successful response to POST /v1/device/loki/query (03-api.md section 6.1, ADR-775 section 4): the result of the query (outcome ok), which the hub relays from memory and never stores, or why the hub did not run it or the store refused it (outcome failed: the operation error code, a sentence with the remedy and whether a retry may help).",
+  "description": "Body of a successful response to POST /v1/device/loki/query (03-api.md section 6.1, ADR-775 section 4): the result of the query (outcome ok), which the hub relays from memory and never stores, or why the hub did not run it, the store refused it or the hub withheld a result it ran because a session of the task is by then known to resume or run outside the permitted access (outcome failed: the operation error code, a sentence with the remedy and whether a retry may help).",
   "oneOf": [
     {
       "type": "object",

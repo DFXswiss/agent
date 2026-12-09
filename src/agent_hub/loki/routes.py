@@ -8,9 +8,10 @@
   `upstream_error` before the request fails). The answer is `{outcome: "ok", result}` or `{outcome:
   "failed", code, message, retryable}`: the result exists only in this request's memory - nothing stores, caches or
   logs it (the hub's request log names no body). Before an answer of the store is relayed, the task's sessions are
-  checked again (`_still_permitted`): a session that began to resume or moved outside the permitted model access
-  while the query ran - on another device, which learns `logs_read` only with its next desired state - withholds the
-  result (`rights_denied`); the attempt stays recorded `ok`, so `logs_read` stays set (ADR-775 section 3).
+  checked again (`_still_permitted`): a session whose resume or move outside the permitted model access the hub
+  knows by then - reported by another device, which learns `logs_read` only with its next desired state - withholds
+  the result (`rights_denied`); the attempt stays recorded `ok`, so `logs_read` stays set. A report that reaches the
+  hub later is not seen (ADR-775 section 3, a known gap).
 - `GET /v1/workgroups/{wg}/logs` (`wg:read`) and `PUT /v1/workgroups/{wg}/logs` (`org:admin`): the release and the
   record of the workgroup's log queries (`release`).
 

@@ -65,14 +65,16 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   that is prompted again, or that continues on another device, still never starts outside Anthropic
   (`agent_runner.model.policy.logs_read`, taken by `model.access.logs_read` next to the local mark).
 - Across devices (a child placed on another device, ADR-631) that device learns `logs_read` only with its next
-  desired state, so a session of the task there may begin to resume onto another access between that fetch and the
-  hub's admission. The hub therefore checks the task's sessions twice: at the admission and again before it relays the
-  store's answer (`agent_hub.loki.routes._still_permitted`); a session that began to resume or moved outside the
-  permitted access meanwhile withholds the result (`rights_denied`; the attempt stays recorded `ok`, so `logs_read`
-  stays set and the session is held from then on). What remains is a resume the other device starts after the relay
-  and before its next desired state - its state reported to the hub only afterwards; it needs a hub-side lease on
-  resumes of a task with `logs_read` and is a known gap of this decision; it arises only while the hub places
-  children on another device (`AGENT_HUB_CAPACITY_MOVE`).
+  desired state, so a session of the task there may resume onto another access after that fetch. The hub checks the
+  task's sessions twice: at the admission and again before it relays the store's answer
+  (`agent_hub.loki.routes._still_permitted`); a session whose resume or move outside the permitted access the hub
+  already knows at that moment withholds the result (`rights_denied`; the attempt stays recorded `ok`, so `logs_read`
+  stays set). Both checks see only what the other device has reported: it queues the `resuming` state in its outbox
+  after it chose the access, and the report reaches the hub asynchronously (later still while that device is
+  offline). So any resume on the other device before its next desired state whose report reaches the hub after the
+  second check - whenever it began - still gets through. Closing that needs a hub-side lease on resumes of a task with
+  `logs_read`; it is a known gap of this decision and arises only while the hub places children on another device
+  (`AGENT_HUB_CAPACITY_MOVE`).
 
 ### 4. The query
 
@@ -115,7 +117,9 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   its length, the limit, the direction and the SHA-256 of the query text, which binds the chained row to the record),
   so a query that ran is in the chain also when the hub stops before it ends; and as it ends (the outcome and the
   number of entries). The audit chain stays metadata only (02-data-model.md section 2.9): the text lives in the
-  record. Refusals of the hub are audited once with result `denied` and the refusal's code. The runner maps a refusal
+  record. Refusals of the hub at the admission are audited once with result `denied` and the refusal's code; a result
+  withheld by the second check after the store answered (§3) keeps the record and both audit rows of an admitted
+  attempt (`ok` with the entry count) and only the answer is `rights_denied`. The runner maps a refusal
   of the hub's endpoint itself (`404` for an operation the hub does not know, `400`, `403`) to `upstream_error`, not
   retried; `429`/`5xx` and transport errors to `hub_unreachable`, retried.
 - **Pass-through.** The hub holds a result only in the memory of the request that relays it: no table, cache, log
