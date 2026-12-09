@@ -407,7 +407,8 @@ Then switch a repository to `aggregate` in this order:
 `DFXswiss/agent` can hand the suites of its pull requests to the platform CI instead of GitHub's runners: its
 `.agent/ci.json` runs `scripts/agent_ci_check.py`, and the gate step `review 1` of its workflows holds a head of the
 repository's own branches while the app's `agent/ci` of it is not `success` and passes it as `delegated` once it is
-(never a release pull request, which runs its suites on GitHub as before, nor anything while `platform-review-hold.yml`
+(never a release pull request, which runs its suites on GitHub on request - the label `CI` or ready for review,
+ADR-854 -, nor anything while `platform-review-hold.yml`
 is not active). It is built switched off; switching it on narrows KONZEPT E-54 for the
 repository and is the owner's decision (ADR-817 section 6). After that decision, in this order:
 

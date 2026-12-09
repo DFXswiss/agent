@@ -46,7 +46,12 @@ the shared runners adds more the more jobs every merge starts.
    each suite are in `CONTRIBUTING.md`, "Heavy test suites (on request)".
 3. **Release pull requests** (`develop` -> `staging`, `staging` -> `main`) are no longer released without a trigger:
    the gate holds them until they carry the label `CI` or are ready for review. They have no Review 1, so a comment
-   never releases them, and they are still never delegated to the platform CI (ADR-817).
+   never releases them, and they are still never delegated to the platform CI (ADR-817) - neither by the gate nor by
+   the release or its sweep. The release automation opens them with the workflow token, which starts no workflow run,
+   and until now the push to their head branch ran the suites on their head. So when the label or ready is set,
+   `platform-review-hold.yml` re-runs their held runs and starts every held workflow that has no run at all for the
+   head by hand on the head branch (`workflow_dispatch`, with its `actions: write`), but only while that branch's tip
+   is still the head; the check runs of such a manual run land on the head.
 4. **Unchanged:** the required checks of the guard (`pytest` of `test`, `combine` of `platform-runner` for `develop`,
    `.github/pr-guard.json`), the merge rule (every check of the head green) and the guard and its pinned action. A pull
    request into `develop` still needs both checks green; it gets them on request, as since ADR-823. The release
@@ -58,8 +63,10 @@ the shared runners adds more the more jobs every merge starts.
 - A merge into `develop` starts no heavy suite: the suites of a change ran on its pull request. Coverage that a change
   lowers outside the modules its pull request gates shows on the next manual run of the whole suite instead of on the
   push (spec 07 section 8).
-- A release pull request shows `pytest` and `combine` skipped until someone sets `CI`; the person who merges it sets the
-  label first when the release needs the suites on its exact head.
+- A release pull request shows `pytest` and `combine` skipped or missing until someone sets `CI`; the person who merges
+  it sets the label first when the release needs the suites on its exact head. A manual run needs `workflow_dispatch`
+  in the workflow file of the head branch, so `staging` -> `main` can be started this way once this change reached
+  `staging`; until then `gh workflow run` on `develop` or a push to the head starts the suites.
 - The platform CI of ADR-817 is still switched off; its checks (`.agent/ci.json`, up to an hour for `platform`) start
   only after Review 1, which is a request in the sense of this decision.
 - Branch protection and rulesets are GitHub settings outside this repository; a required status check that names a
