@@ -5,7 +5,7 @@ pushes of about 11 300 files and 63 MB took 41 to 126 s. The export of the works
 plain file write in the loop's thread, as the export of a checkpoint (`contexts/test_loop_responsive.py`), and the
 archive fed to the VM was read the same way. The test pushes 11 000 files and about 100 MB on a disk whose writes wait
 0.5 s at every 16 MiB (`loopprobe`), with a trivial coroutine beside it: it gets its turn within
-`loopprobe.BOUND_S` (0.2 s).
+`loopprobe.BOUND_S` (0.4 s).
 """
 
 from __future__ import annotations

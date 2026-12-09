@@ -436,6 +436,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     # failed starts from a checkpoint (migration 0073_context_start_failures)
     "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
+    # instructions of a child on another device than its parent (ADR-631 section 7, migration 0104_child_prompts)
+    "child_prompt": [
+        ("operation_id", U),
+        ("session_id", U),
+        ("routed_at", TS),
+        ("accepted_at", TS),
+        ("refusal", T),
+    ],
+    "child_jobs": [("id", U), ("session_id", U), ("reported_at", TS), ("ended_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
         ("id", U),
@@ -1657,11 +1666,19 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         granted = _privileges(owner, migrated_db.writer_role, table)
         if table == "schema_version":
             assert granted == {"SELECT"}
-        elif table in ("event_audit_cover", "task_counter", "event_pruned", "telegram_bot_use"):
+        elif table in (
+            "event_audit_cover",
+            "task_counter",
+            "event_pruned",
+            "telegram_bot_use",
+            "child_prompt",
+            "child_jobs",
+        ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
-            # pruned terminal output (HOT-37) and the mirror of a Telegram bot, marked `removed_at` (E-66,
-            # 0099_telegram_bot): never removed
-            assert granted == {"SELECT", "INSERT", "UPDATE"}
+            # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
+            # 0099_telegram_bot), and the instructions and runs of jobs of a child on another device (ADR-631
+            # section 7, E-66: the hub does not delete): never removed
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)

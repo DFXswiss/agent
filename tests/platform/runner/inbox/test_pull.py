@@ -81,7 +81,7 @@ def test_verified_events_reach_the_consumer_with_their_body(rig: Rig) -> None:
             assert first.sealed["header"] == dict(first.header)
             assert first.received_at == "2026-11-21T12:31:00.000Z"
             assert await cursors(env) == {wg: 5, spec.org: 2}
-            assert inbox.drained == {wg, spec.org}  # pulled to the end (ADR-433: a start reads settings only then)
+            assert set(inbox.drained) == {wg, spec.org}  # pulled to the end (ADR-433: a start reads settings only then)
             assert await rejections(env) == []
             assert await inbox.pull_all() == 0
             assert len(recorder.seen) == 2
@@ -578,6 +578,44 @@ def test_a_blocked_scope_does_not_starve_the_others(rig: Rig) -> None:
             assert await cursors(env) == {spec.org: 3}
 
     asyncio.run(body())
+
+
+def test_only_a_scope_the_hub_has_nothing_left_of_counts_as_drained(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-631 section 7 (`Inbox.drained`, read by `subagents.remote`): a pull that ends while the hub still has events
+    (`more`) drains nothing, and a later full pull drains the scopes it reached."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        for seq in range(1, 4):
+            world.add_event(spec.default_wg, seq, prompt(spec, label=f"p{seq}"))
+        world.pull_page = 1
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 2)
+            await inbox.pull_all()
+            assert (inbox.started, inbox.drained) == (1, {})  # the hub still had an event: `more`
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 10)
+            await inbox.pull_all()
+            assert inbox.drained.get(spec.default_wg) == 2
+
+    asyncio.run(body())
+
+
+def test_a_blocked_scope_never_counts_as_drained(rig: Rig) -> None:
+    """ADR-631 section 7: a scope whose consumer fails is blocked for the pull and stays out of `Inbox.drained`, while
+    the other scopes of the same pull are drained."""
+
+    async def blocked() -> None:
+        world, spec = one_org()
+        world.add_event(spec.default_wg, 1, prompt(spec, label="p1"))
+        world.add_event(spec.org, 1, seal(spec, "alice", "org.profile", scope="org", label="o1", body={"name": "n"}))
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder(frozenset({"prompt", "org.profile"}), fail=100))
+            await inbox.pull_all()
+            assert spec.default_wg not in inbox.drained
+            assert inbox.drained.get(spec.org) == 1
+
+    asyncio.run(blocked())
 
 
 def test_a_support_author_unknown_to_the_platform_copy_refreshes_it_once(rig: Rig) -> None:
