@@ -2115,8 +2115,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   instruction of a person waits for it and no credit or model pause holds it: the session gets "A turn of your
   subagent {id} ended. Read its answer with get_subagent_result and continue." or "Operation {id} finished. Read its
   result with get_operation and continue.", with the sender line `speaker.PLATFORM_WAIT` and the acting user of its
-  last turn. A wake that cannot be handed over at once is tried again by each reconcile run (step `pings`) while its
-  ping is younger than an hour; then the ping stays the fallback. No wake for a subagent session (it waits with
+  last turn. The notifier hands it over at once only to an `idle` session; a `suspended` one is resumed by the next
+  reconcile run (step `pings`, 30 s), so the subagent controller and the operation pipeline never wait for a resume. A
+  wake not handed over is tried again by each reconcile run while its ping is younger than an hour; then the ping
+  stays the fallback. No wake for a subagent session (it waits with
   `wait_seconds`), an operation of the class `ask` (the person's answer is a prompt), an operation a working mode's
   driver wakes for itself, or the end of a child whose VM moved. A session so waits for a subagent or a pending
   operation by ending its turn instead of asking again; `get_operation` and `get_subagent_result` wait 30 s when the

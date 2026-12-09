@@ -202,11 +202,14 @@ def test_a_suspended_session_is_resumed_for_its_wake(
     async def body(pool: AsyncConnectionPool[Any], env: Env, deliverer: Deliverer) -> None:
         await _main(pool, "suspended", actor=None)
         await _ping(pool, kind=wake.OPERATION, ref=REF)
-        deliverer.outcome = "retry"  # the resume must be tried again: the wake waits
+        # the notifier's loop never waits for a resume: the wake is stored and left to the reconcile run
         assert not await wake.expect(None, MAIN, PING, wake.OPERATION, REF)
+        assert (deliverer.resumed, env.prompts) == ([], [])
+        deliverer.outcome = "retry"  # the resume must be tried again: the wake waits for the next run
+        assert await wake.run_once(None) == 0
         assert deliverer.resumed == [MAIN]
         deliverer.outcome = RESUMED
-        assert await wake.hand_over(deliverer, MAIN, PING, wake.OPERATION, REF)
+        assert await wake.run_once(None) == 1
         assert deliverer.resumed == [MAIN, MAIN]
         [(_sid, _prompt, text, _line)] = env.prompts
         assert text == wake.TEXTS[wake.OPERATION].format(ref=REF)
@@ -267,6 +270,7 @@ def test_a_wake_waits_while_the_session_cannot_take_it(
         await _main(pool, "working")
         await _ping(pool)
         assert not await wake.expect(None, MAIN, PING, wake.SUBAGENT, CHILD)  # working: its next tool call shows it
+        assert not await wake.hand_over(deliverer, MAIN, PING, wake.SUBAGENT, CHILD)
         async with pool.connection() as conn:
             await records.update(conn, MAIN, state="idle")
         held.add(MAIN)

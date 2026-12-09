@@ -11,7 +11,9 @@ so a session that waits for a subagent's turn or a pending operation had to keep
    person's answer comes as a prompt anyway), an operation a working mode's driver requested and wakes for itself
    (`modes.drivers.wake`, `_driven`), or the end of a child whose VM moved (`FinishedPing.wake` false: the ping of its
    last turn told the parent of that turn already).
-2. **Hand over** (`hand_over`: at once, and again at each reconcile run, `run_once`): under the session's lock, while
+2. **Hand over** (`hand_over`: at once to an `idle` session, else - and again - at each reconcile run, `run_once`; a
+   `suspended` session is resumed only there, so the notifiers' loops - the subagent controller's tick, the operation
+   pipeline - never wait for a resume): under the session's lock, while
    the ping is not delivered (a session that was working when it came sees it with its next tool call and needs no
    wake), the wake was not accepted, the session is `idle` or `suspended`, no instruction of a person waits for it
    (`prompts.wake.instruction_waits`: that instruction's turn shows the ping) and no credit or model pause holds it
@@ -78,9 +80,16 @@ async def _driven(conn: AsyncConnection[Any], operation_id: str) -> bool:
     return bool(found and found[0])
 
 
+async def _store(context: Any, conn: AsyncConnection[Any], session_id: str, ping_id: str, person: str | None) -> None:
+    """The wake of the ping as a prompt of the platform, with `person` while that person still writes in the session's
+    workgroup (None: nobody yet - the hand-over stores the person of the last turn)."""
+    actor = await acting.still_acting(context, conn, session_id, person)
+    await acting.continuation(conn, session_id=session_id, prompt_id=wake_id(ping_id), actor_id=actor, cause=CAUSE)
+
+
 async def expect(context: Any, session_id: str, ping_id: str, kind: str, ref: str) -> bool:
-    """Store the wake for the ping and hand it over when the session can take it now (module docstring, steps 1 and
-    2); True when it was handed over."""
+    """Store the wake for the ping and hand it over at once to an `idle` session (module docstring, steps 1 and 2);
+    True when it was handed over. A `suspended` session is left to the reconcile run (`run_once`)."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False
@@ -90,7 +99,9 @@ async def expect(context: Any, session_id: str, ping_id: str, kind: str, ref: st
             return False
         if kind == OPERATION and await _driven(conn, ref):
             return False
-        await acting.continuation(conn, session_id=session_id, prompt_id=wake_id(ping_id), actor_id=None, cause=CAUSE)
+        await _store(context, conn, session_id, ping_id, None)
+    if session.state != "idle":
+        return False
     return await hand_over(deliverer, session_id, ping_id, kind, ref)
 
 
@@ -127,8 +138,7 @@ async def hand_over(deliverer: Any, session_id: str, ping_id: str, kind: str, re
         if row is None:
             return False
         async with env.transaction() as conn:
-            actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
-            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=CAUSE)
+            await _store(env.context, conn, session_id, ping_id, await acting.turn_actor(conn, session_id))
         try:
             async with await env.client(row) as guest:
                 await speaker.register(
