@@ -5,7 +5,8 @@ Every `github.*` type resolves the GitHub identity it acts with first (`identity
 connection needed; its pre-check only notes the task owner and the identity the resolution picks now). The types
 that write a comment or a pull request text pass the comment gate after the repository check (`text_gate.checked`,
 ADR-382). Every type that writes a text - comments, pull requests, issues, commit messages - refuses a vendor or model
-name of AI in it first (`text_gate.vendor_free`, ADR-657). `github.rerun` checks that the run belongs to a pull request
+name of AI in it first (`text_gate.vendor_free`, ADR-657). `github.create_pull_request` then refuses a replacement of
+the task's pull request while the working mode `coordinator` is on (`replacement.checked`, ADR-840). `github.rerun` checks that the run belongs to a pull request
 of the task (`actions.rerun_check`, ADR-552)."""
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from agent_runner.github import (
     merge_base,
     precheck,
     rebase,
+    replacement,
     text_gate,
 )
 
@@ -31,7 +33,7 @@ PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.list_repositories": identity.resolved(precheck.list_repositories),
     "github.get_pull_request": identity.resolved(precheck.repo_access),
     "github.create_branch": identity.resolved(precheck.repo_access),
-    "github.create_pull_request": identity.resolved(text_gate.checked),
+    "github.create_pull_request": identity.resolved(replacement.checked),
     "github.comment": identity.resolved(text_gate.checked),
     "github.checkout": identity.resolved(checkout.check),
     "github.commit": identity.resolved(commit.check),

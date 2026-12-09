@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import commit, ops, pulls, text_gate, vendor_names
+from agent_runner.github import commit, ops, pulls, replacement, text_gate, vendor_names
 from agent_runner.github.client import GitHubClient, RateGate, TextRefused
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -541,7 +541,9 @@ def test_the_wiring_of_the_pre_checks() -> None:
     for op_type in ("github.create_issue", "github.update_issue"):
         assert PRECHECKS[op_type].__wrapped__ is text_gate.issue_checked  # type: ignore[attr-defined]
     for op_type in text_gate.GATED:
-        assert PRECHECKS[op_type].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
+        # a new pull request passes the gate first, then the refusal of a replacement (ADR-840)
+        expected = replacement.checked if op_type == "github.create_pull_request" else text_gate.checked
+        assert PRECHECKS[op_type].__wrapped__ is expected  # type: ignore[attr-defined]
 
 
 def test_a_review_title_with_the_review_session_passes_the_rule() -> None:

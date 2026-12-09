@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, text_gate
+from agent_runner.github import identity, replacement, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -114,7 +114,9 @@ def test_every_type_that_writes_a_comment_or_a_pull_request_text_is_gated() -> N
     }
     assert written == set(text_gate.GATED)
     for op_type in text_gate.GATED:
-        assert PRECHECKS[op_type].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
+        # a new pull request passes the gate first, then the refusal of a replacement (ADR-840)
+        expected = replacement.checked if op_type == "github.create_pull_request" else text_gate.checked
+        assert PRECHECKS[op_type].__wrapped__ is expected  # type: ignore[attr-defined]
     for op_type in ("github.create_issue", "github.update_issue"):
         # an issue text follows no summary rule, but it names no vendor or model of AI (ADR-657)
         assert PRECHECKS[op_type].__wrapped__ is text_gate.issue_checked  # type: ignore[attr-defined]
