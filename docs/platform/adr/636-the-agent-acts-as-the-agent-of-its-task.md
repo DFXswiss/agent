@@ -219,11 +219,13 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
 | a typed turn cannot switch a mode on (`turn_typed`, migration `0081_session_turn_typed`; the operation's `actor_typed` decides, also when the pre-check runs in a later turn) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout
-Hub and runner together, in one release. The hub's H2a of before checks `github_identity` against `triggered_by`, so a
-new runner's operation that names the task owner's record in a turn of another person would be `denied rights_denied`
-there; the new H2a checks against the task owner, so an old runner's operation that names the person of the turn's own
-record (another person than the owner) is denied. A turn of the owner works with either pair. The web (release control,
-`release_wg`, the body check) and the agent tool (`release-github`, `--release-wg`) follow in the same release. Every
+Hub and runner together, in one release. The hub's H2a already checks `github_identity` against the task owner on
+develop (ADR-628), so it does not couple the two. What still differs is the `triggered_by` check: the hub of before
+denies an operation whose `triggered_by` names no active member, the new hub registers it and audits it without a
+person (`agent_hub.operations.steps.on_behalf_of`). A new runner never reports such a person on its own (a typed turn's
+writer holds `task:write`, ADR-544), so a new runner works against the hub of before too; hub and runner ship together
+for the web (release control, `release_wg`, the body check) and the agent tool (`release-github`, `--release-wg`),
+which follow in the same release. Every
 existing personal connection carries no `use`, so right after the rollout the owner's own account acts for no task: in a
 team organization company accounts enabled for the workgroup and the operator's account act as before; in a private
 organization, where only the owner's own record may act (ADR-113), every `github.*` step is refused
