@@ -4,11 +4,13 @@
 # coverage thresholds and the build on a GitHub-hosted runner, about two minutes. The execution of every run stays
 # under ten minutes. The Playwright suite against the real hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
 # platform-web-e2e.yml every night on develop and by hand, never on a pull request or a push. On a pull request the
-# job starts with the step `review 1` (ADR-692): it fails, and with it the job, until the defect-free Review 1 comment
-# of the head exists; platform-review-hold re-runs a held run then.
+# job `web` waits for the job `review 1` (ADR-823, amending ADR-692): it starts only when the pull request carries the
+# label `CI`, is ready for review, or has the defect-free Review 1 comment of its head (which sets the label);
+# otherwise it is skipped - not started, so never failed or cancelled by the hold - and platform-review-hold re-runs
+# the held run once the trigger is met.
 # A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head or
-# a release pull request) is held until that status is `success` and then runs nothing after that step: the platform
-# ran its web client checks.
+# a release pull request) is held until that status is `success`, whatever its label; then the job `review 1` answers
+# `delegated` and `web` passes without its steps: the platform ran the web client's checks.
 name: platform-web
 
 # A pull request runs it only when it touches what the web client's checks read: the web client, the contracts it
@@ -27,7 +29,7 @@ on:
   push:
     branches: [develop, staging, main]
 
-# actions, pull-requests, issues and statuses: the step `review 1` reads whether the release workflow is active, the pull
+# actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull
 # request, its comments and the head's commit statuses (ADR-817)
 permissions:
   contents: read
@@ -42,15 +44,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  web:
+  review-1:
+    # ADR-823: the decision runs from the sources of the default branch, never from the pull request, and answers the
+    # output `released`; the step `review 1` runs only in a released run, so platform-review-hold finds a held run by
+    # its skipped step. A push to develop, staging or main is released without a decision.
+    name: review 1
     runs-on: ubuntu-latest
-    timeout-minutes: 9
-    defaults:
-      run:
-        working-directory: web
+    timeout-minutes: 3
+    outputs:
+      released: ${{ steps.gate.outputs.released }}
+      # `true`: the platform CI passed this head (ADR-817)
+      delegated: ${{ steps.gate.outputs.delegated }}
     steps:
-      # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
-      # develop skips both steps
       - name: Sources of the review hold (default branch)
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,10 +66,8 @@ jobs:
           sparse-checkout: |
             scripts
             src/agent_cli
-      - name: review 1
-        id: review
-        if: github.event_name == 'pull_request'
-        working-directory: .review-hold
+      - name: CI trigger
+        id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           HOLD_REPO: ${{ github.repository }}
@@ -74,27 +77,63 @@ jobs:
           HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
-          PYTHONPATH=src python3 -P scripts/review_hold.py gate
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ ! -f .review-hold/scripts/review_hold.py ]; then
+            echo "CI trigger: not a pull request, or the default branch holds no pull request CI"
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cd .review-hold
+          if grep -q -- '--output' scripts/review_hold.py; then
+            PYTHONPATH=src python3 -P scripts/review_hold.py gate --output "$GITHUB_OUTPUT"
+          else
+            # the default branch's gate before ADR-823 answers with its exit code: 0 starts the run, 1 holds it
+            released=false
+            if PYTHONPATH=src python3 -P scripts/review_hold.py gate; then released=true; fi
+            echo "released=$released" >> "$GITHUB_OUTPUT"
+          fi
+      - name: review 1
+        if: steps.gate.outputs.released == 'true'
+        run: echo "CI trigger met, the heavy jobs of this run start"
+
+  web:
+    # a held run skips it (ADR-823); when the job `review 1` could not decide, it runs and fails at once
+    needs: review-1
+    if: ${{ !cancelled() && needs.review-1.outputs.released != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: The CI trigger was decided
+        if: needs.review-1.result != 'success'
+        working-directory: .
+        run: |
+          echo "::error title=review 1::the job review 1 could not decide whether the heavy CI starts"
+          exit 1
+      - name: The platform CI passed this head
+        if: needs.review-1.outputs.delegated == 'true'
+        working-directory: .
+        run: echo "The platform CI ran the web client's checks of this head and passed them (agent/ci success, ADR-817)."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.review.outputs.delegated != 'true'
+        if: needs.review-1.outputs.delegated != 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.review.outputs.delegated != 'true'
+        if: needs.review-1.outputs.delegated != 'true'
         with:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-        if: steps.review.outputs.delegated != 'true'
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run build:check
-        if: steps.review.outputs.delegated != 'true'
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run lint
-        if: steps.review.outputs.delegated != 'true'
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run typecheck
-        if: steps.review.outputs.delegated != 'true'
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run test:coverage
-        if: steps.review.outputs.delegated != 'true'
+        if: needs.review-1.outputs.delegated != 'true'
       - run: npm run build
-        if: steps.review.outputs.delegated != 'true'
+        if: needs.review-1.outputs.delegated != 'true'

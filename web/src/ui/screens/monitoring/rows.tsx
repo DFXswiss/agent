@@ -1,8 +1,9 @@
-// The rows of the monitoring tree (06-web.md section 9.1): a device, a VM, a session, a work VM and the "none" note under
-// an open node, on the monitoring page and on the subpage of the unassigned entries alike. A row renders only what its
-// `TreeRow` carries (memoized by
-// `WindowedList` with `sameRow`); the screen gives the org and the toggle through `TreeContext`, the ages count in
-// their own cells (`Age`).
+// The rows of the monitoring tree (06-web.md sections 7.3 and 9.1): a VM, a session, a work VM and the "none" note under
+// an open node – below the open card of a device on the page "Devices" and on the subpage of the unassigned entries
+// alike (a device itself is the card, `devices/DeviceCard.tsx`, ADR-760). A row renders only what its `TreeRow` carries
+// (memoized by `WindowedList` with `sameRow`); the screen gives the org and the toggle through `TreeContext`, the ages
+// count in their own cells (`Age`).
+import '../../../core/i18n/lazy/device-card';
 import '../../../core/i18n/lazy/vm-memory';
 import { createContext, type ReactNode, useContext, useId } from 'react';
 import { Link } from 'react-router-dom';
@@ -11,20 +12,16 @@ import { vmMemory } from '../../../core/monitoring/memory';
 import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
-import { CapacityBadge } from '../devices/CapacityBadge';
-import { deviceName } from '../devices/parts';
 import { EntityCharts } from './EntityCharts';
 import { MemoryBadge, MemoryInside } from './memory';
 import { Age, Metric, orNone, Toggle } from './parts';
 import {
   chartsKey,
-  type DeviceRow,
   type NoneRow,
   type SessionRow,
   sessionsKey,
   type TreeRow,
   type VmRow,
-  vmsKey,
   type WorkvmRow,
 } from './tree';
 import { useUnits } from './units';
@@ -37,7 +34,7 @@ export interface TreeActions {
 
 export const TreeContext = createContext<TreeActions | null>(null);
 
-const useTree = (): TreeActions => useContext(TreeContext)!;
+export const useTree = (): TreeActions => useContext(TreeContext)!;
 
 /** CPU, memory, disk and network of a sample (the shared part of every level), each share the hub's. A VM whose memory
  * inside was measured labels its memory as the host value, an extra next to the memory inside (08-monitoring.md
@@ -84,7 +81,8 @@ function Header(props: { readonly item: Sampled; readonly prefix: string; readon
   );
 }
 
-function Charts(props: {
+/** The button "Charts" of an entity and its panel (the full width of the row below the buttons). */
+export function Charts(props: {
   readonly kind: 'device' | 'vm' | 'session' | 'workvm';
   readonly id: string;
   readonly open: boolean;
@@ -109,12 +107,24 @@ function Charts(props: {
   );
 }
 
-function Reachable(props: { readonly sample: Sampled; readonly prefix: string }) {
+/** The reachability of a sampled entity; `onlyUnreachable` (a device card, where presence already says the device is
+ *  there) shows it only while the entity is not reachable, greyed while its sample is `stale` (the card's other values
+ *  of the sample are greyed the same way; a tree row greys as a whole). */
+export function Reachable(props: {
+  readonly sample: Sampled;
+  readonly prefix: string;
+  readonly onlyUnreachable?: boolean;
+  readonly stale?: boolean;
+}) {
   const { t } = useI18n();
   const reachable = props.sample.latest?.reachable ?? null;
-  if (reachable === null) return null;
+  if (reachable === null || (reachable && props.onlyUnreachable === true)) return null;
   return (
-    <span className="text-sm" data-testid={`${props.prefix}.reachable`} data-reachable={String(reachable)}>
+    <span
+      className={props.stale === true ? 'text-sm text-gray-600' : 'text-sm'}
+      data-testid={`${props.prefix}.reachable`}
+      data-reachable={String(reachable)}
+    >
       {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
     </span>
   );
@@ -238,66 +248,11 @@ function VmView({ row }: { readonly row: VmRow }) {
       </dl>
       <div className="flex flex-wrap gap-2">
         <Toggle open={row.open} onToggle={() => flip(sessionsKey(vm.vm_id))} testId="monitoring.vm.sessions-toggle">
-          {t('monitoring.sessions', { count: row.count })}
+          {row.limit === null
+            ? t('monitoring.sessions', { count: row.count })
+            : t('device-card.sessions-of', { count: row.count, limit: row.limit })}
         </Toggle>
         <Charts kind="vm" id={vm.vm_id} open={row.charts} />
-      </div>
-    </>
-  );
-}
-
-function DeviceView({ row }: { readonly row: DeviceRow }) {
-  const { t } = useI18n();
-  const { flip } = useTree();
-  const units = useUnits();
-  const device = row.item;
-  const latest = device.latest;
-  const capacity = device.capacity;
-  return (
-    <>
-      <Header item={device} prefix="monitoring.device">
-        <h2 className="font-medium" data-testid="monitoring.device.name">
-          {deviceName(t, { id: device.device_id, label: row.label, hint: device.name_hint ?? null })}
-        </h2>
-        <span className="text-sm" data-testid="monitoring.device.online" data-online={String(device.online)}>
-          {t(device.online ? 'monitoring.online' : 'monitoring.offline')}
-        </span>
-        <Reachable sample={device} prefix="monitoring.device" />
-        {latest !== null && (
-          <span
-            className="rounded bg-gray-100 px-2 text-sm"
-            data-testid="monitoring.device.state"
-            data-state={latest.state}
-          >
-            {latest.state}
-          </span>
-        )}
-        {device.capacity_low && (
-          <CapacityBadge
-            capacity={device.capacity}
-            reasons={device.capacity_reasons}
-            plain="monitoring.capacity-low"
-            testId="monitoring.device.capacity-low"
-          />
-        )}
-      </Header>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Resources item={device} prefix="monitoring.device" />
-        <Metric label={t('monitoring.uptime')} testId="monitoring.device.uptime">
-          {orNone(latest?.uptime_seconds ?? null, units.duration)}
-        </Metric>
-        <Metric label={t('monitoring.capacity')} testId="monitoring.device.capacity">
-          {t('monitoring.capacity.value', {
-            memory: orNone(latest?.free_mem_bytes ?? null, units.bytes),
-            pool: capacity.pool_ready,
-          })}
-        </Metric>
-      </dl>
-      <div className="flex flex-wrap gap-2">
-        <Toggle open={row.open} onToggle={() => flip(vmsKey(device.device_id))} testId="monitoring.device.vms-toggle">
-          {t('monitoring.vms', { count: row.count })}
-        </Toggle>
-        <Charts kind="device" id={device.device_id} open={row.charts} />
       </div>
     </>
   );
@@ -311,8 +266,6 @@ function NoneView({ row }: { readonly row: NoneRow }) {
 /** One row of the tree (the `Row` of `WindowedList`). */
 export function TreeRowView({ item: row }: RowProps<TreeRow>) {
   switch (row.kind) {
-    case 'device':
-      return <DeviceView row={row} />;
     case 'vm':
       return <VmView row={row} />;
     case 'session':
@@ -333,13 +286,6 @@ const greyed = (stale: boolean): string => (stale ? 'text-gray-600' : '');
 export function treeRowAttributes(row: TreeRow): RowAttributes {
   const indent = INDENT[row.level]!;
   switch (row.kind) {
-    case 'device':
-      return {
-        className: `flex flex-col gap-2 rounded border border-gray-200 p-3 ${greyed(row.stale)}`,
-        'data-testid': 'monitoring.device',
-        'data-device': row.item.device_id,
-        'data-stale': String(row.stale),
-      };
     case 'vm':
       return {
         className: `flex flex-col gap-2 border-l-2 border-blue-200 py-2 pl-3 ${indent} ${greyed(row.stale)}`,

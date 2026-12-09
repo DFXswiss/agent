@@ -441,8 +441,8 @@
   },
   "model_not_allowed": {
     "title": "Model not allowed",
-    "body": "The chosen model is not allowed for this access kind.",
-    "action": "Choose another model under “AI subscriptions › Model access”."
+    "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
+    "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
   },
   "model_quota_exhausted": {
     "title": "Model quota used up",
@@ -693,6 +693,11 @@
     "title": "Too large",
     "body": "The content is larger than allowed.",
     "action": "Shorten the content and try again."
+  },
+  "skills_unavailable": {
+    "title": "Organization skills unavailable",
+    "body": "The skill source an admin named for this organization could not be read, pinned or checked, or the workgroup's VM runs a guest that is too old; the session did not start without the skills.",
+    "action": "Ask an admin to check the source in Organization → Organization skills, then retry the task; when the chat names guest_outdated, the workgroup's VM must first follow the newest golden."
   },
   "stalled": {
     "title": "Session stalled",

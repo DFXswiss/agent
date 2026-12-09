@@ -1574,7 +1574,7 @@
     },
     "session_notice": {
       "type": "string",
-      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; a ping notice may follow after a blank line",
+      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; a changed block of the organization's skills (ADR-433 section 4) follows as further notices, one piece of at most 3000 characters on each following decorated hook answer, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer; a ping notice may follow after a blank line",
       "minLength": 1,
       "maxLength": 131072,
       "pattern": "^agent\\.dfx\\.swiss session notice: (.|\\n)+$"

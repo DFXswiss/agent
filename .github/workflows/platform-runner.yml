@@ -4,8 +4,11 @@
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under
 # ten minutes (shards, docs and guest at most 9, scope, plan and review 1 at most 3 or 4, combine 2). On a pull request
-# the tests wait for the job `review 1` (ADR-692): it passes only once the defect-free Review 1 comment of the head
-# exists, and platform-review-hold re-runs a held run then; `combine` fails while the run is held, it is never skipped.
+# the tests wait for the job `review 1` (ADR-823, amending ADR-692): they start only when the pull request carries the
+# label `CI`, is ready for review, or has the defect-free Review 1 comment of its head (which sets the label); otherwise
+# `plan`, the shards, the guest tests, `docs` and the required job `combine` are skipped - not started, so never failed
+# or cancelled by the hold - and platform-review-hold re-runs the held run once the trigger is met. A skipped `combine`
+# is never green (.github/pr-guard.json requires it).
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel; the
 # docs job needs no binding (no top-level test of tests/platform imports it).
 #
@@ -26,14 +29,14 @@
 # it changed, each of which must be in the run's coverage data, and runs the Linux guest tests only when the guest, the
 # images or what uses them changed (else they are skipped, held or not). A change it cannot classify, and every push,
 # runs all nineteen shards, the guest tests and the whole gate. Like `scope`, `plan` reads only the change and tests
-# nothing, so a held run starts it too.
+# nothing; it waits for `review 1`, so a held run does not start it.
 #
 # A fork's pull request runs here on GitHub-hosted runners, with the read-only token of `permissions` below and no
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
 # review gate.
 #
 # A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a release pull
-# request, which runs here as before) is held like a head without Review 1 until that status is `success`; then the
+# request, which runs here as before) is held until that status is `success`, whatever its label; then the
 # job `review 1` answers `delegated`, the shards, the guest tests and the docs job are skipped and `combine` passes
 # without them, since the platform ran the same suite. Only a
 # head of this repository's own branches is delegated; a fork's head is tested here, and the platform CI never runs
@@ -121,9 +124,9 @@ jobs:
 
   plan:
     # what the code path tests (scripts/ci_plan.py platform): on a pull request what its change touches, else
-    # everything; it reads only the change, so a held run starts it like `scope`
-    needs: scope
-    if: needs.scope.outputs.code != 'false'
+    # everything; a held run skips it (ADR-823)
+    needs: [review-1, scope]
+    if: needs.review-1.outputs.released == 'true' && needs.scope.outputs.code != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     outputs:
@@ -147,14 +150,16 @@ jobs:
         run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
 
   review-1:
-    # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
-    # develop skips both steps and passes
+    # ADR-823: the decision runs from the sources of the default branch, never from the pull request, and answers the
+    # output `released`; the step `review 1` runs only in a released run, so platform-review-hold finds a held run by
+    # its skipped step. A push to develop, staging or main is released without a decision.
     name: review 1
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
-      # `true`: the platform CI checks this head (ADR-817)
-      delegated: ${{ steps.review.outputs.delegated }}
+      released: ${{ steps.gate.outputs.released }}
+      # `true`: the platform CI passed this head (ADR-817)
+      delegated: ${{ steps.gate.outputs.delegated }}
     steps:
       - name: Sources of the review hold (default branch)
         if: github.event_name == 'pull_request'
@@ -166,10 +171,8 @@ jobs:
           sparse-checkout: |
             scripts
             src/agent_cli
-      - name: review 1
-        id: review
-        if: github.event_name == 'pull_request'
-        working-directory: .review-hold
+      - name: CI trigger
+        id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           HOLD_REPO: ${{ github.repository }}
@@ -179,20 +182,37 @@ jobs:
           HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
-          PYTHONPATH=src python3 -P scripts/review_hold.py gate
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ ! -f .review-hold/scripts/review_hold.py ]; then
+            echo "CI trigger: not a pull request, or the default branch holds no pull request CI"
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cd .review-hold
+          if grep -q -- '--output' scripts/review_hold.py; then
+            PYTHONPATH=src python3 -P scripts/review_hold.py gate --output "$GITHUB_OUTPUT"
+          else
+            # the default branch's gate before ADR-823 answers with its exit code: 0 starts the run, 1 holds it
+            released=false
+            if PYTHONPATH=src python3 -P scripts/review_hold.py gate; then released=true; fi
+            echo "released=$released" >> "$GITHUB_OUTPUT"
+          fi
+      - name: review 1
+        if: steps.gate.outputs.released == 'true'
+        run: echo "CI trigger met, the heavy jobs of this run start"
 
   runner:
     # GitHub's runners are slower than the 4-CPU measurement of six shards (4.2 to 7 minutes of tests per shard, 36 in
     # all, plus about 2.5 minutes of setup): with twelve shards several jobs passed 7 minutes on 4 December. The limit is
     # 9 minutes, under ten; the measured seconds per test file go to the job summary (scripts/pytest_shard.py) so the
-    # shard count can be lowered to what the measurements allow. A run held for Review 1 skips the shards. A pull
+    # shard count can be lowered to what the measurements allow. A held run skips the shards (ADR-823). A pull
     # request runs the targets of `plan` in its shard count, a push all of tests/platform in nineteen. The image is
     # pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages. A head the platform CI
     # passed skips the shards (ADR-817).
     needs: [review-1, scope, plan]
-    if: needs.scope.outputs.code != 'false' && needs.review-1.outputs.delegated != 'true'
+    if: >-
+      needs.review-1.outputs.released == 'true' && needs.scope.outputs.code != 'false'
+      && needs.review-1.outputs.delegated != 'true'
     name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -277,13 +297,13 @@ jobs:
           if-no-files-found: error
 
   guest-linux:
-    # held: it fails at once instead of being skipped (ADR-692); documentation alone skips it, and so does a code change
-    # `plan` answered `false` for (a failed `plan` answers nothing, and then it runs); a head the platform CI checks skips
-    # it (ADR-817)
+    # a held run skips it (ADR-823); when the job `review 1` could not decide, it runs with `held` and fails at once;
+    # documentation alone skips it, and so does a code change `plan` answered `false` for (a failed `plan` answers
+    # nothing, and then it runs); a head the platform CI passed skips it (ADR-817)
     needs: [review-1, scope, plan]
     if: >-
-      ${{ !cancelled() && needs.scope.outputs.code != 'false' && needs.plan.outputs.guest_linux != 'false'
-      && needs.review-1.outputs.delegated != 'true' }}
+      ${{ !cancelled() && needs.review-1.outputs.released != 'false' && needs.scope.outputs.code != 'false'
+      && needs.plan.outputs.guest_linux != 'false' && needs.review-1.outputs.delegated != 'true' }}
     uses: ./.github/workflows/platform-guest-linux.yml
     with:
       held: ${{ needs.review-1.result != 'success' }}
@@ -292,10 +312,12 @@ jobs:
     # A pull request that changes only Markdown files: the top-level tests of tests/platform (links, ADR index, concept,
     # key model, text rules, the repository's rules) and the test files `scope` found that name a changed file (at most
     # 15, and no product module, test helper or conftest.py naming it, else the shards run; on 4 December 388 of the 463
-    # Markdown files under docs/platform took this path), without coverage. A run held for Review 1 still starts it,
-    # and it fails at once (ADR-692). A head the platform CI checks skips it (ADR-817).
+    # Markdown files under docs/platform took this path), without coverage. A held run skips it (ADR-823); when the
+    # job `review 1` could not decide, it runs and fails at once. A head the platform CI passed skips it (ADR-817).
     needs: [review-1, scope]
-    if: ${{ !cancelled() && needs.scope.outputs.code == 'false' && needs.review-1.outputs.delegated != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.review-1.outputs.released != 'false' && needs.scope.outputs.code == 'false'
+      && needs.review-1.outputs.delegated != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 9
     services:
@@ -314,10 +336,10 @@ jobs:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       PYTHONPATH: scripts
     steps:
-      - name: The run is not held for Review 1
+      - name: The CI trigger was decided
         if: needs.review-1.result != 'success'
         run: |
-          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
+          echo "::error title=review 1::the job review 1 could not decide whether the heavy CI starts"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -349,19 +371,19 @@ jobs:
 
   combine:
     # The required check: the selected tests with the gate of the changed modules, the whole suite with the whole gate,
-    # or for documentation alone the docs job. It runs also when a job before it did not pass, and then fails: a held or
-    # failed run never leaves it skipped.
+    # or for documentation alone the docs job. It runs also when a job before it did not pass, and then fails: a failed
+    # run never leaves it skipped. A held run skips it (ADR-823), and a skipped required check is never green.
     needs: [review-1, scope, plan, runner, guest-linux, docs]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.review-1.outputs.released != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       COVER: ${{ needs.plan.outputs.cover }}
     steps:
-      - name: The run is not held for Review 1
+      - name: The CI trigger was decided
         if: needs.review-1.result != 'success'
         run: |
-          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (review 1: ${{ needs.review-1.result }})"
+          echo "::error title=review 1::the job review 1 could not decide whether the heavy CI starts (review 1: ${{ needs.review-1.result }})"
           exit 1
       - name: The scope of the change is known
         if: needs.scope.result != 'success'

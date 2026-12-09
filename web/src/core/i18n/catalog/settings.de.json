@@ -22,5 +22,7 @@
   "rules.remove": "Regeln entfernen",
   "rules.removed": "Entfernt. Neue Sessions starten ohne persönliche Regeln.",
   "rules.remove-failed": "Entfernen fehlgeschlagen: {reason}",
-  "rules.version": "Version {version}"
+  "rules.version": "Version {version}",
+  "skills.title": "Skills der Organisation",
+  "telegram.title": "Telegram"
 }

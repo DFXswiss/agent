@@ -5,12 +5,9 @@
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job
 # `platform-static` of .github/a38.json, so every local CI report (`agent a38 run`) of a private adopter runs it on the
 # head it reports; here, a public repository, it runs on a GitHub-hosted runner (ADR-552). The platform tests run in
-# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes. On a
-# pull request the job starts with the step `review 1` (ADR-692): it fails, and with it the job, until the defect-free
-# Review 1 comment of the head exists; platform-review-hold re-runs a held run then.
-# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head or
-# a release pull request) is held until that status is `success` and then runs nothing after that step: the platform
-# ran its lint and type checks.
+# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes. It is a
+# light check (lint, format, types, no database) and runs on every push of a pull request, drafts included; the heavy
+# suites wait for the label `CI`, ready for review or Review 1 (ADR-823).
 name: platform-static
 
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
@@ -34,14 +31,8 @@ on:
   push:
     branches: [develop, staging, main]
 
-# actions, pull-requests, issues and statuses: the step `review 1` reads whether the release workflow is active, the pull
-# request, its comments and the head's commit statuses (ADR-817)
 permissions:
   contents: read
-  actions: read
-  pull-requests: read
-  issues: read
-  statuses: read
 
 # one group per workflow and pull request (a push: per branch): a newer head cancels the run of the older one
 concurrency:
@@ -53,45 +44,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
-      # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
-      # develop skips both steps
-      - name: Sources of the review hold (default branch)
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: .review-hold
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            src/agent_cli
-      - name: review 1
-        id: review
-        if: github.event_name == 'pull_request'
-        working-directory: .review-hold
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOLD_REPO: ${{ github.repository }}
-          HOLD_PR: ${{ github.event.pull_request.number }}
-          HOLD_HEAD: ${{ github.event.pull_request.head.sha }}
-          HOLD_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
-          PYTHONPATH=src python3 -P scripts/review_hold.py gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.review.outputs.delegated != 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: steps.review.outputs.delegated != 'true'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
       # login: mypy also checks the tests of the login automation, which import playwright
       - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
-        if: steps.review.outputs.delegated != 'true'
       - run: make PYTHON=python3 platform-lint platform-types
-        if: steps.review.outputs.delegated != 'true'

@@ -70,6 +70,8 @@ class Estate:
     """The ID of the writer's further mailbox, released to a workgroup (KOR-74)."""
     rules: str = "01930028-0000-7000-8000-0000000000c4"
     """The ID of the writer's personal rules of a workgroup (ADR-478)."""
+    bot: str = "01930028-0000-7000-8000-0000000000c5"
+    """The ID of the writer's `telegram_bot` record (mirrored in `telegram_bot_use`)."""
 
     @property
     def org(self) -> str:
@@ -554,6 +556,18 @@ class Estate:
             (
                 "INSERT INTO hub.personal_rules_use (credential_id, owner_id, wg_id, set_at) VALUES (%s, %s, %s, %s)",
                 (self.rules, writer.id, org, now),
+            ),
+            # the bot of the writer's hosted orchestrator with its status (the token only in the sealed record)
+            (
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, 'telegram_bot', 1, 1, '{}', %s, %s, %s, %s, true)",
+                (self.bot, writer.id, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
+            ),
+            (
+                # a bot the serving device confirmed: `ok` claims it (`telegram.store.report`)
+                "INSERT INTO hub.telegram_bot_use (id, credential_id, owner_id, bot_id, state, refused, blocked,"
+                " state_at, device_id, claimed) VALUES (%s, %s, %s, 123456789, 'ok', 2, 1, %s, %s, true)",
+                (new_id(), self.bot, writer.id, now, device.id),
             ),
             # a browser of the writer that gets push notifications (ADR-456)
             (

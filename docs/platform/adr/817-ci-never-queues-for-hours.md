@@ -92,16 +92,22 @@ same 20.
    `CONFIG.platform_ci` names, the gate decides by its state - counted only under the digest the controller stamps for
    the base's current `.agent/ci.json` (another digest holds the run as `superseded`) and only while no other open pull
    request into another base has the same head (GitHub keeps statuses per commit, so a stacked pull request's checks
-   under another definition would land on the same `agent/ci`; such a head is tested on GitHub). `success` - the platform's suites passed - passes the gate with `delegated` (written to its output); the
-   workflows then skip their shards, guest, docs and `timing` jobs and their install steps, and their deciding jobs
-   (`pytest`, `combine`, `static`, `web`) pass with "The platform CI passed this head". Any other state (`pending`,
-   `failure`, `error`) fails the gate like a held run, so no required check of the head is green before the platform
-   passed it. A head without that status - one a person opened directly on GitHub, every head while
-   `CONFIG.platform_ci` is empty - is gated and tested on GitHub exactly as before, like every fork's head.
+   under another definition would land on the same `agent/ci`; such a head is tested on GitHub). Since
+   [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) the gate answers `released` and a held run
+   skips its heavy jobs instead of failing them; for such a head the platform's state alone decides, before the label
+   `CI`, ready for review and the Review 1 comment, so the suites never run in both places. `success` - the platform's
+   suites passed - answers `released=true` and `delegated=true`; the workflows then skip their shards, guest, docs and
+   `timing` jobs and their install steps, and their deciding jobs (`pytest`, `combine`, `web`) pass with "The platform
+   CI passed this head". Any other state (`pending`, `failure`, `error`) answers `released=false`, like a held run, so
+   the heavy jobs are skipped and no required check of the head is green before the platform passed it. A head without
+   that status - one a person opened directly on GitHub, every head while `CONFIG.platform_ci` is empty - is decided by
+   ADR-823's trigger and tested on GitHub exactly as before, like every fork's head. `platform-static` (lint, format,
+   types, about two minutes) is a light check that ADR-823 runs on every push without a gate; it is not delegated.
 5. **The release.** `platform-review-hold.yml` re-runs the held runs of a delegated head once the app's `agent/ci` of
    the head is `success`: on that status (`status` event, a job only for context `agent/ci` and state `success`) and in
-   the sweep twice an hour. While the status is not `success` it re-runs nothing, so no attempt is spent on a run that
-   would fail. The re-run passes without the suites.
+   the sweep twice an hour. While the status is not `success` it re-runs nothing, also when the pull request carries the
+   label `CI` or is ready for review, so no attempt is spent on a run its gate would hold again. The re-run passes
+   without the suites.
 6. **The evidence stays GitHub's check runs.** The guard's lifecycle (`pr_lifecycle.ci_state`) needs the required
    checks `pytest` and `combine` green, and only the gate, running the default branch's code, makes them green for a
    delegated head. A commit status is no evidence: whoever may write statuses (a person with write access, a workflow)
@@ -110,10 +116,13 @@ same 20.
    Nothing in the guard or its pinned action changes (`tests/platform/test_review_hold.py` plays the workflows into the
    guard's real `ci_state`).
 
-Per head the push is still a held run of 11-12 jobs of seconds each (the platform's `agent/ci` is `pending` then), and
-the re-run after the platform passed it takes about nine more of seconds each (`scope`, `review 1`, `pytest`; `scope`,
-`plan`, `review 1`, `combine`; `static`; `web`) instead of up to 27 jobs of minutes. Ten pull requests are then about
-210 short jobs, about 105 runner minutes, which 20 runners serve in about five minutes.
+Per head the push is a held run (the platform's `agent/ci` is `pending` then): under ADR-823 its heavy jobs are
+skipped, so it starts about seven jobs (`scope`, `review 1`; `scope`, `review 1`; `review 1`; `a38 pr event`; and the
+light `static` of about two minutes), and the re-run after the platform passed it takes about nine more of seconds
+each (`scope`, `review 1`, `pytest`; `scope`, `plan`, `review 1`, `combine`; `review 1`, `web`) instead of up to 27
+jobs of minutes. Ten pull requests are then about 160 jobs, about 100 runner minutes (the light `static` the largest
+part), which 20 runners serve in about five minutes. These counts were written for the workflows before ADR-823 as 11
+to 12 held and nine delegated jobs; the merge with ADR-823 lowered the held count, the delegated one stays.
 
 The `status` trigger of the release workflow is the one ADR-692 avoided for `workflow_run`: every run, also one whose
 job is skipped, leaves a check run on the default branch's tip, the head of the release pull request. Its volume is
@@ -220,11 +229,12 @@ needs a new push).
   `cancel-in-progress`), and a closed pull request's runs go the same way; the rule that a started run is never
   cancelled holds for an agent's own local tests and reviews only.
 - When heavy CI starts on GitHub (the label `CI`, ready for review, light checks on every push) is the trigger policy of
-  #823 (task 01a257a7), which changes the same workflows and the gate; this decision only decides where a head's suites
-  run once they start. Whichever of the two is merged second merges the other and keeps both: the trigger decides
-  whether the gate lets a run start, the delegation (section 2) whether the suites then run on GitHub or on the
-  platform. The controller's own start rule (the defect-free Review 1 comment, ADR-655) follows that policy in a
-  follow-up once #823 is decided.
+  [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md), merged into `develop` first; this decision
+  only decides where a head's suites run. The merge keeps both: for a head the platform does not check, ADR-823's
+  trigger decides whether the gate lets a run start; for a head it checks, its `agent/ci` decides, and the suites run
+  on the platform. The controller's own start rule (the defect-free Review 1 comment, ADR-655) does not yet follow
+  ADR-823's label and ready for review: a delegated head's checks start on the platform only after Review 1 (a
+  follow-up adds the label and ready to the controller's start rule).
 - Not done here: self-hosted GitHub runners (rejected, section 1); moving the guard and the event signal off GitHub
   (they are a few seconds each and run from the default branch); the infrastructure-side installation of the exporter
   (a prepared step, `deploy/monitoring/README.md`).

@@ -6,6 +6,8 @@ exhaustion moves running sessions, blocks survive a restart, the operator's subs
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
 subscription.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the DFX key issuer and its management key are central.
+Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-08): §3 and §4 move a session only
+inside the provider family it is bound to.
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no
@@ -129,6 +131,13 @@ reconnect step of ADR-079 applies). A **new main session** then starts on the sk
 and is paused before its first prompt (§4). A **new subagent session** fails at once with `model_quota_exhausted`.
 
 ### 4. Running sessions: move, pause, continue by itself
+Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-08): a session is bound to the
+provider family of its first access (`claude`: the owner's subscription and API key, the operator's pool; `openrouter`:
+DFX access over OpenRouter) and to its model for its whole lifetime. The moves, waits and resumes below happen only
+inside that family: the example of point 2 (operator subscription → DFX access) and every other move between the
+families no longer happens; such a session waits for an access of its family (point 3), and the next resume of point 5
+returns only to an access of its family. A session served across families ends with `model_not_allowed`.
+
 Reconcile step `model_fallback` (after `billing`, on every desired state and every 5 s by the task of the same name):
 1. **Same kind** – a session on an exhausted operator file whose pool has another selectable file is rebound in place
    (the gateway renewal of ADR-052 §5; no restart, the model stays). ADR-052 §6 is amended: a *confirmed exhaustion*
@@ -142,8 +151,13 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    itself when its `until` is reached, when an access becomes available earlier (a quota poll releases it, a file is
    renewed) or when the owner's setting or the task's consent allows a `dfx` access; the session is resumed and gets
    the continuation sentence; a session that was idle stays suspended until its next prompt, which is then delivered.
-4. A **subagent session** (one turn) is moved in place (point 1) but never paused: with no allowed access of its kind
-   it ends with `model_quota_exhausted`; its operation fails and the parent learns it like any ended subagent.
+   (Amended 2026-12-08, FIX-02 later change:) a session that is idle because the provider's rate limit ended its turn
+   counts as interrupted and gets the continuation sentence too - its work was not done.
+4. A **subagent session** is moved in place (point 1) but never paused. (Amended 2026-12-08, FIX-02 later change; it
+   ended with `model_quota_exhausted` before:) with no allowed access of its kind its turn ends on the provider's
+   refusal and the platform continues it once the access is free again - at its release, or earlier when it is
+   released earlier or another file of its kind can be used (`model.retry`) -, so the parent's instruction goes on
+   instead of failing.
 5. **No flapping**: a running session is never moved back. When its former access is released, the next resume or
    start resolves anew and may return to it (one more switch sentence). An access is marked again only by a new
    confirmation (§2).
@@ -284,8 +298,9 @@ operator needs one of an organization account.)
   1000) keys in total, those being revoked included until they are deleted, by the issuer or at the provider
   (further requests are refused), and at
   most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) of room granted to all its keys together per UTC day (a new
-  key's limit and every raise above the highest limit counted for the key count, kept in the runner's store across
-  restarts; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
+  key's limit and every raise above the highest limit counted for the key count, a lowered key raised back counts
+  nothing; the day's sum is kept in the runner's store across restarts, the highest limit of a key per daemon, so after
+  a restart a raise counts above the key's limit at the provider; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
   organization gets `disabled: true` (switched off at the provider); a device that leaves the organization or is
   removed gets `revoke: true` (the key is deleted, the hub drops the envelope).
 - **Controlled stop on own hardware**: the credit pause of ADR-062 §6 now also acts on an org device for every

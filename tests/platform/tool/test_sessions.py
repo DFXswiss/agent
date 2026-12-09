@@ -52,6 +52,7 @@ def test_session_show_and_control(tool: Tool, hub: HubFake, account: User) -> No
         "vm",
         "children",
         "undelivered_control",
+        "binding",
         "subscriptions",
         "runtime_s",
         "device_reachable",
