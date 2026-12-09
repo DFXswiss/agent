@@ -250,16 +250,20 @@ instruction. Dedupe field: request_id; window 24 h. The same access check as the
    namespace, flags `0x01` and `0x04` set and `0x80` clear, RP ID hash, origin = the platform's origin, the
    `clientDataJSON` prefix and challenge = the stored blob) and verifies the P-256 signature itself; a failure is
    `params_invalid` with its reason and nothing is delivered;
-3. builds the **bundle** the target takes: it fetches the approved commit with the Git fetch of `github.bundle`
-   (`gitwire`, the owner's identity), which returns its whole history, into a scratch repository of its own; from it
-   `git bundle create` writes a bundle with the target's deployed commit as its only prerequisite and the one ref
-   `refs/heads/main` at the approved commit. At most 512 MiB (the limit of `github.bundle`), otherwise
-   `size_exceeded` naming the size, as `github.bundle` answers it. The bundle never enters a session's workspace or a
-   VM. The peak footprint on the executor's disk is the scratch repository plus the bundle, at most about twice the
-   limit; before the fetch the executor checks that its scratch directory has that much free space (otherwise
-   `upstream_error`, retryable, naming the executor's disk). The scratch repository and the bundle are removed in a
-   `finally` after the push and after every failed fetch, build or push, as `github.bundle` removes its temporary
-   files;
+3. builds the **bundle** the target takes the way `github.bundle` builds its own: without the `git` binary and without
+   parsing a single object of the untrusted stream. It fetches the approved commit with the Git fetch of
+   `github.bundle` (`gitwire`, the owner's identity), which returns its whole history, and writes the pack unchanged
+   behind a bundle header that names the target's deployed commit as its only prerequisite (`-<sha>`) and the one ref
+   `refs/heads/main` at the approved commit. The pack holds more history than the prerequisite needs; a bundle with a
+   prerequisite stays valid with it, and the target verifies and applies it with its own `git`. The fetch itself is
+   capped at 512 MiB as in `github.bundle` (`snapshot.BoundedSink`), so a larger history ends `size_exceeded` naming
+   the limit, as `github.bundle` answers it, before more is written. The bundle never enters a session's workspace or
+   a VM. There is no scratch repository: the peak footprint on the executor's disk is the one bundle file, at most the
+   limit plus its header, and before the fetch the executor checks that much free space (otherwise `upstream_error`,
+   retryable, naming the executor's disk). The file lives in the operation's scratch directory
+   (`snapshot.scratch_dir`, `op-<operation id>`), removed in a `finally` after the push and after every failed fetch or
+   push; when a restart kills a running delivery and the `finally` never runs, the existing sweep (`snapshot.sweep`)
+   removes the directory once it is older than `SCRATCH_MAX_AGE_S`;
 4. pushes the bundle and the armored signature through the intake account, using exactly the forced-command interface
    of the target (bundle, signature, status), and answers the target's word: accepted with `n of m` approvals, or
    refused with the target's reason (printable ASCII, bounded, every value of the record replaced by `[hidden]`).
@@ -424,7 +428,10 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    of step 4, which verifies with `ssh-keygen -Y verify`, counts principals as T3 says and checks the bundle
    (`git bundle verify` against a repository at the deployed commit, the one ref `refs/heads/main`) and refuses, as T8
    says, a bundle that is no descendant of what it deploys - the test rolls out a later commit between the re-check
-   and the push; a failed fetch, build or push leaves no scratch repository or bundle behind; a delivery found
+   and the push; the bundle is built without
+   the `git` binary (the test makes `git` unavailable to the executor); a history over 512 MiB ends `size_exceeded`
+   with at most the limit written; a failed fetch or push leaves no bundle behind, and the scratch directory of a
+   delivery killed while it ran is removed by `snapshot.sweep`; a delivery found
    `executing` at a restart, and one whose push answer is lost, end `timeout` without a second push and with this
    type's message; the Cloudflare types keep theirs.
 8. **Spec and guide**: 03-api.md (types, events), 04-crypto.md (what the hub sees), the operation list of the guide and
