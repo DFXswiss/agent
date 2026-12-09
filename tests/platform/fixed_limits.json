@@ -584,9 +584,6 @@
   "src/agent_hub/subscriptions/sessions.py": {
    "SERVED_MAX": "answer"
   },
-  "src/agent_hub/subscriptions/shared.py": {
-   "SHARED_ANSWER": "answer"
-  },
   "src/agent_hub/subscriptions/summary.py": {
    "MAX_AHEAD_S": "time"
   },
@@ -615,6 +612,9 @@
   "src/agent_hub/tasks/routes.py": {
    "EXCLUDED_MAX": "answer",
    "WG_MAX": "answer"
+  },
+  "src/agent_hub/telegram/store.py": {
+   "COUNTER_MAX": "integer"
   },
   "src/agent_hub/telemetry/cli.py": {
    "MAX_DAYS": "time"
@@ -1386,6 +1386,32 @@
   "src/agent_runner/sync/ws.py": {
    "MAX_FRAME_BYTES": "size",
    "MAX_LIST_ITEMS": "page"
+  },
+  "src/agent_runner/telegram/client.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_DESCRIPTION_CHARS": "size",
+   "MAX_POLL_TIMEOUT_S": "time",
+   "MAX_RETRY_AFTER_S": "time",
+   "TEXT_MAX_UNITS": "external",
+   "UPDATE_LIMIT": "page"
+  },
+  "src/agent_runner/telegram/forms.py": {
+   "MAX_ACCOUNTS": "open",
+   "MAX_BOT_ID": "integer"
+  },
+  "src/agent_runner/telegram/inbound.py": {
+   "MAX_HOLDS": "retry"
+  },
+  "src/agent_runner/telegram/linking.py": {
+   "MAX_MISSES": "retry",
+   "MAX_SENDERS": "rate"
+  },
+  "src/agent_runner/telegram/mirror.py": {
+   "MAX_ATTEMPTS": "retry"
+  },
+  "src/agent_runner/telegram/store.py": {
+   "COUNTER_MAX": "integer",
+   "OPEN_LIMIT": "page"
   },
   "src/agent_runner/vm/cli.py": {
    "MAX_PORT": "integer"
@@ -2331,6 +2357,7 @@
    "/$defs/release_request/oneOf/0/properties/within_s/maximum": "time",
    "/$defs/release_request/oneOf/1/properties/within_s/maximum": "time",
    "/$defs/seq/maximum": "integer",
+   "/$defs/telegram_counter/maximum": "integer",
    "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade/properties/sessions/maxItems": "answer"
   },
@@ -2354,6 +2381,9 @@
   "contracts/credentials/mailbox.json": {
    "/properties/imap_port/maximum": "integer",
    "/properties/use/properties/wgs/maxItems": "answer"
+  },
+  "contracts/credentials/telegram_bot.json": {
+   "/properties/accounts/maxItems": "open"
   },
   "contracts/events/objects.json": {
    "/$defs/attachment_ref/properties/bytes/maximum": "size",

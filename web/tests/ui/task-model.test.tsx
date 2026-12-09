@@ -354,14 +354,14 @@ describe('the model on the tab Details', () => {
     expect(chosen()).toHaveAttribute('data-model', '');
   });
 
-  it('lets a writer change and clear the model from the next turn', async () => {
+  it("lets a writer change and clear the model for the task's next session", async () => {
     const t = await details({ task: { model_id: 'claude-fable-5-2' } });
     fireEvent.click(screen.getByTestId('task.model.change'));
     const select = await screen.findByTestId('task.model.select');
     expect(select).toHaveValue('claude-fable-5-2');
     expect(screen.getByTestId('task.model.select.wait')).toBeInTheDocument();
     expect(screen.getByTestId('task.model.next-turn')).toHaveTextContent(
-      "A change applies from the agent's next turn; a turn that is running ends on its model.",
+      "A change applies to the task's next session; a session keeps the model it was started on until it ends.",
     );
     fireEvent.change(select, { target: { value: 'claude-opus-5-5' } });
     fireEvent.click(screen.getByTestId('task.model.save'));
@@ -463,7 +463,7 @@ describe('the model on the tab Details', () => {
     await waitFor(() => expect(chosen()).toHaveTextContent('Sonnet 4.6 – Kontingent erschöpft'));
     fireEvent.click(screen.getByTestId('task.model.change'));
     expect(await screen.findByTestId('task.model.next-turn')).toHaveTextContent(
-      'Eine Änderung gilt ab der nächsten Runde des Agenten',
+      'Eine Änderung gilt für die nächste Session der Aufgabe',
     );
     expect(screen.getByTestId('task.model.save')).toHaveTextContent('Speichern');
     expect(screen.getByTestId('task.model.cancel')).toHaveTextContent('Abbrechen');

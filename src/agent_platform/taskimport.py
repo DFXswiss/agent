@@ -617,7 +617,9 @@ def retry_wait(error: PlatformError, backoff: Backoff) -> float | None:
 
 class Retrying:
     """The account of the import's writes: a call refused with `429` or `5xx` is repeated up to `RETRIES` times
-    (`retry_wait`; each write is idempotent: a task, an event and the fields carry their own IDs or the full set)."""
+    (`retry_wait`; each write is idempotent: a task, an event and the fields carry their own IDs or the full set). The
+    signed client's own wait for the rate is off within (`Account.rate_refusals`): these repetitions are the only ones,
+    so a write waits at most `RETRIES` times as said above."""
 
     def __init__(
         self, account: Account, sleep: Callable[[float], None] = time.sleep, backoff: Backoff | None = None
@@ -632,7 +634,8 @@ class Retrying:
         attempt = 0
         while True:
             try:
-                answer = self._account.call(method, path, body)
+                with self._account.rate_refusals():
+                    answer = self._account.call(method, path, body)
             except PlatformError as error:
                 wait = retry_wait(error, self._backoff)
                 attempt += 1

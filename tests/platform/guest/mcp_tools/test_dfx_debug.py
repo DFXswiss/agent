@@ -93,7 +93,7 @@ def test_the_tool_offers_no_write(schemas: SchemaSet) -> None:
     description names no write."""
     tool = load_tools()["dfx_debug"]
     properties = schemas.load("mcp/objects.json")["$defs"]["input_dfx_debug"]["properties"]
-    assert set(properties) == {"table", "select", "where", "groupBy", "orderBy", "limit", "offset"}
+    assert set(properties) == {"table", "select", "where", "where_json", "groupBy", "orderBy", "limit", "offset"}
     assert dfx_debug.OPERATION_TYPE == "dfx.debug"
     assert "no write, no poll" in tool.description
     assert "payIn" not in tool.description
