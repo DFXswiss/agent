@@ -1,0 +1,141 @@
+"""Task keys: the per-task key that seals a task's operation results at rest, destroyed by the task's wipe (ADR-776
+section 2a, crypto-shredding).
+
+A deleted row stays in PostgreSQL as a dead row version in the data files, in the WAL and in a copy of the store until
+the space is reused; nothing deletes those bytes on demand. So what the runner keeps in plaintext of a task's operation
+results never reaches PostgreSQL: it is sealed with a key of that task (`seal`), and the wipe destroys the key
+(`destroy`), so every copy of the ciphertext - live row, dead row version, WAL record, the store's clone before an
+update (`install.update`) - can no longer be opened.
+
+- The key is 32 random bytes in `<home>/keys/tasks/<task_id>.key` (mode 0600, directory 0700), outside the store: no
+  row, WAL record or clone of the store holds it. It is made on the first seal of the task (`key(create=True)`),
+  written atomically and synced; two writers keep the first one's key (`identity.write_new_file`).
+- `seal(task_id, context, plaintext)` = `crypto.storage.seal_local(key, "task", context, plaintext)`: AES-256-GCM with a
+  random nonce and the row named in the AAD, as the runner's other local sealing.
+- `destroy(task_id)` overwrites the key file in place with zeros, syncs it, removes it and syncs the directory. On a
+  copy-on-write file system (APFS) the overwrite may land in new blocks, so the old 32 bytes can stay in free space
+  until reused; that is 32 random bytes among the disk's free blocks, not the results (ADR-776 section 4).
+- `open(task_id, context, blob)` raises `KeyGone` when the task has no key (wiped, or never sealed) and `decrypt_failed`
+  for a blob of another key (a store restored from before a wipe: the task's next key is another one).
+
+The daemon installs one `TaskKeys` for its home (`install`, `lifecycle`); the operation rows (`operations.records`) and
+the wipe use `current()`.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+from pathlib import Path
+
+from agent_runner.crypto import storage
+from agent_runner.errors import RunnerError
+from agent_runner.identity import KEYS_DIR, ensure_private_dir, write_new_file
+
+TASKS_DIR = "tasks"
+"""`<home>/keys/tasks`."""
+KEY_BYTES = 32
+PURPOSE = "task"
+_TASK_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+class KeyGone(Exception):
+    """The task has no key (any more): what was sealed with it cannot be opened."""
+
+
+class TaskKeys:
+    """The task keys below one directory (module docstring)."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = Path(directory)
+
+    @classmethod
+    def for_home(cls, home: Path) -> TaskKeys:
+        return cls(Path(home) / KEYS_DIR / TASKS_DIR)
+
+    def path(self, task_id: str) -> Path:
+        if not isinstance(task_id, str) or not _TASK_RE.fullmatch(task_id):
+            raise ValueError("task ID must be a lower-case UUID")
+        return self.directory / f"{task_id}.key"
+
+    def key(self, task_id: str, *, create: bool) -> bytes | None:
+        """The task's key; with `create` a new one when it has none (module docstring), else None."""
+        path = self.path(task_id)
+        found = _read(path)
+        if found is not None or not create:
+            return found
+        ensure_private_dir(self.directory.parent)
+        ensure_private_dir(self.directory)
+        try:
+            write_new_file(path, secrets.token_bytes(KEY_BYTES))
+        except RunnerError as exc:
+            if exc.code != "identity_exists":
+                raise
+        _sync_dir(self.directory)
+        made = _read(path)
+        assert made is not None
+        return made
+
+    def seal(self, task_id: str, context: str, plaintext: bytes) -> bytes:
+        key = self.key(task_id, create=True)
+        assert key is not None
+        return storage.seal_local(key, PURPOSE, context, plaintext)
+
+    def open(self, task_id: str, context: str, blob: bytes) -> bytes:
+        key = self.key(task_id, create=False)
+        if key is None:
+            raise KeyGone(task_id)
+        return storage.open_local(key, PURPOSE, context, blob)
+
+    def destroy(self, task_id: str) -> bool:
+        """Overwrite, sync and remove the task's key file; False when it had none (module docstring)."""
+        path = self.path(task_id)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return False
+        try:
+            size = max(os.fstat(fd).st_size, KEY_BYTES)
+            os.pwrite(fd, bytes(size), 0)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        path.unlink()
+        _sync_dir(self.directory)
+        return True
+
+
+def _read(path: Path) -> bytes | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        found = handle.read()
+    if len(found) != KEY_BYTES:
+        raise RunnerError("task_key_invalid", path.name)
+    return found
+
+
+def _sync_dir(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+_current: TaskKeys | None = None
+
+
+def install(keys: TaskKeys | None) -> None:
+    """The task keys of this process (the daemon's home; tests their own directory); None removes them."""
+    global _current  # noqa: PLW0603 - one store and one home per process
+    _current = keys
+
+
+def current() -> TaskKeys:
+    if _current is None:
+        raise RunnerError("task_keys_missing")
+    return _current

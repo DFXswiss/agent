@@ -97,6 +97,9 @@ MIRROR_BYTES = 1024 * 1024
 SPOOL_KEEP = 256 * 1024 * 1024
 CAPTURE_TIMEOUT = 300.0
 FINAL_STATES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
+RESULT_OUTPUT = frozenset({"tail"})
+"""The key of a run's result that carries its output (the last lines it printed): never stored in `runner.test_run`
+(`TestRuns._end`); `summary` holds counts only and `log` the reference of the sealed log object."""
 
 Capture = Callable[[WorkVm, Identity, str, int, str], Awaitable[dict[str, Any] | None]]
 """Stores the output of a job as a log (`vm, identity, job_id, output_bytes, ref`); returns its `log_ref`."""
@@ -730,10 +733,14 @@ class TestRuns:
             )
 
     async def _end(self, run: Run, state: str) -> None:
+        # the row keeps the run's outcome without its output (`tail`): the output is the operation's
+        # result, sealed with the task's key (`operations.records`, ADR-776 section 2a), and reaches the hub as the run
+        # event; a plaintext copy here would outlive the task's wipe as dead row versions
+        kept = {key: value for key, value in (run.result or {}).items() if key not in RESULT_OUTPUT}
         async with self.store.db.connection() as conn:
             await conn.execute(
                 "UPDATE runner.test_run SET state = %s, ended_at = %s, result = %s::jsonb WHERE run_id = %s",
-                (state, self.store.now(), json.dumps(run.result), run.run_id),
+                (state, self.store.now(), json.dumps(kept), run.run_id),
             )
         await self._event(run, state)
 

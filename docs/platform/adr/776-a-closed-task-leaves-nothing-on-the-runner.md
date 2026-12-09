@@ -4,7 +4,7 @@ Status: Accepted (2026-12-07)
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [Idee 39](../KONZEPT.md#k-idee-39), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
-- Summary: When a task is closed, the runner removes everything the task left on its device - store rows, scratch and cache files, the session directories in the guests of its workgroup VMs - once nothing of it runs and nothing of it is owed to the hub, reports it with the audit `runner.task_wiped`, and retries a failed wipe until it succeeds, loudly (log alert, counter and Grafana rule, audit `failed`). The encrypted history on the hub stays.
+- Summary: When a task is closed, the runner removes everything the task left on its device - store rows, scratch and cache files, the session directories in the guests of its workgroup VMs - once nothing of it runs and nothing of it is owed to the hub, reports it with the audit `runner.task_wiped`, and retries a failed wipe until it succeeds, loudly (log alert, counter and Grafana rule, audit `failed`). Operation results reach the store only sealed with a key of their task, which the wipe destroys, so no copy PostgreSQL keeps (dead row versions, WAL, a clone) can be read afterwards. The encrypted history on the hub stays.
 
 ## Context
 
@@ -114,6 +114,34 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    those prompts out as the kept one did. A task that was never wiped has no mark and costs no request. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Then the
    record of `task_wipe` and the outbox item `audit` `runner.task_wiped` with result `ok`.
 
+### 2a. Operation results are sealed with a key of their task
+
+PostgreSQL does not remove a deleted row: it stays as a dead row version in the data files until the space is reused,
+in the WAL until the segment is overwritten, and in any copy of the store (the clone an update keeps,
+`install.update`). `VACUUM FULL` rewrites a table into new files, but the old files' blocks, the WAL and a clone keep
+the bytes. So the plaintext of an operation's result - the log lines of a `loki.query`, the rows of a `dfx.debug`,
+the mails of a `mail.find`, a test run's output - never reaches the store (crypto-shredding):
+
+- Each task gets its own key on the first seal: 32 random bytes in `<home>/keys/tasks/<task>.key` (mode 0600, outside
+  the store, so no row, WAL record or clone of the store holds it; `agent_runner.taskkeys`).
+- `runner.operation` keeps the whole result and the whole answer to the session only as `result_ct` / `answer_ct`
+  (store migration `0079_sealed_results`): AES-256-GCM under the task's key with the row named in the AAD
+  (`crypto.storage` purpose `task`, context `operation:<id>:<column>`). The plain column `result` keeps only the
+  reference keys other rows are found by (`operations.records.REFERENCES`: pull request numbers, commit SHAs, branch
+  and repository names, run IDs, the A38 check's `{run, head}`; `{}` for every other type), `answer` only
+  `{operation_id, status}`. Reading a row opens both again.
+- `runner.test_run.result` keeps the run's outcome without its output (`tail`, the last lines it printed; `summary`
+  holds counts and `log` the reference of the sealed log object): the output is the operation's result.
+- Step 4 destroys the task's key inside the deleting transaction, before the commit: the file is overwritten with
+  zeros, synced, removed, and its directory synced. From then on every copy of the ciphertext - live row, dead row
+  version, WAL record, clone - is unreadable; a store restored from before the wipe reads those rows with their
+  reference keys only. A failed commit leaves rows no key opens, which the next attempt deletes.
+
+Tested on a real cluster (`test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal`): every file of the
+database and every WAL segment, read after a checkpoint, holds the query text of the parameters (the scan finds what a
+row holds, also after the wipe), never the log line of the result; after the wipe the ciphertext is still there and
+no key opens it.
+
 ### 3. Report and failure
 
 - The audit `runner.task_wiped` (target `task:<task>`) carries counts and a closed code only:
@@ -147,9 +175,19 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
   task of the device also used (§2 step 3), with that task's usage rows; an archive a caller without a task took is
   not recorded and goes with the first wipe of a task that used it (the next use downloads it again). The git trees
   (`contexts.gittree`) are rows of the task's sessions and go in step 4.
-- Deleted rows in the runner's PostgreSQL: the storage engine keeps them as dead row versions in its data files
-  until the space is reused (normal autovacuum, no `VACUUM FULL`); they are not overwritten at once. The guest
-  journal (SQLite) zeroes them instead (`secure_delete`, the WAL emptied after a purge).
+- Deleted rows in the runner's PostgreSQL: the storage engine keeps them as dead row versions in its data files and
+  WAL until the space is reused (normal autovacuum). Of an operation's result and answer they hold only the
+  ciphertext under the destroyed task key and the reference keys of its type (§2a). What else they hold is the
+  operation's parameters (the session's request, for example a query text) and IDs, codes and times; the event copies
+  (`read_event`, `prompt_event`, `operation_result`, `profile_event`) and outbox bodies are ciphertext under the
+  workgroup's epoch keys or the device's storage key - the same content the hub keeps encrypted and the device can
+  read there with the same keys as long as it is a member of the workgroup. The guest journal (SQLite) zeroes them
+  instead (`secure_delete`, the WAL emptied after a purge).
+- The 32 bytes of a destroyed task key on a copy-on-write file system (APFS): the overwrite may go to new blocks, so
+  the old bytes can remain in the disk's free space until reused - random bytes, not the results. The disk's own
+  encryption (FileVault) covers them.
+- Rows written before store migration `0079_sealed_results`: a result written in plaintext before the update stays
+  plaintext until its task's wipe, and then a dead row version like any other.
 - The daemon log: IDs and codes, never content (its own rotation bounds it).
 - Nothing in the guests: a session a guest still holds keeps the wipe open (§2) until it is purged or its VM deleted.
 - Nothing the hub does not hold: a checkpoint or log the hub refused holds the wipe (§1) instead of being deleted.

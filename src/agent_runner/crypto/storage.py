@@ -12,7 +12,9 @@ Decrypted credential material is never stored (05-runner.md section 2.6).
   random nonce and `AAD = P || "runner-storage\\0" || purpose || "\\0" || context` (decisions/CRY-03.md). The AAD
   binds a ciphertext to its row, so a ciphertext copied into another row or another table does not open.
 - `purpose` is one of `PURPOSES`; `context` names the row (printable ASCII without `\\0`, at most 1024
-  characters), built by `outbox_context`, `scope_key_context` or `credential_context`.
+  characters), built by `outbox_context`, `scope_key_context`, `credential_context` or `operation_context`.
+- Purpose `task` seals with a key of one task instead of the storage key (`agent_runner.taskkeys`), which the
+  task's wipe destroys.
 - One key seals every row for the device's lifetime with random 96-bit nonces; the AES-GCM bound of 2^32 seals per
   key is far above the runner's volume (decisions/CRY-03.md).
 
@@ -26,7 +28,8 @@ from agent_runner.crypto import aead, kdf
 from agent_runner.crypto.encoding import P, is_printable_ascii
 
 LABEL_STORAGE = kdf.RUNNER_STORAGE + b"\0"
-PURPOSES = frozenset({"outbox", "scope_key", "credential"})
+PURPOSES = frozenset({"outbox", "scope_key", "credential", "task"})
+"""`task`: a task's operation results, sealed with the task's own key (`agent_runner.taskkeys`, ADR-776)."""
 SCOPES = frozenset({"org", "wg", "cred", "platform"})
 """`platform`: the platform key of a platform device (ADR-470)."""
 MAX_CONTEXT = 1024
@@ -79,6 +82,16 @@ def scope_key_context(scope: str, scope_id: str, epoch: int) -> str:
     if scope not in SCOPES:
         raise ValueError(f"unknown scope: {scope!r}")
     return f"{scope}:{_part(scope_id, 'scope_id')}:{_count(epoch, 'epoch')}"
+
+
+OPERATION_COLUMNS = frozenset({"result", "answer"})
+
+
+def operation_context(operation_id: str, column: str) -> str:
+    """Context of a sealed column of `runner.operation` (`result_ct`, `answer_ct`): `operation:<id>:<column>`."""
+    if column not in OPERATION_COLUMNS:
+        raise ValueError(f"unknown operation column: {column!r}")
+    return f"operation:{_part(operation_id, 'operation_id')}:{column}"
 
 
 def credential_context(owner_id: str, kind: str, version: int) -> str:

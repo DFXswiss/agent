@@ -1,0 +1,116 @@
+"""U-RUN-crypto (ADR-776 section 2a): the key of a task, made on its first seal, destroyed by its wipe."""
+
+from __future__ import annotations
+
+import stat
+from pathlib import Path
+
+import pytest
+
+from agent_runner import taskkeys
+from agent_runner.crypto import storage
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.errors import RunnerError
+from agent_runner.operations import records
+from agent_runner.taskkeys import KeyGone, TaskKeys
+
+TASK = "01930004-0000-7000-8000-000000000001"
+OTHER = "01930004-0000-7000-8000-000000000002"
+CONTEXT = storage.operation_context("01930005-0000-7000-8000-000000000001", "result")
+
+
+def test_a_task_key_seals_opens_and_is_destroyed(tmp_path: Path) -> None:
+    keys = TaskKeys.for_home(tmp_path / "home")
+    assert keys.key(TASK, create=False) is None
+    with pytest.raises(KeyGone):
+        keys.open(TASK, CONTEXT, b"x" * 40)
+    blob = keys.seal(TASK, CONTEXT, b"a log line")
+    path = keys.path(TASK)
+    assert path == tmp_path / "home" / "keys" / "tasks" / f"{TASK}.key"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert keys.key(TASK, create=True) == path.read_bytes()  # kept, never made twice
+    assert keys.open(TASK, CONTEXT, blob) == b"a log line"
+    with pytest.raises(CryptoError):  # bound to its row
+        keys.open(TASK, storage.operation_context("01930005-0000-7000-8000-000000000001", "answer"), blob)
+    keys.seal(OTHER, CONTEXT, b"")
+    with pytest.raises(CryptoError):  # another task's key
+        keys.open(OTHER, CONTEXT, blob)
+    assert keys.destroy(TASK) is True
+    assert not path.exists()
+    assert keys.destroy(TASK) is False
+    with pytest.raises(KeyGone):
+        keys.open(TASK, CONTEXT, blob)
+    # a key made again (a reopened task) is another one: the old ciphertext stays closed
+    keys.seal(TASK, CONTEXT, b"")
+    with pytest.raises(CryptoError):
+        keys.open(TASK, CONTEXT, blob)
+
+
+def test_destroy_overwrites_the_key_before_it_removes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = TaskKeys(tmp_path / "tasks")
+    keys.seal(TASK, CONTEXT, b"")
+    path = keys.path(TASK)
+    seen: list[bytes] = []
+    unlink = Path.unlink
+
+    def watch(self: Path, missing_ok: bool = False) -> None:
+        if self == path:
+            seen.append(self.read_bytes())
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", watch)
+    assert keys.destroy(TASK)
+    assert seen == [bytes(taskkeys.KEY_BYTES)]
+
+
+def test_two_writers_keep_the_first_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = TaskKeys(tmp_path / "tasks")
+    first = bytes(range(taskkeys.KEY_BYTES))
+    write = taskkeys.write_new_file
+
+    def racing(path: Path, data: bytes) -> None:
+        write(path, first)  # another writer was first
+        write(path, data)  # this one is refused `identity_exists`
+
+    monkeypatch.setattr(taskkeys, "write_new_file", racing)
+    assert keys.key(TASK, create=True) == first
+
+    def broken(path: Path, data: bytes) -> None:
+        raise RunnerError("identity_symlink", path.name)
+
+    monkeypatch.setattr(taskkeys, "write_new_file", broken)
+    with pytest.raises(RunnerError) as refused:
+        keys.key(OTHER, create=True)
+    assert refused.value.code == "identity_symlink"
+
+
+def test_bad_names_keys_and_a_missing_installation(tmp_path: Path) -> None:
+    keys = TaskKeys(tmp_path / "tasks")
+    for bad in ("01930004-0000-7000-8000-00000000000G", "../x", "01930004-0000-7000-8000-00000000000A"):
+        with pytest.raises(ValueError, match="lower-case UUID"):
+            keys.path(bad)
+    (tmp_path / "tasks").mkdir()
+    keys.path(TASK).write_bytes(b"short")
+    with pytest.raises(RunnerError) as refused:
+        keys.key(TASK, create=True)
+    assert refused.value.code == "task_key_invalid"
+    taskkeys.install(None)
+    with pytest.raises(RunnerError) as missing:
+        taskkeys.current()
+    assert missing.value.code == "task_keys_missing"
+
+
+def test_a_result_keeps_only_its_references_in_plaintext() -> None:
+    pull = {"number": 7, "url": "https://github.com/o/r/pull/7", "id": 9, "draft": True, "title": "secret"}
+    assert records.references("github.create_pull_request", pull) == {
+        "number": 7,
+        "url": "https://github.com/o/r/pull/7",
+        "id": 9,
+        "draft": True,
+    }
+    found = {"head": {"ref": "fix", "sha": "a" * 40, "label": "o:fix", "repo": {"name": "r"}}, "body": "text"}
+    assert records.references("github.get_pull_request", found) == {"head": {"ref": "fix", "sha": "a" * 40}}
+    assert records.references("github.get_pull_request", {"head": "x"}) == {"head": "x"}
+    assert records.references("loki.query", {"entries": [{"line": "x"}]}) == {}
+    assert records.references("dfx.debug", {"rows": [{"id": 1}]}) == {}

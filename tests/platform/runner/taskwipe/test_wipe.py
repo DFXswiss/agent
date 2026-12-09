@@ -33,9 +33,12 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from agent_runner import taskkeys
+from agent_runner.crypto import storage
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.operations import records
 from agent_runner.queries import projection, refetch
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox
@@ -615,6 +618,125 @@ async def assert_caches(rig: Rig, home: Path, closed: TaskIds, kept: TaskIds) ->
         (SHARED_BLOB, kept.task),
         (own_blob(kept), kept.task),
     ]
+
+
+async def cluster_bytes(rig: Rig) -> bytes:
+    """Every file of the store's database and every WAL segment of its cluster, after a checkpoint wrote the pages:
+    what a copy of the disk would hold, read through the server (`pg_read_binary_file`, superuser of the test)."""
+    async with rig.pool.connection() as conn:
+        await conn.execute("CHECKPOINT")
+        cursor = await conn.execute(
+            "SELECT 'base/' || d.oid || '/' || f FROM pg_database d, pg_ls_dir('base/' || d.oid) f"
+            " WHERE d.datname = current_database()"
+            " UNION ALL SELECT 'pg_wal/' || name FROM pg_ls_waldir()"
+        )
+        paths = [str(row[0]) for row in await cursor.fetchall()]
+        found = []
+        for path in paths:
+            cursor = await conn.execute("SELECT pg_read_binary_file(%s, true)", (path,))
+            row = await cursor.fetchone()
+            if row is not None and row[0] is not None:
+                found.append(bytes(row[0]))
+    return b"".join(found)
+
+
+def test_no_plaintext_of_a_result_outlives_the_wipe_in_the_database_or_wal(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-776 section 2a: a production log line in a `loki.query` result never reaches PostgreSQL in plaintext - not
+    in the database files, not in the WAL - and once the task is wiped its key is gone, so the ciphertext a copy of the
+    disk keeps (dead row versions, WAL, a clone of the store) opens no more. The query text in the parameters, which
+    the store keeps in plaintext, shows that the scan does find what a row holds, also after the wipe."""
+    task = TaskIds()
+    line = f"log line {uuid7()} card 4111"
+    query = f'{{app="api"}} |= "{uuid7()}"'
+
+    async def body(rig: Rig) -> None:
+        await rig.execute(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state, depth) VALUES"
+            " (%s, %s, %s, %s, 'vm-00000901', 'stopped', 0)",
+            task.main, task.task, task.org, task.wg,
+        )  # fmt: skip
+        result = {"result_type": "streams", "entries": [{"ts": "1", "line": line}], "rows_total": 1}
+        async with rig.pool.connection() as conn, conn.transaction():
+            assert await records.insert(
+                conn, operation_id=task.op_main, session_id=task.main, task_id=task.task, wg_id=task.wg,
+                org_id=task.org, vm_id="vm-00000901", pending_id=task.op_child, op_type="loki.query",
+                params={"query": query, "since_minutes": 5}, requested_at="2026-12-09T10:00:00.000Z",
+                idempotency_key=None, local_error=None, actor_id=None,
+            )  # fmt: skip
+            await records.update(
+                conn,
+                task.op_main,
+                state="succeeded",
+                result=result,
+                answer={"operation_id": task.op_main, "status": "succeeded", "result": result},
+            )
+        async with rig.pool.connection() as conn:
+            stored = await records.get(conn, task.op_main)
+        assert stored is not None
+        # the session's answer and the result read whole, from the ciphertext
+        answer = {"operation_id": task.op_main, "status": "succeeded", "result": result}
+        assert (stored.result, stored.answer) == (result, answer)
+        [(plain, sealed)] = await rig.rows("SELECT result, result_ct FROM runner.operation WHERE id = %s", task.op_main)
+        assert plain == {}  # a `loki.query` keeps no reference key
+        keys = taskkeys.current()
+        context = storage.operation_context(task.op_main, "result")
+        assert keys.path(task.task).is_file()
+
+        before = await cluster_bytes(rig)
+        assert query.encode() in before  # the scan sees the plaintext a row holds
+        assert line.encode() not in before  # the log line never reached the store in plaintext
+
+        await wiper(rig).note([task.task], [])
+        assert await wiper(rig).attempt(await rig.row(task.task), frozenset()) == "done"
+
+        after = await cluster_bytes(rig)
+        assert line.encode() not in after
+        assert query.encode() in after  # deleted rows stay as dead row versions and in the WAL
+        assert bytes(sealed) in after  # so does the ciphertext of the result ...
+        assert not keys.path(task.task).exists()
+        with pytest.raises(taskkeys.KeyGone):  # ... and no key opens it any more
+            keys.open(task.task, context, bytes(sealed))
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_a_row_whose_key_is_gone_reads_its_references_only(store_dsn: str, tmp_path: Path) -> None:
+    """A store restored from before a wipe (the clone of an update rolled back) holds rows whose key is gone: they read
+    with the reference keys of their type and the short answer; a row from before the sealing reads as stored."""
+    task = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        result = {"number": 7, "url": "https://github.com/o/r/pull/7", "id": 9, "draft": False}
+        async with rig.pool.connection() as conn, conn.transaction():
+            for op_id, op_type in ((task.op_main, "github.create_pull_request"), (task.op_child, "dfx.debug")):
+                await records.insert(
+                    conn, operation_id=op_id, session_id=task.main, task_id=task.task, wg_id=task.wg,
+                    org_id=task.org, vm_id="vm-00000901", pending_id=op_id, op_type=op_type, params={},
+                    requested_at="2026-12-09T10:00:00.000Z", idempotency_key=None, local_error=None, actor_id=None,
+                )  # fmt: skip
+            await records.update(conn, task.op_main, state="succeeded", result={**result, "title": "x"})
+            # an operation the store does not hold (deleted meanwhile): nothing is sealed, nothing is written
+            await records.update(conn, task.op_pull, result={"rows": []})
+            answer = {"operation_id": task.op_child, "status": "succeeded", "result": {"rows": []}}
+            await records.update(conn, task.op_child, state="succeeded", result=None, answer=answer)
+        assert taskkeys.current().destroy(task.task)
+        async with rig.pool.connection() as conn:
+            pull, debug = await records.get(conn, task.op_main), await records.get(conn, task.op_child)
+        assert pull is not None
+        assert debug is not None
+        assert (pull.result, debug.result, debug.answer) == (
+            result,
+            None,
+            {"operation_id": task.op_child, "status": "succeeded"},
+        )
+        legacy_row = "UPDATE runner.operation SET result = %s, result_ct = NULL WHERE id = %s"
+        await rig.execute(legacy_row, Jsonb({"rows": [1]}), task.op_child)
+        async with rig.pool.connection() as conn:
+            legacy = await records.get(conn, task.op_child)
+        assert legacy is not None
+        assert legacy.result == {"rows": [1]}
+
+    run(store_dsn, tmp_path / "home", body)
 
 
 def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path: Path) -> None:

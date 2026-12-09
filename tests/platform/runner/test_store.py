@@ -186,6 +186,9 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
+        # 0079_sealed_results (ADR-776 section 2a): result and answer sealed with the task's key
+        "result_ct",
+        "answer_ct",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
     "credential_cache": ["owner_id", "kind", "version", "record"],

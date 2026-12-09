@@ -149,7 +149,9 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
     assert vm["t"] == ACTOR  # the run VM keeps the person whose instruction requested the run (ADR-083 section 2)
     assert world.instances == {}
     (row,) = run_rows(world)
-    assert (row["state"], row["result"], row["workvm_id"]) == ("failed", result, vm["id"])
+    # the row keeps no output: the tail is the operation's result, sealed with the task's key (ADR-776 section 2a)
+    kept = {key: value for key, value in result.items() if key != "tail"}
+    assert (row["state"], row["result"], row["workvm_id"]) == ("failed", kept, vm["id"])
     started = world.started[0]
     assert (started["command"], started["cwd"], started["timeout"]) == ("pytest -q", "/workspace/repos/o/r", "3600")
     assert world.helper.applied[0][0] == "."
@@ -736,7 +738,7 @@ def test_after_a_restart_the_log_of_a_run_whose_vm_still_runs_is_kept_before_the
     assert (row["state"], row["result"]["reason"]) == ("error", "restart")
     assert row["result"]["log"]["bytes"] == len(PYTEST_FAIL)
     assert row["result"]["summary"] == {"passed": 12, "failed": 3, "skipped": 1, "errors": None}
-    assert row["result"]["tail"].endswith("in 1.20s ====\n")
+    assert "tail" not in row["result"]
     (final,) = events(world)
     assert (final["state"], final["reason"], final["log"]) == ("error", "restart", row["result"]["log"])
     assert any("reason=restart logged=1" in line for line in world.logs)

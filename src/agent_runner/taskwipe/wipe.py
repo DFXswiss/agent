@@ -59,9 +59,12 @@ after the device first saw the task closed counts as a failed attempt (`held_<ga
    `task.agent_name` go, each workgroup scope they lay in is marked (`queries.refetch.mark`, table `read_refetch`, by a
    digest of the task ID): a session that reads the task later - another task's, or the task's own once reopened -
    gets them from the hub again, only into memory; a digest of each prompt of the task this device withdrew is kept
-   with the mark (`refetch.withdrawn_tags`), so that read leaves it out as before. Then the row of `task_wipe` and the
-   outbox item `audit` `runner.task_wiped` with result `ok` and the counts only (`rows`, `entries`, `bytes`, `guest`,
-   `guest_left` - 0, the attempt waited for them -, `attempts`, `reason` null) - never a path, a name or content.
+   with the mark (`refetch.withdrawn_tags`), so that read leaves it out as before. Then, before the commit, the task's
+   key (`agent_runner.taskkeys`, `keys.destroy`): the operation results and answers were sealed with it
+   (`operations.records`), so what PostgreSQL keeps of the deleted rows - dead row versions, WAL records, a clone of
+   the store - is ciphertext no key opens any more. Then the row of `task_wipe` and the outbox item `audit`
+   `runner.task_wiped` with result `ok` and the counts only (`rows`, `entries`, `bytes`, `guest`, `guest_left` - 0,
+   the attempt waited for them -, `attempts`, `reason` null) - never a path, a name or content.
 
 **Failure** (`_fail`): any exception of an attempt is a failed attempt. The row becomes `failed` with a closed code
 (`reason`: the runner error code, the error number's name or `error`), `attempts` grows and the next attempt waits
@@ -76,8 +79,9 @@ reach the hub; the same retention once pushed), the GitHub archives and blobs an
 (step 3; an archive taken by a caller without a task is not recorded and goes with the
 first wipe of a task that used it, a later use downloads or stores it again), the daemon log (IDs and codes only,
 rotated) and the rows of open tasks that refer to the closed one (step 4). The runner's PostgreSQL keeps deleted rows
-as dead row versions in its data files until the space is reused (normal autovacuum; no `VACUUM FULL`): a limit of the
-storage engine, not overwritten at once.
+as dead row versions in its data files and WAL until the space is reused (normal autovacuum; no `VACUUM FULL`, which
+would not reach the WAL or a clone either); of an operation's result and answer they hold only the ciphertext under the
+destroyed key and the reference keys of its type (`records.REFERENCES`).
 """
 
 from __future__ import annotations
@@ -97,10 +101,11 @@ from typing import IO, Any
 from psycopg import AsyncConnection, sql
 from psycopg.rows import dict_row
 
-from agent_runner import bulkio
+from agent_runner import bulkio, taskkeys
 from agent_runner.contexts import gitpart
 from agent_runner.errors import RunnerError
 from agent_runner.queries import refetch
+from agent_runner.taskkeys import TaskKeys
 
 ACTION = "runner.task_wiped"
 STATS_ATTRIBUTE = "task_wipe_stats"
@@ -599,8 +604,11 @@ class Wiper:
         wall: Callable[[], float],
         log: Any,
         stats: Stats,
+        keys: TaskKeys | None = None,
     ) -> None:
         self.pool = pool
+        self.keys = keys if keys is not None else taskkeys.current()
+        """The task keys whose key of the task the wipe destroys (`agent_runner.taskkeys`)."""
         self.enqueue = enqueue
         self.roots = tuple(roots)
         self.archives = archives
@@ -737,6 +745,10 @@ class Wiper:
             ids = ids.union(await collect(conn, task_id))
             await refetch.mark(conn, task_id)  # its read and profile events: a later read asks the hub again
             rows = await delete_rows(conn, ids.all, task_id)
+            # the task's key goes before the commit (ADR-776 section 2a): what PostgreSQL keeps of the deleted rows -
+            # dead row versions, WAL, a clone of the store - is ciphertext no key opens any more; a failed commit
+            # leaves rows nobody can open, and the next attempt deletes them
+            await bulkio.run(self.keys.destroy, task_id)
             await conn.execute("DELETE FROM runner.task_wipe WHERE task_id = %s", (task_id,))
             detail = {
                 "rows": rows,

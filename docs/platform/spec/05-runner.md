@@ -2062,8 +2062,13 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   first failure and each new reason are also the audit `runner.task_wiped` with result `failed`.
 - What stays: the encrypted history on the hub, the sealed outbox and held items until the retention prunes them once
   pushed, the GitHub archives and blobs another task also used, the daemon log (IDs and codes), the rows of open tasks
-  that refer to the closed one, and the deleted rows as dead row versions in PostgreSQL's data files until the space is
-  reused (normal autovacuum; ADR-776 §4).
+  that refer to the closed one, and the deleted rows as dead row versions in PostgreSQL's data files and WAL until the
+  space is reused (normal autovacuum; ADR-776 §4).
+- Operation results never reach the store in plaintext (ADR-776 §2a): `operations.records` seals each result and
+  answer with the key of its task (`agent_runner.taskkeys`, `<home>/keys/tasks/<task>.key`, outside the store) into
+  `result_ct`/`answer_ct`, keeps in `result` only the reference keys of its type and in `answer` `{operation_id,
+  status}`; a test run's row keeps no output. The wipe destroys the key in its deleting transaction, so every copy
+  PostgreSQL keeps of the ciphertext - dead row versions, WAL, the clone of an update - opens no more.
 
 ## 7. Terminal recording (ADR-016)
 

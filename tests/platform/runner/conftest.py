@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cluster
+from agent_runner import taskkeys
 from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
 from agent_runner.host import Account, Host
@@ -44,6 +45,16 @@ def _host_memory_unmeasured(monkeypatch: pytest.MonkeyPatch) -> None:
     capacity counts the promise, so every test sees the same host; a test that measures passes its own reading."""
     monkeypatch.setattr(vm_capacity, "VM_STAT", "/nonexistent/vm_stat")
     monkeypatch.setattr(vm_capacity, "HELD", vm_capacity.HeldReading())
+
+
+@pytest.fixture(autouse=True)
+def _task_keys(tmp_path_factory: pytest.TempPathFactory) -> Iterator[taskkeys.TaskKeys]:
+    """The task keys of the test (`agent_runner.taskkeys`, ADR-776 section 2a), in a directory of its own, as the daemon
+    installs those of its home."""
+    keys = taskkeys.TaskKeys(tmp_path_factory.mktemp("taskkeys") / "keys" / "tasks")
+    taskkeys.install(keys)
+    yield keys
+    taskkeys.install(None)
 
 
 @pytest.fixture(autouse=True)
