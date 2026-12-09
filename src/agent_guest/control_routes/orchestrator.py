@@ -22,7 +22,8 @@
   ``request_invalid`` (``/audio``), no transcript from this audio ``request_invalid`` with the cause
   ``untranscribable`` or ``voice_too_long`` (nothing was sent), a failed call of the transcription ``unavailable``
   (503) with the cause ``transcriber_unavailable`` (nothing sent, nothing kept), a hand-over of the same
-  ``prompt_id`` that still runs ``state_conflict`` with the cause ``voice_in_progress``
+  ``prompt_id`` that still runs ``state_conflict`` with the cause ``voice_in_progress``, a transcription of another
+  voice message that still runs (one at a time) ``state_conflict`` with the cause ``transcriber_busy``
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)

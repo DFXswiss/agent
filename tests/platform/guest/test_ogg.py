@@ -115,6 +115,17 @@ def test_the_crc_is_computed_for_a_bounded_number_of_candidates(monkeypatch: pyt
     assert ogg.MAX_CRC_CANDIDATES == 16
 
 
+def test_a_segment_table_cut_off_is_no_page_shape() -> None:
+    """The header names more segment entries than the data holds after it: no page shape, so no CRC is computed and
+    the reader never reads past the data; the same header with its whole table and body has the shape."""
+    whole = page(48000)
+    count = whole[26]
+    for cut in range(ogg.HEADER_BYTES, ogg.HEADER_BYTES + count):  # inside the segment table
+        assert not ogg.page_shape(whole[:cut], 0)
+    assert ogg.page_shape(whole, 0)
+    assert ogg.page_granule(whole[: ogg.HEADER_BYTES], 0) is None
+
+
 def test_only_the_largest_page_size_at_the_end_is_searched() -> None:
     """A page ends the data within `MAX_PAGE_BYTES`: a valid page farther back is never reached."""
     valid = page(48000 * 9)

@@ -28,6 +28,8 @@ from .test_inbound import kept_unknown, poll, ready, row, updates
 AUDIO = b"OggS\x00fake-opus-audio"
 OVER = client.FILE_MAX_BYTES + 1
 """One byte over Telegram's download bound."""
+ENCODED = {"Content-Encoding": "gzip"}
+"""The header of a download that is not the bytes as stored."""
 
 
 def voice(update_id: int, file_id: str = "v1", *, duration: int = 12, size: int | None = None, **extra: Any) -> Any:
@@ -89,6 +91,62 @@ def test_files_get_the_text_that_they_are_not_accepted_yet(store_dsn: str, monke
     run(store_dsn, monkeypatch, body)
 
 
+def photo(update_id: int, album: object = None) -> Any:
+    """An update with a photo of the linked account, in the album `album` (`media_group_id`) when one is named."""
+    extra: dict[str, Any] = {"photo": [{"file_id": f"p{update_id}", "file_unique_id": "p", "width": 1, "height": 1}]}
+    if album is not None:
+        extra["media_group_id"] = album
+    return message(update_id, None, extra=extra)
+
+
+def test_an_album_of_files_gets_its_text_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Telegram sends each picture of an album as an update of its own with the same `media_group_id`: one text per
+    album, the album's other files settled without one; files without an album (or with a `media_group_id` that is no
+    text) one text each."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [photo(1, "g1"), photo(2, "g1"), photo(3, "g2"), photo(4, "g1"), photo(5), photo(6, 7)]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)] * 4  # g1, g2, and the two without an album
+        assert {state for state, _a, _e in (await updates(rig)).values()} == {store.ANSWERED}
+        linked = Bot(version=1, bot_id=1, accounts=(Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),))
+        assert inbound.classify(photo(1, "g1"), linked) == inbound.Verdict(inbound.FILES, USER, CHAT, album="g1")
+        assert inbound.classify(photo(1, ""), linked) == inbound.Verdict(inbound.FILES, USER, CHAT)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_albums_answered_are_bounded_and_a_pause_does_not_count_one(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At most `ALBUMS_MAX` albums are kept, the oldest dropped first: a file of a dropped album gets the text again. A
+    text Telegram refused for the bot's pause does not mark its album answered: the album's next file is kept as well,
+    and after the pause the album gets its text once."""
+    assert inbound.ALBUMS_MAX == 256
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        monkeypatch.setattr(inbound, "ALBUMS_MAX", 1)
+        rig.bot.updates = [photo(1, "g1"), photo(2, "g2"), photo(3, "g1")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)] * 3  # g1 was dropped for g2
+        rig.bot.sent.clear()
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [photo(4, "g3"), photo(5, "g3")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert (await updates(rig))[4][0] == store.HELD
+        rig.env.clock.now += 3
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)]
+        assert ((await updates(rig))[4][0], (await updates(rig))[5][0]) == (store.ANSWERED, store.ANSWERED)
+
+    run(store_dsn, monkeypatch, body)
+
+
 @pytest.mark.parametrize(
     ("update", "text"),
     [
@@ -131,16 +189,20 @@ def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.
         ({"getFile": [ok({"file_path": "voice/v1.oga", "file_size": OVER})]}, texts.FILE_TOO_LARGE),
         ({"download": [httpx.Response(200, content=b"\0" * OVER)]}, texts.FILE_TOO_LARGE),
         ({"getFile": [refusal(400, "Bad Request: file is too big")]}, texts.FILE_TOO_LARGE),
-        ({"getFile": [refusal(400, "Bad Request: wrong file_id")]}, texts.NOT_DELIVERED),
-        ({"download": [refusal(400, "Bad Request")]}, texts.NOT_DELIVERED),
+        ({"getFile": [refusal(400, "Bad Request: wrong file_id")]}, texts.NOT_FETCHED),
+        ({"download": [refusal(400, "Bad Request")]}, texts.NOT_FETCHED),
+        ({"download": [httpx.Response(200, stream=httpx.ByteStream(AUDIO), headers=ENCODED)]}, None),
     ],
-    ids=["get_file_size", "download_cap", "too_big", "wrong_file", "download_refused"],
+    ids=["get_file_size", "download_cap", "too_big", "wrong_file", "download_refused", "encoded"],
 )
 def test_a_voice_message_telegram_will_not_give_gets_its_text(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]], text: str
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]], text: str | None
 ) -> None:
     """Larger than Telegram's bound by `getFile`'s size, by the download's cap or by Telegram's own refusal: "too
-    large"; any other `400`: "not delivered". Nothing was handed over."""
+    large"; any other `400`: "could not be fetched" (`texts.NOT_FETCHED`: Telegram will not give the file, so it can
+    only be sent again - not "not delivered", which says the orchestrator did not get it). Nothing was handed over. A
+    download with a `Content-Encoding` other than identity is refused, not decoded (`invalid`): kept for a later
+    pass, without a text."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -148,6 +210,13 @@ def test_a_voice_message_telegram_will_not_give_gets_its_text(
         rig.bot.files["v1"] = AUDIO
         rig.bot.scripted.update(scripted)
         rig.bot.updates = [voice(1)]
+        if text is None:
+            assert await poll(rig) == bridge.HOLD_S
+            assert (rig.bot.sent, delivery.env.voices) == ([], [])
+            assert (await updates(rig))[1][:2] == (store.HELD, 1)
+            assert "voice_download_failed owner=" in rig.env.log()
+            assert "kind=invalid" in rig.env.log()
+            return
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, text)]
         assert delivery.env.voices == []
@@ -304,6 +373,8 @@ def test_an_unknown_outcome_hands_the_same_voice_message_over_again(
 
 BUSY = GuestRefused("orchestrator", 409, "state_conflict", cause=inbound.VOICE_IN_PROGRESS)
 """The guest's answer while a former hand-over of the same voice message still transcribes."""
+TRANSCRIBER_BUSY = GuestRefused("orchestrator", 409, "state_conflict", cause=inbound.TRANSCRIBER_BUSY)
+"""The guest's answer while it transcribes another voice message."""
 
 
 def test_a_hand_over_still_running_in_the_guest_waits_without_a_new_download(
@@ -367,13 +438,71 @@ def test_a_hand_over_still_running_is_kept_for_its_budget_then_may_not_have_arri
     run(store_dsn, monkeypatch, body)
 
 
+def test_another_voice_message_being_transcribed_holds_this_one_without_an_unknown_outcome(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guest's `state_conflict` with the cause `transcriber_busy` (it transcribes another voice message, one at a
+    time): nothing was sent for this one, so it is kept without an unknown outcome, waits `VOICE_HOLD_S` like a voice
+    message still in progress (also a pass before that keeps it without one), and its budget ends with "not delivered",
+    never "may not have arrived"."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [TRANSCRIBER_BUSY] * 100
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, 1, False)]
+        rig.env.clock.now += 1  # a pass before the wait ran out: kept, still without an unknown outcome
+        assert await poll(rig) == inbound.VOICE_HOLD_S - 1  # the rest of its wait
+        found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, 2, False)]
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        while (wait := await poll(rig)) != 0.0:
+            assert rig.bot.sent == []
+            rig.env.clock.now += wait
+        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The voice waits live in the daemon's memory: a restart (here: before every pass) starts a new budget of
+    `VOICE_HOLD_MAX_S` each time, but the update's stored passes do not start anew, so after `MAX_VOICE_HOLDS` passes in
+    all it is settled - "may not have arrived" after `voice_in_progress`."""
+    assert inbound.MAX_VOICE_HOLDS == 81  # the 60 passes of `MAX_HOLDS` and the 21 waits of one budget
+    assert math.ceil(inbound.VOICE_HOLD_MAX_S / inbound.VOICE_HOLD_S) == inbound.MAX_VOICE_HOLDS - inbound.MAX_HOLDS
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [BUSY] * (inbound.MAX_VOICE_HOLDS + 5)
+        rig.bot.updates = [voice(1)]
+        while (wait := await poll(rig)) != 0.0:
+            assert rig.bot.sent == []
+            inbound._voice_waits(rig.context).clear()  # the restart: its budget is gone, its passes are stored
+            rig.env.clock.now += wait
+        assert len(delivery.env.voices) == inbound.MAX_VOICE_HOLDS
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_voice_waits_name_the_owners_next_hand_over_and_are_dropped_long_after_their_budget() -> None:
+    """The waits are by owner, bot and update ID: update IDs are per bot, so another bot's update with the same ID has a
+    wait of its own."""
     now = [1000.0]
     context = SimpleNamespace(host=SimpleNamespace(clock=lambda: now[0]))
     assert inbound.voice_wait(context, "owner-1") == 0.0
     waits = inbound._voice_waits(context)
-    waits[("owner-1", 1)] = inbound._VoiceWait(until=1500.0, next_at=1020.0)
-    waits[("owner-2", 1)] = inbound._VoiceWait(until=1500.0, next_at=1029.0)
+    waits[("owner-1", 1, 1)] = inbound._VoiceWait(until=1500.0, next_at=1020.0)
+    waits[("owner-1", 2, 1)] = inbound._VoiceWait(until=1500.0, next_at=1010.0)
+    waits[("owner-2", 1, 1)] = inbound._VoiceWait(until=1500.0, next_at=1029.0)
     assert inbound.voice_wait(context, "owner-1") == 20.0  # only the owner's own
     now[0] = 1025.0
     assert inbound.voice_wait(context, "owner-1") == 0.0  # its turn has come: never a negative wait

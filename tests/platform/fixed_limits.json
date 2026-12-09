@@ -151,7 +151,7 @@
    "STATE_MAX_BYTES": "size",
    "STATE_MAX_FILES": "answer",
    "TRANSCRIPT_KEEP_MAX_S": "time",
-   "TRANSCRIPTS_MAX": "size"
+   "TRANSCRIPTS_MAX": "resource"
   },
   "src/agent_guest/pings.py": {
    "MAX_LIST": "page"
@@ -1424,7 +1424,9 @@
    "MAX_BOT_ID": "integer"
   },
   "src/agent_runner/telegram/inbound.py": {
+   "ALBUMS_MAX": "rate",
    "MAX_HOLDS": "retry",
+   "MAX_VOICE_HOLDS": "retry",
    "VOICE_HOLD_MAX_S": "time"
   },
   "src/agent_runner/telegram/linking.py": {

@@ -9,21 +9,25 @@ WAV, checks the decoded length again and prints the transcript. Nothing of it re
 
 `LinuxTranscriber.transcribe(audio)` runs that script as a transient systemd unit with its own dynamic user (never
 root, never `agent-orch`, whose state directory holds the agent's keys), no network and no socket family at all, a
-private `/tmp` and no devices, a read-only system, the system call set of a service, at most `TASKS_MAX` tasks and
-files of at most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk), `CPU_QUOTA` and
-`MEMORY_MAX`, ended
-after `TIMEOUT_SECONDS` (`RuntimeMaxSec`; the call itself gives up a little later). The audio goes in on stdin and the
+private `/tmp` and no devices, a read-only system, the system call set of a service, no capabilities, no other
+processes visible, no kernel tunables, modules or logs and no namespaces, at most `TASKS_MAX` tasks and files of at
+most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk), `CPU_QUOTA` and `MEMORY_MAX`
+(an engine the kernel ends for memory fails the script like any other engine failure: `OOMPolicy=continue`), ended
+after `TIMEOUT_SECONDS` (`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the call itself gives up after
+`GRACE_SECONDS` more). The audio goes in on stdin and the
 transcript comes back on stdout, of which at most `MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and
 dropped); neither is written to a log.
 
 Two kinds of failure are told apart. This audio has no transcript - the script's own `EXIT_NO_TRANSCRIPT` (the Ogg
 reader, the decoder, the WAV reader or the engine failed, or the engine printed nothing), output without a spoken line,
-or the time ran out (`TIMEOUT_SECONDS`: the call's own timeout, or a unit that ran that long; final, as the same audio
-would run out of time again) - is `TranscribeFailed(UNTRANSCRIBABLE)`, and audio longer than the bound
-`TranscribeFailed(VOICE_TOO_LONG)`: the voice message is answered and settled. The call failed - `systemd-run` could
-not be run (`OSError`, another `SubprocessError`), the unit did not start or ended with any other status (`systemd-run`
-exits 1 itself when it cannot start the unit) - is `TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known,
-so the guest answers `unavailable` and the runner hands the voice message over again later.
+or the unit ran its whole `TIMEOUT_SECONDS` (`RuntimeMaxSec` ended it; final, as the same audio would run out of time
+again) - is `TranscribeFailed(UNTRANSCRIBABLE)`, and audio longer than the bound `TranscribeFailed(VOICE_TOO_LONG)`:
+the voice message is answered and settled. The call failed - `systemd-run` could not be run (`OSError`, another
+`SubprocessError`), the call's own wait of `TIMEOUT_SECONDS` + `GRACE_SECONDS` ran out (`subprocess.TimeoutExpired`:
+systemd-run or the bus hung, since the unit itself is ended after `TIMEOUT_SECONDS` and stopped within `STOP_SECONDS`),
+the unit did not start or ended with any other status (`systemd-run` exits 1 itself when it cannot start the unit) - is
+`TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known, so the guest answers `unavailable` and the runner
+hands the voice message over again later.
 
 `prompt_text(transcript)` is the prompt's text: the fixed first line `LINE`, a blank line and the transcript, cut to the
 agent tool's `PROMPT_MAX` characters with the fixed note `CUT` at its end.
@@ -57,6 +61,9 @@ TIMEOUT_SECONDS = 420.0
 """The bound of one transcription: twice the measured time of a voice message of `MAX_SECONDS` (module docstring)."""
 GRACE_SECONDS = 30.0
 """How much longer than `TIMEOUT_SECONDS` the call waits for systemd to end the unit and answer."""
+STOP_SECONDS = 10.0
+"""How long systemd waits for the unit to stop after `RuntimeMaxSec` before it kills it (`TimeoutStopSec`): below
+`GRACE_SECONDS`, so a unit that ran out of time has ended before the call's own wait does."""
 THREADS = 2
 """The engine's threads: half of a VM of 4 vCPU, so the orchestrator's own work goes on."""
 CPU_QUOTA = "200%"
@@ -181,13 +188,21 @@ class LinuxTranscriber:
             "ProtectHome=yes",
             "NoNewPrivileges=yes",
             "SystemCallFilter=@system-service",
+            "CapabilityBoundingSet=",
+            "ProtectProc=invisible",
+            "ProtectKernelTunables=yes",
+            "ProtectKernelModules=yes",
+            "ProtectKernelLogs=yes",
+            "RestrictNamespaces=yes",
             f"TasksMax={TASKS_MAX}",
             f"LimitFSIZE={FILE_SIZE_MAX}",
             "LimitCORE=0",
             "MemorySwapMax=0",
             f"CPUQuota={CPU_QUOTA}",
             f"MemoryMax={MEMORY_MAX}",
+            "OOMPolicy=continue",
             f"RuntimeMaxSec={int(TIMEOUT_SECONDS)}",
+            f"TimeoutStopSec={int(STOP_SECONDS)}",
         )
         environment = (
             f"MAX_SECONDS={MAX_SECONDS}",
@@ -220,9 +235,9 @@ class LinuxTranscriber:
                 env=SYSTEM_ENV,
                 limit=MAX_OUTPUT_BYTES,
             )
-        except subprocess.TimeoutExpired:  # the time ran out: final, the same audio would run out of time again
-            raise TranscribeFailed(UNTRANSCRIBABLE) from None
-        except (OSError, subprocess.SubprocessError):  # systemd-run could not be run: the call failed
+        except (OSError, subprocess.SubprocessError):
+            # systemd-run could not be run, or the call's own wait ran out (systemd-run or the bus hung: the unit ends
+            # after `TIMEOUT_SECONDS` and `STOP_SECONDS`, inside this wait): the call failed, not the audio
             raise TranscribeFailed(UNAVAILABLE) from None
         if done.returncode == EXIT_TOO_LONG:
             raise TranscribeFailed(VOICE_TOO_LONG)

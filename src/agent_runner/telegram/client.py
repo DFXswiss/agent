@@ -398,9 +398,11 @@ class TelegramClient:
     async def download(self, path: str, limit: int = FILE_MAX_BYTES) -> bytes:
         """The bytes of a file `get_file` named, at most `limit` of them: a larger file is `FileTooLarge` (its bytes
         are dropped as they arrive), an empty one `invalid`, one not complete within `DOWNLOAD_MAX_S` `unreachable`.
-        It asks for the bytes as stored (`Accept-Encoding: identity`): the cap counts what arrives, and nothing is
-        decompressed on the way. The bot's pause and the error kinds are those of a method call (module docstring); the
-        URL, which holds the token, never leaves `_exchange`."""
+        It asks for the bytes as stored (`Accept-Encoding: identity`) and takes only them: an answer with any other
+        `Content-Encoding` is `invalid` before its body is read (`_exchange`), so nothing is decoded and the cap counts
+        what arrives.
+        An error answer is read up to `MAX_BODY_BYTES` only. The bot's pause and the error kinds are those of a method
+        call (module docstring); the URL, which holds the token, never leaves `_exchange`."""
         if FILE_PATH_RE.fullmatch(path) is None:
             raise ValueError("not a Telegram file path")
         if self._token is None:
@@ -413,7 +415,7 @@ class TelegramClient:
         )
         try:
             async with asyncio.timeout(DOWNLOAD_MAX_S):
-                answer = await self._exchange(request, limit)
+                answer = await self._exchange(request, limit, identity_only=True)
         except TimeoutError:
             answer = None
         if answer is None:
@@ -421,6 +423,9 @@ class TelegramClient:
             raise TelegramError("unreachable")
         status, headers, raw = answer
         if 200 <= status <= 299:
+            if not _identity(headers):
+                logger.info("telegram download: encoded answer")
+                raise TelegramError("invalid")
             if isinstance(raw, _TooLarge):
                 logger.info("telegram download: file too large")
                 raise FileTooLarge
@@ -472,16 +477,25 @@ class TelegramClient:
         self._pause_for(error)
         raise error
 
-    async def _exchange(self, request: httpx.Request, cap: int) -> tuple[int, httpx.Headers, bytes | _TooLarge] | None:
-        """The status, headers and body of one request (`_TooLarge` with the body's start: larger than `cap`); None
-        when the request failed in transport. The httpx exception, which holds the URL, ends inside this function."""
+    async def _exchange(
+        self, request: httpx.Request, cap: int, *, identity_only: bool = False
+    ) -> tuple[int, httpx.Headers, bytes | _TooLarge] | None:
+        """The status, headers and body of one request (`_TooLarge` with the body's start: larger than `cap`, or than
+        `MAX_BODY_BYTES` for an answer that is no `2xx`, whatever `cap` says); None when the request failed in
+        transport. `identity_only`: a `2xx` with a `Content-Encoding` other than identity is answered with an empty
+        body and nothing of it is read, so no decoder ever runs and the cap counts the bytes as they arrive. The httpx
+        exception, which holds the URL, ends inside this function."""
         try:
             response = await self._client.send(request, stream=True)
             try:
                 raw = bytearray()
+                success = 200 <= response.status_code <= 299
+                if identity_only and success and not _identity(response.headers):
+                    return response.status_code, response.headers, b""
+                bound = cap if success else min(cap, MAX_BODY_BYTES)
                 async for chunk in response.aiter_bytes():
                     raw += chunk
-                    if len(raw) > cap:
+                    if len(raw) > bound:
                         return response.status_code, response.headers, _TooLarge(bytes(raw[:PREFIX_BYTES]))
                 return response.status_code, response.headers, bytes(raw)
             finally:
@@ -506,6 +520,11 @@ class TelegramClient:
         else:
             seconds = header_retry_after(headers.get("retry-after"), self._options.wall()) or DEFAULT_RETRY_AFTER_S
         return min(seconds, MAX_RETRY_AFTER_S)
+
+
+def _identity(headers: httpx.Headers) -> bool:
+    """Whether an answer's body is the bytes as stored: no `Content-Encoding`, or identity (`download`)."""
+    return headers.get("content-encoding", "").strip().lower() in ("", "identity")
 
 
 def _object(raw: bytes | None) -> dict[str, Any] | None:

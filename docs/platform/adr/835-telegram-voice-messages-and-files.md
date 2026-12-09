@@ -54,7 +54,10 @@ What exists after step 1 ([ADR-706](706-telegram-channel-of-the-hosted-orchestra
   line `[Voice message over Telegram, transcribed automatically; the transcript may contain errors.]`, a blank line and
   the transcript (§3); its caption is not read.
 - A `document`, a `photo` or an `audio` file (an audio file is a file: only a voice message is transcribed) gets the
-  fixed text that files and pictures are not accepted yet and becomes no prompt (§2).
+  fixed text that files and pictures are not accepted yet and becomes no prompt (§2) - once per album: Telegram sends
+  each item of an album as a message of its own with the same `media_group_id`, and the runner answers the album's
+  first item and settles the others without a text (`inbound._files`; the albums answered live in the daemon's memory,
+  at most 256, `inbound.ALBUMS_MAX`).
 - A forwarded or edited voice message, a video, a sticker, an animation (a GIF, which Telegram sends with a `document`
   field as well; `media.has_file` tells it apart) and every other kind keep the text-only answer, whose wording now
   names text and voice messages.
@@ -90,10 +93,13 @@ against ADR-538 §4a / P7). The options before the owner:
   systemd unit: its own dynamic user (never root, never `agent-orch`, whose state directory holds the agent's keys), no
   network and no socket family at all (`RestrictAddressFamilies=` - over systemd-run's bus the empty allow list; the
   unit-file form `none` is refused by systemd-run 255), a private `/tmp`, no devices, a read-only system, the system
-  call set `@system-service`, at most 64 tasks, files of at most 32 MiB (`LimitFSIZE`), no core dump (`LimitCORE=0`:
+  call set `@system-service`, no capabilities (an empty `CapabilityBoundingSet=`), no other process visible
+  (`ProtectProc=invisible`), kernel tunables, modules and logs protected, no namespaces (`RestrictNamespaces=yes`), its
+  own out-of-memory end without stopping anything else (`OOMPolicy=continue`), at most 64 tasks, files of at most 32 MiB (`LimitFSIZE`), no core dump (`LimitCORE=0`:
   one would hold the audio), no swap (`MemorySwapMax=0`: the audio and its WAV never reach a disk that way), 2
   threads, `CPUQuota=200%`,
-  `MemoryMax=1536M`, ended after 420 s - measured with the real engine on aarch64. The script reads the length from the
+  `MemoryMax=1536M`, ended after 420 s and stopped within 10 s more (`TimeoutStopSec=10`, below the guest's grace of
+  30 s) - measured with the real engine on aarch64; the hardened unit was checked on systemd 255 with the engine. The script reads the length from the
   Ogg data (`agent_guest.ogg`, run by the unit as a standard-library script: the granule position at 48 kHz of the
   valid page that ends the data - searched from the end within the largest page size, its header fields, its length
   from the segment table and its CRC checked, so an `OggS` inside the audio is passed over) and refuses a voice
@@ -111,11 +117,17 @@ against ADR-538 §4a / P7). The options before the owner:
   the runner lost: the repeat sends the kept text, the hub answers `prompt_taken`, and only then (`id_conflict`), or
   after `request_invalid`, is it dropped; a restart of the control process forgets it. One hand-over of an event ID runs
   at a time: a repeat while it runs is `409 state_conflict` with the cause `voice_in_progress`, which the runner keeps
-  for a later pass, so two transcriptions of one voice message never run at once. The runner then waits 30 s
-  (`inbound.VOICE_HOLD_S`) before it downloads and hands the voice message over again, not the 5 s of every other
-  hold, and keeps it for that reason up to the guest link's whole voice timeout and one wait more
-  (`inbound.VOICE_HOLD_MAX_S`) from the first such refusal, outside the 60 passes of every other hold, then sends
-  "may not have arrived": the former hand-over may still send the prompt. The transcript is not kept in the runner
+  for a later pass, so two transcriptions of one voice message never run at once. One transcription runs at a time in
+  the guest, across all voice messages (two would share the VM's CPU and memory with the orchestrator): a voice message
+  that needs one while another runs is `409 state_conflict` with the cause `transcriber_busy`, and transcribes nothing;
+  one whose transcript is kept needs none and goes on. The runner then waits 30 s (`inbound.VOICE_HOLD_S`) before it
+  downloads and hands the voice message over again, not the 5 s of every other hold, and keeps it for that reason up
+  to the guest link's whole voice timeout and one wait more (`inbound.VOICE_HOLD_MAX_S`) from the first such refusal,
+  outside the 60 passes of every other hold, then sends "may not have arrived" after `voice_in_progress` (the former
+  hand-over may still send the prompt), or "not delivered" when no hand-over of it had an unknown outcome
+  (`transcriber_busy` sent nothing). That budget lives in the daemon's memory and starts anew after a restart; the
+  update's stored passes do not, and end the hold after 81 passes in all (`inbound.MAX_VOICE_HOLDS`: the 60 passes and
+  the 21 waits of one budget), so a restart never makes it endless. The transcript is not kept in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
 - The script has two exit codes of its own: 3 means "longer than 10 minutes" and nothing else, 65 (`EX_DATAERR`)
@@ -131,10 +143,11 @@ against ADR-538 §4a / P7). The options before the owner:
 - No transcript from this audio (the script's exit 65, or output that names only silence) is the guest's `400
   request_invalid` with the cause `untranscribable`, and the chat gets the fixed text that the voice message could not
   be transcribed; audio longer than 10 minutes is the cause `voice_too_long` with its fixed text. Nothing was sent in
-  either case. Running out of time is final as well (`untranscribable`): the guest's own wait of 450 s ran out, or the
-  unit ran its 420 s (`RuntimeMaxSec`) - the same audio would run out of time again.
-- A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, or it ended
-  with any other status. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
+  either case. Running out of time is final as well (`untranscribable`): the unit ran its 420 s (`RuntimeMaxSec`) -
+  the same audio would run out of time again.
+- A failed call is not a verdict on the audio: `systemd-run` could not be run, the unit did not start, it ended with
+  any other status, or the guest's own wait of 450 s (the 420 s and the grace of 30 s) ran out - which only a hung
+  `systemd-run` or bus can cause, since the unit itself ends after 420 s and its stop within 10 s more. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
   nothing; the runner holds a voice message for it without a new unknown outcome (nothing was sent) and hands it over
   again, as after another `unavailable`, until its 60 passes end with "not delivered" - or with "may not have arrived"
   when an earlier hand-over of it had an unknown outcome.
@@ -144,14 +157,19 @@ against ADR-538 §4a / P7). The options before the owner:
 ### 4. Download from Telegram (runner, built)
 - The Telegram client gains `getFile` and the download of its file path (`GET <API_URL>/file/bot<token>/<path>`), with
   the rules of every call (no URL in a log line or an exception, closed error kinds, the bot's shared `429` pause); the
-  path must be plain segments (`FILE_PATH_RE`), and the download is read with a hard cap of 20 MiB (`FILE_MAX_BYTES`):
-  a larger answer is `FileTooLarge` and its bytes are not kept.
+  path must be plain segments (`FILE_PATH_RE`), and the download is read with a hard cap of 20 MiB
+  (`FILE_MAX_BYTES`): a larger answer is `FileTooLarge` and its bytes are not kept. Only the bytes as stored are
+  taken: a `Content-Encoding` other than identity is refused (`invalid`) before any of its body is read, so no decoder
+  runs and the cap counts the bytes that arrive; the body of a refusal is read up to the API bound of 4 MiB at most
+  (`MAX_BODY_BYTES`), whatever the file's cap.
 - The audio is downloaded only for an update that is handed over now (the session runs, the guest has the change
   `ADR-835`), held in memory for that hand-over only and never written to the runner's disk or log. Before any
   download, a voice message whose `duration` is over 10 minutes or whose `file_size` is over 20 MB gets its fixed text.
   `FileTooLarge` (by `getFile`'s size or by the cap) and Telegram's own refusal of a file that is too big get the
-  "too large" text; any other `400` "not delivered"; a `401` stops the bridge (`token_revoked`); every other failure
-  keeps the update without an unknown outcome (nothing was handed over).
+  "too large" text; any other `400` (an unknown or expired `file_id`, a path Telegram no longer serves) the text that
+  the voice message could not be fetched from Telegram and should be sent again (`texts.NOT_FETCHED`); a `401` stops
+  the bridge (`token_revoked`); every other failure keeps the update without an unknown outcome (nothing was handed
+  over).
 - A repeat after an unknown outcome (ADR-706 §4) downloads it again and hands it over with the same event ID, so the
   prompt arrives at most once (but for the residual risk of ADR-706 §4).
 - The guest route is `POST /v1/sessions/{id}/orchestrator/telegram/voice` `{audio (b64u), prompt_id}`, the guest change
@@ -168,12 +186,19 @@ against ADR-538 §4a / P7). The options before the owner:
     change of its own (`ADR-835`), so the runner can tell a guest that transcribes from an older one that takes only
     texts, and it transcribes for up to 420 s before the tool runs; after the transcription it is the text route's
     path (`Orchestrator._telegram_prompt`, shared).
-  - The fixed texts `FILES_NOT_YET`, `FILE_TOO_LARGE`, `VOICE_TOO_LONG` and `UNTRANSCRIBABLE` next to `TEXT_ONLY` and
-    `NOT_DELIVERED`: each tells the person what to do about one cause (wait for files, the 20 MB bound, the 10-minute
-    bound, speak again or write); `TEXT_ONLY` says a kind is never taken and `NOT_DELIVERED` that the orchestrator
-    could not take a message in time, both wrong for these causes.
+  - The fixed texts `FILES_NOT_YET`, `FILE_TOO_LARGE`, `VOICE_TOO_LONG`, `UNTRANSCRIBABLE` and `NOT_FETCHED` next to
+    `TEXT_ONLY` and `NOT_DELIVERED`: each tells the person what to do about one cause (wait for files, the 20 MB bound,
+    the 10-minute bound, speak again or write, send the voice message again because Telegram will not give it);
+    `TEXT_ONLY` says a kind is never taken and `NOT_DELIVERED` that the orchestrator could not take a message in time,
+    both wrong for these causes.
   - `client.DOWNLOAD_TIMEOUT_S` (120 s) next to `TelegramOptions.timeout` (30 s): a download of up to 20 MiB, not a
     method call with a small JSON answer.
+  - `client.DOWNLOAD_MAX_S` next to `DOWNLOAD_TIMEOUT_S`: the latter bounds each read, the former the whole download,
+    so a sender that trickles bytes within each read's timeout cannot hold the poller.
+  - `inbound.VOICE_HOLD_S` (30 s) next to `bridge.HOLD_S` (5 s), and `inbound.VOICE_HOLD_MAX_S` with
+    `inbound.MAX_VOICE_HOLDS` next to `inbound.MAX_HOLDS`: a voice message the guest still transcribes is neither
+    downloaded (up to 20 MB) nor handed over every 5 s, and it is kept for the guest link's whole voice timeout, which
+    the 60 passes of 5 s would cut to about half; the stored passes bound that budget across a restart.
   - `guestlink.client.TRANSCRIBE_TIMEOUT_S`, `TRANSCRIBE_GRACE_S` and `VOICE_TIMEOUT_S` next to `TELEGRAM_TIMEOUT_S`:
     the voice route transcribes (up to 420 s and a grace of 30 s, the guest's `transcribe.TIMEOUT_SECONDS` and
     `GRACE_SECONDS`, a test keeps them equal) before the tool's run that `TELEGRAM_TIMEOUT_S` bounds with the margin
@@ -205,7 +230,7 @@ against ADR-538 §4a / P7). The options before the owner:
 
 ## Consequences
 - Runner: `telegram.client` (`getFile`, `download`), `telegram.media`, `telegram.inbound` (the verdicts `VOICE` and
-  `FILES`), `telegram.texts` (four new fixed texts, the text-only wording), `guestlink.client`
+  `FILES`), `telegram.texts` (five new fixed texts, the text-only wording), `guestlink.client`
   (`orchestrator_telegram_voice`); no migration.
 - Guest: `agent_guest.transcribe`, `Orchestrator.telegram_voice`, the route and its contract
   (`contracts/guest/orchestrator-telegram-voice.request.json`), the guest change `ADR-835`.

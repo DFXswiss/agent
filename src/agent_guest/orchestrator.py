@@ -47,9 +47,10 @@ session users (and Claude Code) can neither read the key nor start the tool.
   (``transcribe``: offline, in a sandboxed unit of its own, never as ``agent-orch``) and hands the transcript, after the
   fixed first line, to the tool exactly as a text. No transcript from this audio is ``request_invalid`` with the cause
   ``untranscribable`` or ``voice_too_long`` (nothing was sent); a failed call of the transcription (its unit could not
-  be run or did not start) is ``unavailable`` with the cause ``transcriber_unavailable`` (nothing sent, nothing kept;
-  the runner holds the voice message). The audio and the transcript are the user's content: never on a command line,
-  in a log or in the journal.
+  be run, did not start or ended with any other status) is ``unavailable`` with the cause ``transcriber_unavailable``
+  (nothing sent, nothing kept; the runner holds the voice message). One transcription runs at a time: while one runs,
+  another voice message is ``state_conflict`` with the cause ``transcriber_busy`` (the runner holds it). The audio and
+  the transcript are the user's content: never on a command line, in a log or in the journal.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session
   ``stopping``, ``stopped``, ``failed`` or unknown; never for a suspend or the orchestrator's own reload: the hub keeps
@@ -115,7 +116,8 @@ TELEGRAM_ANSWER = "guest/orchestrator-telegram.response.json"
 TELEGRAM_VOICE_ANSWER = "guest/orchestrator-telegram-voice.response.json"
 """The contracts of the answer of a Telegram text and of a voice message (ADR-835): the same fields."""
 TRANSCRIPTS_MAX = 8
-"""The most transcripts the control process keeps for a repeat of their voice message (``telegram_voice``): the runner
+"""The most transcripts the control process keeps in its memory for a repeat of their voice message (a count of entries,
+bounding the process's memory; ``telegram_voice``): the runner
 hands over one update at a time per owner, so a few cover every voice message still waiting; each is kept as the
 prompt's text, already cut to ``transcribe.PROMPT_MAX`` (64 Ki characters), so at most that many characters each."""
 TRANSCRIPT_KEEP_MAX_S = 1800.0
@@ -124,6 +126,9 @@ message over again within its holds (60 passes of 5 s, or the voice hold of up t
 30 s more), far inside this. The bound is checked at every voice message's lookup and keep (``_expire_transcripts``):
 then every kept transcript older than it is dropped, whichever voice message it belongs to. Between two voice messages
 nothing runs, so an expired transcript stays in memory until the next one (at most ``TRANSCRIPTS_MAX`` of them)."""
+TRANSCRIBER_BUSY = "transcriber_busy"
+"""``detail.cause`` of the ``state_conflict`` for a voice message that would be transcribed while another one is
+(``telegram_voice``: one transcription at a time - two would share the VM's CPU and memory with the orchestrator)."""
 VOICE_IN_PROGRESS = "voice_in_progress"
 """``detail.cause`` of the ``state_conflict`` for a voice message whose hand-over runs already (``telegram_voice``)."""
 SETTLING_REFUSALS = frozenset({"id_conflict", "request_invalid"})
@@ -396,6 +401,8 @@ class Orchestrator:
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _voices: set[str] = field(default_factory=set, init=False)
     """The ``prompt_id`` of every voice message being handed over now (``telegram_voice``)."""
+    _transcribing: threading.Lock = field(default_factory=threading.Lock, init=False)
+    """Held while a transcription runs: one at a time (``TRANSCRIBER_BUSY``)."""
     _transcripts: dict[str, tuple[str, str, float]] = field(default_factory=dict, init=False)
     """The kept transcripts by ``prompt_id``: the SHA-256 of their audio, the prompt's text made of the transcript
     (``transcribe.prompt_text``, at most ``transcribe.PROMPT_MAX`` characters) and when it was kept (``monotonic``;
@@ -574,9 +581,12 @@ class Orchestrator:
         after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). Audio without
         a transcript is ``request_invalid`` with the cause ``untranscribable`` or ``voice_too_long``: nothing was sent,
         and the runner answers the chat. A transcription whose call failed (``transcribe.UNAVAILABLE``: the unit could
-        not be run or did not start) is ``unavailable`` with that cause and keeps nothing: nothing is known about the
-        audio, and the runner hands it over again later. The session is checked before the transcription (nothing is
-        transcribed for a session that cannot take it) and again after it (it may have ended meanwhile).
+        not be run, did not start or ended with any other status) is ``unavailable`` with that cause and keeps
+        nothing: nothing is known about the audio, and the runner hands it over again later. One transcription runs at
+        a time (``_transcribing``): a voice message that needs one while another runs is ``state_conflict`` with the
+        cause ``transcriber_busy`` and transcribes nothing (a kept transcript needs no transcription and goes on). The
+        session is checked before the transcription (nothing is transcribed for a session that cannot take it) and
+        again after it (it may have ended meanwhile).
 
         The runner hands a voice message over again with the same ``prompt_id`` after an outcome it cannot know (a
         lost answer, a hold): the transcript is kept in this process's memory (``_transcripts``, never on a disk, at
@@ -606,14 +616,7 @@ class Orchestrator:
         digest = hashlib.sha256(audio).hexdigest()
         text = self._kept_transcript(prompt_id, digest)
         if text is None:
-            transcriber = self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
-            try:
-                transcript = transcriber.transcribe(audio)
-            except transcribe.TranscribeFailed as failed:
-                error = "unavailable" if failed.code == transcribe.UNAVAILABLE else "request_invalid"
-                raise OrchestratorError(error, failed.code) from None
-            # kept as the prompt's text, cut to the prompt's bound, so a kept entry is never larger than a prompt
-            text = transcribe.prompt_text(transcript)
+            text = self._transcribe(audio)
             self._keep_transcript(prompt_id, digest, text)
         task_id = self._telegram_task(session_id)
         try:
@@ -622,6 +625,22 @@ class Orchestrator:
             if error.code in SETTLING_REFUSALS:
                 self._drop_transcript(prompt_id)
             raise
+
+    def _transcribe(self, audio: bytes) -> str:
+        """The prompt's text of ``audio`` (``transcribe.prompt_text``, cut to the prompt's bound, so a kept entry is
+        never larger than a prompt), one transcription at a time (``TRANSCRIBER_BUSY``)."""
+        if not self._transcribing.acquire(blocking=False):
+            raise OrchestratorError("state_conflict", TRANSCRIBER_BUSY)
+        try:
+            transcriber = self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
+            try:
+                transcript = transcriber.transcribe(audio)
+            except transcribe.TranscribeFailed as failed:
+                error = "unavailable" if failed.code == transcribe.UNAVAILABLE else "request_invalid"
+                raise OrchestratorError(error, failed.code) from None
+        finally:
+            self._transcribing.release()
+        return transcribe.prompt_text(transcript)
 
     def _kept_transcript(self, prompt_id: str, digest: str) -> str | None:
         """The kept prompt's text of ``prompt_id`` for the same audio; every kept transcript older than

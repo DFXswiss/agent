@@ -35,6 +35,11 @@ UNTRANSCRIBABLE = (
     "\n\n"
     "Deine Sprachnachricht konnte nicht transkribiert werden. Bitte sende sie noch einmal oder schreibe sie als Text."
 )
+NOT_FETCHED = (
+    "Your voice message could not be fetched from Telegram. Please send it again."
+    "\n\n"
+    "Deine Sprachnachricht konnte nicht von Telegram geholt werden. Bitte sende sie noch einmal."
+)
 NOT_RUNNING = (
     'Your orchestrator is not running. Open the page "Orchestrator" in the web client to start it again.'
     "\n\n"
@@ -83,4 +88,5 @@ ALL = (
     FILE_TOO_LARGE,
     VOICE_TOO_LONG,
     UNTRANSCRIBABLE,
+    NOT_FETCHED,
 )

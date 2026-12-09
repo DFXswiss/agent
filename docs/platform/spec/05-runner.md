@@ -3651,7 +3651,7 @@ of any other session is answered `refused` and logged (`relay_refused`).
 | `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-320 §4) |
 | `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle; only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged |
 | `POST /v1/sessions/{id}/orchestrator/telegram` | `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`); the tool's refusals as in §17.8 item 3 (ADR-706) |
-| `POST /v1/sessions/{id}/orchestrator/telegram/voice` | `{audio, prompt_id}` → `{event_id, scope_seq, session_id}`: a voice message of a linked Telegram account (`audio` its OGG/Opus bytes as b64u, at most 20 MiB; body at most 28 MiB, `VOICE_MAX_BODY`); the session checked as for `.../telegram`, the audio transcribed offline in a sandboxed transient unit of its own (`agent_guest.transcribe`: whisper.cpp with the model `small`, a dynamic user, no network, no swap; at most 10 minutes of audio and 420 s), then the fixed first line and the transcript handed to the tool exactly as a text of `.../telegram`, with its answers and refusals; audio that is no base64url `request_invalid` (`/audio`); no transcript from this audio (the script's exit 65, output of silence only, or the time ran out, which is final) `request_invalid` with the cause `untranscribable`, audio longer than 10 minutes `voice_too_long` (nothing was sent); the transcription's call failed (the unit could not be run, did not start or ended with another status) `unavailable` with the cause `transcriber_unavailable` (nothing sent, nothing kept); a hand-over of the same `prompt_id` that still runs `state_conflict` with the cause `voice_in_progress` (nothing transcribed); audio and transcript never logged or journaled (ADR-835; `03-api.md` §7.1) |
+| `POST /v1/sessions/{id}/orchestrator/telegram/voice` | `{audio, prompt_id}` → `{event_id, scope_seq, session_id}`: a voice message of a linked Telegram account (`audio` its OGG/Opus bytes as b64u, at most 20 MiB; body at most 28 MiB, `VOICE_MAX_BODY`); the session checked as for `.../telegram`, the audio transcribed offline in a sandboxed transient unit of its own (`agent_guest.transcribe`: whisper.cpp with the model `small`, a dynamic user, no network, no swap; at most 10 minutes of audio and 420 s), then the fixed first line and the transcript handed to the tool exactly as a text of `.../telegram`, with its answers and refusals; audio that is no base64url `request_invalid` (`/audio`); no transcript from this audio (the script's exit 65, output of silence only, or the unit ran its 420 s, which is final) `request_invalid` with the cause `untranscribable`, audio longer than 10 minutes `voice_too_long` (nothing was sent); the transcription's call failed (the unit could not be run, did not start or ended with any other status, or the guest's own wait of 450 s ran out because `systemd-run` or the bus hung; the unit stops within `TimeoutStopSec=10` inside that wait) `unavailable` with the cause `transcriber_unavailable` (nothing sent, nothing kept); a hand-over of the same `prompt_id` that still runs `state_conflict` with the cause `voice_in_progress`, a voice message that needs a transcription while another one runs (one at a time) `state_conflict` with the cause `transcriber_busy` (nothing transcribed in either case); audio and transcript never logged or journaled (ADR-835; `03-api.md` §7.1) |
 
 ### 17.4 The account `agent-orch` in the guest
 
@@ -3841,19 +3841,26 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      the runner downloads the audio (`media.fetch`: `getFile`, then the download; in memory for that hand-over only,
      never on disk or in a log) and hands it to `POST /v1/sessions/{id}/orchestrator/telegram/voice` `{audio,
      prompt_id}` with the event ID of the text path. A file over the bound (by `getFile`'s size, the cap, or Telegram's
-     "file is too big") gets "too large", any other `400` "not delivered", a `401` stops the bridge
+     "file is too big") gets "too large", any other `400` the text that the voice message could not be fetched from
+     Telegram and should be sent again (`texts.NOT_FETCHED`), a `401` stops the bridge
      (`token_revoked`), every other failure of the download keeps the update without an unknown outcome. The guest's
      `request_invalid` with the cause `untranscribable` or `voice_too_long` gets that fixed text (nothing was sent);
      `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed; nothing was sent, nothing
      judged) keeps the update without an unknown outcome, for a later hand-over until `MAX_HOLDS`;
      `state_conflict` with the cause `voice_in_progress` (a former hand-over of it still runs in the guest) keeps the
-     update with an unknown outcome and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s;
-     the poller waits that long), for `inbound.VOICE_HOLD_MAX_S` from the first such refusal (the guest link's
-     `VOICE_TIMEOUT_S` and one more wait), outside `MAX_HOLDS`, then "may not have arrived"; the waits live in the
-     daemon's memory, so after a restart such an update is held like any other. A download is bounded as a whole
-     (`client.DOWNLOAD_MAX_S`, 180 s; `unreachable` beyond it) and asks for the bytes as stored (`Accept-Encoding:
-     identity`). Every other answer is that of a text. A document, a photo or an audio file of a linked account gets the
-     fixed text that files are not accepted yet (the sealed upload waits for the owner's decision D-835-2). A sticker,
+     update with an unknown outcome, the cause `transcriber_busy` (the guest transcribes another voice message; one
+     at a time) without one, and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s; the
+     poller waits that long), for `inbound.VOICE_HOLD_MAX_S` from the first such refusal (the guest link's
+     `VOICE_TIMEOUT_S` and one more wait), outside `MAX_HOLDS`, then "may not have arrived", or "not delivered" when no
+     hand-over of it had an unknown outcome; the waits live in the daemon's memory and start anew after a restart, but
+     the update's stored passes end the hold after `inbound.MAX_VOICE_HOLDS` (81) passes in all, so a restart never
+     makes it endless. A download is bounded as a whole (`client.DOWNLOAD_MAX_S`, 180 s; `unreachable` beyond it),
+     asks for the bytes as stored (`Accept-Encoding: identity`) and takes only them: a `Content-Encoding` other than
+     identity is refused (`invalid`) before any of its body is read, and the body of a refusal is read up to
+     `client.MAX_BODY_BYTES` at most. Every
+     other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
+     files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
+     (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,
      an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
      account gets the fixed text that only text and voice messages reach the orchestrator; a service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not

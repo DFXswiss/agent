@@ -231,8 +231,9 @@ def test_every_expired_transcript_is_dropped_at_the_next_voice_message(
 def test_a_failed_call_of_the_transcription_is_unavailable_and_keeps_nothing(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
 ) -> None:
-    """`transcribe.UNAVAILABLE` (the unit could not be run or did not start) says nothing about the audio: `503
-    unavailable` with that cause, nothing sent and nothing kept, so the runner's repeat transcribes it again."""
+    """`transcribe.UNAVAILABLE` (the unit could not be run, did not start or ended with any other status) says nothing
+    about the audio: `503 unavailable` with that cause, nothing sent and nothing kept, so the runner's repeat
+    transcribes it again."""
     engine.fail = transcribe.UNAVAILABLE
     calls = len(tool.calls)
     error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
@@ -293,27 +294,39 @@ def test_two_hand_overs_of_one_voice_message_never_run_at_once(
     ready: Orchestrator, engine: FakeTranscriber, tool: FakeTool
 ) -> None:
     """A repeat of the same `prompt_id` while its hand-over runs (the runner gave up waiting) is `state_conflict` with
-    the cause `voice_in_progress` and transcribes nothing; another voice message meanwhile goes on; a finished
-    hand-over, also a failed one, frees its ID."""
-    other = "0193000a-0000-7000-8000-0000000000a2"
+    the cause `voice_in_progress` and transcribes nothing; another voice message that needs a transcription meanwhile
+    is `state_conflict` with the cause `transcriber_busy` (one transcription at a time) and transcribes nothing either,
+    while one whose transcript is kept goes on; a finished hand-over, also a failed one, frees its ID and the
+    transcriber."""
+    other, kept = "0193000a-0000-7000-8000-0000000000a2", "0193000a-0000-7000-8000-0000000000a3"
+    tool.fail[COMMAND] = "hub_unreachable"
+    refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, kept))  # transcribed and kept, its prompt not sent
+    del tool.fail[COMMAND]
     seen: list[tuple[str, str | None]] = []
     passed: list[dict[str, object]] = []
 
     def meanwhile() -> None:
         engine.during = []
-        error = refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID))
-        seen.append((error.code, error.cause))
-        passed.append(ready.telegram_voice(SESSION_ID, AUDIO, other))
+        for prompt_id in (PROMPT_ID, other):
+            error = refused(partial(ready.telegram_voice, SESSION_ID, AUDIO, prompt_id))
+            seen.append((error.code, error.cause))
+        passed.append(ready.telegram_voice(SESSION_ID, AUDIO, kept))  # needs no transcription
 
     engine.during = [meanwhile]
     assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
-    assert seen == [("state_conflict", orchestrator.VOICE_IN_PROGRESS)]
+    assert seen == [
+        ("state_conflict", orchestrator.VOICE_IN_PROGRESS),
+        ("state_conflict", orchestrator.TRANSCRIBER_BUSY),
+    ]
     assert passed == [ANSWER]
-    assert len(engine.audio) == 2  # the first one and the other one; the repeat transcribed nothing
+    assert len(engine.audio) == 2  # the kept one before, then the first one; the others transcribed nothing
     assert ready._voices == set()
+    assert ready.telegram_voice(SESSION_ID, AUDIO, other) == ANSWER  # the transcriber is free again
+    assert len(engine.audio) == 3
     engine.fail = transcribe.UNTRANSCRIBABLE  # other audio: the kept transcript of the first one does not serve it
     refused(lambda: ready.telegram_voice(SESSION_ID, AUDIO + b"other", PROMPT_ID))
     assert ready._voices == set()
+    assert not ready._transcribing.locked()  # a failed transcription frees the transcriber as well
 
 
 def test_a_kept_transcript_serves_only_the_same_audio(

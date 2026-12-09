@@ -473,9 +473,10 @@ class GuestClient:
         of its own task with the event ID `prompt_id`. Answers and refusals as `orchestrator_telegram`, and
         `request_invalid` with the cause `untranscribable` or `voice_too_long` when the audio has no transcript
         (nothing was sent), and `unavailable` (503) with the cause `transcriber_unavailable` when the transcription's
-        call failed (nothing sent, nothing kept). The audio is the user's content: only in the body, never in a log
-        line or an error. The body (up to 20 MiB as b64u in JSON) is built in a worker thread, never on the event
-        loop."""
+        call failed (nothing sent, nothing kept), and `state_conflict` with the cause `voice_in_progress` (a hand-over
+        of the same `prompt_id` still runs) or `transcriber_busy` (another voice message is being transcribed). The
+        audio is the user's content: only in the body, never in a log line or an error. The body (up to 20 MiB as b64u
+        in JSON) is built in a worker thread, never on the event loop."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram/voice"
         body = await asyncio.to_thread(voice_body, audio, prompt_id)
         headers = {"Content-Type": "application/json"}

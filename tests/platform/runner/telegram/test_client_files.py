@@ -5,6 +5,7 @@ token canary in exceptions and logs."""
 from __future__ import annotations
 
 import asyncio
+import gzip
 from collections.abc import AsyncIterator
 
 import httpx
@@ -119,6 +120,7 @@ def test_the_cap_counts_a_body_that_arrives_in_several_chunks() -> None:
     assert len(read) == 2
 
 
+@pytest.mark.timing
 def test_a_download_slower_than_its_total_bound_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every read is within its own timeout, but the whole download is not within `DOWNLOAD_MAX_S`: `unreachable`,
     without the URL; one within the bound is the file."""
@@ -165,6 +167,54 @@ def test_a_refused_download_takes_the_kind_of_its_status(answer: httpx.Response,
 def test_a_refusal_larger_than_the_bound_is_classified_without_its_body() -> None:
     error = failure(Telegram(httpx.Response(500, content=b"y" * 20)), lambda client: client.download(PATH, 8))
     assert (error.kind, error.description) == ("server", None)
+
+
+def test_an_error_body_is_read_only_up_to_the_api_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refusal is no file: its body is read up to `MAX_BODY_BYTES` at most, also when the file's cap is larger, and
+    one over it is classified without its body."""
+    monkeypatch.setattr(client_module, "MAX_BODY_BYTES", 16)
+    read: list[bytes] = []
+
+    async def counted() -> AsyncIterator[bytes]:
+        for part in (b"z" * 10, b"z" * 10, b"z" * 10):
+            read.append(part)
+            yield part
+
+    error = failure(Telegram(httpx.Response(500, content=counted())), lambda client: client.download(PATH, 1000))
+    assert (error.kind, error.description) == ("server", None)
+    assert len(read) == 2  # not read past the chunk that crossed the bound
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "br", "deflate, gzip"])
+def test_an_encoded_download_is_refused_before_its_body_is_read(encoding: str) -> None:
+    """A `Content-Encoding` other than identity would be bytes no voice file has as stored: the answer is `invalid`
+    by its headers, and not one byte of its body is read, so no decoder runs and the cap only ever counts bytes as
+    they arrive."""
+    read: list[bytes] = []
+
+    async def counted() -> AsyncIterator[bytes]:
+        read.append(b"OggS-audio")
+        yield b"OggS-audio"
+
+    # a stream, not `content`: httpx would decode `content` at once (and fail, as it is no gzip)
+    answer = httpx.Response(200, content=counted(), headers={"Content-Encoding": encoding})
+    assert failure(Telegram(answer), lambda client: client.download(PATH)).kind == "invalid"
+    assert read == []
+
+
+@pytest.mark.parametrize("encoding", ["identity", " Identity ", ""])
+def test_an_identity_download_is_the_file(encoding: str) -> None:
+    answer = httpx.Response(200, stream=httpx.ByteStream(b"OggS-audio"), headers={"Content-Encoding": encoding})
+    assert call(Telegram(answer), lambda client: client.download(PATH)) == b"OggS-audio"
+
+
+def test_an_encoded_refusal_is_still_classified() -> None:
+    """Only a file must be the bytes as stored: a refusal with a `Content-Encoding` is read (up to `MAX_BODY_BYTES`)
+    and takes the kind of its status."""
+    body = httpx.ByteStream(gzip.compress(b'{"ok": false, "description": "Bad Gateway"}'))
+    answer = httpx.Response(502, stream=body, headers={"Content-Encoding": "gzip"})
+    error = failure(Telegram(answer), lambda client: client.download(PATH))
+    assert (error.kind, error.description) == ("server", "Bad Gateway")
 
 
 def test_a_download_that_fails_in_transport_is_unreachable_without_the_url() -> None:

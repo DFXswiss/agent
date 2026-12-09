@@ -65,6 +65,13 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=ProtectHome=yes",
         "--property=NoNewPrivileges=yes",
         "--property=SystemCallFilter=@system-service",
+        "--property=CapabilityBoundingSet=",  # no capability at all
+        "--property=ProtectProc=invisible",
+        "--property=ProtectKernelTunables=yes",
+        "--property=ProtectKernelModules=yes",
+        "--property=ProtectKernelLogs=yes",
+        "--property=RestrictNamespaces=yes",
+        "--property=OOMPolicy=continue",  # an engine ended for memory fails the script, never the unit
         f"--property=TasksMax={transcribe.TASKS_MAX}",
         "--property=LimitFSIZE=33554432",
         "--property=LimitCORE=0",  # no core dump, which would hold the audio
@@ -72,6 +79,7 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         f"--property=CPUQuota={transcribe.CPU_QUOTA}",
         f"--property=MemoryMax={transcribe.MEMORY_MAX}",
         "--property=RuntimeMaxSec=420",
+        "--property=TimeoutStopSec=10",
         "--setenv=MAX_SECONDS=600",
         f"--setenv=THREADS={transcribe.THREADS}",
         f"--setenv=ENGINE_DIR={transcribe.ENGINE_DIR}",
@@ -89,6 +97,8 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "limit": transcribe.MAX_OUTPUT_BYTES,  # the unit's output is read capped (`run_capped`)
     }
     assert LinuxTranscriber().run_command is transcribe.run_capped
+    # a unit that ran out of time is killed within `STOP_SECONDS`, inside the call's own grace: its own end decides
+    assert transcribe.STOP_SECONDS < transcribe.GRACE_SECONDS
 
 
 @pytest.mark.parametrize(
@@ -99,8 +109,9 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         ((transcribe.EXIT_NO_TRANSCRIPT, b""), transcribe.UNTRANSCRIBABLE),
         ((0, b""), transcribe.UNTRANSCRIBABLE),
         ((0, b"[BLANK_AUDIO]\n \n"), transcribe.UNTRANSCRIBABLE),
-        (subprocess.TimeoutExpired(["systemd-run"], 450), transcribe.UNTRANSCRIBABLE),  # final: it would run out again
         # the call: the voice message is held and handed over again
+        # the call's own wait ran out: systemd-run or the bus hung (the unit itself ends after 420 s and 10 s more)
+        (subprocess.TimeoutExpired(["systemd-run"], 450), transcribe.UNAVAILABLE),
         ((1, b"partial"), transcribe.UNAVAILABLE),  # systemd-run could not start the unit, or the script failed
         ((255, b""), transcribe.UNAVAILABLE),  # a unit that ended abnormally before its time ran out
         ((2, b""), transcribe.UNAVAILABLE),
