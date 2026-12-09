@@ -200,22 +200,25 @@ and nothing of E-66 is decided here.
 **Measured** (production hub, 2026-12-08; the database figures read-only by an operator, the audit read through the
 platform): `hub.context_chunk` held 78 GB for about 19.5 GB of live chunks; 173 objects in state `uploading` held
 2 594 chunks (5.2 GB, the operator's measured sum; 2 594 full chunks of 2 097 180 bytes would be 5.44 GB, so not
-every chunk was full or the sum counts another unit), all created that day. The TOAST counters since their last reset (its time is not known) name
-238.7 million rows inserted and 247.1 million deleted, about 475 GB at about 2 KB a TOAST row.
+every chunk was full or the sum counts another unit), all created that day; the hub database held 99 GB (39 GB on
+2026-12-04). The TOAST counters since their last reset (its time is not known) name 238.7 million rows inserted and
+247.1 million deleted, about 475 GB at about 2 KB a TOAST row.
 
 **Two sources of churn, one after the other.**
 
 1. *Large accepted checkpoints* (until the object limit took effect). Every save writes the whole archive again and the
    commit deletes the one before (section 1). The checkpoints held Claude Code's file history (addendum above, A): up to
    1 585 MiB, one task saved 1.35 GB every ten minutes while it worked. With the default autovacuum the dead space was
-   reused late. This is the larger part of the counters above and of the growth from 39 GB (2026-12-04) to 99 GB; the
+   reused late. This is the larger part of the counters above and of the growth of the hub database from 39 GB
+   (2026-12-04) to 99 GB; the
    file-history change (A, on `develop`, not yet in the production release) and the faster vacuum of the open pull
    requests on this table address it.
 2. *Refused uploads* (since the object limit took effect). The production hub runs the object limit of 32 MiB (addendum
    above, B) while its release still exports the file history, so long tasks produce checkpoints above 32 MiB. The hub
    refused each one only at the chunk that crossed the limit (`agent_hub.contexts.store.put_chunk`). The audit has no
    `session.context_refused` on 2026-12-07 and 3 on 2026-12-08 before 10:00 UTC; then 123 in 10-11 UTC, 542 in 10-16
-   UTC, 999 in 15:55-21:55 UTC, 1 603 up to 22:16 UTC. Each of the 57 rows read (21:30-22:16 UTC) names scope
+   UTC, 999 in 15:55-21:55 UTC (hourly peak 203 in 20-21 UTC), 1 603 up to 22:16 UTC. Each of the 57 rows read
+   (21:30-22:16 UTC) names scope
    `object`, `used` 31 457 700 - exactly 15 stored chunks of 2 097 180 bytes - and another object; 2 594 / 173 = 15.0
    chunks per `uploading` object. The runner ends a refused object `refused`, keeps its copy and takes the next
    checkpoint at the next end of a turn or after `CONTEXT_INTERVAL_SECONDS` (600) of work under a new object ID, which

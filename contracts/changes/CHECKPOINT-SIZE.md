@@ -1,9 +1,9 @@
 # CHECKPOINT-SIZE – contract changes
 
-Additive. From about 10:00 UTC on 2026-12-08 the production hub refused up to about 180 checkpoints an hour above its
-object limit of 32 MiB (1 603 by 22:16 UTC), each only at the chunk that crossed the limit: each refusal read in the
-audit had first stored 15 chunks (30 MiB) that nothing could complete and that waited for `contexts.expire` (ADR-111,
-addendum "a refused checkpoint stores nothing").
+Additive. From about 10:00 UTC on 2026-12-08 the production hub refused up to about 200 checkpoints an hour (203 in
+20-21 UTC) above its object limit of 32 MiB (1 603 by 22:16 UTC), each only at the chunk that crossed the limit:
+each refusal read in the audit had first stored 15 chunks (30 MiB) that nothing could complete and that waited for
+`contexts.expire` (ADR-111, addendum "a refused checkpoint stores nothing").
 
 ## Device API
 - `api/device-context-chunk-put.request.json`: new optional `size`, the sealed bytes of the whole object (its

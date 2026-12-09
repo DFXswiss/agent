@@ -21,7 +21,7 @@ A chunk may declare `size`, the sealed bytes of the whole object (its manifest's
 whose device state names the section `contexts`, `agent_hub.contexts.device_state`): an object declared above its
 limit is refused at the first chunk it sends, before anything of it is stored, with the same `413`; its audit row
 names the declared size as well (`declared`). On 2026-12-08 the refusal came only at the chunk that crossed 32 MiB:
-each refusal read in the audit had first stored 15 chunks (30 MiB) that nothing could complete, up to about 180 such
+each refusal read in the audit had first stored 15 chunks (30 MiB) that nothing could complete, up to about 200 such
 refusals an hour (ADR-111, addendum "a refused checkpoint stores nothing"). A chunk without `size` (an older runner)
 is checked as before.
 
