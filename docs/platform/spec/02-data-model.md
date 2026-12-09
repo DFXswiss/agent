@@ -458,8 +458,9 @@ leaves it out) and added columns are listed in
 Journal kinds: `session.state`, `session.output`, `session.tool`, `session.hook`, `session.file`,
 `session.terminal`, `session.tools_ready`, `session.pr_missing`, `usage`, `operation.request`, `platform.query`, `ping.delivered`, `platform.read`, `platform.refused`, `metrics`, `guest.error`.
 Bodies are defined in `03-api.md` §7.2. The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
-keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: [<owner/name> told], prs:
-[<owner/name> with a known pull request], notices: {<session>: text}}`), not in a table of its own.
+keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: [<owner/name> a main session was
+told of], prs: [<owner/name> with a known pull request], journaled: [<owner/name> with a session.pr_missing record],
+notices: {<session>: text}}`), not in a table of its own.
 
 ## 6. Migrations
 
