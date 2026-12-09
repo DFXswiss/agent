@@ -608,6 +608,33 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
     "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
+    # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the
+    # hub's own secrets, the deliveries with their routed fields only sealed for the platform key (the clear columns of
+    # 0100 stay empty: a constraint refuses values, `webhooks.seal` seals the rows stored before), the daily counters
+    "github_hook": [
+        ("id", U),
+        ("owner", T),
+        ("secret", B),
+        ("created_at", TS),
+        ("created_by", U),
+        ("retired_at", TS),
+    ],
+    "github_delivery": [
+        ("seq", BI),
+        ("delivery_id", T),
+        ("hook_id", U),
+        ("event", T),
+        ("action", T),
+        ("repo", T),
+        ("head_sha", T),
+        ("number", INT),
+        ("state", T),
+        ("sent_at", TS),
+        ("received_at", TS),
+        ("epoch", INT),
+        ("sealed", T),
+    ],
+    "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -1133,6 +1160,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
     "github_enablement": ("identity_id", "wg_id"),
+    "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
@@ -1179,6 +1207,12 @@ PLAINTEXT_ALLOWED = {
     ("operation_transition", "error_code"),
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
+    # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
+    # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
+    ("github_hook", "secret"),
+    # the clear column of 0100_github_webhooks: always NULL from 0102_github_delivery_sealed on (a constraint refuses
+    # values, `webhooks.seal` seals and empties older rows); kept only so the previous hub code starts on the schema
+    ("github_delivery", "repo"),
 }
 
 
@@ -1610,6 +1644,13 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_pin":
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+        elif table in ("github_hook", "github_delivery_count"):
+            # a hook is retired, never deleted; the daily counters only grow (E-66; ADR-798 addendum 1)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+        elif table == "github_delivery":
+            # append-only; the writer may update only the columns `webhooks.seal` touches (a column grant, migration
+            # 0102_github_delivery_sealed), never delete
+            assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
