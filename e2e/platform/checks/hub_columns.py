@@ -247,11 +247,15 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   local_session:flag
   recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
   local_seen_at:time local_control:code draft_missing_since:time@contexts
+  release_requested_at:time release_closed_at:time release_target:uuid release_cut:flag
+  release_event_id:uuid release_outcome:code release_need_mib:number@metrics moved_from:uuid
   requested_model:code
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid
+session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
+  event_id:uuid need_mib:number@metrics outcome:code closed_at:time
 session_access: tasks | session_id:uuid seq:number kind:code source:code key:code wait:json cause:json applied:flag
   decided_at:time placed_at:time
 access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid trigger:code kind:code
@@ -264,7 +268,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
-  completed_by:code
+  completed_by:code moved_at:time move_after_turn:time
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid

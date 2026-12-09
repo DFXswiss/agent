@@ -10,7 +10,7 @@ requests (ADR-798 addendum 1).
 | `POST /v1/platform/github-hooks` (`platform-github-hooks-create`) | `platform:operator` | a new hook of a GitHub owner, its secret answered once |
 | `GET /v1/platform/github-hooks` (`platform-github-hooks`) | `platform:admin` | the newest 100 hooks with their deliveries (`truncated` when older ones were left out), never a secret |
 | `POST /v1/platform/github-hooks/{id}/retire` (`platform-github-hooks-retire`) | `platform:operator` | end a hook |
-| `GET /v1/device/github-events` (`device-github-events`) | `device`, platform devices only | the routed fields of the deliveries after a `seq` |
+| `GET /v1/device/github-events` (`device-github-events`) | `device`, platform devices only | the deliveries after a `seq`, their routed fields only sealed for the platform key (`epoch`, `sealed`), and the epoch new deliveries are sealed for (`epoch`); a hook's last delivery is `delivered_at` (a runner of before goes live on `last_delivery_at` only) |
 
 ## Live channel
 Device hint `github_events {}` (platform devices only).

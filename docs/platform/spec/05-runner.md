@@ -1061,8 +1061,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   `workvm_unavailable` with the volume's sentence, a tool call the tool error `unavailable` with "The stopped work VM
   could not start yet: " and that sentence; no pool entry gives its slot back while the volume is away (13 §6.1). A VM
   that does not start is deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only
-  when a fresh look finds the volume in place and its slot listed again lacks it, else it stays stopped
-  (`deletion_held step=resume`, answered as above); a
+  when a fresh look finds the volume in place and its slot listed again lacks it, and one whose start failed otherwise
+  only with the volume in place, else it stays stopped (`deletion_held step=resume`, answered as above - when the
+  second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
+  and is kept instead of the volume's; 13 §6.1); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped. A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
@@ -1625,7 +1627,9 @@ Prompts for a session are delivered strictly in event order. A prompt for a `wor
 the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
 A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
 are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
-holds the task's new prompts back meanwhile and the next main session takes them (03-api.md §4.6.3).
+holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
+takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
+end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
 
 **Instruction waiting (2026-12-02).** A turn can last hours (the agent polls test runs and waits for subagents), and
 instructions that waited for its end never arrived, an explicit stop among them. The runner therefore hands the head
@@ -3238,10 +3242,13 @@ keeper's and the conflict watch's rounds read their pull requests and the tips o
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
 GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) addendum 1, `github.events`, platform devices only): the
-daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute; each event ends
+daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute, opens each
+event's routed fields with the platform key of its `epoch` it holds (`04-crypto.md` §4.15; an event that does not open
+here changes nothing and is logged `open_failed`, the slow fallback covers it); each event ends
 exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
 waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
-(three minutes after its last answer) the repository and the checks of a commit are answered from the kept answer for
+(three minutes after its last answer, and only while the device holds the key of the epoch the answer names and every
+event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
 10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
 event starts the branch keeper's next round early (at least 15 s after the last). `github.get_checks` with
 `wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the

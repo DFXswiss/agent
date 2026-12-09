@@ -155,6 +155,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_pin", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
+    # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
+    TableRule("session_release", SESSION_ROWS, append_only=True),
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
@@ -291,6 +293,10 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
 }
+
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
+"""The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
+table they cannot change, so `rebuild` neither locks nor digests them."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

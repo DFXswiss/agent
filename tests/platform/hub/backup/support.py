@@ -270,6 +270,13 @@ class Estate:
                 (self.session, now, now, device.id),
             ),
             (
+                # a release request of the session and the device's answer (ADR-631, KONZEPT E-66)
+                "INSERT INTO hub.session_release (session_id, seq, kind, at, requested_at, target, cut, need_mib,"
+                " outcome) VALUES (%s, 1, 'requested', %s, %s, %s, false, 4096, NULL),"
+                " (%s, 2, 'answered', %s, %s, %s, false, 4096, 'busy')",
+                (self.session, now, now, device.id, self.session, now, now, device.id),
+            ),
+            (
                 # the model access the hub decided for the session, and its decision (ADR-818)
                 "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
                 " VALUES (%s, 1, 'subscription', 'file', 'operator:max-01', NULL, '{\"trigger\": \"start\"}', false,"

@@ -28,7 +28,11 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    and ends the streams of its key after the commit (`agent_hub.agents.orchestrator.end_session`, ADR-082 section
    6.6);
 6. after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
-   ended one did not deliver (KOR-11); for a `failed` with `capacity_exhausted` (the device had no free VM slot):
+   ended one did not deliver (KOR-11); after a `stopped` or `failed` of a session a move released (ADR-631) the same
+   `carry_over` clears its mark and creates the next main session on the device with room, unless one of the attempts
+   below was created or a person asked to stop the session (`session.control` `stop`); after an `idle` of a task
+   whose turn could not be cut: `agent_hub.capacity.rebalance.after_turn` asks for its release at once; for a
+   `failed` with `capacity_exhausted` (the device had no free VM slot):
    `agent_hub.sessions.retry` decides before step 4 whether the hub re-schedules, and then step 4 stores the refusal
    without deriving the task and the next attempt is created and placed, which derives it (KOR-14); a `failed`
    with `model_access_unavailable` gets the same attempt when a model credential of the owner arrived while the start
@@ -54,6 +58,7 @@ import psycopg
 
 from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
+from agent_hub.capacity import rebalance, room
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
@@ -63,6 +68,7 @@ from agent_hub.sessions.derive import (
     ALLOWED,
     FAILED,
     FINAL,
+    IDLE,
     REFUSED,
     SAME,
     STATES,
@@ -312,6 +318,9 @@ def apply(
     wait: tuple[datetime | None, bool] = NO_WAIT,
     resync: bool = False,
     restored_object: str | None = None,
+    cut_prompt: str | None = None,
+    after_turn: rebalance.AfterTurn | None = None,
+    move_plan: room.Plan | None = None,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
@@ -319,6 +328,14 @@ def apply(
     the reported `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused
     transition (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
     `restored_object`: the checkpoint a failed start had restored (`agent_hub.contexts.start_failures`).
+    `cut_prompt`: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn the device cut
+    name the turn's prompt (ADR-631 section 6 step 3); it is recorded before the transition is handled
+    (`prompts.record_cut`), so the next session repeats the cut turn also when the device's answer `cutting` came after
+    the hub's timeout, or when the device failed after only the `stopping` reached the hub. `after_turn`: the room of
+    a task with `move_after_turn`, computed by the outbox handler before this transition takes its locks
+    (`agent_hub.capacity.rebalance.prepare_after_turn`); an `idle` then asks for the release at once. `move_plan`: the
+    room of the task of a session a move released, computed by the outbox handler before the locks
+    (`prompts.move_plan`), with which the end's carry-over places the next session (`prompts.moved_to`).
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -343,6 +360,8 @@ def apply(
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     applied = Applied(changed=True, state=state)
+    if cut_prompt is not None:
+        prompts.record_cut(connection, session.id, cut_prompt, received_at)
     if state == FAILED:
         # before the failure is stored and the next attempt exists: the checkpoint this failed start had restored
         start_failures.record(connection, session.id, checked, restored_object, received_at)
@@ -365,15 +384,52 @@ def apply(
     )
     if attempt is not None:
         retry.start(connection, task, attempt, applied.effects, attempt_reason)
-    if lost:
-        _continue(connection, task, session, author, now=received_at, effects=applied.effects)
+    continued = lost and _continue(connection, task, session, author, now=received_at, effects=applied.effects)
     if plan is not None:
         recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
-    if state == STOPPED:
-        prompts.carry_over(
-            connection, cast(TaskRow, lock_task(connection, task.id)), session.id, received_at, applied.effects
-        )
+    _follow(
+        connection,
+        task,
+        session,
+        state,
+        received_at,
+        effects=applied.effects,
+        created=attempt or plan or continued,
+        after_turn=after_turn,
+        move_plan=move_plan,
+    )
     return applied
+
+
+def _follow(
+    connection: Connection,
+    task: TaskRow,
+    session: SessionRow,
+    state: str,
+    now: datetime,
+    *,
+    effects: Effects,
+    created: object,
+    after_turn: rebalance.AfterTurn | None,
+    move_plan: room.Plan | None,
+) -> None:
+    """What follows a stored transition besides the attempts of `_next` (module docstring, step 6): the carry-over
+    after an end - a `stopped`, and also a `failed` of a session a move released (ADR-631); `created`: an attempt of
+    `_next` was created, so it creates none -, and the release a task with `move_after_turn` asks for when its turn
+    ended."""
+    if state in FINAL:
+        prompts.carry_over(
+            connection,
+            cast(TaskRow, lock_task(connection, task.id)),
+            session.id,
+            now,
+            effects,
+            by_device=state == STOPPED,
+            create=not created,
+            plan=move_plan,
+        )
+    if state == IDLE:
+        rebalance.after_turn(connection, task, session, after_turn, effects)
 
 
 def _next(
@@ -399,9 +455,11 @@ def _next(
 
 def _continue(
     connection: Connection, task: TaskRow, session: SessionRow, author: UUID | None, *, now: datetime, effects: Effects
-) -> None:
+) -> bool:
     """A device back after a restart reported an interrupted main session failed: its successor continues on any
-    device, this one included (`agent_hub.sessions.failover`, ADR-087 section 3); the task is derived either way."""
+    device, this one included (`agent_hub.sessions.failover`, ADR-087 section 3); the task is derived either way.
+    Whether a successor was created: none for a session that was `stopping` (a session a move released, ADR-631), whose
+    next session the carry-over of `_follow` creates."""
     decision = load.decide(
         connection,
         task.wg_id,
@@ -422,6 +480,7 @@ def _continue(
     )
     if found is None:
         refresh_task(connection, task, now, Actor("device", session.device_id), effects)
+    return found is not None
 
 
 def hub_transition(
