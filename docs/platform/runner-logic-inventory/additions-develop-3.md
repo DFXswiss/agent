@@ -20,7 +20,7 @@ Every hunk of the diff ffdd2a3..ceded4c of the device packages (`src/agent_runne
 ## Items
 
 ### DW-01  The CI controller ranks waiting heads by release rule, title and label
-- where: `src/agent_runner/ci/controller.py` `PRIORITY_RELEASE`, `PRIORITY_UNBLOCKS`, `PRIORITY_OTHER` (163), `UNBLOCKS_LABEL` (165), `UNBLOCKS_TITLE` (166), `priority_of` (170), `Head.order` (288), `Controller.advance` (830-856), `Controller._advance_runs` (858-874), `Controller._review` (895), `Controller._start` (909); `src/agent_runner/ci/github.py` `Pull.title`, `Pull.labels` (103-106), `_labels` (108)
+- where: `src/agent_runner/ci/controller.py` `PRIORITY_RELEASE`, `PRIORITY_UNBLOCKS`, `PRIORITY_OTHER` (163), `UNBLOCKS_LABEL` (165), `UNBLOCKS_TITLE` (166), `priority_of` (170), `Head.order` (288), `Controller.advance` (830-856), `Controller._advance_runs` (858-874), `Controller._review` (877), `Controller._start` (909); `src/agent_runner/ci/github.py` `Pull.title`, `Pull.labels` (103-106), `_labels` (109)
 - names: `agent_runner.ci.controller:priority_of`, `agent_runner.ci.controller:PRIORITY_RELEASE`, `agent_runner.ci.controller:PRIORITY_UNBLOCKS`, `agent_runner.ci.controller:PRIORITY_OTHER`, `agent_runner.ci.controller:UNBLOCKS_LABEL`, `agent_runner.ci.controller:UNBLOCKS_TITLE`, `agent_runner.ci.controller:Head.order`
 - kind: rank, schedule, policy-check
 - decides: the order in which reviewed heads take free CI room: a release-rule head first, then a head whose title starts with "Unblocks develop" or that carries the label `unblocks-develop`, then every other head; within a rank, the head whose Review 1 comment this controller found first; once a head finds no room, no later head starts in that tick.
