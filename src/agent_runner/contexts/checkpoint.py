@@ -72,9 +72,10 @@ checkpoint becomes due again, so a new object with a new ID is uploaded (review 
 `upload_refused`; a restore on this device still uses it, review no. 6). A missing commit never makes a checkpoint
 visible: the hub lists only committed objects.
 A `quota_exceeded` of scope `object` names the hub's limit of one checkpoint (`detail.quota.limit`, 32 MiB by default,
-ADR-111 addendum 2026-12-08); the runner keeps it (`ContextEnv.object_limit`), and a later checkpoint whose sealed
-size is above it is not sent at all: it ends `refused` the same way, with the log line `upload_skipped` (on
-2026-12-09 every periodic checkpoint of such a session sent 30 MiB before the hub refused it, every 10 minutes).
+ADR-111 addendum 2026-12-08); the runner keeps it for that session (`ContextEnv.object_limits`), and a later
+checkpoint of the session whose sealed size is above it is not sent at all: it ends `refused` the same way, with the
+log line `upload_skipped` (on 2026-12-09 every periodic checkpoint of such a session sent 30 MiB before the hub
+refused it, every 10 minutes). Another session's first checkpoint over the limit is still sent, so the hub audits it.
 
 **Cache** (`evict`, review no. 12): the newest object of every task is always kept; an older object of a task is
 removed once it is no longer being uploaded (committed, refused or fetched); then, while the cache is over
@@ -488,8 +489,8 @@ class Checkpointer:
 
     async def upload(self, obj: StoredObject) -> str:
         """`committed`, `retry`, `refused` or `expired` (see the module docstring); a checkpoint above the limit a
-        refusal named before is not sent (`ContextEnv.object_limit`)."""
-        limit = self.env.object_limit
+        refusal of the same session named before is not sent (`ContextEnv.object_limits`)."""
+        limit = self.env.object_limits.get(obj.session_id)
         if obj.kind == "context" and limit is not None and obj.bytes > limit:
             return await self._finish(
                 obj, "refused", f"upload_skipped code=quota_exceeded bytes={obj.bytes} limit={limit}"
@@ -527,8 +528,9 @@ class Checkpointer:
             started = (current.uploaded if current is not None else obj.uploaded) > 0
             if _expired(refused, commit=commit, started=started):
                 return await self._expired(obj, refused.code)
-            if obj.kind == "context":
-                env.object_limit = _object_limit(refused) or env.object_limit
+            learned = _object_limit(refused)
+            if obj.kind == "context" and learned is not None:
+                env.object_limits[obj.session_id] = learned
             return await self._finish(obj, "refused", f"upload_refused code={refused.code}")
         return await self._finish(obj, "committed", "checkpoint_committed")
 
