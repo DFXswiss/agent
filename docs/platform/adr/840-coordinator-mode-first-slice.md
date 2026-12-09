@@ -190,7 +190,7 @@ ADR-098 §9 lets step 4 follow steps 1 and 3. This slice needs step 1 only:
 ## Deviations
 
 - **ADR-098 §4** ("polling intervals are mode settings"): the intervals and the round limit are constants of version 1
-  (section 3); mode settings do not exist yet (spec/18 §7). They become settings with the first mode version that has
+  (section 3); mode settings do not exist yet (spec/18, section "Open"). They become settings with the first mode version that has
   settings.
 - **ADR-094 §2** (roles keep work and review apart): the review children run without the profile `review` (section
   3) until `a38` posts the records.
