@@ -3,7 +3,7 @@
 # (docs/platform/spec/07-testing.md section 8; ADR-552): the release checks, lint, types, the Vitest suite with its
 # coverage thresholds and the build on a GitHub-hosted runner; the job took 4 to 6 minutes on GitHub's runners in
 # December 2026, and its limit is 9. It is a light check (ADR-854, like `platform-static`): it runs on every push of a
-# pull request, drafts included, without waiting for the label `CI` or Review 1. The Playwright suite against the real
+# pull request, drafts included, without waiting for the label `CI`. The Playwright suite against the real
 # hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
 # platform-web-e2e.yml only by hand, never on a pull request, a push or a schedule.
 name: platform-web

@@ -409,7 +409,8 @@ Then switch a repository to `aggregate` in this order:
 repository's own branches while the app's `agent/ci` of it is not `success` and passes it as `delegated` once it is
 (never a release pull request, which runs its suites on GitHub on request - the label `CI`, ADR-854 -, nor anything
 while `platform-review-hold.yml`
-is not active). It is built switched off; switching it on narrows KONZEPT E-54 for the
+is not active). A head the platform does not check runs its suites on GitHub only with the label `CI` or by hand;
+ready for review and the Review 1 comment start nothing there (ADR-863). It is built switched off; switching it on narrows KONZEPT E-54 for the
 repository and is the owner's decision (ADR-817 section 6). After that decision, in this order:
 
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (`checks`
