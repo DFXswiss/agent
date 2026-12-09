@@ -574,7 +574,7 @@ point 9).
   (`limactl delete`); the reconciliation then marks the VM `deleted`.
 - A workgroup may have several VMs on a device (ADR-075); a VM belongs to exactly one workgroup for its life. The
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
-  lock is released, so two starts never both take the last place of a VM. **No host check** (ADR-819 §8, rule E-69):
+  lock is released, so two starts never both take the last place of a VM. **No host check** (ADR-819 §8, rule E-70):
   the hub alone decides which device takes a session, by the load score it computes from the CPU use and the RAM use
   the runner measures and reports (§3.4). The runner does not rank devices, compares itself with no bound to send a
   session away and does not guess the hub's next attempt: the former host check of new main sessions (the CPU bound
@@ -842,7 +842,7 @@ admission's bound), left the heartbeat with ADR-819: the runner sends no verdict
 enrollment body keeps the five base counters. The live channel announces `log.org_assign` and `vm.choice`
 (`Agent-Features`, ADR-075).
 
-**The load measurement** (rule E-69, ADR-819 §2; `vm/hostload.py`, called by `VmManager.report`). With every
+**The load measurement** (rule E-70, ADR-819 §2; `vm/hostload.py`, called by `VmManager.report`). With every
 regular heartbeat - every 15 seconds (`sync.ws.HEARTBEAT_S`), the owner's interval - the runner measures two figures of
 the whole device and reports them as `cpu_use_pct` and `memory_use_pct`, whole percentages from 0 to 100, rounded half
 up, both or neither. Only the regular heartbeat measures: a heartbeat sent early because a VM changed its state

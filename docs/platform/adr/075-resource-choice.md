@@ -367,7 +367,7 @@ channel (`device.features`).
 
 ### 3. Device choice (hub, deterministic)
 
-> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-69).** The sentence "Order: (level, most free slots, most free VM
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-70).** The sentence "Order: (level, most free slots, most free VM
 > memory, smallest device ID)" below and its two amendments no longer apply: the hub places a new session on the
 > eligible device with the lowest stored load score, the smallest device ID among equal scores, and nothing else
 > orders the devices. What stays of this section is the yes-or-no side, the eligibility: the candidates, the

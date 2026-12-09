@@ -61,7 +61,7 @@ describe('initial JS budget', () => {
     expect(budgetProblems(dir, total - 1)[0]).toMatch(
       /^initial JS 0\.\d KiB gzip exceeds 0\.\d KiB by 1 B \(assets\/entry\.js 0\.\d KiB, /,
     );
-    // 225 KiB (KOR-74) and the 180 bytes of the error texts of `load_unknown` (E-69, 06-web.md section 12.2)
+    // 225 KiB (KOR-74) and the 180 bytes of the error texts of `load_unknown` (E-70, 06-web.md section 12.2)
     expect(INITIAL_JS_BUDGET).toBe(230_580);
   });
 

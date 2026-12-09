@@ -131,7 +131,7 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "the select of the organization's models (ADR-641 section 7): choosing the model of a new task, and the " +
       "owner's change of it on the tab Details - the same field of one value",
   },
-  // the load score of a device (ADR-819 section 10, E-69): one figure, one component
+  // the load score of a device (ADR-819 section 10, E-70): one figure, one component
   LoadFigure: {
     modules: ['src/ui/screens/devices/Capacity.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
     reason:

@@ -327,7 +327,7 @@ describe('platform overview of devices and VMs', () => {
       load: { score_pct: 59, cpu_pct: 17, memory_pct: 59, measured_at: '2026-12-04T17:58:00.000Z', fresh: true },
       latest: sample('2026-12-04T17:58:00.000Z', { reachable: false }),
     });
-    // a hub that still names the removed reason `cpu` is read without it (E-69)
+    // a hub that still names the removed reason `cpu` is read without it (E-70)
     const short = deviceJson({
       device_id: OTHER_DEVICE,
       capacity_low: true,

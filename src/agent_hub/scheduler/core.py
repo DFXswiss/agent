@@ -1,7 +1,7 @@
 """The deterministic scheduler (03-api.md section 4.6.2, ADR-002, ADR-009, ADR-013, ADR-049, ADR-075, ADR-819).
 
 `choose(candidates, now=…, pinned=…)` picks the device for a new session from the devices assigned to the workgroup
-(directly or through the organization). The rule is the owner's (E-69, ADR-819): every device has one load score, the
+(directly or through the organization). The rule is the owner's (E-70, ADR-819): every device has one load score, the
 session goes to the **eligible device with the lowest stored score**, and the **smallest device ID** wins among equal
 scores. Nothing else orders the devices.
 
@@ -11,8 +11,8 @@ seconds - the CPU use and the RAM use of the whole device (`cpu_use_pct`, `memor
 newest one on the device (`Candidate.load`, `agent_hub.stream.presence`). A score is fresh while it was measured at most
 `LOAD_FRESH_SECONDS` before the hub's clock; the hub never falls back to an older score, another figure or a default.
 
-Whether a device can take the session at all is a yes or a no before the order (`why_not`); a device that fails one
-point is no candidate, whatever its score:
+Whether a device can take the session at all is a yes or a no before the order (`judge` with `_absent`); a device
+that fails one point is no candidate, whatever its score:
 
 1. **online** (`Candidate.online`: connected, heartbeat within the online window, not closed for new sessions);
 2. **keys** (`Candidate.keys`: a device assigned only through the organization holds the wraps it needs);

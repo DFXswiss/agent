@@ -12,7 +12,7 @@ import { parseAttributes } from './sri.ts';
  * agent rules every client verifies at sign-in) and to 221 KiB by KOR-48 (the error texts and the navigation entry of the
  * pull-request view) and to 224 KiB by KOR-56 (the support rules every client verifies and the support parts of the
  * background jobs) and to 225 KiB by KOR-74 (the settings entry "Mailboxes" and the mailbox fields of the credential
- * reader; the section's view, core module and texts load on demand) and by 180 bytes to 230 580 bytes by E-69 (ADR-819:
+ * reader; the section's view, core module and texts load on demand) and by 180 bytes to 230 580 bytes by E-70 (ADR-819:
  * the error texts of the waiting reason `load_unknown` in both languages, which stay in the first load with the catalogs,
  * HOT-16 point 8; measured 230 433 bytes before and 230 613 bytes with them; the device card's load figure and its other
  * texts load with the device screen); the texts of the orchestrator dialog (KOR-57) stay within it, well below the 300 KiB ceiling of

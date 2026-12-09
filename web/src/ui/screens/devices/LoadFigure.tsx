@@ -1,4 +1,4 @@
-// The load score of a device as one figure (06-web.md section 7.3, ADR-819 section 10, contracts/changes/E-69.md):
+// The load score of a device as one figure (06-web.md section 7.3, ADR-819 section 10, contracts/changes/E-70.md):
 // "Load 63 %" – the one number the hub places new sessions by, read from `load` of the device row. The devices page
 // shows it on the device card with its two inputs as bars (`CapacityBars`), its one place; only the fleet page names it
 // as well, in its device row through this same component, beside the capacity warning (the monitoring page shows no

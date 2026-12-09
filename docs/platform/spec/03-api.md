@@ -401,7 +401,7 @@ so a task whose chosen device is closed waits `placement_offline` and a workgrou
 `device_offline`, exactly as with offline devices. Running sessions, their prompts and resumes, their subagents (which
 start on their parent's device) and their work VMs are not touched.
 
-**The load score and the order** (rule E-69, ADR-819; `agent_hub.scheduler.core`). Every device measures the CPU use
+**The load score and the order** (rule E-70, ADR-819; `agent_hub.scheduler.core`). Every device measures the CPU use
 and the RAM use of the whole device and reports both in the heartbeat it sends every 15 seconds (`cpu_use_pct`,
 `memory_use_pct`, whole percentages from 0 to 100, both or neither; `05-runner.md` §3.4). The device measures with
 that regular heartbeat only: a heartbeat it sends early for a VM change, and every frame after the first of a split
@@ -424,7 +424,7 @@ its score (`core.judge`, the first failed point in this order): (1) **online** a
 (above); (2) **keys** - it holds the wraps it needs; (3) **paid** - not a platform device of an organization whose
 credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
-default, so a device that never reported a measurement, a device of a runner release before E-69 and a device whose
+default, so a device that never reported a measurement, a device of a runner release before E-70 and a device whose
 measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below): a VM of the workgroup
 on the device with room, or a new VM is possible; (6) **not refused since its last report** (below). The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
@@ -499,7 +499,7 @@ Capacity warning: the device carries `capacity_low:true` in all device lists (UI
 for a new VM (`contracts/changes/CAPACITY-STATE.md`): less than 10 % of the RAM above the reserve free for a new VM
 once the work VMs waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 <
 vm_memory_budget_mib`; a device without that RAM is short). The warning shows room, not load, and orders nothing; the
-CPU is no reason of it any more (`contracts/changes/E-69.md`: the reason `cpu` ended). Next to it every device list
+CPU is no reason of it any more (`contracts/changes/E-70.md`: the reason `cpu` ended). Next to it every device list
 carries `capacity_reasons`, what the hub found short (`scheduler.core.Capacity.reasons`; each figure short below a
 tenth of the RAM above the reserve): `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM
 is free, but the room the promise to the VMs leaves (`memory_free_mib` below the measured figure) is not; `queued` –

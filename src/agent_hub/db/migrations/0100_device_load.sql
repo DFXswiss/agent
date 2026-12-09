@@ -1,5 +1,5 @@
--- 0099_device_load: the load measurements of the devices and the current load score of each device (ADR-819, rule
--- E-69; 02-data-model.md sections 2.1 and 2.8, 03-api.md section 4.6.2).
+-- 0100_device_load: the load measurements of the devices and the current load score of each device (ADR-819, rule
+-- E-70; 02-data-model.md sections 2.1 and 2.8, 03-api.md section 4.6.2).
 --
 -- Every heartbeat that carries a measurement (`cpu_use_pct` and `memory_use_pct` of its capacity) adds one row to
 -- `hub.device_load`, stamped with the hub's clock at the receipt: the CPU use and the RAM use of the whole device in

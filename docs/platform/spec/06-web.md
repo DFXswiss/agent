@@ -1885,7 +1885,7 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   the history of each in its charts.
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, first the
-  device's **load** (rule E-69, ADR-819 §10): its one load score in percent ("Load 63 %", the number the hub places new
+  device's **load** (rule E-70, ADR-819 §10): its one load score in percent ("Load 63 %", the number the hub places new
   sessions by) with its two inputs as two bars of one style, one under the other – the CPU use and the RAM use of the
   whole device ("CPU 63 % in use", "Memory of the device 47 % in use"; they carry no verdict and are never red) –, all
   read from the hub's `load` of the row; a score the hub does not count as fresh (`load.fresh`, the client judges no
@@ -1900,7 +1900,7 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   promised" and "VMs waiting for memory", joined by " · "; red while the host itself is short, amber for the promise
   and the queue alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
   and the memory bar takes its red from the same reasons; the CPU is no reason of the warning any more - the reason
-  `cpu` ended with E-69, and a hub that still names it is read without it) and its (i): the rule with the device's
+  `cpu` ended with E-70, and a hub that still names it is read without it) and its (i): the rule with the device's
   really free memory, promise, queue and threshold, each with the hub's verdict (a hub that names no reasons is said
   to be older instead; an (i) still open when a poll ends the
   warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
@@ -2522,7 +2522,7 @@ slots in catch-up and rotate released workgroups after a person left support –
 together with the packages merged at the same time; the support area, the release dialog and their texts load lazily.
 Raised to 225 KiB by KOR-74 (ADR-099): the settings entry "Mailboxes" and the mailbox fields of the credential
 reader (about 0.2 KiB gzip); the section's view, its core module and its texts (area `mailbox`) load lazily. Raised by
-180 bytes to 230 580 bytes by E-69 (ADR-819): the error texts of the waiting reason `load_unknown` in both languages
+180 bytes to 230 580 bytes by E-70 (ADR-819): the error texts of the waiting reason `load_unknown` in both languages
 (the catalogs stay in the first load, HOT-16 point 8; the first load measured 230 433 bytes before and 230 613 bytes with
 them, gzip level 6 as `budget.ts` measures); the load figure of the device card and its other texts load with the device
 screen. The raise is this change's measured share only: the first load of the base it was measured on was 33 bytes over
