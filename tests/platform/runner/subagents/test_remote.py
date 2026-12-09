@@ -1380,9 +1380,16 @@ def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None
         unchanged = desired_of(senv, await found.stored(plain))
         assert await child_model(senv, unchanged) == unchanged
         flash_row = await found.stored(flash)
+        plain_row = await found.stored(plain)
         assert flash_row.model_id == FLASH
         assert await gateways.required_week(senv, flash_row) == FLASH
-        assert await gateways.required_week(senv, await found.stored(plain)) is None  # the parent's model: not required
+        # bound to the model it started on (ADR-791): its week counts, as for a local child (`test_start`)
+        assert plain_row.model_id is not None
+        assert await gateways.required_week(senv, plain_row) == plain_row.model_id
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET bound_family = NULL, bound_model_id = NULL")
+        assert await gateways.required_week(senv, flash_row) == FLASH
+        assert await gateways.required_week(senv, plain_row) is None  # unbound, the parent's model: not required
 
     run(rig, body)
 
