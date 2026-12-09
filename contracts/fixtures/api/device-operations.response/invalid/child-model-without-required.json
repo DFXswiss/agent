@@ -1,0 +1,8 @@
+{
+  "state": "accepted",
+  "child_session_id": "01930029-0000-7000-8000-000000000029",
+  "child_access": null,
+  "child_model": {
+    "model_id": "claude-sonnet-5"
+  }
+}

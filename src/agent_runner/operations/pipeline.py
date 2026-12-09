@@ -1051,8 +1051,11 @@ class Pipeline:
                 if decision.child_session_id is not None and decision.child_profile_named:
                     await profile_state.remember_child(conn, decision.child_session_id, decision.child_profile)
             if decision.child_session_id is not None and decision.child_access_named:
-                # the child starts before a device state lists it: its order comes with this answer (ADR-818)
-                orders.remember(self.env.context, decision.child_session_id, decision.child_access)
+                # the child starts before a device state lists it: its order comes with this answer (ADR-818), and
+                # with it the model the hub decided that order for
+                orders.remember(
+                    self.env.context, decision.child_session_id, decision.child_access, decision.child_model
+                )
             return await self._reload(op.id)
         if decision.state == "duplicate":
             async with self.env.transaction() as conn:

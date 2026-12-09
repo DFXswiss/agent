@@ -27,6 +27,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
+    FABLE,
     LATER,
     OPUS,
     _candidates,
@@ -40,6 +41,7 @@ from tests.platform.hub.models.test_access import (
     _obeys,
     _session,
     _settings,
+    _task,
 )
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
@@ -664,7 +666,8 @@ def test_the_registration_answers_the_order_of_the_child(keys: Keys) -> None:
         "wait": None,
         "cause": {"trigger": "child", "reason": None},
     }
-    assert answer == {"state": "accepted", "child_session_id": child, "child_access": order}
+    # ... with the model that order was decided for: neither the request, the task nor the owner names one here
+    assert answer == {"state": "accepted", "child_session_id": child, "child_access": order, "child_model": NO_MODEL}
     assert _current(keys, child)[6] is True
     assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(None,)]
     assert _listed(keys, keys.device)[child] == order
@@ -697,4 +700,48 @@ def test_the_registration_answers_the_order_of_the_child(keys: Keys) -> None:
     # before the configuration is bound the hub made no decision: the answer says so with null
     settings.unbind()
     answer = ops.decide(parent, "subagent.request")[1]
-    assert answer == {"state": "accepted", "child_session_id": answer["child_session_id"], "child_access": None}
+    assert answer == {
+        "state": "accepted",
+        "child_session_id": answer["child_session_id"],
+        "child_access": None,
+        "child_model": NO_MODEL,
+    }
+
+
+NO_MODEL = {"model_id": None, "required": False}
+"""`child_model` of a registration answer when neither the request, the task nor the owner names a model."""
+
+
+def test_the_registration_answers_the_model_the_childs_order_was_decided_for(keys: Keys) -> None:
+    """ADR-641 section 2: a child that names no model runs the task's model as a required model. The hub decides its
+    access for COALESCE(the request's model, the task's, the owner's default) - the first two required - and names
+    exactly that with the order (`child_model` next to `child_access`), so the child's runner starts it on it."""
+    ops = keys.bill.meter.ops
+    _record(keys, keys.bill.scene.writer.id, "claude_subscription")
+    parent = _session(keys)
+    _obeys(keys, parent)
+
+    def answered(**more: Any) -> tuple[Any, Any]:
+        """`child_model` of the answer, and the model and its flag the decision of that child read."""
+        answer = ops.register({**ops.request(parent, "subagent.request"), **more}).json()
+        child = answer["child_session_id"]
+        root_key = keys.hub.config.platform_root_key
+        with keys.hub.pool.connection() as connection:
+            facts = access.facts_of(connection, child, _now(keys), root_key)
+            assert facts is not None
+            assert access.model_of(connection, child) == answer["child_model"]
+        return answer["child_model"], (facts.model, facts.required)
+
+    # nothing names a model
+    assert answered() == (NO_MODEL, (None, False))
+    # the owner's default: a preference
+    _settings(keys, "auto", FABLE)
+    assert answered() == ({"model_id": FABLE, "required": False}, (FABLE, False))
+    # the task's model: required, also for a child that names none - before the owner's default
+    _task(keys, parent, model_id=OPUS)
+    assert answered() == ({"model_id": OPUS, "required": True}, (OPUS, True))
+    # the model the request asked for: required, before the task's
+    assert answered(child_model=DEEPSEEK) == ({"model_id": DEEPSEEK, "required": True}, (DEEPSEEK, True))
+    # a runner without the feature gets neither field: its parser refuses unknown fields
+    _obeys(keys, parent, False)
+    assert set(ops.decide(parent, "subagent.request")[1]) == {"state", "child_session_id"}

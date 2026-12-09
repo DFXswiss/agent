@@ -23,7 +23,10 @@ The hub decides which model access a session runs on; this device carries the or
   (`child_access`): the child starts before the next device state lists it. Kept in memory per daemon, and only as
   long as it is the child's order: once the device state lists the child, its entry there counts and the remembered
   one is dropped (`forget`), and so is the one of a child whose operation ended without a live session (`drop`).
-  Neither is left behind to be opened: `records` names the record of every remembered order.
+  Neither is left behind to be opened: `records` names the record of every remembered order. With the order the
+  answer names the model the hub decided it for and whether that is a required model (`child_model`: `ChildModel`,
+  `parse_model`, `remembered_model`, `model_pref`) - the request's, else the task's, else the owner's default -, kept
+  and dropped with the order: the child starts on that model, as a required one where the hub says so.
 - `Memory.refusals`: the orders of a start or resume the runner's own check refused (`Refusal`: the refused `seq`,
   how many so far, when), so the next try takes the hub's next order without anything waiting for it
   (`model.ordered.attempt`).
@@ -172,6 +175,37 @@ def obeys(desired: Mapping[str, Any] | None) -> bool:
 
 
 @dataclass(frozen=True)
+class ChildModel:
+    """The model the hub decided the access of a child session for (`child_model` of the registration answer of its
+    `subagent.request`, next to `child_access`): `model_id` - the model the request named, else the task's, else the
+    owner's default; None when none of them names one - and whether it is a required model (the request's and the
+    task's are, ADR-641 section 2)."""
+
+    model_id: str | None
+    required: bool
+
+
+def parse_model(value: object) -> ChildModel:
+    """`child_model` of a registration answer; `ValueError` for anything the contract does not allow."""
+    found = value if isinstance(value, Mapping) else {}
+    model, required = found.get("model_id", ""), found.get("required")
+    if not isinstance(required, bool) or not (model is None or isinstance(model, str)):
+        raise ValueError("model")
+    if model is not None and not _MODEL_RE.fullmatch(model):
+        raise ValueError("model")
+    return ChildModel(model, required)
+
+
+def model_pref(decided: ChildModel | None, fallback: str | None) -> tuple[str | None, bool]:
+    """`(model_id_pref, model_required)` of a child the device state does not list (yet): the model the hub decided
+    its access for and whether it is required (`decided`), so the child runs the task's model as a required model
+    also when its request named none (ADR-641 section 2); without a decided model `fallback` as a preference."""
+    if decided is None or decided.model_id is None:
+        return fallback, False
+    return decided.model_id, decided.required
+
+
+@dataclass(frozen=True)
 class Refusal:
     """The last order of a start or resume the runner's own check refused: its `seq`, the refused orders of that
     start or resume so far (`tries`) and the time of the refusal (the daemon's clock)."""
@@ -183,11 +217,13 @@ class Refusal:
 
 @dataclass
 class Memory:
-    """Per daemon: the orders of child sessions from their registration answers, the refusals already reported
-    (session ID -> `seq`), the `seq` of the order each session's gateway was last provisioned under and the refused
-    orders of the starts and resumes that take the hub's next one (`Refusal`)."""
+    """Per daemon: the orders of child sessions from their registration answers and the models those orders were
+    decided for (`models`, kept and dropped with them), the refusals already reported (session ID -> `seq`), the
+    `seq` of the order each session's gateway was last provisioned under and the refused orders of the starts and
+    resumes that take the hub's next one (`Refusal`)."""
 
     children: dict[str, Order | None] = field(default_factory=dict)
+    models: dict[str, ChildModel] = field(default_factory=dict)
     reported: dict[str, int] = field(default_factory=dict)
     held: dict[str, int] = field(default_factory=dict)
     refusals: dict[str, Refusal] = field(default_factory=dict)
@@ -202,14 +238,20 @@ def memory(context: Any) -> Memory:
     return created
 
 
-def remember(context: Any, session_id: str, order: Order | None) -> None:
-    """Keep the order the registration answer named for a child (None: the hub made no decision)."""
+def remember(context: Any, session_id: str, order: Order | None, model: ChildModel | None = None) -> None:
+    """Keep the order the registration answer named for a child (None: the hub made no decision) and the model it
+    was decided for (`model`, None: the answer named none)."""
     if context is None:
         return
-    children = memory(context).children
+    found = memory(context)
+    children, models = found.children, found.models
     children.pop(session_id, None)
     children[session_id] = order
+    models.pop(session_id, None)
+    if model is not None:
+        models[session_id] = model
     while len(children) > MAX_CHILDREN:
+        models.pop(next(iter(children)), None)
         del children[next(iter(children))]
 
 
@@ -218,11 +260,17 @@ def remembered(context: Any, session_id: str) -> Order | None:
     return None if context is None else memory(context).children.get(session_id)
 
 
+def remembered_model(context: Any, session_id: str) -> ChildModel | None:
+    """The model a registration answer named for the child (`ChildModel`), None without one."""
+    return None if context is None else memory(context).models.get(session_id)
+
+
 def drop(context: Any, session_id: str) -> None:
-    """Drop the order a registration answer named for a child: its operation ended and no session of it lives
-    (`operations.pipeline`), so no start will take it."""
+    """Drop the order a registration answer named for a child, and its model: its operation ended and no session of
+    it lives (`operations.pipeline`), so no start will take it."""
     if context is not None:
         memory(context).children.pop(session_id, None)
+        memory(context).models.pop(session_id, None)
 
 
 def _entries(desired: Mapping[str, Any] | None) -> set[str]:
@@ -245,6 +293,7 @@ def forget(context: Any, keep: set[str], desired: Mapping[str, Any] | None = Non
     ended = {session for session in found.children if session in found.held and session not in keep}
     for stale in [session for session in found.children if session in listed_now or session in ended]:
         del found.children[stale]
+        found.models.pop(stale, None)
     for kept in (found.reported, found.held, found.refusals):
         for stale in [session for session in kept if session not in keep]:
             del kept[stale]

@@ -677,14 +677,32 @@ class Facts:
     """The model the session runs, as its runner reported it (`hub.session.model_id`; None before its start)."""
 
 
+MODEL = "COALESCE(s.requested_model, t.model_id, u.model_id), s.requested_model IS NOT NULL OR t.model_id IS NOT NULL"
+"""The model the hub decides a session's access for, and whether it is required (ADR-641 section 2): the model its
+`subagent.request` asked for, else the task's - both required -, else the owner's default, a preference."""
 SESSION = (
-    "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'),"
-    " COALESCE(s.requested_model, t.model_id, u.model_id), s.requested_model IS NOT NULL OR t.model_id IS NOT NULL,"
+    "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id WHERE s.id = %s"
 )
+MODEL_OF = (
+    "SELECT " + MODEL + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id WHERE s.id = %s"
+)
+
+
+def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
+    """`child_model` of a registration answer (ADR-818 section 5): `{model_id, required}`, the model the hub decided
+    the access of the session `session` for (`MODEL`, the columns `decide` reads) and whether it is a required model.
+    The child's runner starts it on exactly that model - the access order was made for it -, as a required model
+    where the hub says so, also for a child that names no model itself: the task's model is required for every
+    session of the task (ADR-641 section 2). `model_id` null: neither the request, the task nor the owner names
+    one."""
+    row = connection.execute(MODEL_OF, (session,)).fetchone()
+    assert row is not None  # the caller created the session in this transaction
+    return {"model_id": row[0], "required": bool(row[1])}
 
 
 Verified = Callable[[Connection], PlatformState | None]

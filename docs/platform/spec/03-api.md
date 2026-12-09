@@ -1419,7 +1419,11 @@ The access order (ADR-818 §5): the hub decides the model access of the child in
 `child_model` when the registration names it (the `model_id` the request asked for and the runner allowed, plaintext,
 only to a hub with `subscriptions.api >= 6`; kept as `session.requested_model`, a required model), else for the task's
 or the owner's model - and answers the order as `child_access` (the form of `sessions[].access`, §6.1; `null` while
-the hub made no decision), because the child starts before the next device state lists it. Only a device whose
+the hub made no decision), because the child starts before the next device state lists it, and with it
+`child_model:{model_id,required}`: the model that order was decided for - the registration's `child_model`, else the
+task's, both with `required: true` (a required model, ADR-641 §2: a child that names no model runs the task's), else
+the owner's default with `required: false`; `model_id` `null` when none of them names one. The runner starts the
+child on that model, as a required one where the hub says so. Only a device whose
 runner announced the feature `model.access_order` gets the field: the parser of an older runner refuses unknown fields
 of this answer, and for such a runner the order is recorded as not applied.
 A task that moves (ADR-631, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`): while a release mark of the task's

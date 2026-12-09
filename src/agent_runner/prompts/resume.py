@@ -123,14 +123,16 @@ def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
 def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
     """The session as the start needs it: the hub's entry when it is listed and well-formed, else the local row as
     it is - its recorded access as the preference and its recorded model, with the order its registration answer
-    named (a subagent the hub does not list yet). No entry of another session stands in for it (ADR-818 section 10):
-    the access of such a session is what its order says, and a session without one gets none."""
+    named and the model that order was decided for, required where the hub said so (a subagent the hub does not list
+    yet: `orders.remembered`, `orders.model_pref`). No entry of another session stands in for it (ADR-818 section
+    10): the access of such a session is what its order says, and a session without one gets none."""
     entry = listed(env, session.id)
     if entry is not None:
         with contextlib.suppress(ValueError):
             for found in desired_sessions({"sessions": [entry]}):
                 if (found.task_id, found.org_id, found.wg_id) == (session.task_id, session.org_id, session.wg_id):
                     return found
+    model, required = orders.model_pref(orders.remembered_model(env.context, session.id), session.model_id)
     return Desired(
         session_id=session.id,
         task_id=session.task_id,
@@ -141,7 +143,8 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         depth=session.depth,
         owner_id=session.owner_id or "",
         model_access_pref=session.model_access or "auto",
-        model_id_pref=session.model_id,
+        model_id_pref=model,
+        model_required=required,
         # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
         access=orders.remembered(env.context, session.id),
     )

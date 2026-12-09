@@ -176,7 +176,11 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   the registration of `subagent.request` (`agent_hub.operations.register._answer`, next to `child_profile`) - only for
   a runner that announced the feature, because the runner's parser of that answer is strict
   (`agent_runner.operations.register.parse_decision`). The stand-ins the runner builds today from the parent's entry
-  (`subagents.controller.child_desired`, `model.policy.kin`) end.
+  (`subagents.controller.child_desired`, `model.policy.kin`) end. One of them carried the task's model to a child
+  that names none, as a required model (ADR-641 §2, `model.policy.task_model`); so the answer also carries
+  `child_model {model_id, required}` next to `child_access`, under the same condition: the model the hub decided
+  the child's access for - the request's, else the task's, both required, else the owner's default - and the runner
+  starts the child on it.
 - **The runner checks, and never chooses** (ADR-090 §3). For an order of `source` `shared` it opens **only the ordered
   record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter - and checks that
   the row of `subscriptions.shared` names the session's organization, that the sealed use allows it, that the record

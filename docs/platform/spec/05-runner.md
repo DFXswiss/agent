@@ -2383,7 +2383,12 @@ what the runner does: it carries the order out and reports facts.
   decision (the former stand-ins of HOT-31 ended). `sessions[].model_required` (optional, default false; anything
   but a boolean fails the step) marks `model_id_pref` as the model chosen for the task: the runner never replaces
   it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A subagent's own
-  `model_id` is required the same way; the registration names it to the hub (`child_model`).
+  `model_id` is required the same way; the registration names it to the hub (`child_model`). A subagent that names
+  none runs the task's model as a required model as well: the hub decides its access for that model and names it
+  with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
+  `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
+  before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
+  runs on, as a preference.
 - **Exhaustion and limits.** The runner keeps none. A gateway `usage` record with status `401`, `403`, `429` or
   `402`, or with `refusal: "model_not_in_plan"`, goes to the hub as the outbox item `access_observation {session_id,
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)

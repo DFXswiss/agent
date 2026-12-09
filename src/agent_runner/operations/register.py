@@ -57,7 +57,7 @@ from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import identity
-from agent_runner.model.orders import Order
+from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import records
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
@@ -120,6 +120,9 @@ class Decision:
     """The access order of the child of a `subagent.request` (ADR-818 section 5); None also when the hub made no
     decision (`child_access_named` tells the two apart)."""
     child_access_named: bool = False
+    child_model: ChildModel | None = None
+    """The model the hub decided the child's access for and whether it is required (`child_model` of the answer,
+    next to `child_access`); None when the answer names none."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -299,9 +302,12 @@ DECISION_FIELDS = frozenset(
         "child_session_id",
         "child_profile",
         "child_access",
+        "child_model",
         "request_task_id",
     }
 )
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
+"""The fields of an accepted decision."""
 
 
 def parse_decision(data: Mapping[str, object]) -> Decision:
@@ -311,7 +317,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
     if state not in STATES or extra or ("replayed" in data and not isinstance(data["replayed"], bool)):
         raise ValueError("decision")
     if state == "accepted":
-        if set(data) - {"state", "replayed", "child_session_id", "child_profile", "child_access", "request_task_id"}:
+        if set(data) - ACCEPTED_FIELDS:
             raise ValueError("decision")
         child = data.get("child_session_id")
         named = "child_profile" in data
@@ -325,6 +331,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             request_task_id=None if captured is None else _uuid(captured),
             child_access=None if ordered is None else parse_order(ordered),
             child_access_named="child_access" in data,
+            child_model=parse_model(data["child_model"]) if "child_model" in data else None,
         )
     if state == "duplicate":
         original = data.get("original")

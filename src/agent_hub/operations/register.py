@@ -55,7 +55,10 @@ registration runs in one transaction:
    `child_profile` the child's effective profile (`child_profile`). The hub decides the model access of the child in
    the same transaction, for the model the registration names (`child_model`, ADR-818 section 5), and answers the
    order as `child_access` - only to a device whose runner announced `model.access_order`, because the parser of an
-   older runner refuses unknown fields of this answer (null while the hub made no decision). A `subagent.request` naming
+   older runner refuses unknown fields of this answer (null while the hub made no decision) -, and with it
+   `child_model` `{model_id, required}`: the model the hub decided that access for - the registration's, else the
+   task's, both required, else the owner's default -, so the child's runner starts it on that model and as a
+   required one where the hub says so, also when the request named none (ADR-641 section 2). A `subagent.request` naming
    a `github_identity` passes the feature gate of the org first (`409 peer_outdated`, nothing stored).
 
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
@@ -221,7 +224,8 @@ def _answer(
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), `child_access` (the child's access order,
-    null without a decision) only with `with_access`: for a device whose runner obeys the orders."""
+    null without a decision) and `child_model` (the model that order was decided for and whether it is required,
+    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         body["error_code"] = error_code
@@ -243,6 +247,8 @@ def _answer(
             body["child_profile"] = None if found is None else found.as_json()
         if with_access:
             body["child_access"] = access.orders(connection, [child]).get(str(child))
+            # the model that order was decided for: the child starts on it, required where the hub says so
+            body["child_model"] = access.model_of(connection, child)
     return body
 
 

@@ -36,6 +36,9 @@ RECORD_ORDER = {
 }
 """An order for a further subscription: the child's remembered order names its record."""
 DECIDES = {"subscriptions": {"api": 6, "shared": [], "duplicates": []}}
+MODEL = {"model_id": "claude-sonnet-5-5", "required": True}
+"""`child_model` of the answer: the task's model, which the hub decided the child's access for."""
+NO_MODEL = {"model_id": None, "required": False}
 
 
 def test_the_decision_with_the_order_of_the_child() -> None:
@@ -45,14 +48,23 @@ def test_the_decision_with_the_order_of_the_child() -> None:
     undecided = register.parse_decision({**accepted, "child_access": None})
     assert (undecided.child_access, undecided.child_access_named) == (None, True)
     plain = register.parse_decision(accepted)
-    assert (plain.child_access, plain.child_access_named) == (None, False)
+    assert (plain.child_access, plain.child_access_named, plain.child_model) == (None, False, None)
+    # the model the hub decided the child's access for, and whether it is a required model
+    decided = register.parse_decision({**accepted, "child_access": ORDER, "child_model": MODEL})
+    assert decided.child_model == orders.ChildModel("claude-sonnet-5-5", True)
+    unnamed = register.parse_decision({**accepted, "child_access": None, "child_model": NO_MODEL})
+    assert unnamed.child_model == orders.ChildModel(None, False)
     for wrong in (
         {**accepted, "child_access": {**ORDER, "seq": 0}},
         {**accepted, "child_access": "subscription"},
         {**accepted, "child_order": ORDER},
         {"state": "denied", "error_code": "rights_denied", "child_access": None},
+        {**accepted, "child_model": None},
+        {**accepted, "child_model": "claude-sonnet-5-5"},
+        {**accepted, "child_model": {"model_id": "claude-sonnet-5-5"}},
+        {"state": "denied", "error_code": "rights_denied", "child_model": MODEL},
     ):
-        with pytest.raises(ValueError, match=r"decision|access"):
+        with pytest.raises(ValueError, match=r"decision|access|model"):
             register.parse_decision(wrong)
 
 
@@ -125,5 +137,52 @@ def test_the_registration_names_the_model_and_keeps_the_order(rig: Rig) -> None:
         assert (wanted.access, wanted.depth, wanted.parent_session_id) == (orders.parse(ORDER), 1, sid)
         # no order, no access: nothing of the parent stands in for a decision (ADR-818 section 10)
         assert controller.child_desired(parent, session_id(43)).access is None
+
+    run(rig, body)
+
+
+def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -> None:
+    """A subagent that names no model runs the task's model as a required model (ADR-641 section 2): the hub decides
+    its access for that model and names it with the order, and the child's start takes both from the answer."""
+
+    async def body(env: Env) -> None:
+        took: list[Any] = []
+        held: dict[str, Any] = {}
+
+        async def start(_ctx: Any) -> dict[str, Any]:
+            context = held["context"]
+            took.append((orders.remembered(context, CHILD), orders.remembered_model(context, CHILD)))
+            return {}
+
+        kit_ = await setup(env, executors={"subagent.request": start})
+        sid = await kit_.session()
+        context = held["context"] = kit_.pipeline.env.context
+        kit_.pipeline.env.desired = DECIDES
+        accepted = {"state": "accepted", "child_session_id": CHILD}
+
+        async def request(prompt: str, **answer: Any) -> None:
+            kit_.hub.decisions.append({**accepted, **answer})
+            done = await kit_.run(sid, "subagent.request", {**SUBAGENT, "prompt": prompt})
+            assert done.state == "succeeded", kit_.answers()[-1]
+
+        # the task's model, required: the child's start reads it with the order while the operation runs
+        await request("a", child_access=ORDER, child_model=MODEL)
+        assert took.pop() == (orders.parse(ORDER), orders.ChildModel("claude-sonnet-5-5", True))
+        # the operation ended without a session of the child: neither is left behind
+        assert (orders.remembered(context, CHILD), orders.remembered_model(context, CHILD)) == (None, None)
+        # an answer without a decision still names the model; one of a hub that names none leaves none
+        await request("b", child_access=None, child_model=NO_MODEL)
+        assert took.pop() == (None, orders.ChildModel(None, False))
+        await request("c", child_access=ORDER)
+        assert took.pop() == (orders.parse(ORDER), None)
+        # the model reaches the child's start: required where the hub says so, else the parent's as a preference
+        parent = await kit_.kit.stored(sid)
+        decided = controller.child_desired(parent, CHILD, None, orders.parse(ORDER), orders.parse_model(MODEL))
+        assert (decided.model_id_pref, decided.model_required) == ("claude-sonnet-5-5", True)
+        plain = controller.child_desired(parent, CHILD, None, orders.parse(ORDER), orders.parse_model(NO_MODEL))
+        assert (plain.model_id_pref, plain.model_required) == (parent.model_id, False)
+        # a model the request names itself is required whatever the answer says
+        own = controller.child_desired(parent, CHILD, "claude-opus-5-5", None, orders.parse_model(NO_MODEL))
+        assert (own.model_id_pref, own.model_required) == ("claude-opus-5-5", True)
 
     run(rig, body)

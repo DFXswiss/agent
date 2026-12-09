@@ -197,18 +197,27 @@ def ping_id(child_session_id: str) -> str:
 
 
 def child_desired(
-    parent: LocalSession, child_id: str, model_id: object = None, order: orders.Order | None = None
+    parent: LocalSession,
+    child_id: str,
+    model_id: object = None,
+    order: orders.Order | None = None,
+    decided: orders.ChildModel | None = None,
 ) -> Desired:
     """The child's start as the session start needs it. The hub lists the child only with a later desired state;
     its model access is the access order the registration answer named for it (`order`: `child_access`, ADR-818
     section 5) and nothing else - no entry of the parent stands in for a decision (ADR-818 section 10), and a child
     without an order gets no access (`access_order_missing`). The model is the requested one - then required: the
     hub decided the access for it (`child_model` of the registration), and the runner's check refuses an ordered
-    access that does not serve it (`Desired.model_required`) -, else the model its parent runs on. The preference only
-    fills the entry: the parent's recorded access."""
+    access that does not serve it (`Desired.model_required`) -, else the model the hub decided the child's access
+    for (`decided`: `child_model` of the registration answer, `orders.model_pref`): the task's model as a required
+    model (ADR-641 section 2: every session of the task runs it, also a subagent that names none), or the owner's
+    default as a preference. Only without either - an answer that names no model - it is the model its parent runs
+    on, a preference. The access preference only fills the entry: the parent's recorded access."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
-    requested = isinstance(model_id, str) and bool(model_id)
+    model, required = orders.model_pref(decided, parent.model_id)
+    if isinstance(model_id, str) and model_id:
+        model, required = model_id, True
     return Desired(
         session_id=child_id,
         task_id=parent.task_id,
@@ -219,8 +228,8 @@ def child_desired(
         depth=parent.depth + 1,
         owner_id=parent.owner_id,
         model_access_pref=parent.model_access,
-        model_id_pref=model_id if isinstance(model_id, str) and requested else parent.model_id,
-        model_required=requested,
+        model_id_pref=model,
+        model_required=required,
         access=order,
     )
 
@@ -311,7 +320,8 @@ class Subagents:
             raise OperationFailed("upstream_error", message="The hub named another session as the child.")
         # the child's order says what it gets (`child_access` of the registration answer): no probe of this device
         order = orders.remembered(self.env.context, child)
-        desired = child_desired(parent, child, ctx.params.get("model_id"), order)
+        decided = orders.remembered_model(self.env.context, child)
+        desired = child_desired(parent, child, ctx.params.get("model_id"), order, decided)
         if await self._in_task_vm(parent):
             # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
             desired = replace(desired, vm_dedicated=True)

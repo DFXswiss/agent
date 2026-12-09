@@ -10,5 +10,9 @@
       "trigger": "child",
       "reason": null
     }
+  },
+  "child_model": {
+    "model_id": "claude-sonnet-5",
+    "required": true
   }
 }
