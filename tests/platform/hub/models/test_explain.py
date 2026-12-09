@@ -1,0 +1,195 @@
+"""U-HUB-models (KONZEPT E-69, ADR-818 section 8): why a session runs on its subscription. `GET /v1/sessions/{session}`
+carries the hub's newest decision in `subscriptions.decision` - the ordered access, the chosen subscription with the
+figure the decision was made with (the figure "net free" of "My subscriptions"), the placements counted and its rank,
+the trigger and the time, and every other candidate with its figure or the reason it was excluded. A reader sees a
+subscription by name only where the pages show it; any other one is listed without a name. Through the real route,
+the contract check of the test client and a real PostgreSQL."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.models import explain
+from agent_hub.orgs.logs import platform_state
+from agent_hub.scheduler import settings
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import LATER, T0, _decide, _file, _files, _further, _session, _settings
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
+from tests.platform.hub.orgs.support import Actor
+
+AT = T0 + timedelta(minutes=1)
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _get(actor: Actor, session: str) -> Any:
+    response = actor.browser.get(f"/v1/sessions/{session}")
+    assert response.status_code == 200, response.text
+    return response.json()["subscriptions"]
+
+
+def _figure(actor: Actor, key: str) -> float:
+    """The figure "net free" of a subscription as `GET /v1/me/subscriptions/summary` shows it to `actor`."""
+    response = actor.browser.get("/v1/me/subscriptions/summary")
+    assert response.status_code == 200, response.text
+    [found] = [item for item in response.json()["general"]["subscriptions"] if item["key"] == key]
+    return float(found["figure"]["free_percent"])
+
+
+def _as(keys: Keys, session: str, reader: str) -> Any:
+    """The decision as `reader` may see it (`explain.decision`), with the verified platform state."""
+    hub = keys.hub
+    with hub.pool.connection() as connection:
+        platform = platform_state(connection, hub.config.platform_root_key)
+        return explain.decision(connection, UUID(session), UUID(keys.org), UUID(reader), platform)
+
+
+def _shared(record: str | None, free: float | None, **more: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {"source": "shared"} if record is None else {"source": "shared", "subscription_id": record}
+    return {
+        **found,
+        "eligible": True,
+        "reason": None,
+        "free_percent": None if free is None else pytest.approx(free),
+        "measured_at": None if free is None else format_time(T0),
+        "placements": 0,
+        "rank": None if free is None else pytest.approx(free),
+        "until": None,
+        **more,
+    }
+
+
+def test_a_session_says_why_it_runs_on_its_subscription(keys: Keys) -> None:
+    scene = keys.bill.scene
+    writer, reader = scene.writer, scene.reader
+    low, high = _further(keys, writer.id, 60), _further(keys, writer.id, 10)
+    never = _further(keys, writer.id)
+    session = _session(keys)
+    # a session the hub never decided for (one of a hub before ADR-818) has no decision, and the rest is as before
+    undecided = _get(writer, session)
+    assert undecided["decision"] is None
+    assert undecided["served"] == []
+    assert _decide(keys, session, AT, applied=True) is not None
+    found = _get(writer, session)["decision"]
+    assert found == {
+        "seq": 1,
+        "trigger": "start",
+        "decided_at": format_time(AT),
+        "applied": True,
+        "kind": "subscription",
+        "source": "shared",
+        "wait": None,
+        "reason": None,
+        "chosen": _shared(high, 90.0),
+        # the others in the order of the choice: by rank, then the one without a figure
+        "candidates": [_shared(low, 40.0), _shared(never, None)],
+    }
+    # the figure of the decision is the figure "net free" people see on "My subscriptions", not a second one
+    assert found["chosen"]["free_percent"] == pytest.approx(_figure(writer, high))
+    assert found["candidates"][0]["free_percent"] == pytest.approx(_figure(writer, low))
+    # another member of the organization reads the same: the list of "My subscriptions" shows them these records
+    assert _get(reader, session)["decision"] == found
+    # somebody the pages show none of them sees how many there were and why the chosen one won, without a name
+    hidden = _as(keys, session, scene.stranger.id)
+    assert hidden["chosen"] == _shared(None, 90.0)
+    assert hidden["candidates"] == [_shared(None, 40.0), _shared(None, None)]
+    assert "subscription_id" not in str(hidden)
+    assert writer.id not in str(found)  # never an owner
+
+
+def test_a_second_placement_counts_and_a_runner_that_does_not_obey_is_named(keys: Keys) -> None:
+    writer = keys.bill.scene.writer
+    first, second = _further(keys, writer.id, 20), _further(keys, writer.id, 25)  # 80 and 75 free
+    placed = _session(keys)
+    assert _decide(keys, placed, AT, applied=True) is not None
+    session = _session(keys)
+    assert _decide(keys, session, AT + timedelta(seconds=1), applied=False) is not None
+    found = _get(writer, session)["decision"]
+    # the first one carries a placement since its reading: 80 less 10 points ranks below 75
+    assert (found["applied"], found["chosen"]) == (False, _shared(second, 75.0))
+    assert found["candidates"] == [_shared(first, 80.0, placements=1, rank=pytest.approx(70.0))]
+
+
+def test_token_files_are_named_for_the_members_of_a_granted_organization(keys: Keys) -> None:
+    scene = keys.bill.scene
+    writer = scene.writer
+    keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+    _files(keys, keys.device, _file("max-01", 30), _file("max-02", 5, state="blocked"), _file("max-03", 100))
+    session = _session(keys)
+    assert _decide(keys, session, AT, applied=True) is not None
+    found = _get(writer, session)["decision"]
+    assert (found["kind"], found["source"]) == ("subscription", "file")
+    chosen = found["chosen"]
+    assert (chosen["label"], chosen["eligible"], chosen["free_percent"]) == ("max-01", True, pytest.approx(70.0))
+    assert "subscription_id" not in chosen
+    # the excluded ones follow the eligible ones, each with its reason; a used-up one with its release
+    excluded = {item["label"]: (item["eligible"], item["reason"], item["until"]) for item in found["candidates"]}
+    assert excluded == {"max-02": (False, "blocked", None), "max-03": (False, "used_up", format_time(LATER))}
+    # a reader outside the organization gets the figures without the labels
+    hidden = _as(keys, session, scene.stranger.id)
+    assert "label" not in hidden["chosen"]
+    assert all("label" not in item for item in hidden["candidates"])
+    assert [item["reason"] for item in hidden["candidates"]] == [item["reason"] for item in found["candidates"]]
+    assert hidden["chosen"]["free_percent"] == chosen["free_percent"]
+
+
+def test_a_session_without_an_access_names_the_reason(keys: Keys) -> None:
+    writer = keys.bill.scene.writer
+    _settings(keys, "subscription")  # the own subscription and the organization's: there is none
+    session = _session(keys)
+    _decide(keys, session, AT, applied=True)
+    found = _get(writer, session)["decision"]
+    assert (found["kind"], found["source"], found["chosen"], found["candidates"]) == (None, None, None, [])
+    assert found["reason"] == "model_access_unavailable"
+    assert found["wait"] is None
+
+
+def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_is_still_named(keys: Keys) -> None:
+    """A decision whose log names no candidate for the subscription the session was placed on (it kept the one it
+    ran on) still names it, by its key alone; the answer is always the newest decision of the session."""
+    writer = keys.bill.scene.writer
+    record = _further(keys, writer.id, 10)
+    session = _session(keys)
+    assert _decide(keys, session, AT, applied=True) is not None
+    later = AT + timedelta(minutes=5)
+    wait = {"until": format_time(LATER), "dfx_choice": True}
+    for seq, source, key, waits in ((2, "shared", record, None), (3, "file", "operator:max-09", wait)):
+        keys.execute(
+            "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
+            " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, %s, %s, %s, 'review', 'subscription', %s,"
+            " %s, %s::jsonb, NULL, '[]'::jsonb, true, %s)",
+            uuid7(),
+            session,
+            seq,
+            keys.org,
+            keys.device.id,
+            source,
+            key,
+            None if waits is None else json.dumps(waits),
+            later,
+        )
+        found = _get(writer, session)["decision"]
+        assert (found["seq"], found["trigger"], found["decided_at"]) == (seq, "review", format_time(later))
+        assert found["candidates"] == []
+        assert found["wait"] == waits
+        chosen = found["chosen"]
+        assert (chosen["free_percent"], chosen["rank"], chosen["placements"]) == (None, None, 0)
+        if source == "shared":
+            assert chosen["subscription_id"] == record
+        else:
+            # the organization is not granted the operator's subscriptions: the label is not shown
+            assert "label" not in chosen

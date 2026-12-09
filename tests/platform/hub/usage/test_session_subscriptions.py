@@ -80,7 +80,10 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
     assert stranger.browser.get(f"/v1/sessions/{session}").status_code == 404
     # the task's consumption names the same per session, next to the per-model figures
     [row] = _get(writer, f"/v1/tasks/{task}/consumption")["sessions"]
-    assert (row["session_id"], row["subscriptions"]) == (session, answer)
+    # (the decision of the model access is the session's alone, ADR-818 section 8: none here, none in the rows)
+    assert answer["decision"] is None
+    served = {key: value for key, value in answer.items() if key != "decision"}
+    assert (row["session_id"], row["subscriptions"]) == (session, served)
 
 
 def test_a_session_on_another_access_runs_on_no_subscription_now(meter: Meter) -> None:
@@ -102,12 +105,14 @@ def test_a_session_on_another_access_runs_on_no_subscription_now(meter: Meter) -
         "current": None,
         "served": [],
         "unattributed_tokens": 0,
+        "decision": None,
     }
     # a removed record takes its rows along: its tokens count as unattributed
     meter.execute("DELETE FROM hub.credential WHERE id = %s", primary)
     gone = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
     assert (gone["served"], gone["unattributed_tokens"]) == ([], TOKENS)
-    assert _get(writer, f"/v1/tasks/{task}/consumption")["sessions"][0]["subscriptions"] == gone
+    rows = _get(writer, f"/v1/tasks/{task}/consumption")["sessions"]
+    assert rows[0]["subscriptions"] == {key: value for key, value in gone.items() if key != "decision"}
 
 
 def test_equal_uses_are_ordered_by_tokens_then_id(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:

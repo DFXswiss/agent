@@ -1187,7 +1187,7 @@
     },
     "session_subscriptions": {
       "type": "object",
-      "description": "the Claude subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription and the session has not ended, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token",
+      "description": "the Claude subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription and the session has not ended, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token; decision (GET /v1/sessions/{session} only) is the hub's newest decision of the session's model access",
       "properties": {
         "access": {
           "anyOf": [
@@ -1290,6 +1290,17 @@
         },
         "unattributed_tokens": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/session_access_decision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "only in GET /v1/sessions/{session} (ADR-818 section 8): why the session runs on its model access; null for a session the hub never decided for. Absent in the session rows of GET /v1/tasks/{task}/consumption and from a hub before ADR-818"
         }
       },
       "required": [
@@ -1297,6 +1308,191 @@
         "current",
         "served",
         "unattributed_tokens"
+      ],
+      "additionalProperties": false
+    },
+    "session_access_decision": {
+      "type": "object",
+      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-69, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, absent for platform), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice, then the excluded ones. Every figure is the one the decision was made with: no client computes one",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "trigger": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,31}$"
+        },
+        "decided_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "subscription",
+                "api_key",
+                "platform"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "own",
+                "shared",
+                "file"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wait": {
+          "$ref": "../common.json#/$defs/access_wait"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chosen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/session_access_candidate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "maxItems": 6000,
+          "items": {
+            "$ref": "#/$defs/session_access_candidate"
+          }
+        }
+      },
+      "required": [
+        "seq",
+        "trigger",
+        "decided_at",
+        "applied",
+        "kind",
+        "source",
+        "wait",
+        "reason",
+        "chosen",
+        "candidates"
+      ],
+      "additionalProperties": false
+    },
+    "session_access_candidate": {
+      "type": "object",
+      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source and figures only). eligible false names the reason it was excluded; free_percent is the figure \"net free\" of GET /v1/me/subscriptions/summary at the decision (figure.free_percent; the Fable variant for a Fable session; null without a figure), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading, rank the figure less 10 points per placement and until the release of a used-up one. Never an owner, a sealed name or a token",
+      "properties": {
+        "source": {
+          "enum": [
+            "shared",
+            "file"
+          ]
+        },
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "used_up",
+            "blocked",
+            "deferred",
+            "refuses_model",
+            "token",
+            "not_released",
+            "not_eligible",
+            "runner_refused",
+            null
+          ]
+        },
+        "free_percent": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "measured_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placements": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "type": "number",
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "eligible",
+        "reason",
+        "free_percent",
+        "measured_at",
+        "placements",
+        "rank",
+        "until"
       ],
       "additionalProperties": false
     },

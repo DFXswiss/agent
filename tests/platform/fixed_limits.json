@@ -1954,7 +1954,10 @@
    "/$defs/task_usage/properties/value_bases/maxItems": "answer",
    "/$defs/vm_upgrade_view/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade_view/properties/sessions/maxItems": "answer",
-   "/$defs/vm_upgrade_view/properties/without_state/maxItems": "answer"
+   "/$defs/vm_upgrade_view/properties/without_state/maxItems": "answer",
+   "/$defs/session_access_candidate/properties/free_percent/anyOf/0/maximum": "integer",
+   "/$defs/session_access_candidate/properties/rank/anyOf/0/maximum": "integer",
+   "/$defs/session_access_decision/properties/candidates/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
