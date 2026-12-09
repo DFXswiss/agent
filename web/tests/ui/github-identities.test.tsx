@@ -161,6 +161,29 @@ describe('own accounts in the settings', () => {
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(1));
   });
 
+  it('names the release that could not follow the primary mark (ADR-636)', async () => {
+    const { t, hub } = await setup();
+    const primary = await sealed(t, { body: { ...BODY, use: { wgs: [t.wg] } } });
+    own(hub, OWN, primary, { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    let stored: unknown = primary;
+    const puts: unknown[] = [];
+    t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+    t.client.on('PUT /v1/me/credentials/github', (body) => {
+      puts.push(body);
+      if (puts.length > 1) throw new HubError('forbidden', 403); // the release given to the new primary record
+      stored = (body as { record: unknown }).record;
+      return { version: 2 };
+    });
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => ({}));
+    settings(t);
+    const items = await screen.findAllByTestId('github.accounts.item');
+    fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+    expect(await screen.findByTestId('github.accounts.release-not-moved')).toHaveTextContent('1 workgroup');
+    expect(t.client.of(`PUT /v1/github-identities/${SECOND}/primary`)).toHaveLength(1);
+    expect(screen.queryByTestId('github.accounts.failed')).toBeNull();
+  });
+
   it('says a minted token is revoked, shows unverifiable accounts and a failed change', async () => {
     const { t, hub } = await setup();
     own(hub, OWN, await sealed(t, { body: { ...BODY, token: 'ghu_minted' } }));

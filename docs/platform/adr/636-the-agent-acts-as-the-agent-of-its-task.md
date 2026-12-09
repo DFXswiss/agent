@@ -234,7 +234,12 @@ on another own account moves the release with the primary role (`creds.move_gith
 `moveGithubRelease` in the web): the release is taken off the record that stops being primary first and given to the
 new primary record afterwards, so a demoted record keeps no `use` that would count again once it is made primary again.
 A promotion the hub refuses gives the release back to the record that stays primary; a release that cannot be read for
-a fault of the hub promotes nothing; a failure after the promotion leaves less released, never more.
+a fault of the hub promotes nothing; a release that cannot be given to the new primary record afterwards leaves less
+released, never more, and the answer names its workgroups (`github_release_not_moved`, the web's `ReleaseNotMoved`).
+Limit: a primary record the promoting client cannot open (no key of its epoch, an author that no longer writes) has no
+release that client can read or take off, so the promotion goes ahead and that record keeps its `use`; made primary
+again, it counts again. A client that opens it removes it with a release (`credentials release-github --none` while it
+is primary).
 
 ## Deviation from DESIGN.md
 None.

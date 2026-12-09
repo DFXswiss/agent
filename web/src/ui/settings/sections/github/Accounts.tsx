@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { loadGithub } from '../../../../core/github/connection';
 import { type GithubIdentity, makePrimary, removeIdentity } from '../../../../core/github/identities';
+import { ReleaseNotMoved } from '../../../../core/github/release';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -68,6 +69,8 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // "make primary" moved the mark but not the release (`ReleaseNotMoved`): the workgroups to release it to again
+  const [notMoved, setNotMoved] = useState<number | null>(null);
   const userId = useStore((current) => current.me.userId, app.store);
   const own = state.identities.filter((item) => item.ownerKind === 'user' && item.ownerId === userId);
   const refresh = () => {
@@ -78,11 +81,15 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
     setFailed(null);
+    setNotMoved(null);
     try {
       await action();
       refresh();
     } catch (caught) {
-      setFailed(requestErrorCode(caught));
+      if (caught instanceof ReleaseNotMoved) {
+        setNotMoved(caught.wgs.length);
+        refresh();
+      } else setFailed(requestErrorCode(caught));
     } finally {
       setBusy(false);
     }
@@ -167,6 +174,11 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
           </li>
         ))}
       </ul>
+      {notMoved !== null && (
+        <p role="alert" data-testid="github.accounts.release-not-moved">
+          {t('identities.release-not-moved', { count: String(notMoved) })}
+        </p>
+      )}
       {failed !== null && open?.kind !== 'remove' && (
         <p role="alert" data-testid="github.accounts.failed">
           {t('identities.failed', { reason: reason(failed) })}

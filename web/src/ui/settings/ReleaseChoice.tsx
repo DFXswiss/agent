@@ -76,6 +76,13 @@ export function ReleaseChoice({
   const releasable = useReleasable();
   const shown = [...new Set([...releasable.keys(), ...wgs])];
   const [chosen, setChosen] = useState<readonly string[]>(wgs);
+  // a release changed elsewhere (another device, "make primary", ADR-636) shows its own boxes once it is read again
+  const read = wgs.join(' ');
+  const [shownRead, setShownRead] = useState(read);
+  if (shownRead !== read) {
+    setShownRead(read);
+    setChosen(wgs);
+  }
   const [state, setState] = useState<{ readonly kind: 'idle' | 'saving' | 'saved' } | { kind: 'error'; code: string }>({
     kind: 'idle',
   });

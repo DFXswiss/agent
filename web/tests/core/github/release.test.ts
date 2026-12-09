@@ -5,7 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { bodyJson, parseJson } from '../../../src/core/encoding/json';
 import { newHeader, openCredential, sealCredential } from '../../../src/core/crypto/credential';
 import type { Sealed } from '../../../src/core/crypto/signed';
-import { MAX_GITHUB_WGS, moveGithubRelease, releaseGithub, releaseOf } from '../../../src/core/github/release';
+import {
+  MAX_GITHUB_WGS,
+  moveGithubRelease,
+  ReleaseNotMoved,
+  releaseGithub,
+  releaseOf,
+} from '../../../src/core/github/release';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor } from '../log/world';
@@ -148,6 +154,31 @@ describe('moveGithubRelease', () => {
     });
     expect(demoted).toEqual(BODY); // a demoted record keeps no release (Review 2 at 7096cef)
     expect(await opened(t, hub)).toEqual({ ...BODY, login: 'octo-two', use: { wgs: [t.wg] } });
+  });
+
+  it('names the workgroups when the release cannot be given to the new primary record', async () => {
+    const { t, hub, device } = await world();
+    await releaseGithub(t.context, [t.wg]);
+    const moved = moveGithubRelease(t.context, OTHER, async () => {
+      hub.stored = await seal(t, device, { ...BODY, login: 'octo-two' }, 7);
+      hub.failPut = [new HubError('forbidden', 403)];
+    });
+    await expect(moved).rejects.toBeInstanceOf(ReleaseNotMoved);
+    await expect(moved).rejects.toMatchObject({ code: 'github_release_not_moved', wgs: [t.wg] });
+  });
+
+  it('promotes nothing when the key of the primary record cannot be read for a fault of the hub', async () => {
+    const { t } = await world();
+    await releaseGithub(t.context, [t.wg]);
+    t.client.on('GET /v1/wraps', () => {
+      throw new HubError('unavailable', 503);
+    });
+    let promoted = 0;
+    const promote = async (): Promise<void> => {
+      promoted += 1;
+    };
+    await expect(moveGithubRelease(t.context, OTHER, promote)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(promoted).toBe(0);
   });
 
   it('gives the release back to the record that stays primary when the promotion is refused', async () => {

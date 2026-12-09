@@ -14,6 +14,7 @@ import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { newHeader, sealCredential } from '../crypto/credential';
 import { listOwnKeys } from '../credentials/records';
+import { CryptoError } from '../crypto/errors';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isUuid7 } from '../encoding/ids';
@@ -84,10 +85,22 @@ export async function releaseGithub(context: RequestsContext, wgs: readonly stri
 
 const NOTHING = { id: null, wgs: [] } as const;
 
+/** The mark moved, but the release could not be given to the new primary record: the connection is released to no
+ *  workgroup now, and `wgs` names the workgroups to release it to again (the agent tool's `github_release_not_moved`). */
+export class ReleaseNotMoved extends RequestError {
+  readonly wgs: readonly string[];
+
+  constructor(wgs: readonly string[]) {
+    super('github_release_not_moved');
+    this.wgs = wgs;
+  }
+}
+
 /** The record ID of the primary `github` record and its release; none of either when there is none or it does not
- *  open (nothing of it can be read, carried or taken off). Any other failure of the hub fails the call, as the agent
- *  tool's `creds.github_release`: a "make primary" that could not read the release never leaves it on the demoted
- *  record. */
+ *  open on this device (a refusal of its checks or of its cryptography: nothing of it can be read, carried or taken
+ *  off). Any other failure - of the hub, also while the record's key is read, or of the network - fails the call, as
+ *  the agent tool's `creds.github_release`: a "make primary" that could not read the release never leaves it on the
+ *  demoted record. */
 async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; wgs: readonly string[] }> {
   let answer: unknown;
   try {
@@ -99,8 +112,9 @@ async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; 
   try {
     const { header, body } = await openGithubBody(context, isRecord(answer) ? answer.record : null);
     return { id: header.id, wgs: body.use?.wgs ?? [] };
-  } catch {
-    return NOTHING;
+  } catch (error) {
+    if (error instanceof RequestError || error instanceof CryptoError) return NOTHING;
+    throw error;
   }
 }
 
@@ -109,7 +123,8 @@ async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; 
  * of the agent tool's `creds.move_github_release`): it is taken off the record that stops being primary first and
  * given to the new primary record afterwards, so a demoted record never keeps a release it no longer shows - made
  * primary again, it would release every own account once more. A refused `promote` gives the release back to the record
- * that stays primary; a failure after it leaves less released, never more.
+ * that stays primary; a release that cannot be given afterwards is `ReleaseNotMoved` with its workgroups (less released,
+ * never more). A primary record this device cannot open has no release to move: it keeps its `use` (ADR-636, Rollout).
  */
 export async function moveGithubRelease(
   context: RequestsContext,
@@ -128,5 +143,9 @@ export async function moveGithubRelease(
     await releaseGithub(context, wgs);
     throw error;
   }
-  await releaseGithub(context, wgs);
+  try {
+    await releaseGithub(context, wgs);
+  } catch {
+    throw new ReleaseNotMoved(wgs);
+  }
 }

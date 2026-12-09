@@ -380,7 +380,8 @@ def move_github_release(account: Account, identity: str, promote: Callable[[], o
     mark (KONZEPT E-70 point 1B, ADR-636): it is taken off the record that stops being primary first and given to the
     new primary record afterwards, so a demoted record never keeps a release it no longer shows - made primary again,
     it would release every own account once more without a new release. A refused `promote` gives the release back
-    to the record that stays primary; a failure after it leaves less released, never more."""
+    to the record that stays primary; a failure after it leaves less released, never more. A primary record this tool
+    cannot open has no release to move and keeps its `use` (the limit ADR-636 states under Rollout)."""
     current, wgs = github_release(account)
     if not wgs or current == identity:
         promote()
