@@ -9,7 +9,8 @@ success or a refusal on the merits with a `next` step; never `invalid_argument` 
 `request_invalid` (the hub refuses what the tool sent) or `internal` (a crash). `recover` gets the recovery code of
 an agent alone registered for it. The examples that cannot run here
 stand in `EXCEPTIONS` with their reason; every entry names a command that exists, and the commands that change or
-end the account run last (`LAST`).
+end the account run last (`LAST`). An example that renames what later examples name is undone right after it
+(`RESTORE`). The hub's limit of an agent is lifted, so no example is only refused with `429 rate_limited`.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.http import limits
 from agent_platform import cli, creds, lookup
 from agent_runner.crypto.ids import uuid7
 from tests.platform.tool.conftest import Tool, make_tool
@@ -47,11 +49,17 @@ EXCEPTIONS = {
     "passkey add": "opens the user's browser for the new passkey (test_security)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
+    "optimize adopt": "takes the output of an analysis task's session, which only a runner writes (test_optimize)",
 }
 # Commands that change the account for the ones after them: run in this order at the end.
-LAST = ("task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
+LAST = ("task view delete", "task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
+# Commands whose example changes what the examples after it name: the example that puts it back, run right after it.
+RESTORE = {
+    "task view rename": 'agent-platform task view rename --org <org_id> --view "Security list" --name Security',
+}
 REFUSED = {"invalid_argument", "internal"}
-HUB_REFUSED = {"request_invalid", "invalid_argument", "internal"}
+# `rate_limited`: the example did not run (the test lifts the agent's limit, so it never is a refusal on the merits)
+HUB_REFUSED = {"request_invalid", "invalid_argument", "internal", "rate_limited"}
 PLACEHOLDER = re.compile(r"<[^<>]*>|\$[A-Z]+|…|https://agent\.dfx\.swiss")
 STDIN_TEXT = "An example text kor67."
 
@@ -116,6 +124,7 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     found = commands()
     assert set(EXCEPTIONS) <= set(found)
     assert set(LAST) <= set(found) - set(EXCEPTIONS)
+    assert set(RESTORE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert all(example.startswith(("agent-platform ", "printf '%s' ")) for example in found.values())
     assert variants("agent-platform task list --wg <wg_id> [--state open|closed]") == [
         "agent-platform task list --wg <wg_id> --state open",
@@ -199,6 +208,9 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
 def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
     # a device request the device double never answers (`credentials check`) waits one second, not its default 60
     monkeypatch.setattr(creds, "DEFAULT_WAIT_S", 1)
+    # every example runs: the examples of one agent outgrow its limit of 600 requests a minute (`limits.PER_MINUTE`),
+    # and on a fast run the later ones were only refused with `429 rate_limited` instead of running
+    monkeypatch.setitem(limits.PER_MINUTE, "agent", 10**9)
     values, ada = account(real)
     found = commands()
     order = [name for name in found if name not in EXCEPTIONS and name not in LAST] + list(LAST)
@@ -211,4 +223,6 @@ def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pyt
             code, document = ada.run(*argv, stdin=stdin)
             if not acceptable(code, document):
                 failures.append(f"{example}\n    -> {document}")
+        if name in RESTORE:
+            run_ok(ada, *split(RESTORE[name], values)[0])
     assert not failures, "\n".join(failures)
