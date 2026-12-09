@@ -26,12 +26,15 @@ between Telegram's answer and storing `parts_sent` sends that one part again at 
 idempotency key). The drafts are read newest first until a message that is settled for every chat it is due to.
 
 **High-water mark.** A pass that ends with every message it read settled for every chat it is due to keeps, in this
-daemon's memory per owner and session, the time its read started (`Mark`, the host's clock, which the device's own
-database that stamps the drafts' `created_at` shares) and the linked chats it served. While no row of a linked chat
-is open and the chats are the same, the next pass reads only the drafts written since that time less `MARGIN` (a
-writer's transaction that started before the read and committed after it), so a pass without new output decrypts no
-draft; an open row, another chat or another link time, and every pass that does not end that way, read from the
-session's start or the first link again. A restart forgets the marks.
+daemon's memory per owner and session, the outbox position taken right before its read (`Mark`: the highest
+`origin_seq` and the numbering, `sync.outbox.position`) and the linked chats it served. While no row of a linked chat
+is open, the chats are the same and the numbering has not changed, the next pass reads only the numbered drafts above
+that `origin_seq` and the drafts waiting in scope queues: an item gets its number under the outbox lock its writer
+holds until the commit, so every draft committed after the position - also one whose transaction began long before,
+whose `created_at` is that start - has a higher number, and a queued draft is read whatever its ID. So a pass without
+new output decrypts no numbered draft, and none committed later is skipped. A renumbering (`hold`, `realign`, ...)
+changes the numbering; then, as after an open row, another chat or another link time, and after every pass that does
+not end that way, the read starts at the session's start or the first link again. A restart forgets the marks.
 
 **Gaps.** A draft lives one hour after the hub took it (`sync.outbox.prune`). A pending row of a linked chat whose
 message is no longer among the drafts (the read went on to the oldest draft without finding it) is marked `failed`,
@@ -66,7 +69,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents.results import BATCH, MARGIN
 from agent_runner.sync.backoff import Backoff
-from agent_runner.sync.outbox import event_drafts
+from agent_runner.sync.outbox import event_drafts, position
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, inbound, store, texts
 from agent_runner.telegram.bot import Account, Revoked
@@ -106,10 +109,11 @@ async def _settled(conn: Any, session_id: str, message: Message, chats: tuple[Ac
 
 @dataclass(frozen=True)
 class Mark:
-    """A high-water mark (module docstring): when the read of a pass that settled everything started, and for which
-    linked chats `(chat_id, linked_at)`."""
+    """A high-water mark (module docstring): the outbox position (`seq`, `numbering`) taken right before the read of a
+    pass that settled everything, and for which linked chats `(chat_id, linked_at)`."""
 
-    at: datetime
+    seq: int
+    numbering: int
     chats: frozenset[tuple[int, str]]
 
 
@@ -129,11 +133,13 @@ def _marks(context: Any) -> dict[tuple[str, str], Mark]:
 @dataclass(frozen=True)
 class Due:
     """What a pass has to do: the messages still due to a chat (oldest first), the open rows `(message_id,
-    chat_id)` of linked chats whose draft is gone, and when the read started (the time of a new `Mark`)."""
+    chat_id)` of linked chats whose draft is gone, and the outbox position taken before the read (`seq`, `numbering`:
+    those of a new `Mark`)."""
 
     messages: list[Message]
     gone: frozenset[tuple[str, int]]
-    started: datetime
+    seq: int
+    numbering: int
 
 
 def _output(draft: dict[str, Any], session_id: str) -> Message | None:
@@ -153,20 +159,22 @@ async def pending(
     """The messages of the session that are still due to a chat, oldest first, and the open rows whose draft is gone
     (module docstring). The drafts are read newest first until a message that is settled for every chat it is due to,
     but on to the oldest draft while an open row's message was not seen: only a complete read proves a draft gone.
-    `mark` (the high-water mark of the last pass) starts the read later while no row is open and the chats are the
-    same."""
+    `mark` (the high-water mark of the last pass) reads only the numbered drafts above its position while no row is
+    open, the chats are the same and the numbering has not changed."""
     linked = {account.chat_id for account in chats}
-    started = datetime.now(UTC)  # before the read: a draft written after it is newer than the mark less `MARGIN`
     async with session(context.pool) as conn:
         unseen = {row for row in await store.open_out(conn, current.id) if row[1] in linked}
+        # before the read: every draft committed after it has a higher number (module docstring)
+        seq, numbering = await position(conn)
     found: list[Message] = []
     since = max(current.created_at, datetime.fromisoformat(min(a.linked_at for a in chats))) - MARGIN
-    if mark is not None and not unseen and mark.chats == _chats(chats):
-        since = max(since, mark.at - MARGIN)
+    after = None
+    if mark is not None and not unseen and mark.chats == _chats(chats) and mark.numbering == numbering:
+        after = mark.seq
     async with (
         session(context.pool) as conn,
         session(context.pool) as rows,
-        aclosing(event_drafts(conn, storage_key, since, BATCH)) as drafts,
+        aclosing(event_drafts(conn, storage_key, since, BATCH, after)) as drafts,
     ):
         async for draft in drafts:
             message = _output(draft, current.id)
@@ -179,7 +187,7 @@ async def pending(
                 continue
             found.append(message)
     found.reverse()
-    return Due(found, frozenset(unseen), started)
+    return Due(found, frozenset(unseen), seq, numbering)
 
 
 async def _gaps(
@@ -336,5 +344,5 @@ async def _mirror(
             if outcome == RETRY:
                 waiting.add(account.chat_id)
     if not waiting:  # every message read is settled for every chat it is due to
-        marks[(owner, current.id)] = Mark(due.started, _chats(chats))
+        marks[(owner, current.id)] = Mark(due.seq, due.numbering, _chats(chats))
     return every

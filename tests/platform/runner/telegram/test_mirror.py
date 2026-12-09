@@ -17,6 +17,7 @@ import pytest
 
 from agent_runner.credentials import cache
 from agent_runner.sync import outbox
+from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, bridge, inbound, mirror, store, texts
 from agent_runner.telegram.bot import Revoked
 from agent_runner.telegram.client import TelegramClient, split_text
@@ -87,6 +88,9 @@ def test_every_assistant_text_once_in_order_without_tool_output(
         assert rig.bot.sent == [(CHAT, "first"), (CHAT, parts[0]), (CHAT, parts[1])]  # the second chat: linked later
         assert await out(rig) == {("m1", CHAT): (store.SENT, 1, 0), ("m2", CHAT): (store.SENT, 2, 0)}
         assert await once(rig) == 2.0  # nothing twice
+        assert len(rig.bot.sent) == 3
+        mirror._marks(rig.context).clear()  # a restart forgets the marks: read from the start, still nothing twice
+        assert await once(rig) == 2.0
         assert len(rig.bot.sent) == 3
         await rig.output("an answer to a prompt of the web", "m4", ts="2026-11-25T12:00:00.000Z")
         await rig.output("a report the orchestrator writes by itself", "m5", ts="2026-11-25T12:01:00.000Z")
@@ -471,8 +475,15 @@ def test_only_the_record_get_me_confirmed_sends(store_dsn: str, monkeypatch: pyt
 CHAT_SESSION = "0193000c-0000-7000-8000-0000000000ee"
 
 
-async def older_drafts(rig: Rig) -> None:
-    """The drafts written so far were written ten minutes ago (well before a pass's mark less `MARGIN`)."""
+async def older_drafts(rig: Rig, newest: bool = False) -> None:
+    """The drafts written so far (with `newest` only the newest numbered one) carry a `created_at` ten minutes back, as
+    a writer's transaction that began that long before its commit stamps them: the mark does not go by that time."""
+    if newest:
+        await rig.rows(
+            "UPDATE runner.outbox SET created_at = created_at - interval '10 minutes'"
+            " WHERE origin_seq = (SELECT MAX(origin_seq) FROM runner.outbox) RETURNING 1"
+        )
+        return
     for table in ("runner.outbox", "runner.outbox_held"):
         await rig.rows(f"UPDATE {table} SET created_at = created_at - interval '10 minutes' RETURNING 1")
 
@@ -482,8 +493,10 @@ def counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     opened: list[str] = []
     real = outbox.event_drafts
 
-    async def drafts(conn: Any, storage_key: bytes, since: Any, batch: int = 256) -> AsyncGenerator[dict[str, Any]]:
-        async with aclosing(real(conn, storage_key, since, batch)) as found:
+    async def drafts(
+        conn: Any, storage_key: bytes, since: Any, batch: int = 256, after: int | None = None
+    ) -> AsyncGenerator[dict[str, Any]]:
+        async with aclosing(real(conn, storage_key, since, batch, after)) as found:
             async for draft in found:
                 opened.append(str(draft["header"]["kind"]))
                 yield draft
@@ -493,8 +506,9 @@ def counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def test_a_pass_without_new_output_decrypts_no_draft(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The high-water mark: after a pass that settled everything, the next pass reads only the drafts written since its
-    read started (less `MARGIN`) - with no new output it decrypts none - and a new message is read alone."""
+    """The high-water mark: after a pass that settled everything, the next pass reads only the numbered drafts above
+    the outbox position taken before its read - with no new output it decrypts none - and a new message is read
+    alone."""
     opened = counted(monkeypatch)
 
     async def body(rig: Rig) -> None:
@@ -514,6 +528,55 @@ def test_a_pass_without_new_output_decrypts_no_draft(store_dsn: str, monkeypatch
         assert await once(rig) == 2.0
         assert opened == ["session.output"]  # only the new one
         assert rig.bot.sent[2:] == [(CHAT, "third")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_draft_committed_after_the_mark_is_mirrored_whatever_its_created_at(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer's transaction that began before the last pass read and committed after it stamps its draft with that
+    start (`created_at`, here ten minutes back): its number is above the mark all the same, so the next pass reads and
+    sends it - a time mark (less `MARGIN`) would skip it for good."""
+    opened = counted(monkeypatch)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        assert await once(rig) == 2.0
+        assert (ALICE, MAIN) in mirror._marks(rig.context)
+        await rig.output("late", "m2", ts="2026-11-25T10:01:00.000Z")
+        await older_drafts(rig, newest=True)
+        opened.clear()
+        assert await once(rig) == 2.0
+        assert opened == ["session.output"]
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, "late")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_renumbering_reads_from_the_start_again(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A renumbering of the outbox (`hold` moves drafts into a scope queue and closes the gap below) may give a draft
+    the mirror never read a number at or below the mark: the numbering changed, so the next pass reads from the start
+    again (and the queued drafts, whose IDs do not follow the commits, at every pass)."""
+    opened = counted(monkeypatch)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        assert await once(rig) == 2.0
+        mark = mirror._marks(rig.context)[(ALICE, MAIN)]
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        rows = await rig.rows("SELECT MIN(origin_seq) FROM runner.outbox WHERE item_kind = 'event'")
+        sync = runtime(rig.context)
+        assert sync is not None
+        async with rig.env.pool.connection() as conn, conn.transaction():
+            await outbox.hold(conn, sync.storage_key, int(rows[0][0]))
+            assert (await outbox.position(conn))[1] == mark.numbering + 1
+        opened.clear()
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, "second")]
+        assert opened.count("session.output") == 2  # read from the start again: the settled one too
 
     run(store_dsn, monkeypatch, body)
 

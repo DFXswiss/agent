@@ -426,7 +426,10 @@ class GuestEnv:
 
 
 class Deliverer:
-    """The delivery's parts: its env, the resumer and the session lock."""
+    """The delivery's parts: its env, the resumer (its outcome: `resumed`, `retry` or a failure reason; `resumed_state`
+    the session's state after it, as `prompts.resume` leaves a `retry` after the guest call `resuming`), the session
+    lock and the backoff (`backoff` records a session and `backing_off` holds it until the test clears `waiting`, the
+    time `Deliverer.not_before` of `prompts.deliver` names)."""
 
     def __init__(self, env: GuestEnv, rig: Rig, outcome: str = "resumed", resumed_state: str | None = None) -> None:
         self.env = env
@@ -436,9 +439,18 @@ class Deliverer:
         self.resumed_state = resumed_state
         self.resumed: list[str] = []
         self.locks: dict[str, asyncio.Lock] = {}
+        self.backoffs: list[str] = []
+        self.waiting: set[str] = set()
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
+
+    def backoff(self, session_id: str) -> None:
+        self.backoffs.append(session_id)
+        self.waiting.add(session_id)
+
+    def backing_off(self, session_id: str) -> bool:
+        return session_id in self.waiting
 
     async def resume(self, session: Any) -> str:
         self.resumed.append(session.id)

@@ -381,8 +381,10 @@ def test_a_paused_orchestrator_is_resumed_and_a_starting_one_awaited(
         assert delivery.resumed == [MAIN]
         assert "resume owner=" in rig.env.log()
         assert "outcome=resumed" in rig.env.log()
-        assert await poll(rig) == bridge.HOLD_S  # resuming: kept, not resumed twice
+        # resuming after a resume that went through (its agent is starting): kept, not resumed twice
+        assert await poll(rig) == bridge.HOLD_S
         assert delivery.resumed == [MAIN]
+        assert delivery.backoffs == []
         await rig.state(MAIN, "idle")
         guest(rig, monkeypatch, vm=False)
         assert await poll(rig) == bridge.HOLD_S
@@ -392,6 +394,33 @@ def test_a_paused_orchestrator_is_resumed_and_a_starting_one_awaited(
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "wake up")]
         assert (await updates(rig))[1][:2] == (store.ACCEPTED, 4)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_resume_that_answers_retry_is_tried_again_after_its_backoff(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`prompts.resume` answers `retry` after the guest call (an unreachable guest) and leaves the session `resuming`:
+    the bridge backs off as `prompts.deliver` does (`Deliverer.backoff`), resumes nothing while the backoff runs, and a
+    later pass resumes the `resuming` session again; once a resume went through it is not resumed again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="suspended")
+        delivery = guest(rig, monkeypatch, outcome="retry", resumed_state="resuming")
+        rig.bot.updates = [message(1, "wake up")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert (delivery.resumed, delivery.backoffs) == ([MAIN], [MAIN])
+        assert "outcome=retry" in rig.env.log()
+        assert await poll(rig) == bridge.HOLD_S  # the backoff runs: nothing is resumed
+        assert delivery.resumed == [MAIN]
+        delivery.waiting.clear()  # the backoff ran out
+        delivery.outcome = "resumed"
+        assert await poll(rig) == bridge.HOLD_S  # `resuming`, left so by the bridge's own `retry`: resumed again
+        assert (delivery.resumed, delivery.backoffs) == ([MAIN, MAIN], [MAIN])
+        assert await poll(rig) == bridge.HOLD_S  # still `resuming`, but that resume went through
+        assert delivery.resumed == [MAIN, MAIN]
+        assert (await updates(rig))[1][:2] == (store.HELD, 4)
 
     run(store_dsn, monkeypatch, body)
 

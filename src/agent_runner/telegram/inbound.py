@@ -31,9 +31,10 @@ offers it again):
 
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
   on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
-  text, nothing is started. Paused (`suspended`): resumed by the existing path (`prompts.resume` under the delivery's
-  lock, as `modes.drivers` wakes a session; read again under that lock, resumed only while still `suspended` and not
-  `pause.deferred`) and kept. Starting or resuming, or running while its orchestrator's keys are
+  text, nothing is started. Paused (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
+  delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
+  `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only after the bridge's own resume
+  answered `retry`, `_resume`) and kept. Starting, or running while its orchestrator's keys are
   not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
   change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
   with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
@@ -73,7 +74,7 @@ import hmac
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from agent_runner.billing import pause
 from agent_runner.crypto.ids import uuid7
@@ -81,8 +82,8 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs.db import session
-from agent_runner.prompts.deliver import Deliverer, deliverer_for
-from agent_runner.prompts.resume import vm_running
+from agent_runner.prompts.deliver import RESUMABLE, Deliverer, deliverer_for
+from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
@@ -112,6 +113,9 @@ GUEST = guest_features.Change("ADR-706")
 (`contract_changes/ADR-706.json`): an older golden gets no Telegram text."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
+RETRYING = "telegram_retrying"
+"""The attribute of the daemon's context that holds the sessions whose last resume by the bridge answered `retry`
+(`_resume`)."""
 
 
 @dataclass(frozen=True)
@@ -374,10 +378,9 @@ async def _not_ready(
 ) -> bool | None:
     """The outcome for a session that cannot take the prompt now (paused, starting, not relaying), else None.
 
-    A paused session is resumed as `prompts.deliver` resumes one: under the delivery's lock, with the session read
-    again inside it (a delivery or a wake may have resumed it since `current` was read: no second resume), and never
-    while its organization's credit is used up (`pause.deferred`: it stays paused and the update is kept)."""
-    if current.state == "suspended":
+    A paused session (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept
+    meanwhile."""
+    if current.state in RESUMABLE:
         await _resume(item, deliverer)
         return await _hold(item)
     if current.state not in RUNNING or pairing is None:  # starting: its orchestrator's keys are not registered yet
@@ -387,16 +390,40 @@ async def _not_ready(
     return None
 
 
+def _retrying(context: Any) -> set[str]:
+    """The sessions whose last resume by the bridge answered `retry` (`RETRYING`), in this daemon's memory."""
+    found = getattr(context, RETRYING, None)
+    if not isinstance(found, set):
+        found = set()
+        setattr(context, RETRYING, found)
+    return cast(set[str], found)
+
+
 async def _resume(item: _Item, deliverer: Deliverer) -> None:
-    """Resume the paused session under the delivery's lock (`_not_ready`): only while it is still `suspended` there and
-    its organization's credit is not used up (`pause.deferred`, as `prompts.deliver` resumes and wakes)."""
+    """Resume the paused session as `prompts.deliver` resumes one: not while its backoff runs (`backing_off`), under
+    the delivery's lock with the session read again there (a delivery or a wake may have resumed it since: no second
+    resume), only while it is still `deliver.RESUMABLE` and `pause.deferred` does not hold it (its organization's credit
+    is used up or a model pause holds it: it stays paused). A resume that answers `retry` leaves the session
+    `resuming` (`prompts.resume`) and backs off (`Deliverer.backoff`); a later pass resumes it again once the backoff
+    ran out. A `resuming` session this bridge did not leave so (`RETRYING`) is not resumed: another path resumed it,
+    or its agent is still starting after a resume that went through."""
     session_id = item.poll.session_id
+    if deliverer.backing_off(session_id):
+        return
+    retrying = _retrying(item.context)
     async with deliverer.lock(session_id):
         async with deliverer.env.transaction() as conn:
             latest = await records.get(conn, session_id)
-        if latest is None or latest.state != "suspended" or pause.deferred(deliverer.env, latest):
+        if latest is None or latest.state not in RESUMABLE or pause.deferred(deliverer.env, latest):
+            return
+        if latest.state == "resuming" and session_id not in retrying:
             return
         outcome = await deliverer.resumer.resume(latest)
+        if outcome == RETRY:
+            retrying.add(session_id)
+            deliverer.backoff(session_id)
+        else:
+            retrying.discard(session_id)
     log_line(item.context, f"resume owner={item.owner} session_id={session_id} outcome={outcome}")
 
 

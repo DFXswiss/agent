@@ -3724,11 +3724,13 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      it.
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
      or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
-     bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing
-     path (`prompts.resume` under the delivery's lock, with the session read again under that lock: resumed only while
-     it is still `suspended` there, never a second time after a delivery or a wake resumed it, and never while
-     `billing.pause.deferred` holds it - its organization's credit used up or a model pause, as a prompt delivery and a
-     wake, §6.3: it stays paused) and the update `held`; starting or resuming, running while its
+     bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` after a
+     resume of the bridge that answered `retry`) → resumed by the existing path (`prompts.resume` under the delivery's
+     lock, with the session read again under that lock: resumed only while it is still resumable there
+     (`deliver.RESUMABLE`), never a second time after a delivery or a wake resumed it, never while its backoff after a
+     `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
+     it - its organization's credit used up or a model pause, as a prompt delivery and a wake, §6.3: it stays paused)
+     and the update `held`; starting or resuming (after a resume that went through), running while its
      orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
      `guest_features.Change("ADR-706")`) → `held`; running → the
      update is stored `delivering` with its event ID and handed to the guest (`POST
@@ -3772,9 +3774,13 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    gap text goes; while the pause holds they stay `pending`, and a `429` on the gap text puts them back to `pending` as
    they were. The text is read at send time from the session's local event
    drafts (`sync.outbox`), newest first until a message settled for every chat it is due to; after a pass that
-   settled everything it read, the next pass reads only the drafts written since that pass's read started less one
-   minute (`mirror.Mark`, in memory per owner and session), while no row of a linked chat is open and the linked
-   chats are the same, so a pass without new output decrypts no draft. `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
+   settled everything it read, the next pass reads only the numbered drafts above the outbox position taken before
+   that pass's read (`sync.outbox.position`: the highest `origin_seq`, which a later commit always exceeds - its
+   writer numbers it under the outbox lock it holds until the commit, also when its transaction began long before -,
+   and the numbering, which every renumbering counts up) and the drafts waiting in scope queues (`mirror.Mark`, in
+   memory per owner and session), while no row of a linked chat is open, the linked chats are the same and the
+   numbering has not changed, so a pass without new output decrypts no numbered draft and none committed later is
+   skipped. `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
    one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged.
    `telegram_out` holds only the message ID, the chat, the state and how many parts went out (stored after each
    part: a part whose sending was stored is never sent again; a crash between Telegram's answer and storing it sends

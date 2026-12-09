@@ -275,11 +275,17 @@ class Deliverer:
     def line(self, text: str) -> None:
         self.env.log(f"runner.prompts {text}")
 
-    def _backoff(self, session_id: str) -> None:
+    def backoff(self, session_id: str) -> None:
+        """The session's next resume or hand-over waits (`not_before`), twice as long as the last time; also after a
+        resume of the Telegram bridge that answered `retry` (`telegram.inbound`)."""
         delay = self.delays.get(session_id, BACKOFF_MIN_S / 2) * 2
         delay = min(max(delay, BACKOFF_MIN_S), BACKOFF_MAX_S)
         self.delays[session_id] = delay
         self.not_before[session_id] = self.env.clock() + delay
+
+    def backing_off(self, session_id: str) -> bool:
+        """The session waits for its backoff (`backoff`): nothing resumes it or hands it a prompt yet."""
+        return self.env.clock() < self.not_before.get(session_id, 0.0)
 
     def _settled(self, session_id: str) -> None:
         self.delays.pop(session_id, None)
@@ -571,7 +577,7 @@ class Deliverer:
 
     async def advance(self, session_id: str) -> None:
         """Hand the session's next prompt to the guest when its state allows it (see the module docstring)."""
-        if self.env.clock() < self.not_before.get(session_id, 0.0):
+        if self.backing_off(session_id):
             return
         lock = self.lock(session_id)
         # a holder of the lock (the branch keeper) stops at its next safe point; counted, so a second `advance` waiting
@@ -738,7 +744,7 @@ class Deliverer:
         if outcome != RESUMED:
             # `retry`: backoff; `ended`: stopped meanwhile; a failure reason: the session failed
             if outcome == "retry":
-                self._backoff(session.id)
+                self.backoff(session.id)
             return
         async with self.env.transaction() as conn:
             resumed = await records.get(conn, session.id)
@@ -783,7 +789,7 @@ class Deliverer:
         row = await vm_running(env, session)
         if row is None:
             self.line(f"vm_not_running session_id={session.id}")
-            self._backoff(session.id)
+            self.backoff(session.id)
             return
         if not await self._hand_over(session, head, row, opened, line):
             return
@@ -820,7 +826,7 @@ class Deliverer:
             return False
         except (GuestError, RunnerError) as exc:
             self.line(f"send_retry session_id={session.id} event_id={head.event_id} code={exc.code}")
-            self._backoff(session.id)
+            self.backoff(session.id)
             return False
         return True
 
@@ -892,7 +898,7 @@ class Deliverer:
                 await queue.set_state(conn, event_id, "typed", expected=("registered",), session_id=sid)
             elif error == "not_found":
                 await queue.set_state(conn, event_id, "pending", expected=("registered",), session_id=sid)
-                self._backoff(sid)
+                self.backoff(sid)
             else:
                 await self._refuse(conn, session, event_id, GUEST_REFUSED, ("registered",))
         self.line(f"guest_refused session_id={session.id} event_id={head.event_id} error={error}")
