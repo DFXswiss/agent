@@ -92,7 +92,9 @@ def test_valid_queries_pass(params: dict[str, Any]) -> None:
         ({"query": "q", "start": HOUR_AGO, "end": "2026-02-30T10:00:00.000Z"}, ["/params/end"]),
         ({"query": "q", "start": JUST_NOW, "end": HOUR_AGO}, ["/params/end"]),
         ({"query": "q", "start": JUST_NOW, "end": JUST_NOW}, ["/params/end"]),
-        ({"query": "q", "start": HOUR_AGO, "end": _text(NOW + timedelta(minutes=5))}, ["/params/end"]),
+        # far enough ahead that it stays ahead however late in a slow run the check reads the clock (`NOW` is the
+        # module's import time)
+        ({"query": "q", "start": HOUR_AGO, "end": _text(NOW + timedelta(hours=2))}, ["/params/end"]),
         (
             {"query": "q", "start": _text(NOW - timedelta(hours=25)), "end": JUST_NOW},
             ["/params/end", "/params/start"],
