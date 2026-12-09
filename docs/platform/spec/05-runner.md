@@ -3611,6 +3611,7 @@ of any other session is answered `refused` and logged (`relay_refused`).
 | `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-320 §4) |
 | `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle; only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged |
 | `POST /v1/sessions/{id}/orchestrator/telegram` | `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`); the tool's refusals as in §17.8 item 3 (ADR-706) |
+| `POST /v1/sessions/{id}/orchestrator/telegram/voice` | `{audio, prompt_id}` → `{event_id, scope_seq, session_id}`: a voice message of a linked Telegram account (`audio` its OGG/Opus bytes as b64u, at most 20 MiB; body at most 28 MiB, `VOICE_MAX_BODY`); the session checked as for `.../telegram`, the audio transcribed offline in a sandboxed transient unit of its own (`agent_guest.transcribe`: whisper.cpp with the model `small`, a dynamic user, no network, no swap; at most 10 minutes of audio and 420 s), then the fixed first line and the transcript handed to the tool exactly as a text of `.../telegram`, with its answers and refusals; audio that is no base64url `request_invalid` (`/audio`); no transcript `request_invalid` with the cause `untranscribable`, audio longer than 10 minutes `voice_too_long` (nothing was sent); a hand-over of the same `prompt_id` that still runs `state_conflict` with the cause `voice_in_progress` (nothing transcribed); audio and transcript never logged or journaled (ADR-835; `03-api.md` §7.1) |
 
 ### 17.4 The account `agent-orch` in the guest
 
@@ -3797,7 +3798,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (`token_revoked`), every other failure of the download keeps the update without an unknown outcome. The guest's
      `request_invalid` with the cause `untranscribable` or `voice_too_long` gets that fixed text (nothing was sent);
      `state_conflict` with the cause `voice_in_progress` (a former hand-over of it still runs in the guest) keeps the
-     update; every other answer is that of a text. A document, a photo or an audio file of a linked account gets the
+     update with an unknown outcome and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s;
+     the poller waits that long), for `inbound.VOICE_HOLD_MAX_S` from the first such refusal (the guest link's
+     `VOICE_TIMEOUT_S` and one more wait), outside `MAX_HOLDS`, then "may not have arrived"; the waits live in the
+     daemon's memory, so after a restart such an update is held like any other. A download is bounded as a whole
+     (`client.DOWNLOAD_MAX_S`, 180 s; `unreachable` beyond it) and asks for the bytes as stored (`Accept-Encoding:
+     identity`). Every other answer is that of a text. A document, a photo or an audio file of a linked account gets the
      fixed text that files are not accepted yet (the sealed upload waits for the owner's decision D-835-2). A sticker,
      an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
      account gets the fixed text that only text and voice messages reach the orchestrator; a service message in

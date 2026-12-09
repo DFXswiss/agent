@@ -106,7 +106,14 @@ against ADR-538 §4a / P7). The options before the owner:
   8 (`orchestrator.TRANSCRIPTS_MAX`, the oldest dropped first), and drops it once the prompt went out or never will
   (`id_conflict`, `request_invalid`); a restart of the control process forgets it. One hand-over of an event ID runs
   at a time: a repeat while it runs is `409 state_conflict` with the cause `voice_in_progress`, which the runner keeps
-  for a later pass, so two transcriptions of one voice message never run at once.
+  for a later pass, so two transcriptions of one voice message never run at once. The runner then waits 30 s
+  (`inbound.VOICE_HOLD_S`) before it downloads and hands the voice message over again, not the 5 s of every other
+  hold, and keeps it for that reason up to the guest link's whole voice timeout and one wait more
+  (`inbound.VOICE_HOLD_MAX_S`) from the first such refusal, outside the 60 passes of every other hold, then sends
+  "may not have arrived": the former hand-over may still send the prompt.
+- Exit 3 of the transcription script means "longer than 10 minutes" and nothing else: whisper-cli 1.9.6 itself exits
+  3 when it cannot find its model or set up its context, so the script ends every child with exit 1 on failure and
+  checks that each length is a whole number before it compares it.
   It is not kept in the runner store: the runner tables hold IDs, offsets, states and counters only, never a text
   (ADR-706 §5, §9), and keeping transcripts at rest on the runner device would widen the E-62 deviation.
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English

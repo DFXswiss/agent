@@ -7,7 +7,8 @@ its input.
 | Path | Content |
 |---|---|
 | `golden.yaml` | Lima template: Lima ≥ 2.3.0, `vz`, aarch64, Ubuntu 24.04 arm64 pinned by URL and digest, no mounts, no containerd, only the control-socket forward, parameter `AGENT_GUEST_CONTROL_TOKEN`, Lima provisioning (slim step, token hand-over) |
-| `versions.json` | Pins: Claude Code version and the sha256 of its npm wrapper and native linux-arm64 tarballs, Node LTS version and tarball sha256, Ubuntu image URL and digest, URL and sha256 of every wheel of the main orchestrator's agent tool (`tool_wheel_<name>_url`, `tool_wheel_<name>_sha256`) |
+| `versions.json` | Pins: Claude Code version and the sha256 of its npm wrapper and native linux-arm64 tarballs, Node LTS version and tarball sha256, Ubuntu image URL and digest, URL and sha256 of every wheel of the main orchestrator's agent tool (`tool_wheel_<name>_url`, `tool_wheel_<name>_sha256`), the whisper.cpp version with the URL and sha256 of its source tarball and of the model `ggml-small.bin` (`whisper_cpp*`, `whisper_model_*`; ADR-835) |
+| `files/usr/local/lib/agent-transcribe/transcribe.sh` | The transcription of a Telegram voice message (ADR-835; below), run by the guest in a transient unit of its own |
 | `provision/10-slim.sh` | Lima system provisioning: slim steps of Spike A, guarded by `/var/lib/agent-golden/slim.done` |
 | `provision/install.sh` | Stage-2 installer (below), guarded by `/var/lib/agent-golden.done` |
 | `files/etc/…`, `files/usr/…` | Installed verbatim (root, 0644, scripts 0755): nftables, systemd units, tmpfiles, the harden script and its sudoers template |
@@ -56,6 +57,23 @@ guest validates against (copied to `/opt/agent-guest/contracts` after the instal
 
 Clones: `limactl start -y --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <clone>`; the runner then removes the
 parameter from the instance configuration on the host (05-runner.md section 3.2).
+
+## The transcription of Telegram voice messages (ADR-835)
+
+The hosted orchestrator's guest transcribes a voice message of a linked Telegram account offline
+(`src/agent_guest/transcribe.py`). The image carries for it, readable by every account:
+
+- `/opt/agent-transcribe/whisper-cli`: whisper.cpp (MIT) of `whisper_cpp` in `versions.json`, built by `install.sh` from
+  its pinned source tarball (`GGML_NATIVE=OFF`, static, only the target `whisper-cli`; the build tools are purged
+  again);
+- `/opt/agent-transcribe/ggml-small.bin`: the multilingual Whisper model `small` (MIT), pinned by URL and sha256;
+- `opusdec` of the Ubuntu package `opus-tools` (BSD), for the OGG/Opus audio;
+- `/usr/local/lib/agent-transcribe/transcribe.sh` (from `files/`, 0755): reads the length from the Ogg data with
+  `/opt/agent-guest/agent_guest/ogg.py`, refuses more than 10 minutes (exit 3, its only use of that code), decodes to
+  16 kHz WAV, checks the length again and prints the transcript.
+
+`install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. The model adds about
+488 MB to the image, the engine about 3 MB.
 
 ## The agent tool of the main orchestrator
 
