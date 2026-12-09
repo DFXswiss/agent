@@ -1,5 +1,4 @@
 {
-  "nav": "Security",
   "title": "Security",
   "intro": "agent.dfx.swiss encrypts your content in this browser before it leaves your device. This page shows which build the server delivered and what the server can and cannot see.",
   "loading": "Loading…",

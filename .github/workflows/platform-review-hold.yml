@@ -1,21 +1,32 @@
-# Release of the pull request CI held for Review 1 (ADR-692). Every workflow named in `CONFIG` of
-# scripts/review_hold.py starts on a pull request with the step `review 1`, which fails until the defect-free Review 1
-# comment of exactly that head exists. Once it exists, this workflow re-runs the held runs of the head: on the comment,
-# and twice an hour for a comment that came while a gate was still deciding or whose release was missed.
+# Release of the heavy pull request CI (ADR-823, amending ADR-692). Every workflow named in `CONFIG` of
+# scripts/review_hold.py starts on a pull request with the job `review 1`, whose step `CI trigger` lets the heavy jobs
+# start only when the pull request carries the label `CI`, is ready for review, or has the defect-free Review 1 comment
+# of exactly that head; otherwise they are skipped. This workflow sets the label `CI` once that Review 1 comment exists
+# and re-runs the held runs of the current head once the trigger is met: on the review comment, when the label `CI` is
+# set or the pull request becomes ready for review, and twice an hour for a trigger whose release was missed.
 #
-# It runs from the default branch with a token that may re-run workflows and checks out the default branch only: no
-# pull request code runs here. A re-run keeps the pull_request event, its read-only token and the privileges of the
-# actor who started the run, also for a fork. The gate holds only while this workflow is active, so disabling it lets
-# every pull request run start at once instead of waiting for a release that never comes.
+# It runs from the default branch with a token that may re-run workflows and set labels and checks out the default
+# branch only: no pull request code runs here. GitHub restricts pull_request_target on public repositories, so the label
+# `CI` and ready for review reach it through the completion of the permissionless signal `platform ci signal`
+# (`workflow_run`, as the guard gets its pull request events); it takes only the head of that run from the event and
+# finds the open pull request of that head through the API. A re-run keeps the pull_request event, its read-only token
+# and the privileges of the actor who started the run, also for a fork. A label or a ready event that this workflow's
+# own token causes starts no workflow run, which is why it re-runs the held runs itself. The gate holds only while this
+# workflow is active, so disabling it lets every pull request run start at once instead of waiting for a release that
+# never comes.
 #
 # Every run of this workflow, also one whose job is skipped, leaves a check run on the default branch's tip, the head of
-# the release pull request. It therefore has no `workflow_run` trigger (the completion of every suite run would add one
-# there) and only the comment, the schedule and a dispatch start it.
+# the release pull request. Its `workflow_run` trigger therefore names only the signal, never a suite (the completion
+# of every suite run would add one there): only the comment, the signal of the label `CI` or of ready for review, the
+# schedule and a dispatch start it.
 name: platform-review-hold
 
 on:
   issue_comment:
     types: [created, edited]
+  workflow_run:
+    workflows: ["platform ci signal"]
+    types: [completed]
   schedule:
     - cron: '7,37 * * * *'
   workflow_dispatch:
@@ -33,15 +44,17 @@ on:
 permissions:
   actions: write
   contents: read
-  issues: read
+  issues: write
   pull-requests: read
 
 jobs:
   release:
-    # Only a review comment on a pull request can release anything; any other comment starts no job.
+    # Only a review comment on a pull request or a signal whose job ran (the label `CI` or ready for review) can release
+    # anything; any other comment, and a signal skipped for another label, starts no job.
     if: >-
-      ${{ github.event_name != 'issue_comment' || (github.event.issue.pull_request
-      && contains(github.event.comment.body, 'A38-REVIEW:v1')) }}
+      ${{ (github.event_name != 'issue_comment' || (github.event.issue.pull_request
+      && contains(github.event.comment.body, 'A38-REVIEW:v1')))
+      && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
     # No concurrency group: a pending run that a newer one replaced would end cancelled, and every run carries the
     # default branch's tip, the head of the release pull request. Two releases of the same head are harmless: the second
     # finds the run already started again (scripts/review_hold.py `_restarted`).
@@ -57,7 +70,7 @@ jobs:
           sparse-checkout: |
             scripts
             src/agent_cli
-      - name: Release the CI held for Review 1
+      - name: Release the CI held for its trigger
         working-directory: .review-hold
         env:
           GH_TOKEN: ${{ github.token }}

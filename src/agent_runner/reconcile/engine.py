@@ -11,8 +11,10 @@ verified platform log: the later steps then do nothing, because nothing is acted
 that raises halts the run as well; the failure is logged by exception type (and closed code) only, and the next
 trigger starts again from step 1. Runs never overlap (`lock`).
 
-Step order numbers are `10 * n` for step n of section 2.2 (state 10, logs 20, wraps 30, assignments 40, sessions
-50, prompts 60, requests/pings/credentials 70, catch-up 80), leaving room in between.
+Step order numbers are `10 * n` for steps 1 to 7 of section 2.2 (state 10, logs 20, wraps 30, assignments 40,
+sessions 50, prompts 60, requests/pings/credentials 70), leaving room in between; step 8 (`telegram`, ADR-706) is 75 and
+step 9 (catch-up) 80. Steps of one order number run by name, so at 75 `model` (`agent_runner.model.reconcile`) runs
+first and `telegram` after it.
 """
 
 from __future__ import annotations

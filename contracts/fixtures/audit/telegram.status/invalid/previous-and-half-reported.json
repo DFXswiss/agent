@@ -1,0 +1,10 @@
+{
+  "state": "mismatch",
+  "refused": 4,
+  "blocked": 0,
+  "claimed": false,
+  "previous_device_id": "01930b6e-5f2a-7c3d-8e4f-0123456789ef",
+  "previous_refused": 4,
+  "previous_blocked": 0,
+  "reported_blocked": 0
+}

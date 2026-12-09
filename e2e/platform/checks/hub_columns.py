@@ -38,7 +38,8 @@ CATEGORIES: dict[str, str] = {
     "credentials": "Credential metadata (owner, owner kind user/org, kind, version, epoch, times, primary mark); "
     "default GitHub identities (record ID) of organizations and workgroups; the App ID and slug of a company record "
     "that holds a GitHub App (ADR-681); the use mirror of a shared Claude "
-    "subscription (organizations, operator pool; ADR-090)",
+    "subscription (organizations, operator pool; ADR-090); the numeric ID of a user's Telegram bot with its state "
+    "code, report time, reporting device and two counters (ADR-706)",
     "settings": "User settings (model access preference, model choice, locale, fallback of the model access)",
     "community": "Community metadata (14-community.md section 2.3, ADR-069): message IDs, authors, sequence numbers, "
     "times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators",
@@ -220,6 +221,8 @@ subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker
   device_id:uuid
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
+telegram_bot_use: credentials | id:uuid credential_id:uuid owner_id:uuid bot_id:number state:code refused:number
+  blocked:number state_at:time device_id:uuid claimed:flag removed_at:time
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
 operator_quota: metrics | device_id:uuid at:time snapshot:json received_at:time

@@ -11,7 +11,7 @@ export function Footer() {
         to="/security"
         data-testid="shell.footer.security"
       >
-        {t('security.nav')}
+        {t('securitynav.link')}
       </Link>
     </footer>
   );

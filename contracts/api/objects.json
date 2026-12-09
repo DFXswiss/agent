@@ -1113,6 +1113,17 @@
         "runtime_since": {
           "$ref": "#/$defs/runtime_since"
         },
+        "binding": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_binding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-791: the provider family and model the session is bound to for its lifetime; null until its first transition that reported a model access (a hub of an older release sends none)"
+        },
         "effective_profile": {
           "anyOf": [
             {

@@ -111,8 +111,8 @@ SSH (ADR-544), so the agent tool's window asks only such a device and says other
 `terminal.files` - the follow-up `{session, files}` of `terminal.attach` that puts files dragged or pasted into the
 window into the session's workspace (ADR-544 section "Files into the window"), so the window filters a dragged path or
 a pasted image only for such a device and passes every key on unchanged otherwise; `task.model` - it reads
-`model_required` of a desired session and runs the task's model as a required model, from the next turn of a running
-session, counting the week of its model's family (ADR-641 sections 2, 3 and 6)."""
+`model_required` of a desired session and runs the task's model as a required model from the session's first
+resolution, which binds it (ADR-791), counting the week of its model's family (ADR-641 sections 2 and 6)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

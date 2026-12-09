@@ -34,9 +34,8 @@ The task's model (ADR-641; twin of the web's model picker):
   the default or the two lists is `response_invalid`.
 - `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
   runs on its owner's accesses; the hub's `403 forbidden` for everyone else, also every other writer of its workgroup,
-  is shown with the reason `task_owner_only`); `default` clears it (null: the person's default). The main session runs
-  on it from its next turn (an orchestrator's session, or one a terminal window is attached to: at its next start or
-  resume, ADR-641 section 3).
+  is shown with the reason `task_owner_only`); `default` clears it (null: the person's default). The task's next main
+  session runs on it; a running session keeps the model it was started on (ADR-791).
 - `--model` of `task create`, `task start` and `window new` chooses it with the task (`model_choice`). Here only the
   form of a model ID is checked (`contracts/common.json` `model_id`, `invalid_argument` `model_invalid`); a model the
   hub does not offer is its refusal `params_invalid` at `/model_id`, shown as `invalid_argument` `model_unknown`,
@@ -399,8 +398,8 @@ def register(tree: Tree) -> None:
         tree.group("task", "tasks (sealed and opened on this computer)"),
         "model",
         _task_model,
-        "choose the task's model, or default: the main session runs on it from its next turn (an orchestrator's, or"
-        " one with a terminal window attached, at its next start or resume)",
+        "choose the task's model, or default: the task's next session runs on it (a running session keeps the model it"
+        " was started on)",
         writes=True,
         example="agent-platform task model --task <task_id> --model <model_id>",
         words="modell wechseln ändern aufgabenmodell taskmodel change model switch default",

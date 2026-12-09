@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/orchestrator-telegram.response.json",
+  "title": "guest POST /v1/sessions/{id}/orchestrator/telegram response",
+  "description": "Response of POST /v1/sessions/{id}/orchestrator/telegram: the prompt event the orchestrator's agent tool sealed and the hub stored, with the position the hub gave it and the session it routed it to (the answer of POST /v1/tasks/{task}/prompts).",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "scope_seq": {
+      "$ref": "../common.json#/$defs/positive"
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "event_id",
+    "scope_seq",
+    "session_id"
+  ],
+  "additionalProperties": false
+}
