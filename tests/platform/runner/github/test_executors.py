@@ -20,7 +20,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, merge, pulls, repos, text_gate
+from agent_runner.github import branches, comments, merge, pulls, quota, repos, text_gate
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -720,6 +720,7 @@ def test_a_brief_pull_request_names_its_checks_and_goes_without_them_when_github
     async def body(env: Env) -> None:
         result = await execute(env, "github.get_pull_request", params)
         assert (result["head"]["sha"], result["checks"], result["truncated"]) == (head, {"state": "failure"}, False)
+        github.clock.now += quota.FRESH_CHECKS_S  # ADR-798: the kept checks answer ends, the next read asks GitHub
         github.faults({"route": CHECK_RUNS, "kind": "error", "status": 502, "times": 1})
         failed = await fails(env, "github.get_pull_request", params)
         assert (failed.code, failed.retryable) == ("upstream_error", True)
