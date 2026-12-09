@@ -56,14 +56,15 @@ permissions as before.
 Two merges of the platform at once: on a declaring base the executor merges one pull request at a time per
 repository and base (`merge.serialised`): an in-process lock first, so a waiting merge holds no store connection, then
 a session advisory lock of its store (`merge.TRY_LOCK`, `hashtext('runner.github.merge')` with the repository and the
-base), polled. Each wait is bounded (`LOCK_WAIT_S`, two minutes), then the merge ends with a retryable `timeout`
-- nothing about the pull request is wrong, so auto-merge counts no refusal (ADR-695). A base that changed since the
+base), polled. Each wait is bounded (`LOCK_WAIT_S`, two minutes), then the merge ends with a retryable `timeout`:
+nothing about the pull request is wrong, so auto-merge counts no refusal (ADR-695). A base that changed since the
 executor's first read (a retargeted pull request) is `merge_outdated`, with or without the lock. Only once it holds
 the lock does the executor read the gates (head, criteria, verdicts, checks) and the migrations, so neither a verdict
-nor a number that arrived while it waited is missed; no store transaction stays open across GitHub's calls. A failed unlock closes the connection, which releases the lock, and a failure while the
-lock is let go after the merge call does not turn a merge that happened into a failure. A base without series takes
-no lock. The lock lives in the store of the executor that runs the operation; merges of two executors with separate
-stores (devices of an organization until D-538-1) are not serialised against each other.
+nor a number that arrived while it waited is missed; no store transaction stays open across GitHub's calls. A failed
+unlock closes the connection, which releases the lock, and a failure while the lock is let go after the merge call
+does not turn a merge that happened into a failure. A base without series takes no lock. The lock lives in the store
+of the executor that runs the operation; merges of two executors with separate stores (devices of an organization
+until D-538-1) are not serialised against each other.
 
 What remains: GitHub has no merge call that is conditional on the base's tip. Between the executor's read and the
 merge call (one request) a merge by another path - GitHub's page, or an executor with another store - can still land.
