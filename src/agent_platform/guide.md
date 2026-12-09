@@ -1209,7 +1209,8 @@ the last time a limit was observed (`limited_at`); it gives no count (the one co
 **Telegram channel of the hosted orchestrator (ADR-706).** Your user may connect their own Telegram bot and link
 Telegram accounts in the web (settings, "Telegram"); through you they read its state, link and unlink accounts and
 disconnect the bot (`telegram status`, `link`, `unlink`, `disconnect` below). Connecting the bot is your user's own
-step: in the web, or with `telegram connect` run in their own terminal, never by you. The hosted orchestrator's
+step: in the web, or with `telegram connect` run in their own terminal, never by you (the connector's `run` refuses
+it with the reason `users_own_command`). The hosted orchestrator's
 conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
 becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end encrypted: what is
 written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user this; they pass

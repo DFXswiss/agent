@@ -319,7 +319,9 @@ function Accounts({
   );
 }
 
-function Disconnect({ onDone }: { readonly onDone: () => void }) {
+// `loading`: the section reads again; no Disconnect then, as no Remove (a click on what the section showed before could
+// delete a bot connected meanwhile, for example in another tab)
+function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly loading: boolean }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
@@ -345,7 +347,13 @@ function Disconnect({ onDone }: { readonly onDone: () => void }) {
   // (`CredentialList`): the same modal `Dialog`
   return (
     <>
-      <button type="button" className={BUTTON} onClick={() => setAsking(true)} data-testid="telegram.disconnect">
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={loading}
+        onClick={() => setAsking(true)}
+        data-testid="telegram.disconnect"
+      >
         {t('telegram-bot.disconnect')}
       </button>
       {asking && (
@@ -455,7 +463,7 @@ export function TelegramView() {
           </p>
           <StatusLine status={status} />
           <ConnectForm onConnected={reload} />
-          <Disconnect onDone={reload} />
+          <Disconnect onDone={reload} loading={state.kind === 'loading'} />
         </>
       )}
       {record?.status === 'verified' && status !== null && (
@@ -475,7 +483,7 @@ export function TelegramView() {
           <StatusLine status={status} />
           {reconnects(status) && <ConnectForm onConnected={reload} username={record.botUsername} />}
           <Accounts record={record} onChanged={reload} loading={state.kind === 'loading'} />
-          <Disconnect onDone={reload} />
+          <Disconnect onDone={reload} loading={state.kind === 'loading'} />
         </>
       )}
     </section>

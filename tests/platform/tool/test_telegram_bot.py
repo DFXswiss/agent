@@ -18,10 +18,10 @@ from typing import Any
 
 import pytest
 
-from agent_platform import credentials, devicereq, relay, telegrambot
+from agent_platform import connector, credentials, devicereq, relay, telegrambot
 from agent_platform.account import Account
 from agent_platform.commands import Context
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.agent import CROCKFORD32
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -250,6 +250,28 @@ def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(
     assert (code, status["bot"]["verified"], status["bot"]["bot_id"]) == (0, True, 123456789)
     captured = capfd.readouterr()
     no_token_anywhere(hub, captured.out, captured.err)
+
+
+def test_the_connector_never_runs_connect(tool: Tool, hub: HubFake, account: User) -> None:
+    """E-69, ADR-706 sections 2 and 8: connecting takes the token, which never enters a conversation, so the model's
+    `run` refuses `telegram connect` with the user's own way, whatever its options and stdin, and stores nothing; a
+    command that takes another secret on stdin stays the agent's (`credentials set-api-key`)."""
+    for argv in (
+        ["telegram", "connect", "--confirm-notice"],
+        ["telegram", "connect", "--username", "my_orchestrator_bot", "--confirm-notice"],
+        ["telegram", "connect", "-h"],
+    ):
+        document = connector.tool_run({"args": argv, "stdin": TOKEN}, tool.env)
+        assert (document["error"], document["reason"]) == ("invalid_argument", "users_own_command"), argv
+        assert document["next"] == NEXT_FOR_REASON[("invalid_argument", "users_own_command")]
+        assert "own terminal" in str(document["next"])
+        assert 'settings "Telegram"' in str(document["next"])
+        assert TOKEN not in json.dumps(document)
+    assert hub.credentials.get((account.id, telegrambot.KIND)) is None
+    assert ["telegram", "connect"] in connector.REFUSED
+    assert not any(["credentials", "set-api-key"][: len(words)] == words for words in connector.REFUSED)
+    assert connector.tool_run({"args": ["telegram", "status"]}, tool.env)["ok"] is True
+    assert connect(tool, "--confirm-notice")[0] == 0  # the user's own terminal is unaffected
 
 
 def test_a_bot_of_another_account_is_in_use(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

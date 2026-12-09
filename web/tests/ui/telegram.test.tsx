@@ -323,8 +323,9 @@ describe('TelegramView', () => {
     await d.respond(0, { step: 'done' });
     expect(await screen.findByTestId('tglink.done')).toBeVisible();
     await waitFor(() => expect(asked).toBe(1));
-    // while the section reads, no Remove starts a write on what it shows
+    // while the section reads, no Remove and no Disconnect starts a write on what it shows
     expect(screen.getByTestId('telegram.account.7.remove')).toBeDisabled();
+    expect(screen.getByTestId('telegram.disconnect')).toBeDisabled();
     // the Remove finishes before that read ends (built once more on version 2) and reloads a second time
     await act(async () => write());
     await waitFor(() => expect(asked).toBe(2));
@@ -338,6 +339,7 @@ describe('TelegramView', () => {
     expect(screen.getByTestId('telegram.account.42')).toHaveTextContent('Telegram user 42');
     expect(screen.getByTestId('tglink.done')).toBeVisible();
     expect(screen.getByTestId('telegram.account.42.remove')).toBeEnabled();
+    expect(screen.getByTestId('telegram.disconnect')).toBeEnabled();
   });
 
   it('keeps the flow of the tenth account open until it is closed, then offers no further link', async () => {
