@@ -334,13 +334,18 @@ One figure, the score in percent, wherever a device is shown - and each view in 
   (`memory_use`) and the badge of the capacity warning stay as they are: they show room, not load. A score that is
   not fresh is shown greyed with "keine aktuelle Messung" / "no current measurement"; a device that never reported
   one shows a dash. No second card, list or page shows the score.
-- **Web, monitoring and platform fleet** (`MonitoringScreen.tsx`, `rows.tsx`, `PlatformFleetScreen.tsx`): where the
-  device row names the capacity warning today it also names the score, read from the same field `load` of the API
-  through the one shared component of the device card; these screens are the existing places of their rows and get
-  no new view. The check `web/tests/ui/one-place.test.tsx` is extended in the same change.
-- **Agent tool** (`src/agent_platform/devices.py`, `device list` and `monitoring`): a column `load` with the score in
-  percent (`-` without one, `63 (stale)` when it is not fresh) and `cpu` / `memory` in the detailed output;
-  `cpu_use` leaves the output and `guide.md`.
+- **Web, platform fleet** (`PlatformFleetScreen.tsx`): the device row of the platform operator's fleet, which names
+  the capacity warning, also names the score beside it, read from the same field `load` of the API through the one
+  shared component of the device card (`LoadFigure.tsx`); the row is the existing place of that device for the
+  operator and gets no new view. **The monitoring page** (`MonitoringScreen.tsx`) shows no device row and no
+  capacity warning of a device - it counts the warnings and links to the page "Devices" - so it shows no score: the
+  device card holds it (one place, [E-61](../KONZEPT.md#e-61)). The check `web/tests/ui/one-place.test.tsx` names
+  `LoadFigure` with exactly these two renderings (`KEPT`), so a third one fails.
+- **Agent tool** (`src/agent_platform/devices.py`, `device list`): the tool prints JSON, not a table, so there is no
+  column. Each device's `hub` part carries the hub's `load` object as it came - `score_pct`, `cpu_pct`,
+  `memory_pct`, `measured_at` and `fresh` - or `null` for a device that never reported a measurement; a score that
+  is not fresh is the object with `fresh: false`. The tool computes and judges nothing of it. `cpu_use` leaves the
+  output and `guide.md`, which describes `load`.
 - A history chart of the score is not part of this decision; the rows are stored and can be shown later in the
   device's one place.
 
@@ -550,3 +555,7 @@ statement (REVIEW.md, "A changed rule, an old text"):
     (section 3, [E-66](../KONZEPT.md#e-66)).
 12. **Devices of the old runner release** take no new session from the hub's release until they are updated, because
     they report no measurement (section 9).
+13. **The list of devices to assign.** `GET /v1/workgroups/{wg}/device-candidates`, the list of platform devices a
+    person may assign to a workgroup, is still ordered by availability (online first, then the most free VM slots,
+    the most free VM memory, the device ID; `agent_hub.workgroups.read.candidates`): it is a display list, not the
+    placement - the placement follows the score - and whether it should be ordered by the score as well is open.
