@@ -50,6 +50,7 @@ from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.crypto.request import ENC_ALG, open_response, seal_request, verify_response
+from agent_runner.telegram.forms import LINK_KIND
 
 KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check", "vnc.open", "mac.restore")
 ENDED = frozenset({"answered", "failed", "expired"})
@@ -293,6 +294,12 @@ def _profile(body: dict[str, Any]) -> bool:
     )
 
 
+def _telegram_link(body: dict[str, Any]) -> bool:
+    """`contracts/requests/telegram.link.response.json` (`done`: the device wrote the record's next version with the
+    account; it names no Telegram ID; `failed` is checked for every kind)."""
+    return body.get("step") == "done" and set(body) == {"step"}
+
+
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
@@ -303,6 +310,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,
     TERMINAL_KIND: _terminal,
+    LINK_KIND: _telegram_link,
 }
 
 
@@ -545,10 +553,16 @@ def progress(view: dict[str, Any]) -> dict[str, Any]:
     return body if body is not None else {"step": "waiting"}
 
 
-def wait(account: Account, prepared: dict[str, Any], seconds: int, steps: frozenset[str]) -> dict[str, Any]:
-    """Read the request until its progress reaches one of `steps` or `seconds` passed; the last progress."""
+def check_wait(seconds: int) -> None:
+    """`invalid_argument` unless `seconds` is a wait `wait` takes (0 to `WAIT_MAX_S`); a command checks it before it
+    sends anything."""
     if not 0 <= seconds <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
+
+
+def wait(account: Account, prepared: dict[str, Any], seconds: int, steps: frozenset[str]) -> dict[str, Any]:
+    """Read the request until its progress reaches one of `steps` or `seconds` passed; the last progress."""
+    check_wait(seconds)
     deadline = time.monotonic() + seconds
     while True:
         found = progress(read(account, prepared))

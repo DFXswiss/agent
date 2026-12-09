@@ -52,6 +52,8 @@ EXCEPTIONS = {
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
     "optimize adopt": "takes the output of an analysis task's session, which only a runner writes (test_optimize)",
+    "telegram-prompt": "the guest's own command in the hosted orchestrator's session VM, its input from the guest and "
+    "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
 }
 # Commands whose example runs for an agent alone, with its one organization and workgroup put in: without `--org` and
 # `--wg` the window commands take the account's only organization, and the account of the other examples is in several.
@@ -237,6 +239,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",
+        "$TOKEN": "123456789:" + "A" * 35,  # a bot token of the form (`forms.TOKEN_PATTERN`), obviously fake
+        "<telegram_user_id>": "42",  # a Telegram account the bot does not name: refused on the merits
         "…": "Also the logout",
         "<author>": bob_id,
         "recovery_code": str(moved["recovery_code"]),

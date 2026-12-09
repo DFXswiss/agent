@@ -62,7 +62,7 @@ import subprocess
 from collections.abc import Mapping
 from typing import Any, cast
 
-from agent_platform import devicereq, githubapp, identities
+from agent_platform import githubapp, identities
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -70,6 +70,7 @@ from agent_platform.credentials import (
     MAX_RELEASES,
     PRINTABLE_RE,
     SOURCES,
+    author_key,
     put_record,
     read_record,
     revocable,
@@ -145,16 +146,11 @@ class Unverifiable(Exception):
 def _author_key(account: Account, author: object) -> bytes:
     """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor, any other active
     agent of the user that no verified log revokes (ADR-432) or an entitled device; a record of a replaced agent is
-    re-signed by the rotation of `CK` (`credkey`)."""
-    if isinstance(author, str) and author in (account.user_id, account.actor):
-        return account.key_of(author)
-    sibling = account.sibling_key(author)
-    if sibling is not None:  # any other active agent of the user (ADR-432)
-        return sibling
-    found = devicereq.device_keys(account, author) if isinstance(author, str) else None
+    re-signed by the rotation of `CK` (`credkey`). The rule is `credentials.author_key`."""
+    found = author_key(account, author)
     if found is None:
         raise Unverifiable("author_not_writer")
-    return found[1]
+    return found
 
 
 def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:

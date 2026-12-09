@@ -1,0 +1,6 @@
+{
+  "error": "orchestrator_unavailable",
+  "detail": {
+    "reason": "not_running"
+  }
+}
