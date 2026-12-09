@@ -26,7 +26,11 @@ after the lock of the audit chain):
 - `review(context)` - the periodic job `models.access_review` (`agent_hub.models.jobs`): release times pass without
   any event, so every `REVIEW_SECONDS` the hub decides again for the sessions whose wait has ended, and for the live
   sessions on a subscription of the organization: a release also ends by a membership, by the platform log or by a
-  device's key eligibility, which no single write announces. Most of these sessions keep their order, so the pass
+  device's key eligibility, which no single write announces. It also asks for the sessions whose order names an
+  access with a limit that is not older than the order (`limits.undecided`): the decision that follows a reported
+  observation or refusal is made after its push (`reported`) and may have failed, and nothing else would decide
+  again for a session on an own subscription, an own API key or DFX access - the pass makes that decision within
+  `REVIEW_SECONDS`, with the trigger `timer`. Most of these sessions keep their order, so the pass
   first looks at each without any lock (`access.changes`: no task row, no lock of the audit chain, no
   `ACCESS_LOCK`) and decides again - under the locks, in a short transaction of its own - only for a session whose
   order would change; the platform log is verified once per pass (`access.platform_once`). A session that fails is
@@ -224,7 +228,9 @@ def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: 
     push stores its events first and so holds the lock of the audit chain to its end, and a decision made again
     locks task rows, which every other writer of a session takes before that lock. Here the task rows are locked
     first, in a transaction that holds nothing yet. The hints and the notification rows are published after its
-    commit. `now` is the time the push was received: the limits the push kept were made with it."""
+    commit. `now` is the time the push was received: the limits the push kept were made with it. A failure reaches
+    the caller, which logs it (`agent_hub.outbox.process.Outcome.follow`); the stored fact stays, and `review`
+    decides again for the sessions a limit of it concerns."""
     bound.bind(context.config)
     effects, notices = Effects(), list[Notification]()
     with context.pool.connection() as connection, connection.transaction():
@@ -240,7 +246,8 @@ def review(context: Any) -> int:
     verified = access.platform_once(context.config.platform_root_key)
     with context.pool.connection() as connection:
         with connection.transaction():
-            due = _sessions(connection, _DUE, context.clock())
+            now = context.clock()
+            due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
         for session in due:
             effects, notices = Effects(), list[Notification]()
             try:

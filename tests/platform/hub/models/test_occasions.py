@@ -698,6 +698,69 @@ def test_the_periodic_job_decides_when_a_release_time_has_passed(
     assert (job.interval_seconds, job.run) == (60.0, occasions.review)
 
 
+def test_the_periodic_job_asks_for_a_session_whose_access_got_a_limit_after_its_order(
+    keys: Keys, published: MemoryPublisher
+) -> None:
+    """The decision that follows a reported observation or refusal is made after its push and may fail
+    (`occasions.reported`). For a session on an own subscription, an own API key or DFX access no other occasion
+    would make it: the job finds the session by the limit that was kept (`limits.undecided`)."""
+    writer, hub = keys.bill.scene.writer.id, keys.hub
+    device = keys.bill.platform(keys.device)
+    _record(keys, writer, SUBSCRIPTION)
+    _record(keys, writer, "anthropic_api_key")
+    _settings(keys, "auto", own_to_dfx=True)
+    session, order = _placed(keys, device)
+    assert order == Order("subscription", "own")
+    later = _now(keys) + timedelta(seconds=300)
+
+    def undecided() -> list[str]:
+        with hub.pool.connection() as connection:
+            return [str(found) for found in limits.undecided(connection, _now(keys))]
+
+    def refused(key: str, **columns: Any) -> None:
+        _limit(keys, key, "runner_refused", session, **{"at": _now(keys), "until": later, **columns})
+
+    assert (undecided(), occasions.review(hub)) == ([], 0)
+    # a limit older than the order: the order was decided with it
+    _mark(keys, OWN(writer), "refused_model", session, until=later, model=FABLE)
+    # a deferral moves no session, and the refusal of another device's runner is not this session's
+    _limit(keys, OWN(writer), "deferred", session, at=_now(keys), until=later)
+    refused(OWN(writer), device_id=keys.issuer.id)
+    assert (undecided(), occasions.review(hub)) == ([], 0)
+    # a limit made since the order asks for the session - until its time has passed
+    _limit(keys, OWN(writer), "exhausted", session, at=_now(keys), until=_now(keys) + timedelta(seconds=30))
+    assert undecided() == [session]
+    _wait(keys, 30)
+    assert undecided() == []
+    # the refusal of the session's own runner asks for it - while it holds, and while the session lives
+    refused(OWN(writer))
+    assert undecided() == [session]
+    state = keys.rows("SELECT state FROM hub.session WHERE id = %s", session)[0][0]
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    assert undecided() == []
+    keys.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+    _end_limits(keys, OWN(writer))
+    assert undecided() == []
+    # the job makes the decision nobody made: the session leaves the refused subscription, and its device is told
+    refused(OWN(writer))
+    published.clear()
+    assert occasions.review(hub) == 1
+    assert _current(keys, session)[:2] == (2, "api_key")
+    assert _current(keys, session)[5] == {"trigger": "timer", "reason": None, "former": _former("unusable")}
+    assert [str(entry.audience.id) for entry in published.items() if entry.frame == "reconcile"] == [device.id]
+    # the limit is not one of the access the session is on now
+    assert (undecided(), occasions.review(hub)) == ([], 0)
+    # an access that cannot run out keeps the refusal under a key of its own: an own API key, and DFX access
+    refused(limits.own_api_key(writer))
+    assert (undecided(), occasions.review(hub)) == ([session], 1)
+    assert _current(keys, session)[:2] == (3, "platform")
+    refused(limits.platform_key(device.id))
+    assert (undecided(), occasions.review(hub)) == ([session], 1)
+    # no access is left: an order without one is no placement, and nothing asks for the session any more
+    assert _current(keys, session)[:2] == (4, None)
+    assert (undecided(), occasions.review(hub)) == ([], 0)
+
+
 def test_the_review_looks_without_a_lock_and_decides_only_what_changes(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:

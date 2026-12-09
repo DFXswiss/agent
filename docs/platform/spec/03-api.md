@@ -428,8 +428,9 @@ the order (ADR-818 §14, step 3) it is recorded as not applied and changes no se
 The hub decides again for a live session (ADR-818 §6, step 4; `agent_hub.models.occasions`) when its runner reports
 an observation, a reading or a refusal, when its owner's access settings, its task's consent or model, a credential
 record or the release of a further subscription change, and from the job `models.access_review` every 60 s (a
-release time passed; a release ended without a write). A running session keeps the access it runs on while it may
-use it. With a new order for a runner that obeys, the hub writes the session's wait (`session.wait_until`,
+release time passed; a release ended without a write; a limit of the session's access that is not older than its
+order, so a decision that failed after the push of an observation or a refusal is made within that time). A
+running session keeps the access it runs on while it may use it. With a new order for a runner that obeys, the hub writes the session's wait (`session.wait_until`,
 `dfx_choice`, `wait_at`), the audit `session.model_switched` (actor `hub`) with the notification `model.switched`,
 and `cause.former {access, why, until}` of the order: what the session ran on, why it leaves it (`exhausted`,
 `removed`, `unusable`, `released`, `model`) and until when it is used up.

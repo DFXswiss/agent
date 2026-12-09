@@ -384,7 +384,8 @@ Each is applied in its simplest reading until the owner decides otherwise.
    one state. **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
    a start, a resume and a continuation provision exactly the ordered access after the runner's own check
    (`ordered.provide`), only the ordered records are opened (`operator.refresh_shared`), a failed check provisions
-   nothing and reports `access_refused` - the start then waits up to 30 s for the hub's next order, at most three
+   nothing and reports `access_refused` - the start then waits up to 90 s for the hub's next order (longer than
+   the period of the job `models.access_review`, which makes a decision that failed after the push), at most three
    orders -, a session without an order gets no access (new session failure reason `access_order_missing`), an
    order with a wait starts a main session on the named access with the hub's `until` and `dfx_choice`. A running
    session follows its order: the same kind is provisioned in place (`gateways.ordered_target`), another kind is
@@ -403,7 +404,10 @@ Each is applied in its simplest reading until the owner decides otherwise.
    subscription that write is also the change of its release, because the use is sealed in the record -, and the
    job `models.access_review` every 60 s for the sessions whose wait has ended and for the live sessions on a
    subscription of the organization (a release also ends by a membership, the platform log or a device's key
-   eligibility, which no single write announces). The job first looks at each session without any lock
+   eligibility, which no single write announces), and for the live sessions whose order names an access with a
+   limit that holds and is not older than the order (`limits.undecided`): the decision that follows a reported
+   observation or refusal is made after its push and may fail, and for a session on an own subscription, an own API
+   key or DFX access nothing else would make it. The job first looks at each session without any lock
    (`access.changes`) and decides under the locks only for a session whose order would change, with the platform
    log verified once per pass - most sessions keep their order, and a pass must not hold up the placements. A
    decision made again locks the task rows first, in one order.

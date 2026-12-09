@@ -5,9 +5,10 @@ request keys for the serving org devices while billing is active). After the com
 `reconcile {}` to the elected issuer when something changed (it then creates or deletes keys at once instead of at its
 next fetch of the device state) and to every org device whose key was revoked (it drops the envelope).
 
-`models.access_review` runs every 60 s: the hub decides the model access again for the sessions whose wait has ended
-and for the live sessions on a subscription of the organization (`agent_hub.models.occasions.review`): release times
-pass, and releases end, without any event.
+`models.access_review` runs every 60 s: the hub decides the model access again for the sessions whose wait has ended,
+for the live sessions on a subscription of the organization and for those whose order names an access with a limit
+that is not older than the order (`agent_hub.models.occasions.review`): release times pass, and releases end, without
+any event, and the decision after a reported observation or refusal may have failed.
 """
 
 from __future__ import annotations

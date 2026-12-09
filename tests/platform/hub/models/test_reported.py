@@ -28,6 +28,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import LATER, _current, _decide, _file, _further, _log, _session
+from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import item
@@ -264,3 +265,36 @@ def test_a_decision_that_fails_after_the_push_keeps_the_fact_and_the_other_decis
     assert _report(keys, meter.low, ("quota", {**body, "subscription_id": first})) == [("ok", None)]
     assert _current(keys, one)[:4] == (2, "subscription", SHARED, second)
     assert _log(keys, one)[-1][1] == "reading"
+
+
+def test_the_periodic_job_decides_for_a_refused_own_subscription_whose_decision_failed(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, published: MemoryPublisher
+) -> None:
+    """A session on its owner's own subscription is on no access another fact or the review of the organization's
+    subscriptions would decide for. When the decision after the push of its refusal fails, the periodic job makes it
+    in its next pass: the refusal was kept as a limit made after the session's order."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    session, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    keys.hub.clock.advance(1)
+
+    def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: str) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    refusal = ("access_refused", {"session_id": session, "seq": 1, "reason": "unreadable"})
+    with monkeypatch.context() as patch, caplog.at_level(logging.ERROR, logger="agent_hub.outbox"):
+        patch.setattr(occasions, "reported", reported)
+        assert _report(keys, keys.device, refusal) == [("ok", None)]
+    assert [record.getMessage() for record in caplog.records] == ["a write after an outbox push failed"]
+    # the refusal is kept, the session has the refused order still
+    with keys.hub.pool.connection() as connection:
+        assert limits.refused(connection, limits.own_key(writer), UUID(keys.device.id), _now(keys)) is not None
+    assert _current(keys, session)[:3] == (1, "subscription", "own")
+    published.clear()
+    # the next pass of the job decides again: the session leaves the refused access, and its device is told
+    assert occasions.review(keys.hub) == 1
+    assert _current(keys, session)[:2] == (2, None)
+    assert _log(keys, session)[-1][1] == "timer"
+    assert _reconciled(published) == [keys.device.id]
+    assert occasions.review(keys.hub) == 0

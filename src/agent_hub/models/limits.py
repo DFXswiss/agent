@@ -50,7 +50,8 @@ key of a platform device cannot run out and have no access key; their refusal is
 Readers: `active`, `states` and `of` give the limits that hold now; `state` is the one state of a subscription for
 "My subscriptions", the model picker and the decision alike (`blocked` before `exhausted` before `deferred`:
 `agent_hub.models.quotas.further_usage`, `own_release`, `operator_files`); `marks` the reasons that hold for one
-session only (`refuses_model` for its model, `runner_refused` on its device).
+session only (`refuses_model` for its model, `runner_refused` on its device); `sessions_on` the live sessions on an
+access and `undecided` those whose order is older than a limit of its access that holds.
 """
 
 from __future__ import annotations
@@ -459,12 +460,16 @@ _SESSIONS = (
 )
 
 
-_REFUSED_ORDER = (
-    "SELECT COALESCE("
-    + ACCESS_KEY.format(key="o.chosen", order="o")
-    + ", CASE o.kind WHEN 'api_key' THEN 'apikey:' || s.owner_id::text"
+LIMIT_KEY = (
+    "COALESCE(" + ACCESS_KEY + ", CASE {order}.kind WHEN 'api_key' THEN 'apikey:' || s.owner_id::text"
     " WHEN 'platform' THEN 'platform:' || s.device_id::text END)"
-    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id JOIN hub.device d ON d.id = s.device_id"
+)
+"""The key the limits of an access order are kept under (`ACCESS_KEY`, its placeholders): its access key, and for
+an access that cannot run out the key of its refusals (`own_api_key`, `platform_key`)."""
+_REFUSED_ORDER = (
+    "SELECT "
+    + LIMIT_KEY.format(key="o.chosen", order="o")
+    + " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id JOIN hub.device d ON d.id = s.device_id"
     " WHERE o.session_id = %s AND o.seq = %s"
 )
 _REFUSED = (
@@ -519,3 +524,24 @@ def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = 
         return []
     rows = connection.execute(_SESSIONS, {"keys": wanted, "waiting": waiting}).fetchall()
     return [UUID(str(row[0])) for row in rows]
+
+
+_UNDECIDED = (
+    "SELECT a.session_id FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
+    " JOIN hub.device d ON d.id = s.device_id WHERE a.applied AND s.state NOT IN ('stopped', 'failed')"
+    " AND EXISTS (SELECT 1 FROM hub.access_limit l WHERE l.access_key = "
+    + LIMIT_KEY.format(key="a.key", order="a")
+    + " AND l.kind <> 'deferred' AND (l.kind <> 'runner_refused' OR l.device_id = s.device_id)"
+    " AND l.created_at >= a.decided_at AND l.ended_at IS NULL AND l.at <= %(now)s"
+    " AND (l.until IS NULL OR l.until > %(now)s)) ORDER BY a.session_id"
+)
+
+
+def undecided(connection: Connection, now: datetime) -> list[UUID]:
+    """The live sessions whose order a runner carried out names an access with a limit that holds at `now` and is
+    not older than that order: the limit of an observation (not a deferral, which moves no session) or the refusal
+    of the runner of the session's device, kept since the hub last made an order for the session. The decision that
+    follows such a fact is made after the push that stored it (`agent_hub.models.outbox`) and may have failed; the
+    periodic job asks for these sessions (`agent_hub.models.occasions.review`). A session whose decision was made
+    and kept its order is found as well while the limit holds: it is looked at again, which changes nothing."""
+    return [UUID(str(row[0])) for row in connection.execute(_UNDECIDED, {"now": now}).fetchall()]
