@@ -271,7 +271,7 @@ WP-00 comes first and blocks everything else. After it, packages of different la
 
 Up to 11 packages can be open at the same time directly after WP-00 (WP-04, WP-05, WP-09, WP-13, WP-14, WP-15, WP-16, WP-18, WP-23, WP-26, WP-31), as far as their ADR-538 packages are live; WP-01 and WP-20 follow WP-LOAD (#819), WP-22 follows WP-SUB (#818), WP-11 follows WP-06 (DV-04), WP-08 follows WP-07 (SE-40 in `subagents/remote.py`), and WP-32 starts after WP-02, WP-16 and ADR-538 P6.
 
-The critical path without ADR-538 is WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-12 (five packages after the foundation; WP-06 also waits for WP-SUB). The longest path overall ends in the GitHub lane: WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-28 -> WP-27 -> WP-30, gated by ADR-538 P4 from WP-28 on, with WP-27 (36 items) as its largest pull request; ADR-538 P7 closes the last items of WP-04, WP-06, WP-07, WP-08, WP-09, WP-10, WP-11, WP-12, WP-15, WP-17, WP-18, WP-19, WP-20, WP-22, WP-27, WP-29, WP-31 and WP-32.
+The critical path without ADR-538 is WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-12 (five packages after the foundation; WP-06 also waits for WP-SUB). The longest path overall ends in the GitHub lane: WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-28 -> WP-29 -> WP-27 -> WP-30, gated by ADR-538 P4 from WP-28 on, with WP-27 (36 items) as its largest pull request; ADR-538 P7 closes the last items of WP-04, WP-06, WP-07, WP-08, WP-09, WP-10, WP-11, WP-12, WP-15, WP-17, WP-18, WP-19, WP-20, WP-22, WP-27, WP-29, WP-31 and WP-32.
 
 WP-SUB and WP-LOAD name no files yet. Their items share these files with numbered packages, which therefore list them under `depends on` and take the files over after #818 and #819: `model/access.py`, `model/operator.py`, `model/selection.py`, `model/reconcile.py` (WP-21), `model/fallback.py`, `model/tasks.py` (WP-22), `sessions/start.py`, `sessions/service.py`, `startguard/reconcile.py` (WP-06), `prompts/resume.py`, `subagents/controller.py`, `subagents/remote.py` (WP-07), `vm/capacity.py`, `vm/lifecycle.py`, `vm/records.py` (WP-01), `workvm/manager.py`, `workvm/service.py` (WP-03). One exception: `config.py` belongs to WP-00, which does not wait for #819 and leaves the four settings of MI-02 (`MEMORY_RESERVE_MIB`, `CPU_LOAD_MAX_PERCENT`, `VM_LOAD_MAX_PERCENT`, `VM_DISK_FREE_MIN_MIB`) untouched for it. Files named only by items of WP-SUB or WP-LOAD (`admission.py`, `model/hosted.py`, `model/pauses.py`, `model/policy.py`, `model/session_request.py`, `workvm/capacity.py`) belong to those two tasks.
 
@@ -299,7 +299,7 @@ Items that name a file another package owns (the item's package makes the edit a
 - WP-27 -> WP-28: GA-22 in `github/keeper.py`
 - WP-27 -> WP-29: GA-22 in `github/a38.py`
 - WP-28 -> WP-11: CT-21, CT-22 in `contexts/store.py`
-- WP-29 -> WP-28: DY-01 in `github/keeper_migrations.py`
+- WP-29 -> WP-28: DY-01 in `github/keeper_migrations.py`, `github/migration_numbers.py`
 - WP-29 -> WP-19: GU-31 in `workvm/full_suite.py`
 - WP-29 -> WP-20: GU-31 in `ci/github.py`
 - WP-30 -> WP-27: GA-14 in `github/commit.py`
