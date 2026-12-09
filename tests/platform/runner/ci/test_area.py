@@ -564,24 +564,39 @@ def test_a_vm_that_answers_late_does_not_lose_the_check(world: World, spool: Pat
             world.helper.jobs[job_id].state, world.helper.jobs[job_id].exit_code = "exited", 0
         return LATE if 2 <= n <= 5 else None
 
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[dict[str, Any], list[float], bool]:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[dict[str, Any], list[float], list[Any]]:
         budgets = _polls(area, answer)
-        silent: list[int] = []
-        original = area.workvms.unheard
+        seen: list[Any] = []
+        unheard, heard = area.workvms.unheard, area.workvms.heard
 
-        async def unheard(vm: Any) -> int:
-            silent.append(await original(vm))
-            return silent[-1]
+        async def silent(vm: Any) -> int:
+            seen.append(("unheard", len(budgets)))
+            return await unheard(vm)
 
-        area.workvms.unheard = unheard  # type: ignore[method-assign]
+        def answered(vm: Any) -> None:
+            # whether the VM was silent before this answer and is after it (the VM still runs: no deletion cleared it)
+            before = vm.id in area.workvms.silent
+            heard(vm)
+            seen.append(("heard", len(budgets), before, vm.id in area.workvms.silent))
+
+        area.workvms.unheard = silent  # type: ignore[method-assign]
+        area.workvms.heard = answered  # type: ignore[method-assign]
         result = await _ended(area, (await area.handle("check", request()))["check_id"])
-        return result, budgets, len(silent) == 4 and not area.workvms.silent
+        return result, budgets, seen
 
-    found, budgets, reported = _run(world, body, spool=spool, clock=Ticks(10.0), lost_s=900.0)
+    found, budgets, seen = _run(world, body, spool=spool, clock=Ticks(10.0), lost_s=900.0)
     assert (found["state"], found["exit_code"], found["reason"]) == ("passed", 0, None)
     assert found["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
     assert budgets == [ANSWER_MARGIN] * 6  # `poll_s` (0 here) plus the margin of a test run; the sixth heard the end
-    assert reported  # four silences reported, and the answer ended the silence
+    # the first poll answered; polls 2-5 were silent and reported; the sixth answer ended the VM's silence
+    assert seen == [
+        ("heard", 1, False, False),
+        ("unheard", 2),
+        ("unheard", 3),
+        ("unheard", 4),
+        ("unheard", 5),
+        ("heard", 6, True, False),
+    ]
     assert not any("runner.ci unresponsive" in line for line in world.logs)
 
 
