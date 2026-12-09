@@ -6,11 +6,20 @@
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
   owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the task's model when one is chosen
   for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), then also `model_required: true` (the session runs
-  only on an access whose catalog allows it), else the owner's default model. `binding` `{family, model_id}` once
+  only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
+  parent runs on (`hub.session.model_id`, as the parent's device reported it; not required, ADR-631 section 7), else
+  the owner's default model. `binding` `{family, model_id}` once
   the session is bound (ADR-791: `bound_family`/`bound_model_id`, set by its first transition that reported a model
   access), else the binding of the session it continues after a device failure or a failed attempt (`failover_of`),
-  absent while neither is bound: the runner then serves the session only from that family and on that model, whatever
-  the preferences say. A main session names
+  else - for a child whose parent runs on another device and whose task has no model - its parent's binding as the
+  parent's own device state lists it (ADR-791 section 2: the parent's own, else that of its `failover_of`), absent while
+  none is bound: the runner then serves the session only from that family and on that model, whatever the preferences
+  say. A local child takes its parent's binding on its parent's device instead
+  (`agent_runner.subagents.controller.inherited`). The hub never sees the parameters of a `subagent.request`: a child
+  whose request named a `model_id` keeps that model as a required model on its device, which drops a listed binding -
+  also one to that very model - as a local child with a model of its own takes none
+  (`agent_runner.prompts.resume.requested`, also after a resume), so the child binds itself to its requested model's
+  family at its first resolution. A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
@@ -50,6 +59,10 @@
   `triggered_by` and `session.prompt_withdrawn`.
 - `restore_reports: true`, always sent: this hub reads `restored_object` of a failed `session_transition`
   (`agent_hub.contexts.start_failures`).
+- per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
+  `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has neither accepted nor
+  refused yet while their operation is `accepted` or `executing` (never a `subagent.stop`, at most `LIST_MAX`), and
+  `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`).
 """
 
 from __future__ import annotations
@@ -61,8 +74,28 @@ from agent_hub.capacity import marks
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.operations import remote
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
+
+PARENT_MODEL = (
+    "(SELECT p.model_id FROM hub.session p"
+    " WHERE p.id = s.parent_session_id AND p.device_id IS DISTINCT FROM s.device_id)"
+)
+"""SQL over a session `s`: the model its parent runs on when that parent runs on another device (a child placed
+elsewhere, `agent_hub.operations.remote.ELSEWHERE`), else NULL (module docstring)."""
+BINDING_OF = (
+    "WHEN s.bound_family IS NOT NULL THEN s.bound_family WHEN f.bound_family IS NOT NULL THEN f.bound_family"
+    " WHEN ps.bound_family IS NOT NULL THEN ps.bound_family ELSE pf.bound_family"
+)
+"""The `CASE` branches of the family of `binding` of a session `s` (module docstring): its own, else that of the
+session it continues (`f`, `failover_of`), else - for a child placed on another device than its parent whose task has
+no model (`ps`) - its parent's own, else that of the session its parent continues (`pf`); NULL while none is bound."""
+BINDING_MODEL_OF = (
+    "WHEN s.bound_family IS NOT NULL THEN s.bound_model_id WHEN f.bound_family IS NOT NULL THEN f.bound_model_id"
+    " WHEN ps.bound_family IS NOT NULL THEN ps.bound_model_id ELSE pf.bound_model_id"
+)
+"""The `CASE` branches of the model of that `binding`, from the same session as `BINDING_OF`."""
 
 
 def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | None:
@@ -85,6 +118,21 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     for item in sessions:
         if item["session_id"] in found:
             item["interrupt_at"] = format_time(found[item["session_id"]])
+
+
+def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
+    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring)."""
+    found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
+    running = remote.with_jobs(request.connection, list(found))
+    for item in sessions:
+        prompts_of = found.get(item["session_id"])
+        if prompts_of is None:
+            continue
+        item["parent_elsewhere"] = True
+        if prompts_of:
+            item["child_prompts"] = prompts_of
+        if item["session_id"] in running:
+            item["jobs"] = True
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
@@ -146,22 +194,25 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        " COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, u.model_id),"
+        f" COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, {PARENT_MODEL}, u.model_id),"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
         " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
-        " CASE WHEN s.bound_family IS NOT NULL THEN s.bound_family ELSE f.bound_family END,"
-        " CASE WHEN s.bound_family IS NOT NULL THEN s.bound_model_id ELSE f.bound_model_id END"
+        f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
         " LEFT JOIN hub.session f ON f.id = s.failover_of"
+        " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
+        " AND t.model_id IS NULL"
+        " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
         " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",
         (request.device_id,),
     ).fetchall()
     sessions = [_entry(request, row) for row in rows if request.view.reads_wg(row[3])]
+    _placed(request, sessions)
     _interrupts(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     held = _moves(request, mains)

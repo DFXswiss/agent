@@ -1766,6 +1766,22 @@ def test_a_subagent_asking_for_the_task_vm_gets_its_own(world: World) -> None:
     assert [row["scope"] for row in rows(world)] == ["session"]
 
 
+def test_the_sessions_with_a_running_job_are_known_until_it_ends(world: World) -> None:
+    """ADR-631 section 5: the device of a child on another device reports whether a job runs for it."""
+    world.scripts["serve"] = (b"line\n", "running", None)
+
+    async def body(vms: WorkVms) -> tuple[set[str], set[str]]:
+        assert vms.job_sessions() == set()
+        await vms.call(None, session(), "workvm_exec", {"command": "serve", "sync": "none"})
+        running = vms.job_sessions()
+        [vm] = await records.live(vms.deps.db)
+        await records.update(vms.deps.db, vm.id, state="stopping")
+        await vms.delete(vm, reason="failed")
+        return running, vms.job_sessions()
+
+    assert world.run(body) == ({SESSION}, set())
+
+
 def test_deleting_a_vm_that_no_longer_runs_drops_its_open_runs(world: World) -> None:
     world.scripts["serve"] = (b"line\n", "running", None)
 
