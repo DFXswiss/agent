@@ -254,8 +254,12 @@ instruction. Dedupe field: request_id; window 24 h. The same access check as the
    (`gitwire`, the owner's identity), which returns its whole history, into a scratch repository of its own; from it
    `git bundle create` writes a bundle with the target's deployed commit as its only prerequisite and the one ref
    `refs/heads/main` at the approved commit. At most 512 MiB (the limit of `github.bundle`), otherwise
-   `size_exceeded` naming the size, as `github.bundle` answers it. The bundle never enters a session's workspace or a VM and is deleted after the
-   push;
+   `size_exceeded` naming the size, as `github.bundle` answers it. The bundle never enters a session's workspace or a
+   VM. The peak footprint on the executor's disk is the scratch repository plus the bundle, at most about twice the
+   limit; before the fetch the executor checks that its scratch directory has that much free space (otherwise
+   `upstream_error`, retryable, naming the executor's disk). The scratch repository and the bundle are removed in a
+   `finally` after the push and after every failed fetch, build or push, as `github.bundle` removes its temporary
+   files;
 4. pushes the bundle and the armored signature through the intake account, using exactly the forced-command interface
    of the target (bundle, signature, status), and answers the target's word: accepted with `n of m` approvals, or
    refused with the target's reason (printable ASCII, bounded, every value of the record replaced by `[hidden]`).
@@ -318,6 +322,10 @@ values of the record that are secret never enter them (above).
   Storing a record (agent tool, web client) is therefore refused when its `namespace` equals the namespace of another
   `deploy_target` record of the owner (`params_invalid`, naming the other record's label). The executor re-checks this
   before it renders a request. Records of other owners are sealed and cannot be compared; requirement T6 covers them.
+- **One label per target.** Sessions select a record by its `label`, so storing a record is refused the same way when
+  its `label` equals the label of another `deploy_target` record of the owner (`params_invalid`, naming the record).
+  The executor re-checks it at every operation and refuses an ambiguous label (`params_invalid`) instead of picking a
+  record.
 - Used only by the central executor, for the one operation, and never written to a disk of its host, a log or an
   audit row. Its SSH key is not a key of the target's allowed-signers list, and it is a different key type.
 - **It carries no approval power.** Whoever holds it can upload bundles and signatures and read the status – exactly
@@ -363,6 +371,10 @@ implementation):
   only accepts bundles of `main`.
 - **T6** verifies with a namespace that no other target uses, so an approval made for one target never verifies on
   another.
+- **T8** moves forward only: it accepts a bundle and rolls out a commit only when that commit is a descendant of the
+  commit it deploys at that moment, and otherwise refuses with a reason. The platform's own check before the push
+  (section 3) can be overtaken, for example by the other approver's delivery of a later commit; the target's check
+  cannot, so a stale approval never becomes a rollback.
 - **T7** rolls out a commit only when at least two distinct principals approved it. With T3 this is what makes one
   passkey approval, honest or not, never enough to deploy.
 
@@ -383,7 +395,7 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
 3. **Credential kind `deploy_target`** (section 4): contract `contracts/credentials/deploy_target.json`, hub migration
    for the change notices and the `CK` rotation, agent tool commands, web client kind. Tests:
    `tests/platform/tool/test_deploy_target.py` (secrets from stdin only, `list` shows label and release only, a second
-   record with the same namespace refused),
+   record with the same namespace or the same label refused; the executor refuses an ambiguous label),
    `web/tests/core/credentials/deploy-target.test.ts`.
 4. **Target client in the central executor**: SSH through Cloudflare Access with the pinned host key, the forced-command
    interface (status, bundle, signature), redaction of every record value. Tests:
@@ -393,7 +405,8 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    checks, compare, sealed `deploy.request` with its registration metadata, the waiting `deploy.status`, the
    amendment of ADR-076 (rule 3a, the open request kept across prompts, `task.attention` to the approver), rows of 15-prerequisites.md for every new refusal.
    Tests: `tests/platform/runner/deployapproval/test_request.py`, `tests/platform/runner/deployapproval/test_status.py`,
-   a hub test of the attention derivation next to the existing ones; `tests/platform/test_prerequisites.py` stays
+   a hub test of the attention derivation next to the existing ones (an open request stays `needs_decision/approval`
+   across a later human prompt and a subagent wake, and leaves it at decision and at expiry); `tests/platform/test_prerequisites.py` stays
    green.
 6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check,
    the ceremony, decline, the view's actions of the amended ADR-076 §8 and the agent tool's `--approve`/`--decline` of §7, `request_closed` with its enum entry and its
@@ -404,11 +417,14 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    `web/tests/core/deploy/page.test.ts`, a hub test of the event (only the approver, only once, `request_closed` after
    a decision and after expiry, the record leaves `needs_decision` at both) next to the existing event tests, and a
    runner test of the continuation (written once with the requesting turn's acting user, none when that person no
-   longer acts).
+   longer acts), and an agent tool test next to `tests/platform/tool/` (`--approve` names the page and sends no
+   prompt; `--decline` writes one `deploy.decision` with the reason and is refused for a non-approver).
 7. **`deploy.approval_deliver`**: the bundle with its one prerequisite and ref, the push, `INTERRUPTED_ACTIONS` with a
    message per type, the executor's own handling of a lost push answer, the result and the audit items. Tests: `tests/platform/runner/deployapproval/test_delivery.py` against the fake intake
    of step 4, which verifies with `ssh-keygen -Y verify`, counts principals as T3 says and checks the bundle
-   (`git bundle verify` against a repository at the deployed commit, the one ref `refs/heads/main`); a delivery found
+   (`git bundle verify` against a repository at the deployed commit, the one ref `refs/heads/main`) and refuses, as T8
+   says, a bundle that is no descendant of what it deploys - the test rolls out a later commit between the re-check
+   and the push; a failed fetch, build or push leaves no scratch repository or bundle behind; a delivery found
    `executing` at a restart, and one whose push answer is lost, end `timeout` without a second push and with this
    type's message; the Cloudflare types keep theirs.
 8. **Spec and guide**: 03-api.md (types, events), 04-crypto.md (what the hub sees), the operation list of the guide and
