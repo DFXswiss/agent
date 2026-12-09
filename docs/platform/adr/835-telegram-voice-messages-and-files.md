@@ -127,7 +127,9 @@ against ADR-538 §4a / P7). The options before the owner:
   hand-over may still send the prompt), or "not delivered" when no hand-over of it had an unknown outcome
   (`transcriber_busy` sent nothing). That budget lives in the daemon's memory and starts anew after a restart; the
   update's stored passes do not, and end the hold after 81 passes in all (`inbound.MAX_VOICE_HOLDS`: the 60 passes and
-  the 21 waits of one budget), so a restart never makes it endless. The transcript is not kept in the runner
+  the 21 waits of one budget), so a restart never makes it endless. A final text of a spent budget that Telegram
+  refused for the bot's pause goes at a pass after the pause without a new download or hand-over
+  (`inbound._VoiceWait.spent`). The transcript is not kept in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
 - The script has two exit codes of its own: 3 means "longer than 10 minutes" and nothing else, 65 (`EX_DATAERR`)
@@ -149,8 +151,10 @@ against ADR-538 §4a / P7). The options before the owner:
   any other status, or the guest's own wait of 450 s (the 420 s and the grace of 30 s) ran out - which only a hung
   `systemd-run` or bus can cause, since the unit itself ends after 420 s and its stop within 10 s more. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
   nothing; the runner holds a voice message for it without a new unknown outcome (nothing was sent) and hands it over
-  again, as after another `unavailable`, until its 60 passes end with "not delivered" - or with "may not have arrived"
-  when an earlier hand-over of it had an unknown outcome.
+  again, as after another `unavailable`, until its 60 passes (`inbound.MAX_HOLDS`) end with "not delivered" - or with
+  "may not have arrived" when an earlier hand-over of it had an unknown outcome. These passes are spaced by the voice
+  hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a budget), not the 5 s of every other hold, so up to 20 MB are
+  not downloaded every 5 s: at most 60 hand-overs over about 30 minutes.
 - Residual risk, stated: Whisper may write a word for pure silence (measured: 5 s of silence gave "you"); such a
   prompt reaches the orchestrator with the fixed first line that it is an automatic transcript.
 

@@ -244,7 +244,8 @@ class LinuxTranscriber:
         if done.returncode == EXIT_NO_TRANSCRIPT:
             raise TranscribeFailed(UNTRANSCRIBABLE)
         if done.returncode != 0:
-            # `RuntimeMaxSec` ended the unit (final, as the call's own timeout), or it did not start or failed otherwise
+            # `RuntimeMaxSec` ended the unit (final: the same audio would run out of time again), or it did not start or
+            # failed otherwise
             ran_out = self.clock() - started >= TIMEOUT_SECONDS
             raise TranscribeFailed(UNTRANSCRIBABLE if ran_out else UNAVAILABLE)
         transcript = clean(done.stdout)

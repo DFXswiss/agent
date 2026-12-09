@@ -22,7 +22,22 @@ from agent_runner.telegram.bot import Account, Bot
 from agent_runner.telegram.media import VOICE_MAX_SECONDS, Voice
 
 from ..credentials.kit import ALICE
-from .support import CHAT, EVENT, MAIN, USER, Rig, guest, message, ok, refusal, run
+from .support import (
+    BOT_ID,
+    CHAT,
+    EVENT,
+    MAIN,
+    OTHER_BOT_ID,
+    OTHER_TOKEN,
+    USER,
+    Rig,
+    bot_body,
+    guest,
+    message,
+    ok,
+    refusal,
+    run,
+)
 from .test_inbound import kept_unknown, poll, ready, row, updates
 
 AUDIO = b"OggS\x00fake-opus-audio"
@@ -308,23 +323,75 @@ def test_a_failed_call_of_the_transcription_holds_the_voice_message(
 ) -> None:
     """The guest's `503 unavailable` with the cause `transcriber_unavailable` (its unit could not be run, did not start,
     or the script failed by itself): nothing was sent and nothing about the audio is known, so the update is held -
-    without an unknown outcome and without a text - and handed over again at the next pass."""
+    without an unknown outcome and without a text - and neither downloaded nor handed over again before
+    `VOICE_HOLD_S` (the poller waits that long, not `HOLD_S`); after it, it is handed over again."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
         delivery = guest(rig, monkeypatch)
         rig.bot.files["v1"] = AUDIO
-        failed = GuestRefused("orchestrator", 503, "unavailable", cause=inbound.TRANSCRIBER_UNAVAILABLE)
-        delivery.env.failures = [failed]
+        delivery.env.failures = [UNAVAILABLE]
         rig.bot.updates = [voice(1)]
-        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == inbound.VOICE_HOLD_S
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 1, False)]
         assert rig.bot.sent == []
+        rig.env.clock.now += inbound.VOICE_HOLD_S - 1  # a pass before the wait ran out: nothing downloaded
+        assert await poll(rig) == bridge.HOLD_S  # the poller's own pause is longer than the 1 s left
+        assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (1, 1)
+        found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, 2, False)]
+        rig.env.clock.now += 1
         assert await poll(rig) == 0.0
         assert (await updates(rig))[1][0] == store.ACCEPTED
-        assert len(delivery.env.voices) == 2
+        assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (2, 2)
         assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_transcription_that_keeps_failing_ends_after_max_holds_spaced_by_the_voice_hold(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A guest whose transcription's call fails every time: `MAX_HOLDS` hand-overs, one every `VOICE_HOLD_S` (the
+    voice message is not downloaded every `HOLD_S`), then "not delivered" - nothing was ever sent."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [UNAVAILABLE] * (inbound.MAX_HOLDS + 5)
+        rig.bot.updates = [voice(1)]
+        start = rig.env.clock.now
+        while (wait := await poll(rig)) != 0.0:
+            assert wait == inbound.VOICE_HOLD_S
+            assert rig.bot.sent == []
+            rig.env.clock.now += wait
+        assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_HOLDS
+        assert rig.env.clock.now - start == (inbound.MAX_HOLDS - 1) * inbound.VOICE_HOLD_S
+        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert (await updates(rig))[1][0] == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_voice_message_in_progress_after_a_failed_call_gets_its_whole_budget(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait after `transcriber_unavailable` has no budget: a `voice_in_progress` after it starts the budget of
+    `VOICE_HOLD_MAX_S` then, not at the failed call."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [UNAVAILABLE, BUSY]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        (wait,) = inbound._voice_waits(rig.context).values()
+        assert (wait.budget, wait.unknown, wait.until) == (True, True, rig.env.clock.now + inbound.VOICE_HOLD_MAX_S)
 
     run(store_dsn, monkeypatch, body)
 
@@ -375,6 +442,8 @@ BUSY = GuestRefused("orchestrator", 409, "state_conflict", cause=inbound.VOICE_I
 """The guest's answer while a former hand-over of the same voice message still transcribes."""
 TRANSCRIBER_BUSY = GuestRefused("orchestrator", 409, "state_conflict", cause=inbound.TRANSCRIBER_BUSY)
 """The guest's answer while it transcribes another voice message."""
+UNAVAILABLE = GuestRefused("orchestrator", 503, "unavailable", cause=inbound.TRANSCRIBER_UNAVAILABLE)
+"""The guest's answer when the transcription's call failed."""
 
 
 def test_a_hand_over_still_running_in_the_guest_waits_without_a_new_download(
@@ -493,9 +562,70 @@ def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypa
     run(store_dsn, monkeypatch, body)
 
 
+def test_another_bots_update_with_the_same_id_has_no_wait_of_the_first(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Telegram numbers updates per bot: the owner's first bot leaves a voice wait for its update 1
+    (`voice_in_progress`); after a record with another bot, that bot's own update 1 is downloaded and handed over at
+    once through `_hand_over` - the wait is keyed by owner, bot and update ID, so the first bot's wait does not hold
+    it."""
+
+    async def body(rig: Rig) -> None:
+        other = rig.telegram.add(OTHER_TOKEN, OTHER_BOT_ID)
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [BUSY]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        assert list(inbound._voice_waits(rig.context)) == [(ALICE, BOT_ID, 1)]
+        other.files["v1"] = AUDIO
+        other.updates = [voice(1)]
+        await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID), version=2)
+        assert await poll(rig) == 0.0  # no time passed: only the first bot's wait would have held it
+        assert other.calls.count("download") == 1
+        assert len(delivery.env.voices) == 2
+        assert (await updates(rig))[1][0] == store.ACCEPTED
+        assert list(inbound._voice_waits(rig.context)) == [(ALICE, BOT_ID, 1)]  # the first bot's, left to expire
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_final_text_kept_for_the_pause_goes_without_a_new_hand_over(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The budget of a voice message in progress ran out, but Telegram refused its final text for the bot's pause
+    (`429`): at the pass after the pause only that text goes - the voice message is neither downloaded nor handed over
+    again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [BUSY] * 100
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [voice(1)]
+        handed: tuple[int, int] | None = None
+        for _ in range(100):
+            wait = await poll(rig)
+            if handed is None and "kind=rate_limited" in rig.env.log():
+                handed = (len(delivery.env.voices), rig.bot.calls.count("download"))
+                assert (await updates(rig))[1][0] == store.HELD
+            if rig.bot.sent:
+                break
+            rig.env.clock.now += max(wait, 1.0)
+        expected = math.ceil(inbound.VOICE_HOLD_MAX_S / inbound.VOICE_HOLD_S) + 1
+        assert handed == (expected, expected)
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == handed  # nothing again for the text
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_voice_waits_name_the_owners_next_hand_over_and_are_dropped_long_after_their_budget() -> None:
-    """The waits are by owner, bot and update ID: update IDs are per bot, so another bot's update with the same ID has a
-    wait of its own."""
+    """The waits are by owner, bot and update ID (driven through `_hand_over` with two bots in
+    `test_another_bots_update_with_the_same_id_has_no_wait_of_the_first`)."""
     now = [1000.0]
     context = SimpleNamespace(host=SimpleNamespace(clock=lambda: now[0]))
     assert inbound.voice_wait(context, "owner-1") == 0.0

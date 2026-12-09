@@ -135,8 +135,8 @@ def test_the_audio_and_the_call_fail_apart(answer: tuple[int, bytes] | BaseExcep
     ],
 )
 def test_a_unit_that_ran_its_whole_time_is_final(ran: float, code: str) -> None:
-    """`RuntimeMaxSec` ended the unit (it ran `TIMEOUT_SECONDS`): as final as the call's own timeout, whatever status
-    systemd-run reports; one second less is a failed call."""
+    """`RuntimeMaxSec` ended the unit (it ran `TIMEOUT_SECONDS`; final: the same audio would run out of time again),
+    whatever status systemd-run reports; one second less is a failed call."""
     now = [50.0]
 
     def unit(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:

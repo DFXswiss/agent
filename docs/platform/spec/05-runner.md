@@ -3846,7 +3846,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (`token_revoked`), every other failure of the download keeps the update without an unknown outcome. The guest's
      `request_invalid` with the cause `untranscribable` or `voice_too_long` gets that fixed text (nothing was sent);
      `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed; nothing was sent, nothing
-     judged) keeps the update without an unknown outcome, for a later hand-over until `MAX_HOLDS`;
+     judged) keeps the update without an unknown outcome, for a later hand-over until `MAX_HOLDS`, neither downloaded
+     nor handed over again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long);
      `state_conflict` with the cause `voice_in_progress` (a former hand-over of it still runs in the guest) keeps the
      update with an unknown outcome, the cause `transcriber_busy` (the guest transcribes another voice message; one
      at a time) without one, and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s; the
@@ -3854,7 +3855,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `VOICE_TIMEOUT_S` and one more wait), outside `MAX_HOLDS`, then "may not have arrived", or "not delivered" when no
      hand-over of it had an unknown outcome; the waits live in the daemon's memory and start anew after a restart, but
      the update's stored passes end the hold after `inbound.MAX_VOICE_HOLDS` (81) passes in all, so a restart never
-     makes it endless. A download is bounded as a whole (`client.DOWNLOAD_MAX_S`, 180 s; `unreachable` beyond it),
+     makes it endless; a final text of a spent budget kept for the bot's pause goes after the pause without a new
+     download or hand-over. A download is bounded as a whole (`client.DOWNLOAD_MAX_S`, 180 s; `unreachable` beyond it),
      asks for the bytes as stored (`Accept-Encoding: identity`) and takes only them: a `Content-Encoding` other than
      identity is refused (`invalid`) before any of its body is read, and the body of a refusal is read up to
      `client.MAX_BODY_BYTES` at most. Every
@@ -4043,11 +4045,11 @@ German, in one message, without personal data, a host name or an address: only t
 or speaks reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
-request a new code (to the sender of the right code when the record could not be written); and the four texts of
+request a new code (to the sender of the right code when the record could not be written); and the five texts of
 ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, until the owner's decision D-835-2), the voice
 message is too large - Telegram lets the bot download at most 20 MB (`FILE_TOO_LARGE`), the voice message is too long -
-at most 10 minutes are transcribed (`VOICE_TOO_LONG`), and the voice message could not be transcribed
-(`UNTRANSCRIBABLE`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
+at most 10 minutes are transcribed (`VOICE_TOO_LONG`), the voice message could not be transcribed
+(`UNTRANSCRIBABLE`), and the voice message could not be fetched from Telegram - send it again (`NOT_FETCHED`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
 transcript;
 Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
 `orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
