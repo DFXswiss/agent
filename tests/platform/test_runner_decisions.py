@@ -618,6 +618,8 @@ def test_the_scan_finds_a_seeded_decision(tmp_path: Path) -> None:
         ("X_WINDOWS = MappingProxyType({'a': 1})", {"X_WINDOWS"}),
         ("X_INTERVALS = list((1, 2))", {"X_INTERVALS"}),
         ("X_WINDOWS = MappingProxyType({'a': 'b'})", set()),
+        ("X_TIMEOUT = [n for n in (1, 2)]", set()),
+        ("X_TIMEOUT = 5 if FAST else 30", set()),
         ("X_TIMEOUT: float = 5.0", {"X_TIMEOUT"}),
         ("X_TIMEOUT: float", set()),
         ("A_S, B_S = 1, 2", {"A_S", "B_S"}),
