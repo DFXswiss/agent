@@ -192,7 +192,7 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)
     expected.append(("task", "task_status", "O", 1 | 2 | 4 | 16, "task_status"))
     # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
-    # 0099_session_model_binding; 16 = update)
+    # 0100_session_model_binding; 16 = update)
     expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))
     assert sorted(rows) == sorted(expected)
 

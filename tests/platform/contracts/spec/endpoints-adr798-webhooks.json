@@ -1,0 +1,56 @@
+{
+  "description": "Endpoints of ADR-798 addendum 1: GitHub's webhook deliveries into the hub, the hooks of platform operators and the feed of the platform devices (03-api.md sections 4.17 and 6.1).",
+  "rights": [
+    "anon",
+    "device",
+    "platform:operator",
+    "platform:admin"
+  ],
+  "auth": [
+    "anon",
+    "device",
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/github/webhooks",
+      "rights": [
+        "anon"
+      ],
+      "section": "4.17"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/github-hooks",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.17"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-hooks",
+      "rights": [
+        "platform:admin"
+      ],
+      "section": "4.17"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/github-hooks/{id}/retire",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.17"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-events",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
