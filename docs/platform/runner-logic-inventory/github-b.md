@@ -4,7 +4,7 @@
 
 - `src/agent_runner/github/merge_commit.py` | GB-01
 - `src/agent_runner/github/merge_prep.py` | GB-02, GB-03
-- `src/agent_runner/github/migration_numbers.py` | GB-04
+- `src/agent_runner/github/migration_numbers.py` | DY-01, GB-04
 - `src/agent_runner/github/moved_target.py` | GB-05, GB-06, GB-07, GB-08
 - `src/agent_runner/github/op_prechecks.py` | none - registry table only
 - `src/agent_runner/github/operator.py` | GB-09, GB-10, GB-11

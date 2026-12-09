@@ -6,11 +6,12 @@ Every hunk of the diff 20cb08e..57c8c4a of the device packages (`src/agent_runne
 
 `src/agent_runner/github/merge.py` | DY-01, DY-02, GA-47
 `src/agent_runner/github/keeper_migrations.py` | DY-01
+`src/agent_runner/github/migration_numbers.py` | DY-01
 
 ## Items
 
 ### DY-01  The device refuses a merge by the migration rule of the base
-- where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `_declares` (572), `merge_check` (621, 637), `merge` (666, 703), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/keeper_migrations.py` `merge_refusal` (772-797), `REPAIR_TEXT`, `_without_requires` (201), `_renumbered` (330)
+- where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `_declares` (572), `merge_check` (621, 637), `merge` (666, 703), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/keeper_migrations.py` `merge_refusal` (772-797), `_renumbered` (330); `src/agent_runner/github/migration_numbers.py` `requirements_only` (787, called at 783), `REPAIR_TEXT` (117)
 - names: `agent_runner.github.merge:migration_refusal`, `agent_runner.github.merge:_assessed`, `agent_runner.github.merge:_declares`, `agent_runner.github.keeper_migrations:merge_refusal`, `agent_runner.github.merge:MIGRATION_READS`, `agent_runner.github.merge:_own_permissions`
 - kind: policy-check, admit, choose
 - decides: that `github.merge`, in the pre-check and again right before the merge call, refuses `merge_outdated` with the number to take when the pull request's new or changed migrations, read against the current tip of the base, take a number the base took meanwhile, take one twice, leave a gap or change a base migration; that a base without a declaration that fits checks nothing; that a rename which keeps the file's bytes and belongs to a repair the review decides (`REPAIR_TEXT`), or in an ID series changes only its `-- requires:` lines, does not block the merge, although the status `agent/migrations` stays red for it; that for a declaring base the merge's App token is widened to `pull_requests: read` (`MIGRATION_READS`) and the reading scope emptied around the merge call (`_own_permissions`); and what the refusal says.
