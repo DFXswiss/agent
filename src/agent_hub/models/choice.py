@@ -194,7 +194,8 @@ def shared_with(
     """The further subscriptions the organization's pool serves besides the operator's token files: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
     ADR-788), as pool entries with their newest reading (`subscription_quota`). One without a reading, or whose reading
-    is unreadable, counts as usable: the runner tries it (`agent_runner.model.operator.Pool`). The limit the hub keeps
+    is unreadable, counts as usable: the hub's decision keeps it eligible and ranks it after every one with a figure
+    (`agent_hub.models.access`, ADR-818 section 4). The limit the hub keeps
     centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state, as a token file brings its
     state from its device: `blocked`, `exhausted` until its end, or `deferred`."""
     ids = [release.id for release in released_in(connection, [str(org)], platform)]

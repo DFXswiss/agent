@@ -68,9 +68,9 @@ class BundlePut(Strict):
 
 
 DEFAULT_FALLBACK = (False, True)
+"""`(own_to_dfx, operator_to_platform)` without stored settings (ADR-081 section 1)."""
 DEFAULT_ACCESS = "auto"
 """`model_access` of a user without stored settings (the default of `hub.user_settings`)."""
-"""`(own_to_dfx, operator_to_platform)` without stored settings (ADR-081 section 1)."""
 
 
 class Fallback(Strict):
