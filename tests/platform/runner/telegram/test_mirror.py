@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from agent_runner.credentials import cache
+from agent_runner.sync import outbox
 from agent_runner.telegram import bot, bridge, inbound, mirror, store, texts
 from agent_runner.telegram.bot import Revoked
 from agent_runner.telegram.client import TelegramClient, split_text
@@ -417,7 +418,9 @@ def test_nothing_to_mirror_to(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -
         assert await once(rig) == 30.0  # no linked chat
         await rig.record(bot_body(), version=2)
         async with rig.env.pool.connection() as conn:
-            await store.retire(conn, ALICE, MAIN)
+            found = await store.poll(conn, ALICE)
+            assert found is not None
+            assert await store.retire(conn, found, MAIN)
         assert await once(rig) == 30.0
         async with rig.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.telegram_poll SET retired = false, served = true, state = 'mismatch'")
@@ -477,7 +480,7 @@ async def older_drafts(rig: Rig) -> None:
 def counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The kinds of the drafts the mirror decrypts, in the order it reads them."""
     opened: list[str] = []
-    real = mirror.event_drafts
+    real = outbox.event_drafts
 
     async def drafts(conn: Any, storage_key: bytes, since: Any, batch: int = 256) -> AsyncGenerator[dict[str, Any]]:
         async with aclosing(real(conn, storage_key, since, batch)) as found:

@@ -8,7 +8,6 @@ Real PostgreSQL, the credential hub of the RUN-09 kit with the status route, the
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -511,13 +510,9 @@ def test_a_row_not_served_sends_its_counters_at_once(store_dsn: str, monkeypatch
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_late_accept_never_serves_the_session_another_pass_moved_to(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_two_senders_go_one_at_a_time(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The poller and the mirror both send statuses of one owner. They go one at a time (`bridge._sending`): the second
-    status waits until the first one's answer is stored. And an accept for a status whose row another pass moved on
-    meanwhile (retired after a `403`, now naming the next candidate session) marks nothing served and keeps no counter
-    time (`store.reported` names the session, the record and its version)."""
+    status waits until the first one's answer is stored."""
 
     async def body(rig: Rig) -> None:
         await rig.record()
@@ -551,19 +546,133 @@ def test_a_late_accept_never_serves_the_session_another_pass_moved_to(
         assert await first
         assert await second
         assert overlapped == [False, False]
-        monkeypatch.setattr(client, "request", original)
-        # a status read before another pass retired the row (`403`, the next candidate) is accepted late by the hub
-        stale = replace(await row(rig), refused=5)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_state_read_before_a_newer_one_never_follows_it(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each sender reads the owner's row only once it holds the owner's lock (`bridge._reportable` inside
+    `bridge._send_status`): the first sender reads `ok` and is held while it checks the cached record, the state moves
+    on to `unreachable`, and the second sender - which starts meanwhile - reads it only after the first status went
+    out. So the hub gets `ok`, then `unreachable`: an older state never reaches it after a newer one."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        await rig.served()
+        assert await bridge.report(rig.context, ALICE, force=True)
+        taken = len(rig.hub.statuses)
+        original = bot.cached
+        entered, gate = asyncio.Event(), asyncio.Event()
+        looks: list[int] = []
+
+        async def held(context: Any, owner: str) -> Any:
+            looks.append(len(looks))
+            if len(looks) == 1:  # the first sender has read its row; it waits here until the test lets it go
+                entered.set()
+                await gate.wait()
+            return await original(context, owner)
+
+        monkeypatch.setattr(bot, "cached", held)
+        first = asyncio.create_task(bridge.report(rig.context, ALICE, force=True))
+        await entered.wait()
         async with rig.env.pool.connection() as conn:
-            await store.retire(conn, ALICE, NEWER)
-        bridge._counted(rig.context).pop(ALICE, None)
-        assert await bridge._send_status(rig.context, rig.env.sync, stale) == bridge.REFUSED
+            await store.set_state(conn, ALICE, "unreachable")
+        second = asyncio.create_task(bridge.report(rig.context, ALICE, force=True))
+        await asyncio.sleep(0.2)
+        assert looks == [0]  # the second sender has not read the row yet: it waits for the lock
+        gate.set()
+        assert await first
+        assert await second
+        states = [status["state"] for _owner, status in rig.hub.statuses[taken:]]
+        assert states == ["ok", "unreachable"]
+        assert (await row(rig)).reported[0] == "unreachable"
+
+    run(store_dsn, monkeypatch, body)
+
+
+def gate_status(monkeypatch: pytest.MonkeyPatch, rig: Rig) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold the next status at the hub's door until the test sets the second event (the first is set once it waits)."""
+    client = rig.env.sync.client
+    original = client.request
+    entered, gate = asyncio.Event(), asyncio.Event()
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        entered.set()
+        await gate.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(client, "request", held)
+    return entered, gate
+
+
+async def newer_session(rig: Rig) -> None:
+    """A newer main session of the orchestrator here: `store.serve` puts it into the row (not `served`, not retired),
+    a path that does not take the owner's lock."""
+    await rig.session(NEWER, created=datetime(2026, 11, 26, tzinfo=UTC))
+    await bridge.targets(rig.context)
+    found = await row(rig)
+    assert (found.retired, found.served, found.session_id) == (False, False, NEWER)
+
+
+def test_a_late_accept_never_serves_the_session_another_path_moved_to(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A status is out when a newer session takes the row (`store.serve`): the hub's late accept for the former session
+    marks nothing served and keeps no counter time (`store.reported` names the session, the record and its version)."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        await rig.served()
+        async with rig.env.pool.connection() as conn:
+            await store.count(conn, ALICE, refused=5)
+        entered, gate = gate_status(monkeypatch, rig)
+        sent = asyncio.create_task(bridge.report(rig.context, ALICE, force=True))
+        await entered.wait()
+        await newer_session(rig)
+        gate.set()
+        assert await sent
         assert rig.hub.statuses[-1] == (ALICE, {"state": "ok", "refused": 5, "blocked": 0})
+        assert rig.hub.sessions[-1] == MAIN
         found = await row(rig)
-        assert (found.retired, found.served, found.session_id) == (True, False, NEWER)
+        assert (found.retired, found.served, found.session_id) == (False, False, NEWER)
         assert found.reported == ("ok", 0, 0)
         assert ALICE not in bridge._counted(rig.context)
         assert "status_stale owner=" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_late_403_never_retires_the_session_another_path_moved_to(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A status is out when a newer session takes the row (`store.serve`); the hub refuses the former session with
+    `403`. The refusal belonged to that session: the newer one is not retired (`store.retire` names the session, the
+    record and its version), and its own status goes to the hub and serves it."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        await rig.served()
+        rig.hub.status_refusals = [FORBIDDEN]
+        entered, gate = gate_status(monkeypatch, rig)
+        sent = asyncio.create_task(bridge.report(rig.context, ALICE, force=True))
+        await entered.wait()
+        await newer_session(rig)
+        gate.set()
+        assert await sent
+        assert rig.hub.sessions[-1] == MAIN
+        found = await row(rig)
+        assert (found.retired, found.served, found.session_id) == (False, False, NEWER)
+        assert "status_stale owner=" in rig.env.log()
+        assert await bridge.serving(rig.context, ALICE, backoff()) is None
+        found = await row(rig)
+        assert (found.retired, found.served, found.session_id) == (False, True, NEWER)
+        assert rig.hub.sessions[-1] == NEWER
 
     run(store_dsn, monkeypatch, body)
 

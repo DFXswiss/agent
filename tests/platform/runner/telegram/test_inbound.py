@@ -7,11 +7,14 @@ guest is the delivery's double (`support.guest`), as the modes suites have it.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.orchestrator import store as orchestrator_store
@@ -389,6 +392,60 @@ def test_a_paused_orchestrator_is_resumed_and_a_starting_one_awaited(
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "wake up")]
         assert (await updates(rig))[1][:2] == (store.ACCEPTED, 4)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_paused_orchestrator_without_credit_stays_paused(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its organization's credit is used up (`pause.deferred`, as `prompts.deliver` resumes and wakes): no resume, the
+    update is kept; once the pause no longer holds, the session read under the lock is resumed."""
+    deferred: list[tuple[Any, str, str]] = []
+    holds = [True]
+
+    def paused(env: Any, session: Any) -> bool:
+        deferred.append((env, session.id, session.state))
+        return holds[0]
+
+    monkeypatch.setattr(pause, "deferred", paused)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="suspended")
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "wake up")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == []
+        assert deferred == [(delivery.env, MAIN, "suspended")]
+        assert "resume owner=" not in rig.env.log()
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+        holds[0] = False
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == [MAIN]
+        assert "outcome=resumed" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_session_resumed_before_the_lock_is_not_resumed_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session read `suspended`, but a delivery or a wake resumed it while this pass waited for the delivery's lock:
+    the session is read again under the lock and not resumed a second time; the update is kept."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="suspended")
+        delivery = guest(rig, monkeypatch)
+
+        @asynccontextmanager
+        async def raced(session_id: str) -> AsyncIterator[None]:
+            await rig.state(session_id, "resuming")  # the other path resumed it before this one got the lock
+            yield
+
+        monkeypatch.setattr(delivery, "lock", raced)
+        rig.bot.updates = [message(1, "wake up")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == []
+        assert "resume owner=" not in rig.env.log()
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
 
     run(store_dsn, monkeypatch, body)
 

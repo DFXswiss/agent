@@ -32,7 +32,8 @@ offers it again):
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
   on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
   text, nothing is started. Paused (`suspended`): resumed by the existing path (`prompts.resume` under the delivery's
-  lock, as `modes.drivers` wakes a session) and kept. Starting or resuming, or running while its orchestrator's keys are
+  lock, as `modes.drivers` wakes a session; read again under that lock, resumed only while still `suspended` and not
+  `pause.deferred`) and kept. Starting or resuming, or running while its orchestrator's keys are
   not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
   change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
   with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
@@ -74,6 +75,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.billing import pause
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
@@ -370,17 +372,32 @@ async def _prompt(item: _Item) -> bool:
 async def _not_ready(
     item: _Item, deliverer: Deliverer, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
 ) -> bool | None:
-    """The outcome for a session that cannot take the prompt now (paused, starting, not relaying), else None."""
+    """The outcome for a session that cannot take the prompt now (paused, starting, not relaying), else None.
+
+    A paused session is resumed as `prompts.deliver` resumes one: under the delivery's lock, with the session read
+    again inside it (a delivery or a wake may have resumed it since `current` was read: no second resume), and never
+    while its organization's credit is used up (`pause.deferred`: it stays paused and the update is kept)."""
     if current.state == "suspended":
-        async with deliverer.lock(item.poll.session_id):
-            outcome = await deliverer.resumer.resume(current)
-        log_line(item.context, f"resume owner={item.owner} session_id={item.poll.session_id} outcome={outcome}")
+        await _resume(item, deliverer)
         return await _hold(item)
     if current.state not in RUNNING or pairing is None:  # starting: its orchestrator's keys are not registered yet
         return await _hold(item)
     if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
         return await _final(item, texts.NOT_RUNNING)
     return None
+
+
+async def _resume(item: _Item, deliverer: Deliverer) -> None:
+    """Resume the paused session under the delivery's lock (`_not_ready`): only while it is still `suspended` there and
+    its organization's credit is not used up (`pause.deferred`, as `prompts.deliver` resumes and wakes)."""
+    session_id = item.poll.session_id
+    async with deliverer.lock(session_id):
+        async with deliverer.env.transaction() as conn:
+            latest = await records.get(conn, session_id)
+        if latest is None or latest.state != "suspended" or pause.deferred(deliverer.env, latest):
+            return
+        outcome = await deliverer.resumer.resume(latest)
+    log_line(item.context, f"resume owner={item.owner} session_id={session_id} outcome={outcome}")
 
 
 async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> bool:

@@ -403,10 +403,14 @@ class Guest:
 
 
 class GuestEnv:
-    """`SessionEnv`'s parts: the store's transaction and a guest client per VM."""
+    """`SessionEnv`'s parts: the store's transaction, a guest client per VM, and what `billing.pause.deferred` reads (no
+    model pause, no credit section in the desired state: nothing is deferred)."""
 
     def __init__(self, pool: Any) -> None:
         self.pool = pool
+        self.context: Any = None
+        self.desired: dict[str, Any] | None = None
+        self.device_kind = "org"
         self.handed: list[tuple[str, str]] = []
         self.prompt_ids: list[str] = []
         self.failures: list[BaseException] = []

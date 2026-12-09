@@ -282,7 +282,7 @@ def test_ok_names_only_a_bot_get_me_confirmed(store_dsn: str, monkeypatch: pytes
         assert await bridge.serving(rig.context, ALICE, backoff()) == bridge.IDLE_S  # `ok` of version 1: not sent
         assert len(rig.hub.sessions) == asked
         async with rig.env.pool.connection() as conn:
-            await store.retire(conn, ALICE, MAIN)
+            assert await store.retire(conn, await row(rig), MAIN)
         calls = len(rig.bot.calls)
         rig.hub.status_refusals = []
         assert await poll(rig) == 0.0

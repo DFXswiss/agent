@@ -230,14 +230,19 @@ async def unserve(conn: AsyncConnection[Any], owner: str) -> None:
     )
 
 
-async def retire(conn: AsyncConnection[Any], owner: str, session_id: str) -> None:
-    """The hub refused this device's status: it means another session (of another device, or another candidate here),
-    which `session_id` - the next candidate - is asked for next (`session_created_at` stays the newest one seen)."""
-    await conn.execute(
+async def retire(conn: AsyncConnection[Any], sent: Poll, session_id: str) -> bool:
+    """The hub refused the status `sent` was the row of (`403`): it means another session (of another device, or
+    another candidate here), which `session_id` - the next candidate - is asked for next (`session_created_at` stays
+    the newest one seen). Only while the row still names the session, record and record version the status was sent
+    for, as `reported`; True when it did. A row that moved on meanwhile (`serve` took a newer session, `set_record`
+    another record) stays as it is: a late `403` for a former session never retires the session served now."""
+    cur = await conn.execute(
         "UPDATE runner.telegram_poll SET retired = true, served = false, session_id = %s, updated_at = now()"
-        " WHERE owner_id = %s",
-        (session_id, owner),
+        " WHERE owner_id = %s AND session_id = %s"
+        " AND record_id IS NOT DISTINCT FROM %s AND record_version IS NOT DISTINCT FROM %s",
+        (session_id, sent.owner_id, sent.session_id, sent.record_id, sent.record_version),
     )
+    return cur.rowcount == 1
 
 
 @dataclass(frozen=True)

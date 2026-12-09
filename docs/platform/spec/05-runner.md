@@ -3725,7 +3725,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
      or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
      bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing
-     path (`prompts.resume` under the delivery's lock) and the update `held`; starting or resuming, running while its
+     path (`prompts.resume` under the delivery's lock, with the session read again under that lock: resumed only while
+     it is still `suspended` there, never a second time after a delivery or a wake resumed it, and never while
+     `billing.pause.deferred` holds it - its organization's credit used up or a model pause, as a prompt delivery and a
+     wake, §6.3: it stays paused) and the update `held`; starting or resuming, running while its
      orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
      `guest_features.Change("ADR-706")`) → `held`; running → the
      update is stored `delivering` with its event ID and handed to the guest (`POST
@@ -3814,7 +3817,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    cached one (`telegram_poll.record_version`, `record_id`), and `ok` only for the record version `getMe` confirmed
    (`telegram_poll.confirmed_version`), so neither the report after a start nor a retired
    owner's question claims a bot for a record not checked yet. A `403` (another session or device, or none) retires the
-   owner on this device (item 1); a `404` (no record at the hub) retires nothing. `ok` claims the bot at the hub,
+   owner on this device (item 1); a `404` (no record at the hub) retires nothing. The poller and the mirror send the
+   statuses of one owner one at a time under the owner's lock, and each reads the row only inside it, so the hub gets
+   them in the order their rows were read (an older state never after a newer one); an accept or a `403` is stored
+   only while the row still names the session, record and record version the status was sent for (`store.reported`,
+   `store.retire`), so a late answer for a former session never serves or retires the session `store.serve` put into
+   the row meanwhile. `ok` claims the bot at the hub,
    `token_revoked` and `mismatch` release the claim (ADR-706 §2); a `409 id_conflict` (`bot_in_use`: another user's
    claim holds the bot) or a `400` (the hub's stored `bot_id` is not the confirmed bot) skips the poll like a `404`; a
    `409 version_conflict` (`record_outdated`: the hub holds a newer version or another record than the one `getMe`

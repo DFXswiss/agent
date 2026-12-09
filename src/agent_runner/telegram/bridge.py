@@ -400,12 +400,13 @@ def outgoing(context: Any, poll: store.Poll) -> tuple[str, int, int]:
     return (state, reported_refused, reported_blocked) if held else poll.status
 
 
-async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
-    """`PUT /v1/device/telegram/{owner}` with the status of `poll` and its session, with every state the record it
-    belongs to (`record_id`, `record_version`: the hub refuses a status of another record or another version than its
-    own, `409 version_conflict`, so a late state of a former token never replaces the `unchecked` of a newer one) and
-    with `ok` also the `bot_id` that `getMe` confirmed: `SENT` (the row is `served`), `REFUSED` (the row is no longer
-    `served`; a `403` also retires the owner here with the next candidate session) or `UNREACHABLE`.
+async def _send_status(context: Any, owner: str, *, retired: bool, force: bool = True) -> str | None:
+    """`PUT /v1/device/telegram/{owner}` with the status of the owner's row and its session, with every state the
+    record it belongs to (`record_id`, `record_version`: the hub refuses a status of another record or another version
+    than its own, `409 version_conflict`, so a late state of a former token never replaces the `unchecked` of a newer
+    one) and with `ok` also the `bot_id` that `getMe` confirmed: `SENT` (the row is `served`), `REFUSED` (the row is no
+    longer `served`; a `403` also retires the owner here with the next candidate session), `UNREACHABLE`, or None when
+    no status can be sent (`_reportable`) or, without `force`, what `outgoing` sends has not changed.
 
     The record is the row's (`record_id`, `record_version`): `_reportable` sends only while it is the cached one, and
     `ok` only while `getMe` confirmed that version (`confirmed_version == record_version`); every other state was set
@@ -413,11 +414,20 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
     learned with another record's token is not written to the row (`store.set_state` with `record`). The counters are
     the ones `outgoing` lets go out; when the hub took other counters than the reported ones, their time is kept.
 
-    The poller and the mirror both send statuses of one owner: they go one after the other (`_sending`), so each answer
-    is stored before the next status goes, and an accept is stored only on the row it was sent for (`store.reported`):
-    when another pass retired the row or took another record meanwhile, the accept is `REFUSED` here, marks nothing
-    served and keeps no counter time."""
-    async with _sending(context, poll.owner_id):
+    The poller and the mirror both send statuses of one owner: they go one after the other (`_sending`), and each one
+    reads the row only once it holds the owner's lock (`_reportable` inside it), so the statuses reach the hub in the
+    order their rows were read - a state read before a newer one never follows it - and each answer is stored before
+    the next status is read. An answer is stored only on the row it was sent for: when another path moved the row on
+    while the status was out (`store.serve` took a newer session, `set_record` another record; neither takes this
+    lock), an accept (`store.reported`) or a `403` (`store.retire`) changes nothing, is `REFUSED` here and keeps no
+    counter time."""
+    async with _sending(context, owner):
+        found = await _reportable(context, owner, retired=retired)
+        if found is None:
+            return None
+        sync, poll = found
+        if not force and poll.reported == outgoing(context, poll):
+            return None
         return await _send_locked(context, sync, poll)
 
 
@@ -431,7 +441,7 @@ def _sending(context: Any, owner: str) -> asyncio.Lock:
 
 
 async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
-    """`_send_status` under the owner's lock."""
+    """`_send_status` under the owner's lock, with the row read there."""
     owner = poll.owner_id
     status = outgoing(context, poll)
     state, refused, blocked = status
@@ -450,11 +460,13 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     except HubRefusal as refusal:
         inbound.log_line(context, f"status_refused owner={owner} code={refusal.code}")
         async with session(context.pool) as conn:
-            if refusal.status in RETIRING:
-                found = await candidates(context, conn, owner)
-                await store.retire(conn, owner, following(found, poll.session_id))
-            else:  # the hub did not take it: the mirror stops until it takes one again
+            if refusal.status not in RETIRING:  # the hub did not take it: the mirror stops until it takes one again
                 await store.unserve(conn, owner)
+                return REFUSED
+            found = await candidates(context, conn, owner)
+            retired = await store.retire(conn, poll, following(found, poll.session_id))
+        if not retired:  # the row moved on meanwhile: the `403` was for a session or record it no longer names
+            inbound.log_line(context, f"status_stale owner={owner}")
         return REFUSED
     except HubTransportError as error:
         inbound.log_line(context, f"status_unreachable owner={owner} reason={error.reason}")
@@ -470,7 +482,8 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
 
 
 async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, store.Poll] | None:
-    """The sync runtime and the owner's poll row when a status can be sent: enrolled, served, not `unchecked` - what
+    """The sync runtime and the owner's poll row, read under the owner's lock (`_send_status`), when a status can be
+    sent: enrolled, served, not `unchecked` - what
     the hub shows until a device reports and again after a new record version of the same bot written by the owner or
     a link, not after a `CK` rotation (`device-telegram-put.request.json`) -, unless `retired`, not retired, only
     while the row belongs to the cached record (its version and ID: a state of a former record is never reported for a
@@ -491,10 +504,7 @@ async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, 
 async def report(context: Any, owner: str, *, force: bool = False) -> bool:
     """Tell the hub the status when what `outgoing` sends changed (or `force`, after a start); module docstring. False
     only when the hub could not be reached (the report is due again)."""
-    found = await _reportable(context, owner, retired=False)
-    if found is None or (not force and found[1].reported == outgoing(context, found[1])):
-        return True
-    return await _send_status(context, *found) != UNREACHABLE
+    return await _send_status(context, owner, retired=False, force=force) != UNREACHABLE
 
 
 async def serving(context: Any, owner: str, backoff: Backoff) -> float | None:
@@ -503,10 +513,7 @@ async def serving(context: Any, owner: str, backoff: Backoff) -> float | None:
     main session of the user's hosted orchestrator; else the wait - `IDLE_S` when the hub means another session or
     none (`403`, retired here with the next candidate), the hub has no record (`404`) or refuses the status, or no
     status can be sent, the backoff when the hub could not be reached."""
-    found = await _reportable(context, owner, retired=True)
-    if found is None:
-        return IDLE_S
-    sent = await _send_status(context, *found)
+    sent = await _send_status(context, owner, retired=True)
     if sent == SENT:
         return None
     return backoff.next() if sent == UNREACHABLE else IDLE_S
