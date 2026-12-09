@@ -16,7 +16,9 @@ bytes and CPU time; pressures 0..100 or null) is a producer rule the hub checks 
 `_point_ok`): the contract whitelist has no `prefixItems` (CTR-02 item 14), and both schemas' descriptions name the
 rule. An older hub refuses the kind (`request_invalid`), so the hub is rolled out before the runner. The job's session
 is one a work VM sample may name (`handlers_metrics.session_of_workvm`): on the pushing device, or, for a CI check's
-job, a session of a workgroup the device is assigned to that registered the pull request (spec 16 section 18.6).
+job, a session of a workgroup the device is assigned to that registered the pull request (spec 16 section 18.6); or
+the pushing device is the one the hub handed a `test.run` or CI check of that session to, open or ended
+(`handover.runs.handled_for`: a handed run runs there under the source session's ID).
 
 New endpoint `GET /v1/monitoring/job?id=` (`api/monitoring-job.{request,response}.json`, row in `api/INDEX.json`, table
 `tests/platform/contracts/spec/endpoints-job-timeline.json`) with the read-log action `read.monitoring.job`
