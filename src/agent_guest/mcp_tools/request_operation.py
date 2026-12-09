@@ -21,19 +21,22 @@ local_error?}`` (pending call of kind
   answered ``succeeded`` or ``duplicate`` that the task's pull request for it exists (``draft_kind``, ``draft_event``,
   api.sock op ``draft_pr.event``); the empty initial commit, refused, denied and failed answers tell nothing
 
-Tool arguments that do not match ``mcp/tools/request_operation.input.json`` are refused by the MCP server
-(``params_invalid``) before this handler runs: without a valid ``type`` and ``params`` object there is no
-``operation.request`` body to record (decisions GST-07).
+Tool arguments that do not match ``mcp/tools/request_operation.input.json`` (no valid ``type``, a wrong type, an
+extra key) are refused by the MCP server (``params_invalid``) before this handler runs; the handler itself refuses a
+call without a ``params`` object or ``params_json`` the same way: without them there is no ``operation.request`` body
+to record (decisions GST-07).
 
 ``params_json`` (task #813): the parameters may also come as the text of one JSON object. A tool input that is an
 object of free keys (``params`` has no properties) arrives empty on a model path that cannot produce such an object
-(the platform model behind OpenRouter: every call arrived as ``{"params": {}}`` and was refused ``params_invalid``),
-while a string field arrives as it was written. ``object_argument`` decodes it before anything else, so the local check,
-the journal and the runner see the same ``params`` object as with the object form; an absent or empty ``params`` next
-to it is ignored (such a path sends the empty object as well). Both forms with content, neither form, or a text that
-is not one JSON object are refused like arguments that break the input schema (``ToolRefused``, ``params_invalid``,
-journaled ``platform.refused``): nothing is forwarded. ``dfx_debug`` takes its ``where`` the same way
-(``where_json``).
+(the platform model: every call arrived as ``{"params": {}}`` and was refused ``params_invalid``), while a string field
+arrives as it was written. ``object_argument`` decodes it before anything else, with the checks the object form gets:
+the strict parser of ``/mcp`` (``routing.parse_json``: no duplicate keys, no ``NaN``/``Infinity``, bounded nesting)
+and the runner's storable rule (``_forward.storable``); so the local check, the journal and the runner see the same
+``params`` object as with the object form. An absent or empty ``params`` next to it is ignored (such a path sends the
+empty object as well). Both forms with content, neither form, or a text that is not one such JSON object are refused
+like arguments that break the input schema (``ToolRefused``, ``params_invalid``, journaled ``platform.refused``):
+nothing is forwarded. Their texts say which form to send, which the general text of ``ToolRefused`` ("The arguments
+do not match the tool.") cannot. ``dfx_debug`` takes its ``where`` the same way (``where_json``).
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from typing import Any
 from agent_guest.clock import Clock, SystemClock, iso_ms, uuid7
 from agent_guest.mcp import Tool, ToolCall, ToolRefused
 from agent_guest.mcp_tools import _forward
+from agent_guest.routing import parse_json
 from agent_guest.schema import SchemaSet, pointers
 
 WAIT_SECONDS = 20.0
@@ -117,10 +121,12 @@ def object_argument(arguments: dict[str, Any], name: str) -> dict[str, Any] | No
     if given:
         raise ToolRefused(message=f"Give {name} or {encoded}, not both.")
     try:
-        value = json.loads(arguments[encoded])
-    except (ValueError, RecursionError):
+        value = parse_json(arguments[encoded].encode("utf-8"), gated=False)
+    except ValueError:  # also a lone surrogate (UnicodeEncodeError) and a nesting too deep to parse
         value = None
-    if not isinstance(value, dict):
+    # the object form's checks: the strict parser of `/mcp` above, the runner's storable rule here (at the depth the
+    # object has among the arguments)
+    if not isinstance(value, dict) or not _forward.storable(value, 1):
         raise ToolRefused(message=f"{encoded} is not the text of one JSON object (/{encoded}).")
     return value
 

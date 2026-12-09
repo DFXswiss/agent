@@ -2927,9 +2927,12 @@ or 1 h (the others), one login per record at a time, in the background; the logi
 Pipeline for every `request_operation`:
 1. Guest api: tool arguments that break `mcp/tools/request_operation.input.json` or that the runner could not store
    (a NUL character or lone surrogate in a string, nesting deeper than 64 levels) are refused with `params_invalid`
-   (journaled `platform.refused`; no `operation_id`, nothing reaches the hub, KOR-09). An unknown `type` or `params`
-   that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so it is recorded), then
-   `rejected` returned.
+   (journaled `platform.refused`; no `operation_id`, nothing reaches the hub, KOR-09). The parameters may come as the
+   object `params` or as its JSON text `params_json` (PARAMS-JSON, task #813: a model path that sends an object of
+   free keys empty); the guest decodes the text first, with the same strict parser and storable rule as the object
+   form, and refuses both forms with content, neither form, and a text that is no such object the same way. An
+   unknown `type` or `params` that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so
+   it is recorded), then `rejected` returned.
 2. Control journals `operation.request`; runner receives it, assigns state `received`.
 3. Runner formal checks (`03-api.md` §9) on plaintext (target of ADR-538 §4a, rule E-62, last steps of P7: for the
    sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` the session's guest makes these checks

@@ -135,6 +135,52 @@ def test_a_text_that_is_no_object_and_two_or_no_forms_are_refused(
     assert refusals(context) == [{"code": "params_invalid", "tool": "request_operation"}]
 
 
+DEEP = '{"a":' * 64 + "1" + "}" * 64
+"""64 levels inside the text: 65 among the arguments, one more than the runner stores (`_forward.MAX_DEPTH`)."""
+
+
+@pytest.mark.parametrize("tool", ["request_operation", "dfx_debug"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"title": "a\\u0000b"}',
+        '{"title": "a\\ud800b"}',
+        '{"title": "a\ud800b"}',
+        '{"title": NaN}',
+        '{"title": Infinity}',
+        '{"title": "x", "title": "y"}',
+        DEEP,
+    ],
+    ids=["nul", "escaped-surrogate", "lone-surrogate", "nan", "infinity", "duplicate-key", "too-deep"],
+)
+def test_the_text_gets_the_checks_of_the_object_form(
+    *, mcp: McpClient, session: Session, context: ControlContext, fake_runner: Runner, tool: str, text: str
+) -> None:
+    """Strict JSON as `/mcp` parses the object form, and the runner's storable rule (KOR-09)."""
+    runner = fake_runner(pending)
+    name = "params_json" if tool == "request_operation" else "where_json"
+    arguments = {"type": "task.set_title", name: text} if tool == "request_operation" else {**QUERY, name: text}
+    result = mcp.tool(tool, arguments)
+    assert tool_json(result) == {
+        "error": "params_invalid",
+        "message": f"{name} is not the text of one JSON object (/{name}).",
+    }
+    time.sleep(0.1)
+    assert forwarded(context) == []
+    assert runner.seen == []
+    assert refusals(context) == [{"code": "params_invalid", "tool": tool}]
+
+
+def test_a_text_just_within_the_depth_is_forwarded(
+    mcp: McpClient, session: Session, context: ControlContext, fake_runner: Runner
+) -> None:
+    fake_runner(pending)
+    within = '{"a":' * 63 + "1" + "}" * 63
+    tool_json(mcp.tool("request_operation", {"type": "task.set_title", "params_json": within}))
+    [record] = forwarded(context)
+    assert record["body"]["local_check"] == "rejected"  # forwarded, and refused by the operation's own schema
+
+
 @pytest.mark.parametrize(
     "arguments",
     [

@@ -8,6 +8,8 @@ arrived as `{"params": {}}` and was refused `params_invalid`.
 - `params` is no longer required by the schema: the guest requires `params` or `params_json` and refuses both with
   content, neither, and a text that is not one JSON object with `params_invalid` (journaled `platform.refused`,
   nothing forwarded). An absent or empty `params` next to `params_json` is ignored.
+- The text gets the checks the object form gets: the strict JSON of `/mcp` (no duplicate keys, no `NaN`/`Infinity`,
+  bounded nesting, UTF-8 without lone surrogates) and the runner's storable rule (no NUL, at most 64 levels).
 - The decoded object is the `params` of `operation.request`: the journal, the runner and the hub are unchanged.
 
 ## Tool `dfx_debug` (`mcp/objects.json#/$defs/input_dfx_debug`)
