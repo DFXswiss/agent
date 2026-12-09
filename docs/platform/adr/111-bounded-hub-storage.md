@@ -183,7 +183,7 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
    `session.context_refused`; what the upload stored before goes, as for every interrupted upload, after 6 hours
    without a chunk (`contexts.expire`). The runner ends the object `refused` (log line `upload_refused`; the session's
    checkpoint is not saved at the hub, the device keeps its local copy) and keeps the limit for that session, so its
-   later checkpoint above it is not sent at all (`upload_skipped`, develop's `ContextEnv.object_limits`). The hub
+   later checkpoint above it is not sent at all (`upload_skipped`, `ContextEnv.object_limits`; addendum 2026-12-08 below, point B). The hub
    cannot refuse before the first chunk: it learns the size only at the commit.
 3. **No Git bundles in a checkpoint.** The hub cannot read a checkpoint (ADR-003), so the cause of the jump since
    3 December is found in the code, not measured: it matches in time the A38 flow in which sessions fetch
