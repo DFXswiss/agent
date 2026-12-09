@@ -1,9 +1,10 @@
 // The load score of a device as one figure (06-web.md section 7.3, ADR-819 section 10, contracts/changes/E-69.md):
 // "Load 63 %" – the one number the hub places new sessions by, read from `load` of the device row. The devices page
-// shows it on the device card with its two inputs as bars (`CapacityBars`); the monitoring and the fleet page name it
-// in their device rows through this same component, beside the capacity warning. A score the hub does not count as
-// fresh is greyed with "no current measurement"; a device that never reported one shows a dash. The hub judges the age
-// (`fresh`); the client only formats. The texts are the lazily added area `capacity`.
+// shows it on the device card with its two inputs as bars (`CapacityBars`), its one place; only the fleet page names it
+// as well, in its device row through this same component, beside the capacity warning (the monitoring page shows no
+// score). A score the hub does not count as fresh is greyed with "no current measurement"; a device that never
+// reported one shows a dash. The hub judges the age (`fresh`); the client only formats. The texts are the lazily
+// added area `capacity`.
 import '../../../core/i18n/lazy/capacity';
 import type { DeviceLoad } from '../../../core/org/capacity';
 import { useI18n } from '../../i18n';

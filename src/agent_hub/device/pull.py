@@ -45,8 +45,9 @@ however many events of older epochs the scope holds, and the runner's cursor mov
 A scope that left events behind is not drained. A scope after the one that ended the page is probed for one event: it
 is drained when it has none left, and the first one that has an event ends the probing, so it and every scope after it
 are not drained. For a pull in the runner's form (cursors, no `kinds`) the route
-stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read);
-the scheduler prefers a device that drained the workgroup's scope (`agent_hub.scheduler.load`). A connect clears the
+stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read).
+The write stays, because the data stays (E-66), but the placement has no reader of it any more: the scheduler orders
+the devices by their load score alone (ADR-819 section 4) and no longer prefers a drained device. A connect clears the
 list (`agent_hub.stream.presence.connect`); a pull while the device's connection has ended records nothing (the
 list says nothing after the device was away).
 """

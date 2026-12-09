@@ -72,7 +72,14 @@ NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
 LOAD_FRESH_SECONDS = 30
 """A stored load score is fresh while it was measured at most this long before the hub's clock: two heartbeat
-intervals of 15 s (ADR-819 section 6). Both times are the hub's."""
+intervals of 15 s (ADR-819 section 6). Both times are the hub's.
+
+Two windows exist already and have other jobs, so neither is reused (REVIEW.md, "Use what already exists"):
+`agent_hub.monitoring.read.STALE_SECONDS` with `is_stale` is the monitoring display's 60 s on chart samples, which are
+stamped by the device's clock and arrive late through the outbox; the presence online window
+(`HubConfig.device_online_seconds`, `scheduler.load.online_after`, default 30 s, a setting of up to an hour) says
+whether the device is connected, not whether its load measurement is current - a heartbeat without a measurement keeps
+a device online while its score ages. This constant follows neither."""
 LOAD_FULL_PCT = 100
 """The largest load figure and score: a percentage of the whole device."""
 LOAD_KEYS = ("cpu_use_pct", "memory_use_pct")
