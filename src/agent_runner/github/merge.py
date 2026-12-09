@@ -310,9 +310,12 @@ async def _decide(
     found: tuple[Status, ...] = ()
     if checks is not None and gate is not None and gate.login is not None:
         required, version = await required_checks(github, repo, pull["base_ref"])
-        found = await statuses_of(github, repo, head)
+        found = await statuses_of(github, repo, head) + await app_runs_of(github, repo, head)
         earlier = earlier_of(found, gate.login, version)
-        state = checks_state(checks["check_runs"], [s for s in checks["statuses"] if s["context"] not in earlier])
+        state = checks_state(
+            [r for r in checks["check_runs"] if r["name"] not in earlier],
+            [s for s in checks["statuses"] if s["context"] not in earlier],
+        )
     approvals: frozenset[str] = frozenset()
     if wanted.github_approvals > 0:
         approvals = criteria.approvals_of((key for _entry, key in await _reviews(github, repo, number)), head)
@@ -382,6 +385,32 @@ async def statuses_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status
                 str(data.get("state")),
                 str(data.get("description") or ""),
                 login if isinstance(login, str) else None,
+            )
+        )
+    return tuple(found)
+
+
+async def app_runs_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status, ...]:
+    """The newest check run of every name on `sha` as a `Status` (ADR-871 section 10: agent CI reports as check runs):
+    `success` only for a completed run that succeeded, `pending` while it runs, `failure` otherwise; the definition's
+    digest from the run's `external_id` in front of the description (`definition.stamped`), the creator the App's bot
+    (`<slug>[bot]`). GitHub lists the latest run per name (`filter=latest`, its default)."""
+    found: list[Status] = []
+    for item in await github.items(
+        f"/repos/{repo}/commits/{sha}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
+    ):
+        data = ops.obj(item)
+        app_data = data.get("app")
+        slug = app_data.get("slug") if isinstance(app_data, dict) else None
+        external = data.get("external_id")
+        conclusion = data.get("conclusion")
+        state = "pending" if data.get("status") != "completed" else "success" if conclusion == "success" else "failure"
+        found.append(
+            Status(
+                str(data.get("name")),
+                state,
+                f"[{external}] " if isinstance(external, str) and external else "",
+                f"{slug}[bot]" if isinstance(slug, str) else None,
             )
         )
     return tuple(found)

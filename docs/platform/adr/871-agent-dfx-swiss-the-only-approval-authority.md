@@ -98,16 +98,23 @@ above 20, at most 12 500; ADR-798 section 7). A person's token is used only wher
 (ADR-113 section 1). The gate never falls back to a person's token: without an App record whose installation names
 the repository's owner it does nothing (`no_app`).
 
-- **Which App.** A new App of DFXswiss as ADR-681 describes, not `agent CI`: the CI controller's App registers runners
-  and posts CI statuses with a key on the pool devices (spec 16 section 4.1, an exception of E-62 recorded there); the
-  company identity writes code, merges and approves and must sit only with the central executor (ADR-538, E-62).
-- **Permissions** (repository): Contents read and write, Pull requests read and write, Issues read and write, Checks
-  read and write, Commit statuses read, Actions read and write, Workflows read and write, Metadata read. Every token
-  is narrowed per use (ADR-681 section 2); the gate's token holds `contents`, `pull_requests` and `statuses` read,
-  `checks` and `actions` write (`app.WANTED["github.approval_gate"]`).
-- **The private key** lives only in the platform's credential vault: the organization's company record, sealed under
-  the organization's `cred` scope (ADR-681 section 1, E-50), opened by the central executor for one use. It is never a
-  repository or organization secret, never on a runner device, never in a VM, never printed.
+- **Which App** (owner decision of 2026-12-09: build on the existing App, create none): the App "DFX agent CI"
+  (`dfx-agent-ci`, owner DFXswiss), which already opens the release pull requests (in the API repository #6656 and
+  #6776) and posts agent CI's results. It becomes the platform's one GitHub App: the CI controller's results (section
+  10), the approval gate, and the company identity of ADR-681 for every `github.*` operation. Today it holds Contents
+  read, Metadata read, Pull requests write, Commit statuses write and no events; section 10 lists what it is raised to.
+- **Permissions** after the change (repository): Checks read and write, Contents read and write, Pull requests read
+  and write, Issues read and write, Actions read and write, Workflows read and write, Commit statuses read and write,
+  Metadata read; the webhook active with the events of ADR-798 A1. Every token is narrowed per use (ADR-681 section 2):
+  the gate's token holds `contents`, `pull_requests` and `statuses` read, `checks` and `actions` write
+  (`app.WANTED["github.approval_gate"]`); the CI controller's token is not narrowed and holds what the installation
+  grants.
+- **The private key** lives in the platform's credential vault: the organization's company record of the App, sealed
+  under the organization's `cred` scope (ADR-681 section 1, E-50), opened by the central executor for one use; never a
+  repository or organization secret, never in a VM, never printed. The CI controller keeps the copy it has on the pool
+  devices (`/var/agent-ci/app.pem`, spec 16 section 4.1) until the controller's GitHub calls move to the central
+  executor (ADR-538 P6); since that copy now signs for an App with more rights, rotating the key (GitHub keeps two
+  active keys) and moving that copy are the first follow-up of the strip.
 
 ### 2. Who may approve: nobody, the gate decides
 
@@ -262,9 +269,11 @@ pull request of its own, after DEV has run (section 8).
    and with it - read `reviewDecision` of the pull request (GraphQL) after each; (b) a check run `agent/approval` with
    `success` from another App and from `GITHUB_TOKEN` - the merge stays blocked; (c) the same from the App - the merge
    is allowed; (d) a push - the merge is blocked again. Record the results in this ADR.
-2. **App.** Create the App (section 1 permissions; webhook on, ADR-798 A1.7 step 4), install it on DFXswiss (all
-   repositories), store it: `agent-platform github connect --org <DFX> --app-id <id> --private-key <file>`, then
-   `github enable` and `github default set` for the workgroups (ADR-681 section 6).
+2. **App.** Raise the existing App `dfx-agent-ci` to the permissions and events of section 10 and accept them for its
+   installation (all repositories of DFXswiss); generate a new private key in its settings and store it on the
+   platform: `agent-platform github connect --org <DFX> --app-id <id of dfx-agent-ci> --private-key <file>`, then
+   `github enable` and `github default set` for the workgroups (ADR-681 section 6). Switch the CI controller's
+   repositories to `reports=both`, then, once the rulesets require check runs, to `reports=check_runs` (section 10).
 3. **DEV.** The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
    DEV only; its check runs appear on the pull requests of DFXswiss but nothing requires them yet. Compare its
    verdicts with the guard's Ready for a week.
@@ -283,6 +292,46 @@ start of the daemon; removing the
 required check `agent/approval` from a ruleset and restoring `required_approving_review_count` gives the merge back to
 review approvals; `workflow_approval.enabled` true gives the held runs back to the guard; `github default unset` gives
 the operations back to the person's account. No data is migrated, so nothing has to be restored.
+
+### 10. agent CI reports as check runs (owner requirement of 2026-12-09)
+
+agent CI's results (`agent/test`, `agent/checks`, `agent/format`, every `agent/<name>` and the aggregate `agent/ci`)
+and the gate's `agent/approval` reach GitHub as check runs of the App, not as commit statuses that only say
+`pending`:
+
+- `agent_runner.ci.github.AppGitHub.check_run`: the first report of a check on a head creates the run (`POST
+  /repos/{r}/check-runs`), every later one updates it in place (`PATCH …/check-runs/{id}`): `queued` while the check
+  is held for Review 1 or waits for capacity, `in_progress` with `started_at` once it runs, `completed` with its
+  conclusion (`success`, `failure`, `cancelled` for a head a newer one superseded) and `completed_at`, so GitHub shows
+  the duration; `details_url` is the head's page on agent.dfx.swiss (ADR-691), `external_id` the definition's digest
+  that the status carried in its description, the title and summary the result's text.
+- Per repository the controller's configuration chooses (`reports`): `statuses` (the default, until the App holds
+  Checks write), `both` (the transition, while a ruleset or the merge gate still reads `agent/<name>` statuses),
+  `check_runs` (the target).
+- The merge gate of `github.merge` counts the App's check run of a name as it counts its status: `success` under the
+  current definition's digest (`merge.app_runs_of`), a run of an earlier definition left out of the head's state.
+- The gate's `agent/approval` is a check run from the start (section 4).
+
+**Permission changes of the App `dfx-agent-ci`** (organization DFXswiss → Settings → GitHub Apps → DFX agent CI →
+Permissions & events; then Settings → GitHub Apps → Installed → Configure → accept the new permissions; the owner's
+admin account):
+
+| Permission | Now | New | Needed for |
+|---|---|---|---|
+| Repository: Checks | none | Read and write | agent CI's check runs (section 10), the gate's `agent/approval` (section 4) |
+| Repository: Contents | Read | Read and write | the company identity's commits, pushes and merges (ADR-681); the gate itself only reads |
+| Repository: Pull requests | Write | Read and write (unchanged) | release pull requests, the gate's reads, the identity's pull requests |
+| Repository: Issues | none | Read and write | `github.comment`, issue operations of the identity (ADR-681 section 2) |
+| Repository: Actions | none | Read and write | release of held fork runs (section 4, after step 5), `github.get_job_logs`, `github.rerun` |
+| Repository: Workflows | none | Read and write | a push or merge of the identity that changes `.github/workflows/` (ADR-681 section 2) |
+| Repository: Commit statuses | Write | Read and write (unchanged) | `statuses` and `both` reports during the transition, the gate's reads |
+| Repository: Metadata | Read | Read (unchanged) | every token; the base branch's rules (`GET /rules/branches/{b}`) |
+| Webhook | inactive, no events | active, URL and secret of ADR-798 A1.7; events Check runs, Check suites, Workflow runs, Statuses, Pull requests, Pull request reviews, Issue comments, Pushes | the gate's rounds and the end of polling |
+| Installation | as today | All repositories of DFXswiss | the gate and the identity reach every repository the policy serves |
+
+Quota: an installation token has the installation's own budget (5 000 per hour, more with repositories and users of
+the organization, at most 12 500), apart from the owner's account; a check run costs one write per phase change (at
+most three per check and head), the same count as the statuses it replaces.
 
 ## Consequences
 

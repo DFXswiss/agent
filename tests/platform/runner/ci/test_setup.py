@@ -91,11 +91,12 @@ def _flow(tmp_path: Path, double: CiGitHub, web: GitHubWeb, **changes: Any) -> t
     return flow, lines, slept
 
 
-def test_the_manifest_asks_only_for_pull_requests_contents_and_statuses() -> None:
+def test_the_manifest_asks_only_for_pull_requests_contents_statuses_and_checks() -> None:
     document = manifest("example-org", public=True)
     assert document["default_permissions"] == PERMISSIONS
     # Pull requests: write since stage R4: the controller opens the release pull requests (spec 16 section 18.2)
-    assert PERMISSIONS == {"pull_requests": "write", "contents": "read", "statuses": "write"}
+    # Checks: write since ADR-871 section 10: the results are check runs (queued, in progress, completed)
+    assert PERMISSIONS == {"pull_requests": "write", "contents": "read", "statuses": "write", "checks": "write"}
     assert not any(name.startswith(("organization_", "actions")) for name in PERMISSIONS)  # no GitHub Actions
     assert document["default_events"] == []
     assert document["hook_attributes"]["active"] is False

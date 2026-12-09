@@ -41,6 +41,10 @@ only (it names the key file of the GitHub App, never the key itself).
   (`aggregate.py`): `checks` one per check (`agent/<name>`), `aggregate` only the aggregate of all checks (`agent/ci`),
   `both` both of them - the default of the transition, so that a branch rule requiring `agent/<name>` keeps working
   until it requires `agent/ci` instead and the repository is switched to `aggregate`.
+- `reports` (optional, `REPORT_MODES`, default `statuses`; ADR-871 section 10): how those results reach GitHub:
+  `statuses` as commit statuses, `check_runs` as GitHub check runs of the app (queued, in progress, completed with
+  start and end, so GitHub shows the duration, and a details link to the head's page; needs the app's Checks write),
+  `both` both of them - the transition, while a branch rule or the merge gate still reads the statuses.
 
 `load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem) and a repository
 named twice (GitHub names compare case-insensitively).
@@ -58,6 +62,8 @@ from typing import Any
 SIZES = ("standard", "large", "xlarge")
 STATUS_MODES = ("checks", "both", "aggregate")
 STATUS_DEFAULT = "both"
+REPORT_MODES = ("statuses", "check_runs", "both")
+REPORT_DEFAULT = "statuses"
 OWNER = re.compile(r"[A-Za-z0-9-]{1,39}")
 NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -107,6 +113,16 @@ class Repository:
     """Release rules `(head branch, base branch)` (module docstring)."""
     statuses: str = STATUS_DEFAULT
     """Which commit statuses the heads get (`STATUS_MODES`, module docstring)."""
+    reports: str = REPORT_DEFAULT
+    """How the results reach GitHub (`REPORT_MODES`, module docstring)."""
+
+    @property
+    def as_statuses(self) -> bool:
+        return self.reports != "check_runs"
+
+    @property
+    def as_check_runs(self) -> bool:
+        return self.reports != "statuses"
 
     @property
     def per_check(self) -> bool:
@@ -197,6 +213,9 @@ def _repository(data: object, pointer: str) -> Repository:
     statuses = data.get("statuses", STATUS_DEFAULT)
     if statuses not in STATUS_MODES:
         raise ConfigError(f"{pointer}/statuses")
+    reports = data.get("reports", REPORT_DEFAULT)
+    if reports not in REPORT_MODES:
+        raise ConfigError(f"{pointer}/reports")
     return Repository(
         repo=repo,
         installation_id=installation,
@@ -207,6 +226,7 @@ def _repository(data: object, pointer: str) -> Repository:
         size=size,
         releases=releases,
         statuses=str(statuses),
+        reports=str(reports),
     )
 
 
