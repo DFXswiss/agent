@@ -69,7 +69,7 @@ from agent_hub.scheduler.core import NoPlacement
 from agent_hub.sessions import failover, prompts, rows
 from agent_hub.sessions.derive import STOPPING, WORKING
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
@@ -275,6 +275,13 @@ def start(
     created = max(now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes))
     session_id = UUID(uuid7(int(created.timestamp() * 1000)))
     not_before = created + timedelta(seconds=BACKOFF_SECONDS[plan.attempt - 1] if wait else 0)
+    if plan.again:
+        pinned = contexts.newest(connection, str(task.id))
+        marks: failover.Marks = (failed, None if pinned is None else pinned["object_id"])
+    else:
+        # a chain of attempts: the instruction is still the earlier session's (module docstring); `failover_of` carries
+        # the cut of ADR-631 along (`derive.failover_cut_sql` reads it from the session it names)
+        marks = plan.carried
     create_main_session(
         connection,
         task,
@@ -285,25 +292,14 @@ def start(
         effects=effects,
         reason=REASON,
         triggered_by=prompts.first_author(connection, takes),
+        # with its row, as for every session that continues another one: the decision of its model access reads the
+        # binding of that session (ADR-791 section 2) when the scheduler places the attempt
+        continues=Continues(*marks),
     )
-    if plan.again:
-        pinned = contexts.newest(connection, str(task.id))
-        marks: failover.Marks = (failed, None if pinned is None else pinned["object_id"])
-    else:
-        # a chain of attempts: the instruction is still the earlier session's (module docstring); `failover_of` carries
-        # the cut of ADR-631 along (`derive.failover_cut_sql` reads it from the session it names)
-        marks = plan.carried
     connection.execute(
-        "UPDATE hub.session SET not_before = %s, recovery_of = %s, recovery_cause = %s, recovery_attempt = %s,"
-        " failover_of = %s, restore_object = %s WHERE id = %s",
-        (
-            not_before,
-            failed,
-            plan.cause,
-            plan.attempt,
-            *marks,
-            session_id,
-        ),
+        "UPDATE hub.session SET not_before = %s, recovery_of = %s, recovery_cause = %s, recovery_attempt = %s"
+        " WHERE id = %s",
+        (not_before, failed, plan.cause, plan.attempt, session_id),
     )
     audit(
         connection,

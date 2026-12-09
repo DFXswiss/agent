@@ -351,8 +351,11 @@ them and what stays as execution.)
   now, so:
   - *the decision respects the binding* (`agent_hub.models.access`): it reads the binding (`Facts.family` - the
     session's own, else that of the session it continues, `failover_of`, else, for a child session nobody chose a
-    model for, its parent's), walks only the steps of that family (`plan`, `Reader.serves`: those of the owner's
-    preference, else every step of the family in the order of `auto`) and decides for the bound model as a required
+    model for, its parent's; a successor is created with `failover_of` in its row,
+    `agent_hub.sessions.lifecycle.Continues`, because the decision is made in the transaction that places it and a
+    mark written afterwards would leave it unbound), walks only the steps of that family (`plan`, `Reader.serves`:
+    those of the owner's preference, else every step of the family in the order of `auto`) and decides for the bound
+    model as a required
     model (`DECIDED_MODEL`; the family's default when the session is bound to none). The candidates are those of the
     bound family only. A session whose family has nothing free waits for the earliest release there - a child session
     fails `model_quota_exhausted` as every child - and is never offered the other family (`dfx_choice` false): the

@@ -2,7 +2,8 @@
 
 `create_main_session` inserts a session of depth 0 in state `requested` (agent `claude-code`, the only agent software
 of v1, `triggered_by` = the author of the prompt it is created for, ADR-083 section 2) with its first transition and
-the audit row `session.requested`, then `place` applies the scheduler's
+the audit row `session.requested` - a session that continues another one with its marks (`Continues`: `failover_of`,
+`restore_object`, `moved_from`), which the decision of its model access reads -, then `place` applies the scheduler's
 decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time of the placement, from which
 the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`), records the hint
 `session.start {session_id}` for that device and writes the placement log line `scheduler.placed session= device=`
@@ -19,6 +20,7 @@ first usage item, so the chat's usage strip drops the former main session's shar
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -73,6 +75,25 @@ def place(
     return refresh_task(connection, task, now, actor, effects, scheduling_reason=reason, reopen=reopen)
 
 
+@dataclass(frozen=True)
+class Continues:
+    """The marks of a new main session that continues another one, set with its row (`create_main_session`): the
+    decision of its model access in `place` reads `failover_of` - the successor takes the binding of the session it
+    continues and stays in that provider family (ADR-791 section 2, `agent_hub.models.access.BOUND_FAMILY`) -, so a
+    mark written after the placement would come too late."""
+
+    failover_of: UUID | None = None
+    """The session it continues after a device failure, a failed attempt or a cut turn (ADR-087 section 3)."""
+    restore_object: UUID | None = None
+    """The checkpoint pinned for it (`agent_hub.sessions.failover`)."""
+    moved_from: UUID | None = None
+    """The session a move released, whose end created it (ADR-631 section 3 step 4)."""
+
+
+NOTHING = Continues()
+"""A main session that continues no other one."""
+
+
 def create_main_session(
     connection: Connection,
     task: TaskRow,
@@ -85,14 +106,29 @@ def create_main_session(
     reopen: bool = False,
     reason: str | None = None,
     triggered_by: UUID | None = None,
+    continues: Continues = NOTHING,
 ) -> TaskRow:
     """A new main session of the task, placed by `decision` (module docstring); `reason` is the reason of its first
     transition (`capacity_exhausted` for the hub's attempt after a refusal, `agent_hub.sessions.retry`),
-    `triggered_by` the author of the first prompt it is created for."""
+    `triggered_by` the author of the first prompt it is created for, `continues` the marks of the session it
+    continues (`Continues`), stored with its row and so before `place` decides its model access."""
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, agent_kind, created_at,"
-        " triggered_by) VALUES (%s, %s, %s, %s, %s, 0, 'requested', %s, %s, %s)",
-        (session_id, task.id, task.org_id, task.wg_id, task.owner_id, AGENT_KIND, now, triggered_by),
+        " triggered_by, failover_of, restore_object, moved_from)"
+        " VALUES (%s, %s, %s, %s, %s, 0, 'requested', %s, %s, %s, %s, %s, %s)",
+        (
+            session_id,
+            task.id,
+            task.org_id,
+            task.wg_id,
+            task.owner_id,
+            AGENT_KIND,
+            now,
+            triggered_by,
+            continues.failover_of,
+            continues.restore_object,
+            continues.moved_from,
+        ),
     )
     connection.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"

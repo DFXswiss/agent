@@ -20,7 +20,9 @@ holds the task and the session) and decides:
   `failover_of` = the lost session, `restore_object` = the newest complete checkpoint of the task now (pinned: a late
   upload of the lost device never changes what the successor restores, `agent_hub.sessions.device_state`),
   `triggered_by` = the author of the first prompt it takes, else the lost session's; placed by `decision`, created
-  after every prompt it takes (one tick later, like the hub's other attempts).
+  after every prompt it takes (one tick later, like the hub's other attempts). The marks are part of its row from the
+  start (`lifecycle.Continues`): the hub decides its model access when it places it, and that decision keeps the
+  successor in the provider family and on the model the lost session is bound to (ADR-791 section 2).
 """
 
 from __future__ import annotations
@@ -34,10 +36,10 @@ import psycopg
 from agent_hub.contexts import store as contexts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler.core import Decision
-from agent_hub.sessions import prompts, rows
+from agent_hub.sessions import prompts
 from agent_hub.sessions.derive import DEVICE_FAILED, RESUMING, STARTUP, STOPPING, WORKING
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -128,10 +130,7 @@ def successor(
         effects=effects,
         reason=DEVICE_FAILED,
         triggered_by=prompts.first_author(connection, takes) if takes else triggered_by,
+        # with its row: the decision of its model access reads the session it continues (ADR-791 section 2)
+        continues=Continues(failover_of=lost, restore_object=None if pinned is None else pinned["object_id"]),
     )
-    connection.execute(
-        "UPDATE hub.session SET failover_of = %s, restore_object = %s WHERE id = %s",
-        (lost, None if pinned is None else pinned["object_id"], session_id),
-    )
-    effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
     return session_id

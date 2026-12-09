@@ -48,7 +48,7 @@ from agent_hub.scheduler import load, settings
 from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, Decision, NoPlacement
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.usage import binding
 
@@ -154,16 +154,13 @@ def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effe
         effects=effects,
         reason=reason,
         triggered_by=attempt.triggered_by,
+        # `failover_of` carries the cut of ADR-631 along (`derive.failover_cut_sql` reads it from the session it names)
+        # and the binding of that session (ADR-791 section 2): with its row, before its model access is decided
+        continues=Continues(*attempt.failover),
     )
     if held:
         connection.execute(
             "UPDATE hub.session SET not_before = %s WHERE id = %s",
             (created + timedelta(seconds=settings.refusal_hold_seconds()), session_id),
-        )
-    if attempt.failover[0] is not None:
-        # `failover_of` carries the cut of ADR-631 along (`derive.failover_cut_sql` reads it from the session it names)
-        connection.execute(
-            "UPDATE hub.session SET failover_of = %s, restore_object = %s WHERE id = %s",
-            (*attempt.failover, session_id),
         )
     return found
