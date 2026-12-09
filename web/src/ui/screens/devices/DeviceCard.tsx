@@ -1,6 +1,6 @@
 // The one presentation of a device (06-web.md section 7.3, ADR-760, ADR-642): the card of the page "Devices". It shows
 // what the verified log says of the device (name, kind, workgroups or "Whole organization", decertified), what the
-// hub's device list adds (presence, last seen, version, the memory and CPU bars with the capacity-low badge and its (i),
+// hub's device list adds (presence, last seen, version, the load score with its bars, the memory bar, the capacity-low badge and its (i),
 // the capacity details, whom a platform device serves) and what the monitoring overview measured (06-web.md section
 // 9.1: the age of the newest value, reachability, the disk as a third bar of the same style, network, uptime), with the
 // prepared VMs, the drill-down "VMs of your workgroups (n)" (their rows follow the card in the same windowed list,

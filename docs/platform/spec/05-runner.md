@@ -1027,7 +1027,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   the session waits for room or is placed again by the hub. The workgroup pool refill
   uses only room nobody holds (`Capacity.slots_free_now`). Run and browser VMs are not yielding. A work VM never runs
   on another device than its session (ADR-059 decision 11): a request that does not fit waits; the hub places new
-  sessions by the reported capacity.
+  sessions on the eligible device with the lowest reported load score (ADR-819 §4) - the reported capacity only says
+  whether a device has room for the session at all.
 
 - **Held** by a work VM in `starting`, `running`, `stopping` or `deleting` and by a warm pool entry
   (`workvm.records.SLOT_STATES`; unique index `workvm_slot_held`, migration `0042_workvm_slots`). A `stopped` VM keeps

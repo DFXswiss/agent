@@ -496,11 +496,6 @@ def judge(candidates: Iterable[Candidate], now: datetime) -> Judged:
     return Judged(tuple(eligible), tuple(others))
 
 
-def ranked(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candidate, Fit]]:
-    """The eligible candidates with their fit, in scheduler order."""
-    return [(item, fit) for _score, item, fit in judge(candidates, now).eligible]
-
-
 def _not_eligible(judged: Judged) -> str:
     """`not_eligible=<device>:<reason>,...` of the placement log (`-` for none)."""
     return f"not_eligible={','.join(f'{item.device_id}:{reason}' for item, reason in judged.not_eligible) or '-'}"

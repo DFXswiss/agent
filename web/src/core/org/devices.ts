@@ -5,7 +5,7 @@
 // devices carry the `platform_seq` of their certification), its assigned workgroups and – for platform devices – whether
 // the verified platform log still certifies it. The hub's device list (`GET /v1/orgs/{org}/devices`) only adds what the
 // hub may know in plaintext: presence, last seen, agent version, capacity with the hub's figures of it (`capacity_low`
-// and its reasons, the memory and CPU use, the session limit per VM; 03-api.md sections 4.5 and 4.6.2 – the client
+// and its reasons, the memory use, the load score, the session limit per VM; 03-api.md sections 4.5 and 4.6.2 – the client
 // judges none of them itself) and the hardware name the device's runner proposed (`name_hint`, `name-hint.ts`); a device the hub lists but
 // the log does not know is not shown. The hub's list is read page by page
 // (`pages.ts`); while older pages are not read the rows end with the last device they name (`listedRows`). Labels come from the newest verified

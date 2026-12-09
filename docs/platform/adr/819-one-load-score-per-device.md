@@ -442,7 +442,8 @@ statement (REVIEW.md, "A changed rule, an old text"):
   `memory_short` `:263-268`, `cpu_use` `:296-312`, `fields` `:319-332`; `Candidate` `:373-423` (`refused` becomes the
   one-interval fact, `catching_up`, `work_waits`, `starting`, `cpu_load_pct`, `cpu_headroom_pct`, `cpu_over` out; the
   score and its time in); `fit` `:430-460` (no level 4); `KEY_NAMES`, `_group`, `_best`, `_keyed`, `ranked`, `order`,
-  `_cpu_text`, `explain` `:491-586`; `_reason` `:589-599`; `choose` `:602-609`.
+  `_cpu_text`, `explain` `:491-586`; `_reason` `:589-599`; `choose` `:602-609`. `ranked` is removed with the keys: no
+  caller is left, and `judge` gives the eligible devices in the order of the decision.
 - `src/agent_hub/scheduler/load.py`: docstring `:20-70`; `STARTING` and `starting` `:116-152`; `_rows` `:198-232`
   (the workgroup's refusal as "since the last heartbeat", `inbox_drained` out of the query, the two score columns in);
   `_waited_long`, `work_waits`, `fresh_queues` `:243-274`; `candidates` `:277-301`.

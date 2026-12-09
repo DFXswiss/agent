@@ -1011,6 +1011,17 @@ describe('the load score with its two bars, and the reason of the warning (E-69,
     expect(badge).toHaveAttribute('data-reasons', 'memory');
   });
 
+  it('joins two reasons of the host in one "Capacity low: …"', async () => {
+    // the contract allows every list of the four reasons (`capacity_reasons`, CAPACITY-STATE). Today's hub names
+    // `slots` only for a runner that reports no free memory and then nothing else; a list with both is read all the same
+    const row = await shown(TIGHT, ['memory', 'slots']);
+    const badge = within(row).getByTestId('devices.item.capacity-low');
+    expect(badge).toHaveTextContent(/^Capacity low: memory and VM places$/);
+    expect(badge).toHaveAttribute('data-reasons', 'memory slots');
+    expect(badge).toHaveAttribute('data-tone', 'red');
+    expect(within(row).getByRole('button', { name: 'Why “Capacity low: memory and VM places”' })).toBeVisible();
+  });
+
   it('keeps the open (i) when a poll ends the warning, then gives the focus to the device row', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { w, devices } = await deviceWorld({ as: 'bob' });

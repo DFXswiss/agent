@@ -362,15 +362,16 @@ groups:
           severity: warning
           component: agent-platform
         annotations:
-          summary: A runner device has no room for new VMs (memory, promise or CPU)
+          summary: A runner device has no room for new VMs (memory or promise)
           description: >-
             agent_runner_device_capacity_low is 1 for 10 minutes: less than 10 %
             of the device's RAM above its reserve is free for a new VM - really
             free (idle work VMs already counted as given back) or still to be
-            promised, whichever is less - or its CPU load is over the
-            admission's bound (ADR-364). New sessions are placed on another
-            device or wait. The device page names which of them is short.
-            Check what uses the host's memory and CPU, or add a device.
+            promised, whichever is less (ADR-364). The warning is about room
+            for a new VM, not about load: new sessions go to the eligible
+            device with the lowest load score (ADR-819). The device page names
+            which of them is short. Check what uses the host's memory, or add
+            a device.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }

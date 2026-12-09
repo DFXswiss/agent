@@ -33,7 +33,6 @@ from agent_hub.scheduler.core import (
     choose,
     judge,
     measurement,
-    ranked,
     score,
 )
 
@@ -216,10 +215,10 @@ def test_the_lowest_score_wins(name: str, candidates: list[Candidate], expected:
 
 def test_the_order_is_the_score_then_the_device_id() -> None:
     candidates = [dev(C, load=40), dev(D, load=7), dev(B, load=40), dev(A, load=41), dev(E, load=None)]
-    assert [item.device_id for item, _fit in ranked(candidates, NOW)] == [D, B, C, A]
-    assert [item.device_id for item, _fit in ranked(reversed(candidates), NOW)] == [D, B, C, A]
     judged = judge(candidates, NOW)
     assert [(value, item.device_id) for value, item, _fit in judged.eligible] == [(7, D), (40, B), (40, C), (41, A)]
+    # the same order whatever the order of the candidates
+    assert judge(reversed(candidates), NOW).eligible == judged.eligible
     assert [(item.device_id, reason) for item, reason in judged.not_eligible] == [(E, "none")]
 
 
@@ -469,7 +468,7 @@ def test_the_room_of_a_vm_orders_nothing() -> None:
     ]
     decisions = {pick(list(permutation)) for permutation in itertools.permutations(candidates)}
     assert decisions == {Placement(device_id=A, estimate_ms=2500)}
-    assert [item.device_id for item, _fit in ranked(candidates, NOW)] == [A, B, C]
+    assert [item.device_id for _score, item, _fit in judge(candidates, NOW).eligible] == [A, B, C]
 
 
 # --- many sessions within one interval (ADR-819 section 7) ---
