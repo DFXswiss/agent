@@ -13,7 +13,7 @@
 - `src/agent_runner/github/branches.py` | GA-08
 - `src/agent_runner/github/bundle.py` | GA-09, GA-10
 - `src/agent_runner/github/checkout.py` | GA-09, GA-10, GA-11
-- `src/agent_runner/github/client.py` | GA-12, GA-13, GA-14, GA-15
+- `src/agent_runner/github/client.py` | DW-02, GA-12, GA-13, GA-14, GA-15
 - `src/agent_runner/github/comments.py` | GA-01
 - `src/agent_runner/github/commit.py` | GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22
 - `src/agent_runner/github/connect_store.py` | GA-23
@@ -27,10 +27,10 @@
 - `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
 - `src/agent_runner/github/issues.py` | GA-37
 - `src/agent_runner/github/joblogs.py` | GA-03
-- `src/agent_runner/github/keeper.py` | GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
+- `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
 - `src/agent_runner/github/keeper_migrations.py` | GA-45
 - `src/agent_runner/github/listing.py` | GA-46
-- `src/agent_runner/github/merge.py` | GA-47, GA-48, GA-49, GA-50
+- `src/agent_runner/github/merge.py` | DW-03, GA-47, GA-48, GA-49, GA-50
 - `src/agent_runner/github/merge3.py` | GA-51
 - `src/agent_runner/github/merge_base.py` | GA-52, GA-53, GA-54
 

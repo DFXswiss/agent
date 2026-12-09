@@ -7,9 +7,9 @@
 - `src/agent_runner/ci/area.py` | MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17
 - `src/agent_runner/ci/attribution.py` | MQ-03
 - `src/agent_runner/ci/bounds.py` | MQ-05
-- `src/agent_runner/ci/controller.py` | MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18
+- `src/agent_runner/ci/controller.py` | DW-01, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18
 - `src/agent_runner/ci/definition.py` | MQ-06
-- `src/agent_runner/ci/github.py` | MQ-01, MQ-07, MQ-13
+- `src/agent_runner/ci/github.py` | DW-01, MQ-01, MQ-07, MQ-13
 - `src/agent_runner/ci/install.py` | MQ-19, MQ-20
 - `src/agent_runner/ci/link.py` | none - local socket transport
 - `src/agent_runner/ci/links.py` | MQ-04
