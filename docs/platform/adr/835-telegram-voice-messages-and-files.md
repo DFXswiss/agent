@@ -91,7 +91,8 @@ against ADR-538 §4a / P7). The options before the owner:
   network and no socket family at all (`RestrictAddressFamilies=` - over systemd-run's bus the empty allow list; the
   unit-file form `none` is refused by systemd-run 255), a private `/tmp`, no devices, a read-only system, the system
   call set `@system-service`, at most 64 tasks, files of at most 32 MiB (`LimitFSIZE`), no core dump (`LimitCORE=0`:
-  one would hold the audio), 2 threads, `CPUQuota=200%`,
+  one would hold the audio), no swap (`MemorySwapMax=0`: the audio and its WAV never reach a disk that way), 2
+  threads, `CPUQuota=200%`,
   `MemoryMax=1536M`, ended after 420 s - measured with the real engine on aarch64. The script reads the length from the
   Ogg data (`agent_guest.ogg`, run by the unit as a standard-library script: the granule position at 48 kHz of the
   valid page that ends the data - searched from the end within the largest page size, its header fields, its length
@@ -110,12 +111,12 @@ against ADR-538 §4a / P7). The options before the owner:
   (`inbound.VOICE_HOLD_S`) before it downloads and hands the voice message over again, not the 5 s of every other
   hold, and keeps it for that reason up to the guest link's whole voice timeout and one wait more
   (`inbound.VOICE_HOLD_MAX_S`) from the first such refusal, outside the 60 passes of every other hold, then sends
-  "may not have arrived": the former hand-over may still send the prompt.
+  "may not have arrived": the former hand-over may still send the prompt. The transcript is not kept in the runner
+  store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
+  transcripts at rest on the runner device would widen the E-62 deviation.
 - Exit 3 of the transcription script means "longer than 10 minutes" and nothing else: whisper-cli 1.9.6 itself exits
   3 when it cannot find its model or set up its context, so the script ends every child with exit 1 on failure and
   checks that each length is a whole number before it compares it.
-  It is not kept in the runner store: the runner tables hold IDs, offsets, states and counters only, never a text
-  (ADR-706 §5, §9), and keeping transcripts at rest on the runner device would widen the E-62 deviation.
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English
   speech): `small` transcribes at about a third of real time (61 s of German in 20 s, 48 s of English in 19 s; so 10
   minutes in about 200 s) with about 800 MB of memory; `base` was three times faster but its German was not usable.
