@@ -129,8 +129,8 @@ def test_an_event_ends_exactly_the_answers_it_can_change() -> None:
     # what names no repository or commit is left alone
     assert events.apply(cache, waiters, {"event": "ping"}) == (False, False)
     assert events.apply(cache, waiters, {"event": "status", "repo": "octo-org/hello"}) == (False, False)
-    waiters.remove((PATH, sha), waiting)
-    waiters.remove((PATH, sha), waiting)
+    waiters.release((PATH, sha), waiting)
+    waiters.release((PATH, sha), waiting)
     assert waiters.waiting == {}
 
 
@@ -284,7 +284,7 @@ def test_the_feed_task_logs_a_crash_and_goes_on(
 def test_a_wait_leaves_the_other_waits_of_its_commit() -> None:
     waiters = events.Waiters()
     first, second = waiters.add((PATH, "a" * 40)), waiters.add((PATH, "a" * 40))
-    waiters.remove((PATH, "a" * 40), first)
+    waiters.release((PATH, "a" * 40), first)
     assert waiters.waiting == {(PATH, "a" * 40): {second}}
 
 

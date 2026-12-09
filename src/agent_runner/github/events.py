@@ -83,7 +83,7 @@ class Waiters:
         self.waiting.setdefault(key, set()).add(event)
         return event
 
-    def remove(self, key: tuple[str, str], event: asyncio.Event) -> None:
+    def release(self, key: tuple[str, str], event: asyncio.Event) -> None:
         found = self.waiting.get(key)
         if found is not None:
             found.discard(event)
@@ -284,4 +284,4 @@ async def wait(context: Any, repo: str, sha: str, seconds: float, since: Since |
             return True
         return await until(context, event, seconds)
     finally:
-        feed.waiters.remove(key, event)
+        feed.waiters.release(key, event)

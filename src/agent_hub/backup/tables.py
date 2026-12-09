@@ -271,6 +271,15 @@ EXCLUDED: Mapping[str, str] = {
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"
     ),
+    "github_hook": (
+        "the platform's GitHub webhooks and their secrets, which never leave the hub (ADR-798 A1.2): no org's data; a"
+        " restored hub gets new hooks from a platform operator, who enters their secrets at GitHub"
+    ),
+    "github_delivery": (
+        "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
+        " end, and a missed delivery is covered by the slow fallback poll"
+    ),
+    "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
 }
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
