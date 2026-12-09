@@ -131,7 +131,9 @@ WANTED: Mapping[str, Mapping[str, str]] = {
         ("github.create_branch", "github.commit", "github.push", "github.rebase", "github.merge_base"), BRANCH
     ),
     "github.keeper_merge": {**BRANCH, "pull_requests": "read"},  # the open pull requests and a pull request's files
-    "github.merge": BRANCH,  # PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`)
+    # PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`), the migration check's `pull_requests`
+    # from a declaring base (`merge.MIGRATION_READS`, ADR-855)
+    "github.merge": BRANCH,
     "github.create_pull_request": {**META, "pull_requests": "write"},  # with a body also CONTRIBUTING (`TEXT`)
     "github.update_pull_request": {**META, "pull_requests": "write"},  # labels: PATCH /issues/{n} of a pull request
     # POST /issues/{n}/comments: GitHub decides by `issues` on an issue and by `pull_requests` on a pull request, so
