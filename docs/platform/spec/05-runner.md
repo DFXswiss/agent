@@ -335,6 +335,17 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   the stored bytes, operations by `operation_id`, enrollment by its keys; reads have no effect). Failures on a new
   connection, after the answer began, and answers that do not verify are not repeated. A transport error names
   whether the connection was reused and the error class (`push_failed reason=… reused=yes|no cause=…`).
+- Hub lanes (c92f3ca0): the signed client keeps two connection pools, `control` (the requests that steer the device:
+  inbox, reconcile, responses, operations; 100 connections) and `bulk` (a body above 64 KiB and the chunks of a
+  context in either direction; 8 connections), so large transfers never take the connections of the steering
+  requests. httpx's timeouts bound each step of a request only, so every attempt also has a deadline (60 s `control`,
+  300 s `bulk`; cause `DeadlineExceeded`). A lane that failed `hub_unreachable` 10 times in a row for at least 60 s
+  probes the hub on a fresh connection (`GET /v1/device/state`, signed and verified, at most once a minute): when the
+  hub answers, the lane's pool is built anew (`runner.alert hub_client_rebuilt`, audit `runner.alert`
+  `hub_client_rebuilt`; closing the old pool and the report survive a cancelled request); when it does not,
+  `runner.sync hub_probe_failed` and nothing changes. Only a verified answer ends the failures in a row, not a
+  rebuild; 2 minutes without a failure end them too (an idle lane). Metrics
+  `agent_runner_hub_*{lane}` and the alert `agent-runner-hub-unreachable` (08-monitoring.md §3, §5).
 - Outbox per `03-api.md` §6.1: items written in the same local transaction as the state change they describe;
   pushed in batches (≤ 500 items / 4 MiB) whenever non-empty: at once when no push started within the last 100 ms, else 100 ms after the start of the previous push (start to start; items written while a push is on the way leave together with the next one), never two batches at once (device rate budget `03-api.md` §1 and §6.1, ADR-048); a push still unanswered after three times the median time to an answer of the last 16 answered pushes, at least 150 ms, is sent once more with the same body and a new signature on another connection, the first answer counts and the other request is cancelled; at most one copy per 2 s and none for a batch above 256 KiB (hedged push, ADR-050, log `push_hedged after_ms=…`). Outbox content is kept as plaintext encrypted with
   the storage key; events are sealed at the first push attempt and the sealed bytes are reused for every retry,
@@ -2876,8 +2887,16 @@ repair branch (ADR-504 §7) it renames nothing in the repaired series and its no
 **The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper. `GET
 /v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
 linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
-the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. A new conflict - a base tip without a keeper
-row, a new head whose conflicting files differ or are not named (a fork's, or not computed here), or a conflict that
+the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip. GitHub's `mergeable` false only
+starts the check: GitHub keeps `mergeable` of an older base tip until it recomputed, so the conflict
+counts once the keeper's merge of the current base tip into the head confirms it - also for a pull request from a
+fork, whose head commit the repository holds (`refs/pull/<n>/head`); until then, and for `mergeable` null with the
+`mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0). The keeper's
+watch of a pull request from a fork decides the same way, and the notice of a fork's conflict names the files and the
+steps the rules allow - the pull request moved into the repository under a new branch name, then a signed merge
+commit -, never a rebase. Once the task moved it (a succeeded `github.create_branch` of the task in the repository at
+the fork's head commit, `keeper.moved`), the old pull request's conflict is `checking` and told no more. A new conflict - a base tip without a keeper
+row, a new head whose conflicting files differ or are not named (not computed here), or a conflict that
 comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
 or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
 turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
@@ -2889,7 +2908,7 @@ a task ran `github.merge_base` on (any of its sessions on this device; the devic
 session only and told by
 the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
-merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
+merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds of the watch on the same base tip and head (the keeper's round counts none, c92f3ca0) although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list. The links' rounds run at most eight at
 a time (`watch.PARALLEL`). A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
 same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not
 count: that conflict was fixed and came back). An idle or suspended session the keeper skips (no person of its last turn who still writes

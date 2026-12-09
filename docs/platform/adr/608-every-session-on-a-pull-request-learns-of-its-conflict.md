@@ -73,14 +73,20 @@ until it takes a prompt) - never for the task's owner as such, because a read ne
 for (HOT-14, ADR-070); neither: nothing is read and the link is reported `checking`. The identity the read opens is
 the one the task's operations use: since ADR-628 one of the task or of its owner, and only while the owner still
 writes in the workgroup (`keeper.owner_writes`, as the keeper's round; else nothing is read either). A company App
-identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false or
-`dirty` is a conflict; its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
-nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (a fork's, or not computed here) - gets a
+identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false is a
+conflict once the keeper's merge of the current base tip into the head confirms it (amended by c92f3ca0 on 2026-12-08:
+before, `mergeable` false or `dirty` alone was one, and GitHub's answer of an older base tip told conflicts that did
+not exist; `mergeable` null with a `dirty` state is `checking`; a pull request from a fork is merged the same way, read
+in the repository, which holds its head commit, so its files are named too; once the task moved a fork's pull request
+into the repository - a branch of the task there at its head commit, `keeper.moved` - its conflict is `checking` and
+told no more, also not in the states below); its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
+nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (not computed here, or a fork's row from before c92f3ca0) - gets a
 `conflict` row in `runner.branch_keeper` with the files of the keeper's own merge (cause 4; the same files on a new
 head are the same conflict and are not told again - unless the pull request was read `clean` in between: a fixed
 conflict that comes back is a new one). Files the keeper's merge cannot name are not computed here - a
 merge that needs too many file contents, a tree GitHub lists truncated, or a conflict GitHub reports in two rounds
-on the same base tip and head although that merge finds none (a rename on both sides, which it does not detect; a
+of the watch on the same base tip and head (the keeper's round counts none, c92f3ca0) although that
+merge finds none (a rename on both sides, which it does not detect; a
 single round of disagreement is GitHub's older base and stays `checking`): such a conflict is told without its file
 list. It is told:
 
