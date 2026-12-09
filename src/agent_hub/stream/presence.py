@@ -50,7 +50,6 @@ from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
 from agent_hub.device.name_hint import record_name
-from agent_hub.models import access
 
 Connection = psycopg.Connection[Any]
 PRESENCE_SIGNAL = "device.presence"
@@ -122,6 +121,8 @@ def connect(
     record_features(connection, device_id, features)
     if MODEL_ACCESS_ORDER in features and not obeyed:
         # the runner obeys the access orders from now on: its live sessions get orders that count (ADR-818 section 7)
+        from agent_hub.models import access  # noqa: PLC0415 - the decision imports the session area, which imports this
+
         access.adopt(connection, device_id, now)
     record_name(connection, device_id, name)
     previous = connection.execute(
