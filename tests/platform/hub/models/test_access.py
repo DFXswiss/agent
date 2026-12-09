@@ -18,7 +18,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
-from agent_hub.models import access, choice
+from agent_hub.models import access, choice, limits
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
@@ -347,6 +347,12 @@ def _files(keys: Keys, device: Actor, *entries: Json) -> None:
         json.dumps(list(entries)),
         T0,
     )
+
+
+def _snapshot(keys: Keys, device: Actor) -> list[Json]:
+    """The entries of the newest `operator_quota` snapshot of a device."""
+    found: list[Json] = keys.rows("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", device.id)[0][0]
+    return found
 
 
 def _file(name: str, used: float | None = None, state: str = "usable", **fields: Any) -> Json:
@@ -679,6 +685,10 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     assert (found["operator:unknown"]["until"], found["operator:unknown"]["free"]) == (None, None)
     assert (found[gone]["free"], found[gone]["source"]) == (None, SHARED)
     assert (found["operator:deferred"]["free"], found["operator:ignored"]["free"]) == (0.0, None)
+    # a deferred one names the end of its deferral: without an end from its device the longest a deferral lasts
+    assert found["operator:deferred"]["until"] == format_time(T0 + limits.DEFER)
+    # the refusal of the runner and of the model name no release of the subscription's quota
+    assert (found[refused]["until"], found[refusing]["until"]) == (None, format_time(LATER))
     # a token file the session ran on that its device no longer reports
     keys.execute("UPDATE hub.session_access SET source = 'file', key = 'operator:gone' WHERE session_id = %s", session)
     _decide(keys, session, T0)
@@ -687,7 +697,13 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     _settings(keys, "subscription", FABLE)
     waits = _decide(keys, session, T0)
     assert _candidates(keys, session)[fable_full]["reason"] == "used_up"
-    # nothing is eligible: the session waits on the used-up subscription with the earliest release
+    # nothing is eligible: the session waits for the earliest release - the end of the deferral of the deferred file
+    assert waits == Order("subscription", FILE, "operator:deferred", T0 + limits.DEFER, False)
+    # ... or, with a deferral its device reports to end later, on the used-up subscription with the earliest release
+    files = [entry for entry in _snapshot(keys, device) if entry["name"] != "deferred"]
+    _files(keys, device, *files, _file("deferred", 5, "deferred", until=format_time(LATER)))
+    waits = _decide(keys, session, T0)
+    assert _candidates(keys, session)["operator:deferred"]["until"] == format_time(LATER)
     assert waits == Order("subscription", SHARED, fable_full, soon, False)
     assert _current(keys, session)[4] == {"until": format_time(soon), "dfx_choice": False}
     # no known release at all: no access

@@ -713,7 +713,7 @@ def test_token_files_with_the_limits_the_hub_keeps(keys: Keys) -> None:
         ("free", "usable", None, None),
         ("blocked", "blocked", None, None),
         ("ignored", "ignored", None, None),  # a file its device cannot read stays as it is
-        ("deferred", "deferred", None, None),
+        ("deferred", "deferred", format_time(soon), None),  # until the end of the hub's deferral
         ("deferred-used-up", "exhausted", format_time(soon), format_time(T0)),
         ("used-up", "exhausted", format_time(soon), at),
         ("used-up-unknown", "exhausted", None, format_time(T0)),  # a release the device does not know stays unknown
@@ -732,11 +732,13 @@ def test_the_picker_reads_the_limits_of_the_further_subscriptions(keys: Keys) ->
     now = _now(keys)
     soon, later, before = now + timedelta(minutes=5), now + timedelta(hours=1), now - timedelta(hours=1)
     assert _picker(keys, "operator") == (True, None, None)
-    # deferred: no choice for a new session until the deferral ends, as a deferred token file
+    # deferred: no choice for a new session until the deferral ends, as a deferred token file - a start with nothing
+    # else waits for that end, and the picker names the same time
     _limit(keys, record, "deferred", session, at=before, until=soon)
-    assert _picker(keys, "operator") == (False, "no_access", None)
-    assert _decide(keys, session, now) == Order(reason=access.UNAVAILABLE)
+    assert _picker(keys, "operator") == (False, "quota_used_up", format_time(soon))
+    assert _decide(keys, session, now) == Order("subscription", SHARED, record, soon, False)
     assert _candidates(keys, session)[record]["reason"] == "deferred"
+    assert _candidates(keys, session)[record]["until"] == format_time(soon)
     # used up until its end
     _limit(keys, record, "exhausted", session, at=before, until=later)
     assert _picker(keys, "operator") == (False, "quota_used_up", format_time(later))

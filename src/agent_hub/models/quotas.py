@@ -281,8 +281,9 @@ def limited_files(connection: Connection, entries: list[dict[str, Any]], now: da
     """Token files as their devices reported them, with the limit the hub keeps centrally for each label
     (`agent_hub.models.limits.state`, ADR-818 section 6), so every reader sees one state: a blocked label is
     `blocked`; a used-up one `exhausted` until the later of the device's and the hub's release (a release the device
-    does not know stays unknown); a deferred one `deferred` while its device calls it usable. A file its device cannot
-    read stays `ignored`."""
+    does not know stays unknown); a deferred one `deferred` until the end of the hub's deferral while its device
+    calls it usable (a start with nothing else waits for that end, `agent_hub.models.access.pool`). A file its device
+    cannot read stays `ignored`."""
     held = limits.states(connection, [limits.operator_key(entry["name"]) for entry in entries], now)
     found = []
     for entry in entries:
@@ -292,7 +293,8 @@ def limited_files(connection: Connection, entries: list[dict[str, Any]], now: da
         elif limit.kind == limits.BLOCKED:
             found.append({**entry, "state": limits.BLOCKED})
         elif limit.kind == limits.DEFERRED:
-            found.append({**entry, "state": limits.DEFERRED} if entry["state"] == "usable" else entry)
+            deferred = {**entry, "state": limits.DEFERRED, "until": _when(limit.until)}
+            found.append(deferred if entry["state"] == "usable" else entry)
         elif entry["state"] == limits.BLOCKED:
             found.append(entry)
         else:

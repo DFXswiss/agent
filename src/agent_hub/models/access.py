@@ -78,7 +78,9 @@ on is gone), `blocked` and `deferred` (a central limit, or the device's state of
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
 refused the order, `limits.refuse`). The runner's refusal also bars the owner's own
-record (`own_step`) and DFX access (`platform_step`) on that device while it holds. Among
+record (`own_step`) and DFX access (`platform_step`) on that device while it holds. A deferral holds for new
+placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
+all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. Among
 the rest the highest **rank** wins: the free figure of "My subscriptions" (`summary.account_free`, the Fable variant
 for a Fable model) less `START_SHARE` points for each other session placed on it - on any device - after the
 `fetched_at` of the reading the figure comes from. A candidate without a figure ranks after every one with a figure,
@@ -160,8 +162,13 @@ STEP_WHY = {FREE: moves.RELEASED, USED_UP: moves.EXHAUSTED, MISSING: moves.REMOV
 REASON_WHY = {USED_UP: moves.EXHAUSTED, REFUSES_MODEL: moves.MODEL}
 """Why a session leaves the access of a step by its state, and a subscription of the organization by the reason it is
 excluded for (`agent_hub.models.moves.WHY`); anything else is `unusable`."""
-WAITED = frozenset({USED_UP, REFUSES_MODEL})
-"""The reasons with a release time a session without any other access waits for."""
+WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED})
+"""The reasons with a release time a session without any other access waits for: a used-up subscription, one that
+refuses the session's model until the refusal's time has passed, and one that is deferred for new placements until
+its deferral ends."""
+KEPT = (None, DEFERRED)
+"""The reasons with which a session keeps the subscription it runs on (`Scope.keep`): none, and a deferral - that
+holds for new placements only and moves nobody (ADR-818 sections 3 and 6)."""
 FILE_STATES = {"ignored": TOKEN, "blocked": BLOCKED}
 """The reason of a token file by the state its device reports (`agent_runner.model.operator.STATES`)."""
 UNAVAILABLE = "model_access_unavailable"
@@ -373,7 +380,8 @@ class Scope:
     """Whose candidates are asked: the session, the organization whose subscriptions serve it, its device, the
     verified platform state (a platform device's only), the family of its model and the hub time; `model` the model
     it runs on a subscription (None: the subscription's default) and `keep` the subscription it runs on, which it
-    keeps while that stays eligible (None: a new choice)."""
+    keeps while that stays eligible (None: a new choice); `waits`: the session waits on `keep` - it does not run on
+    it, so a deferral of it holds for the session as for a new placement."""
 
     session: UUID
     org: UUID
@@ -383,6 +391,7 @@ class Scope:
     now: datetime
     model: str | None = None
     keep: str | None = None
+    waits: bool = False
 
 
 @dataclass(frozen=True)
@@ -503,8 +512,17 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
             (until is not None, USED_UP),
             (kind == limits.DEFERRED, DEFERRED),
         )
-        found.append(Draft(key, SHARED, row, reason, until))
+        # a deferral ends by its time: a start with nothing else waits for it
+        found.append(Draft(key, SHARED, row, reason, end if reason == DEFERRED else until))
     return found
+
+
+def deferral(entry: dict[str, Any], now: datetime) -> datetime:
+    """Until when a deferred subscription of the organization is deferred, by its entry as every reader gets it
+    (`quotas.limited_files`, `agent_hub.models.choice.shared_with`): the end of the limit the hub keeps for it, or
+    the end its device reports (a runner from before ADR-818 kept the deferral itself); without either the longest a
+    deferral lasts. The model picker reads the same end (`agent_hub.models.choice`)."""
+    return now + limits.DEFER if entry["until"] is None else parse_time(entry["until"])
 
 
 def _readings(entries: Iterable[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
@@ -534,6 +552,9 @@ def _files(connection: Connection, scope: Scope) -> list[Draft]:
         reason = FILE_STATES.get(entry["state"]) or (
             USED_UP if until is not None else DEFERRED if entry["state"] == DEFERRED else None
         )
+        if reason == DEFERRED:
+            # a deferral ends by its time: a start with nothing else waits for it
+            until = deferral(entry, scope.now)
         found.append(Draft(f"{OPERATOR}:{entry['name']}", FILE, summary.file_row(read), reason, until))
     return found
 
@@ -581,9 +602,11 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     found = []
     for draft in drafts:
         free, measured_at = _figure(draft.row, scope.family == quotas.FABLE, scope.now)
-        reason = draft.reason or marks.get(draft.key)
-        # a subscription that refuses the session's model serves it again when the refusal's time has passed
-        until = refusals.get(draft.key) if reason == REFUSES_MODEL else draft.until
+        # what excludes it for this session only counts before a deferral, which a session on it would keep
+        reason = marks.get(draft.key, draft.reason) if draft.reason in KEPT else draft.reason
+        # a subscription that refuses the session's model serves it again when the refusal's time has passed; a
+        # refusal of the runner names no release here
+        until = refusals.get(draft.key) if reason == REFUSES_MODEL else draft.until if reason == draft.reason else None
         found.append(
             Candidate(
                 draft.key,
@@ -600,10 +623,13 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
 
 def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[Step, list[Candidate]]:
     """The step of the organization's subscriptions under the advisory lock (module docstring): the subscription the
-    session runs on while it stays eligible (`Scope.keep`: a session is moved only when its access must change), else
-    the chosen candidate, else the one with the earliest known release - a used-up one, or one that refuses the
+    session runs on while it stays eligible (`Scope.keep`: a session is moved only when its access must change) -
+    also while it is only deferred, because a deferral holds for new placements and moves nobody (`KEPT`; not for a
+    session that waits on it, `Scope.waits`) -, else
+    the chosen candidate, else the one with the earliest known release - a used-up one, one that refuses the
     session's model until the refusal's time has passed (ADR-081 section 4 point 8: the session keeps its model and
-    waits) -, else none; and every candidate for the log. The lock of the
+    waits), or a deferred one until its deferral ends (`WAITED`) -, else none; and every candidate for the log. The
+    lock of the
     audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
     so the two locks are taken in one order everywhere and no two placements can wait for each other. Without
     `locked` nothing is locked: a look that records no placement (`changes`) holds up no other decision."""
@@ -611,7 +637,9 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (ACCESS_LOCK,))
     found = candidates(connection, scope)
-    kept = next((item for item in found if item.key == scope.keep and item.reason is None), None)
+    # a session that waits on the subscription does not run on it: only a free one ends its wait
+    reasons = (None,) if scope.waits else KEPT
+    kept = next((item for item in found if item.key == scope.keep and item.reason in reasons), None)
     chosen = kept or choose(found)
     if chosen is not None:
         return Step(FREE, chosen.source, chosen.key, offered=True), found
@@ -816,14 +844,16 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
 @dataclass
 class Reader:
     """The accesses of a session's steps as the hub knows them, read when the walk asks; `org` is the organization
-    whose subscriptions serve it, `keep` the subscription the session runs on and keeps while it stays eligible,
-    `candidates` those of the step of the organization's subscriptions once it was asked."""
+    whose subscriptions serve it, `keep` the subscription the session runs on and keeps while it stays eligible
+    (`waits`: it waits on that one, `Scope.waits`), `candidates` those of the step of the organization's
+    subscriptions once it was asked."""
 
     connection: Connection
     facts: Facts
     catalog: ModelCatalog
     org: UUID
     keep: str | None = None
+    waits: bool = False
     candidates: list[Candidate] = field(default_factory=list)
     seen: dict[str, Step] = field(default_factory=dict)
     """The access of each step the walk asked, read once per decision."""
@@ -861,7 +891,9 @@ class Reader:
             return platform_step(self.connection, self.facts)
         facts, model = self.facts, self.model()
         family = None if model is None else quotas.model_family(model)
-        scope = Scope(facts.session, self.org, facts.device, facts.platform, family, facts.now, model, self.keep)
+        scope = Scope(
+            facts.session, self.org, facts.device, facts.platform, family, facts.now, model, self.keep, self.waits
+        )
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found
 
@@ -1065,7 +1097,14 @@ def _judge(
     runs, since = _running(connection, facts, current) if adopting else (current, None)
     keep = None if runs is None else runs[2]
     reader = Reader(
-        connection, facts, catalog, hosted or facts.org, keep, locked=locked, gateway=_gateway(connection, facts)
+        connection,
+        facts,
+        catalog,
+        hosted or facts.org,
+        keep,
+        waits=runs is not None and runs[3] is not None,
+        locked=locked,
+        gateway=_gateway(connection, facts),
     )
     if hosted is not None:
         out = pooled(reader.serves, reader.look)
