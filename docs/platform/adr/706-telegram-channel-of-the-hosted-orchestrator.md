@@ -474,7 +474,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   different job; nothing of it fits a sealed per-user record or a conversation.
 
 ## Follow-up
-Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately.
+Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately:
+[ADR-835](835-telegram-voice-messages-and-files.md) (proposed, its decisions D-835-1 to D-835-3 open).
 
 ## Deviation from E-62 / ADR-538 (open owner decision)
 E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and
