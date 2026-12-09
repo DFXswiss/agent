@@ -134,8 +134,12 @@ template). The session's results name the `repository` as well; the audit names 
 production belongs with merging). `target` names a target of the owner's `deploy_target` records by its label
 (`^[a-z0-9][a-z0-9-]{0,62}$`); `commit_sha` 40 lower-case hex digits; `approver` optional, a user ID of a member who
 reads the session's workgroup (default: the person whose instruction started the turn); `note` optional, 1–500
-characters, shown on the page as the session's words. Dedupe fields: target, commit_sha, approver; window 24 h (an open
-request for the same commit and person is the same request, `duplicate` answers it).
+characters, shown on the page as the session's words. Dedupe fields: target, commit_sha, approver; window 24 h, the
+lifetime of a request. As [ADR-012](012-operations-contracts-and-idempotency.md) says, the `succeeded` request holds its
+slot for the whole window, and a repetition is a `duplicate` that returns the original result, also after the request
+was decided. That result names the `request_id`, so the session reads the request's state from the continuation or the sealed `deploy.decision`.
+A new request for the same commit and approver after a decline is possible only once the window ended; the session
+says so to its person, or asks another approver.
 
 - **Access** (pre-check and again at execution, as ADR-110 §3 and ADR-524 §3): the session belongs to a task of the
   record's owner, the person whose instruction started the turn is that owner (a continuation of the owner's own turn
@@ -180,11 +184,19 @@ ADR-076 match `human.approval` only, so this decision amends three of them for `
   "Review and approve", which opens the approval page (`/approve/<request_id>`), and "Decline", which writes the
   `deploy.decision` below; both only to the approver.
 
-**After the decision** the hub writes one continuation instruction for the task's main session, from the platform (not
-a person), as for the drivers of working modes ([18-working-modes.md](../spec/18-working-modes.md)). It names only the
-request ID and the decision, and says what to do next: `deploy.approval_deliver` after an approval, nothing after a
-decline (the reason is in the sealed decision). Like every prompt it moves the task out of `needs_decision` (ADR-076
-§2). An expired request moves the record out of `needs_decision` at its expiry and writes no instruction.
+**After the decision** the runner that serves the task's main session writes one content-free continuation prompt,
+through the same path as the wake of a working mode's driver ([18-working-modes.md](../spec/18-working-modes.md) §6):
+`credentials.acting.continuation` with a new cause `deploy`, added to `CAUSES` in step 6. It writes it when it receives
+the `deploy.decision` the hub accepted. The continuation carries the acting user of the turn that requested the
+approval, while `still_acting` keeps that person, so `deploy.approval_deliver` has the owner as its actor and passes
+the access check. When that person no longer acts in the workgroup, no continuation is written, and the task shows
+the decision. The prompt names only the request ID and the decision, and says what to do next:
+`deploy.approval_deliver` after an approval, nothing after a decline (the reason is in the sealed decision).
+
+A continuation is no human prompt, so it does not end the turn bound of ADR-076 §2. The record leaves
+`needs_decision` through the amended rule 3a alone: that rule matches only while the request is open. The hub
+refreshes the task's attention when it accepts a decision (a writer of an input, ADR-076 §4), and a hub job
+refreshes the tasks whose requests expired, so an expired request leaves `needs_decision` without any prompt.
 
 **The approval page** (web client, signed in as the approver; another person gets `forbidden`). It opens the sealed
 request and shows: target label and repository, branch `main`, the **full** new commit and the deployed commit, the
@@ -228,9 +240,16 @@ instruction. Dedupe field: request_id; window 24 h. The same access check as the
    refused with the target's reason (printable ASCII, bounded, every value of the record replaced by `[hidden]`).
 
 Result: `{request_id, target, repository, commit_sha, delivered, approvals: {n, m}, reason}`. When approvals are still
-missing it says that the other approver signs on their own device. Steps 1–3 are retryable. `deploy.approval_deliver`
-joins `INTERRUPTED_ACTIONS` ("deliver the approval", as the deploys of ADR-524 §6): found `executing` after a restart, or
-with a lost answer to the push, it ends `timeout` without a retry, and the message says to read `deploy.status` first.
+missing it says that the other approver signs on their own device. Steps 1–3 are retryable. After the push has left
+the executor, two paths end the operation `timeout` without a retry, each with the same message of this type ("The
+push of the approval may have reached the target. Read `deploy.status` before you deliver again."):
+
+- **A restart while it runs:** `deploy.approval_deliver` joins `INTERRUPTED_ACTIONS`, so the pipeline ends it when it
+  finds it `executing`. Step 7 lets each type of that list carry its own message, because `INTERRUPTED` today is a
+  sentence about Cloudflare.
+- **A lost answer to the push** (no answer, a timeout or a broken connection after the bundle was sent): the executor
+  handles it itself, as the deploys of ADR-524 §6 do.
+
 A drain holds it like every executor, and it never runs longer than the push.
 
 **`deploy.status` `{target, commit_sha?, wait_seconds?}`** – class `read`, the same access check, no dedupe: the
@@ -254,7 +273,10 @@ chain takes no free text, so neither the decline reason nor the note.
 (`rights_denied`, ADR-094 §3). `deploy.status` is class `read`.
 
 **What a session sees.** The request's result with the link and the expiry, the continuation instruction with the
-decision, the delivery's result and the status. Never the namespace, the approval text or the signature.
+decision, the delivery's result and the status. No operation result carries the namespace, the approval text or the
+signature. The sealed events `deploy.request` and `deploy.decision` are content of the workgroup, so a session can read
+them with the read tools like its person ([ADR-089](089-sessions-read-like-their-human.md)). None of them is a secret: the
+values of the record that are secret never enter them (above).
 
 ### 4. The delivery credential `deploy_target`
 - A new credential kind `deploy_target`, **one record per target** (several per user, each with its record ID, like
@@ -267,6 +289,11 @@ decision, the delivery's result and the status. Never the namespace, the approva
   --host-key <line> --namespace <ns> --template-file <path> [--release <wg>]...` reads the SSH key and the Access secret
   from standard input only. `credentials list` shows the label and the released workgroups, nothing else; `credentials
   delete --kind deploy_target --id <id>` removes one. The web client knows the kind (lists, checks, rotates, deletes).
+- **One namespace per target.** The signed text names only repository, branch and commit, so one assertion would verify
+  on every target that shares the repository and the namespace, and one gesture would fill the T3 slot of each of them.
+  Storing a record (agent tool, web client) is therefore refused when its `namespace` equals the namespace of another
+  `deploy_target` record of the owner (`params_invalid`, naming the other record's label). The executor re-checks this
+  before it renders a request. Records of other owners are sealed and cannot be compared; requirement T6 covers them.
 - Used only by the central executor, for the one operation, and never written to a disk of its host, a log or an
   audit row. Its SSH key is not a key of the target's allowed-signers list, and it is a different key type.
 - **It carries no approval power.** Whoever holds it can upload bundles and signatures and read the status – exactly
@@ -307,6 +334,8 @@ implementation):
   approvals held per pending commit with their principals, and the rollout state with its reason.
 - **T5** the intake account stays restricted by its forced command to bundles, signatures and the status query, and
   only accepts bundles of `main`.
+- **T6** verifies with a namespace that no other target uses, so an approval made for one target never verifies on
+  another.
 
 ### 7. Steps
 Each step is one pull request ("ADR-849 step N"), small enough for one worker, with its tests:
@@ -324,7 +353,8 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    extensions, refused at sign-in), `web/tests/core/account/approval-key.test.ts`.
 3. **Credential kind `deploy_target`** (section 4): contract `contracts/credentials/deploy_target.json`, hub migration
    for the change notices and the `CK` rotation, agent tool commands, web client kind. Tests:
-   `tests/platform/tool/test_deploy_target.py` (secrets from stdin only, `list` shows label and release only),
+   `tests/platform/tool/test_deploy_target.py` (secrets from stdin only, `list` shows label and release only, a second
+   record with the same namespace refused),
    `web/tests/core/credentials/deploy-target.test.ts`.
 4. **Target client in the central executor**: SSH through Cloudflare Access with the pinned host key, the forced-command
    interface (status, bundle, signature), redaction of every record value. Tests:
@@ -338,14 +368,18 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    green.
 6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check,
    the ceremony, decline, the view's actions of the amended ADR-076 §8, `request_closed` with its enum entry and its
-   row, the continuation instruction. Tests: `web/e2e/deploy-approval.spec.ts` with the Chromium virtual
-   authenticator, `web/tests/core/deploy/page.test.ts`, and a hub test of the event (only the approver, only once,
-   `request_closed` after a decision and after expiry, one continuation instruction) next to the existing event tests.
-7. **`deploy.approval_deliver`**: the bundle with its one prerequisite and ref, the push, `INTERRUPTED_ACTIONS`, the
-   result and the audit items. Tests: `tests/platform/runner/deployapproval/test_delivery.py` against the fake intake
+   row, the continuation cause `deploy` in `credentials.acting`, the attention refresh at a decision and the expiry
+   job. Tests: `web/e2e/deploy-approval.spec.ts` with the Chromium virtual authenticator,
+   `web/tests/core/deploy/page.test.ts`, a hub test of the event (only the approver, only once, `request_closed` after
+   a decision and after expiry, the record leaves `needs_decision` at both) next to the existing event tests, and a
+   runner test of the continuation (written once with the requesting turn's acting user, none when that person no
+   longer acts).
+7. **`deploy.approval_deliver`**: the bundle with its one prerequisite and ref, the push, `INTERRUPTED_ACTIONS` with a
+   message per type, the executor's own handling of a lost push answer, the result and the audit items. Tests: `tests/platform/runner/deployapproval/test_delivery.py` against the fake intake
    of step 4, which verifies with `ssh-keygen -Y verify`, counts principals as T3 says and checks the bundle
    (`git bundle verify` against a repository at the deployed commit, the one ref `refs/heads/main`); a delivery found
-   `executing` at a restart ends `timeout` without a second push.
+   `executing` at a restart, and one whose push answer is lost, end `timeout` without a second push and with this
+   type's message; the Cloudflare types keep theirs.
 8. **Spec and guide**: 03-api.md (types, events), 04-crypto.md (what the hub sees), the operation list of the guide and
    `agent-parity.md`. Tests: `tests/platform/test_docs.py`, `tests/platform/test_konzept.py`.
 
