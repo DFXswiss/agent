@@ -104,7 +104,8 @@ challenge off as a sign-in. The authenticator shows the person no content, only 
   one of its required approvals (an ordinary FIDO key of an approver device has another `application` and is not
   capped); the other one still
   comes from an approver device outside the platform, whose script shows the commit from its own fetch of `main`. A
-  compromised platform can therefore at most add one approval to a commit, never deploy alone.
+  compromised platform can therefore at most add one approval to a commit, and with T7 (at least two distinct
+  principals) never deploy alone.
 - **The full commit SHA and the exact text to be signed** are on the page, above the confirm button, next to the
   deployed commit and the compare; nothing is abbreviated.
 - **The commit must be on `main` of the target repository**, checked by the executor against GitHub before anything is
@@ -120,7 +121,7 @@ not hold. What answers it:
 - **T3 again:** the operators install a line the platform shows only when it is a platform passkey key (type
   `sk-ecdsa-sha2-nistp256@openssh.com`, `application` the platform's RP ID; section 5), so a substituted key is one as
   well and counts as at most one approval, and the other one still comes from an approver device outside the platform. A compromised hub can add one
-  approval, never deploy alone, also with a substituted key.
+  approval, and with T7 never deploy alone, also with a substituted key.
 - **The fingerprint is compared outside the platform** (section 5), which catches a substitution only when the person
   reads the fingerprint on a device and at a time where the hub is not yet compromised; this narrows the window, it does
   not close it.
@@ -195,7 +196,8 @@ ADR-076 match `human.approval` only, so this decision amends three of them for `
 
 **After the decision** the runner that serves the task's main session writes one content-free continuation prompt,
 through the same path as the wake of a working mode's driver ([18-working-modes.md](../spec/18-working-modes.md) §6):
-`credentials.acting.continuation` with a new cause `deploy`, added to `CAUSES` in step 6. It writes it when it receives
+`credentials.acting.continuation` with a new cause `deploy`, added in step 6 to `CAUSES` and, by a new runner
+migration, to the database check `platform_prompt_cause_check` (as `0064_mode_wake` did for `mode`). It writes it when it receives
 the `deploy.decision` the hub accepted. The continuation carries the acting user of the turn that requested the
 approval, while `still_acting` keeps that person, so `deploy.approval_deliver` has the owner as its actor and passes
 the access check. When that person no longer acts in the workgroup, no continuation is written, and the task shows
@@ -232,8 +234,10 @@ request).
 instruction. Dedupe field: request_id; window 24 h. The same access check as the request; the request must be approved
 (`params_invalid` otherwise, naming its state). The executor:
 
-1. re-checks that `main` still contains the commit and that the target still deploys the `deployed_sha` of the request
-   or an ancestor of the commit (otherwise `params_invalid`: "ask for a new approval");
+1. re-checks that `main` still contains the commit and that the target deploys the `deployed_sha` of the request, or a
+   descendant of it that is still an ancestor of the approved commit; anything else, also an older base after a
+   rollback on the target, is `params_invalid` ("ask for a new approval"), so a delivery never ships more than the
+   compare the person approved;
 2. checks the signature form before delivery (section 1: type, public key = the approver's registered approval key,
    namespace, flags `0x01` and `0x04` set and `0x80` clear, RP ID hash, origin = the platform's origin, the
    `clientDataJSON` prefix and challenge = the stored blob) and verifies the P-256 signature itself; a failure is
@@ -242,7 +246,7 @@ instruction. Dedupe field: request_id; window 24 h. The same access check as the
    (`gitwire`, the owner's identity), which returns its whole history, into a scratch repository of its own; from it
    `git bundle create` writes a bundle with the target's deployed commit as its only prerequisite and the one ref
    `refs/heads/main` at the approved commit. At most 512 MiB (the limit of `github.bundle`), otherwise
-   `params_invalid` naming the size. The bundle never enters a session's workspace or a VM and is deleted after the
+   `size_exceeded` naming the size, as `github.bundle` answers it. The bundle never enters a session's workspace or a VM and is deleted after the
    push;
 4. pushes the bundle and the armored signature through the intake account, using exactly the forced-command interface
    of the target (bundle, signature, status), and answers the target's word: accepted with `n of m` approvals, or
@@ -351,6 +355,8 @@ implementation):
   only accepts bundles of `main`.
 - **T6** verifies with a namespace that no other target uses, so an approval made for one target never verifies on
   another.
+- **T7** rolls out a commit only when at least two distinct principals approved it. With T3 this is what makes one
+  passkey approval, honest or not, never enough to deploy.
 
 ### 7. Steps
 Each step is one pull request ("ADR-849 step N"), small enough for one worker, with its tests:
@@ -383,7 +389,9 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    green.
 6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check,
    the ceremony, decline, the view's actions of the amended ADR-076 §8, `request_closed` with its enum entry and its
-   row, the continuation cause `deploy` in `credentials.acting`, the attention refresh at a decision and the expiry
+   row, the continuation cause `deploy` in `credentials.acting` with the runner migration
+   `NNNN_deploy_continuation` that widens `platform_prompt_cause_check` (`NNNN` the next free number of the runner
+   series on develop when step 6 is written), the attention refresh at a decision and the expiry
    job. Tests: `web/e2e/deploy-approval.spec.ts` with the Chromium virtual authenticator,
    `web/tests/core/deploy/page.test.ts`, a hub test of the event (only the approver, only once, `request_closed` after
    a decision and after expiry, the record leaves `needs_decision` at both) next to the existing event tests, and a
@@ -410,7 +418,7 @@ Each is answered with yes or no; this decision assumes yes for all three.
   key or a Cloudflare login; the rollout follows without manual steps once the target holds enough approvals.
 - For an honestly enrolled key the platform can deliver and display approvals but not make them; a compromised
   platform can at most trick a person into one approval per gesture, or, by substituting the key at enrollment, make
-  approvals under that person's principal. With T3 neither alone ever deploys.
+  approvals under that person's principal. With T3 and T7 neither alone ever deploys.
 - The hub learns from metadata and the audit that a target of a user exists (record ID), when which commit was
   requested, approved or declined by whom, and the outcome; not the repository, the host or the template.
 - Synced passkeys bring the approval key to every device of the person's passkey provider; that is the provider's
@@ -428,7 +436,7 @@ Each is answered with yes or no; this decision assumes yes for all three.
 - **A FIDO security key with `ssh-keygen -t ecdsa-sk` on the person's computer:** needs a terminal and OpenSSH on the
   person's side, which the owner excluded.
 - **Using the sign-in passkey:** every sign-in would be a gesture of the key that approves, so any sign-in a
-  compromised page serves could be an approval. With a dedicated credential only a prompt that offers it alone is an
+  compromised page serves could be an approval. With a dedicated credential a prompt that offers it alone is an
   approval, and a sign-in yields one only when the person picks the approval entry (section 2).
 
 ## Deviation from DESIGN.md
