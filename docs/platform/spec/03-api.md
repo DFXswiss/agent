@@ -251,7 +251,7 @@ created_at, session, agent, status}, orchestrators: [...]}`: `orchestrator` is t
 when its task is closed; `orchestrators` holds the same entry while its task is not closed, else nothing (for the web
 client of ADR-432 §7 during a rollout); `number` is 1 for one created since ADR-763 (an older one keeps its number); `agent` carries `last_used_at`; `status` is the state the hub
 computes (`{phase, step, since, reason, until, resumable, prompt_waiting}`, ADR-320 §1a; `closed` is `resumable`: a
-prompt reopens the task).
+prompt reopens the task - not a prompt with `running_only`, e.g. a Telegram text, §4.6.3).
 The orchestrator's conversation may also run over the user's own Telegram bot (ADR-706): the record `telegram_bot` and
 `GET /v1/me/telegram` (§4.8), the device request `telegram.link` (§4.10), `PUT /v1/device/telegram/{owner}` (§6.1),
 the guest route `.../orchestrator/telegram` (§7.1) and the prompt body's `channel` (§10).
@@ -549,7 +549,11 @@ resumes (`claude --resume`) then delivers (when the session's VM is gone, the ru
 checkpoint on another VM first); `stopping`/`stopped`/`failed`, or a closed task (reopened) → the hub creates a new
 main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup** - except while a move
 releases the session (its mark is open, or it is `stopping` with `device_short`): then the prompt is held back and the
-session's end creates the next one on the device with room (below). That session
+session's end creates the next one on the device with room (below). A prompt with `running_only: true` (ADR-706, the
+agent tool sends it for every prompt of a `channel`, e.g. a Telegram text) is the exception: the hub neither creates a
+main session nor reopens the task for it - no main session, one `stopping`/`stopped`/`failed` or a closed task is
+`409 orchestrator_unavailable` `not_running` and nothing is stored, decided under the task's locks in the transaction
+of the write. A new main session the hub creates
 **continues the same conversation** (ADR-072): its device state names `resume_from` = the task's previous main
 session once it had ended (a session refused for lack of capacity before it worked is skipped) and `context
 {object_id,session_id,created_at,size}` = the task's newest complete context checkpoint, unless a start from that
@@ -1027,7 +1031,9 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 > executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits for the owner's decision, and
 > the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record
 > through; the chat texts it handles are session content under ADR-538 §4a / P7
-> (D-538-3).
+> (D-538-3). The owner's options (ADR-706): A - a named, open deviation until the central executor runs the bridge, at
+> the latest until P6, with its package step added to ADR-538; B - hold back polling, sending and linking until the
+> central executor exists and ship only the parts without the token.
 >
 > This section describes the state built today.
 

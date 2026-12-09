@@ -378,6 +378,13 @@ which reads the same row). When the hub names another session or device (the ses
 one named), the former device asks the hub every 30 seconds while it is refused and serves again once the hub takes its
 status (§4). This ADR adds no limit of orchestrators made by hand and changes no rule of agents.
 
+A link (§3) while the hosted orchestrator is not running, connecting or paused on an execution device is refused by
+the agent tool as `no_device` with the reason `no_orchestrator`, not with the existing reason `session_not_running`:
+the two name different steps. `session_not_running` is for a named session that the agent tool itself starts again
+(`agent-platform task prompt`); the hosted orchestrator is started only from the person's browser
+([ADR-082](082-agent-own-identity.md) §6.4), so `no_orchestrator` sends the person to the page Orchestrator instead of
+naming a command an agent alone cannot carry out.
+
 ## Security
 
 - **Zero knowledge kept.** The hub sees the kind `telegram_bot` with the record's metadata, the plaintext `bot_id`, the
