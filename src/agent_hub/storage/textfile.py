@@ -16,6 +16,9 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_data_volume_size_bytes` | gauge | - (only with `AGENT_HUB_DATA_VOLUME_DIR`) |
 | `agent_hub_data_volume_free_bytes` | gauge | - (what an unprivileged writer may still use) |
 | `agent_hub_data_volume_used_ratio` | gauge | - (1 - free / size, 0 to 1) |
+| `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
+| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`headers`, `signature`, `body`, `owner`, `replay`) |
+| `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
 
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its
@@ -35,12 +38,15 @@ from __future__ import annotations
 import os
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import psycopg
 
 from agent_hub.storage.sizes import Sizes, measure
+from agent_hub.webhooks.store import Measure
+from agent_hub.webhooks.store import measure as webhook_measure
 
 FILE_NAME = "agent_hub.prom"
 TEMP_PREFIX = ".agent_hub.prom."
@@ -96,8 +102,34 @@ def _volume_lines(found: Volume | None) -> list[str]:
     ]
 
 
-def render(sizes: Sizes, active: int, wall: float, data: Volume | None = None) -> str:
-    """The body of `agent_hub.prom` for the measured sizes, active tasks and data volume at Unix time `wall`."""
+def _webhooks(found: Measure | None) -> list[str]:
+    """The lines of GitHub's webhook deliveries (ADR-798 A1.6); none before the first measure."""
+    if found is None:
+        return []
+    return [
+        "# HELP agent_hub_github_deliveries_total GitHub webhook deliveries the hub verified and stored, by event.",
+        "# TYPE agent_hub_github_deliveries_total counter",
+        *(f'agent_hub_github_deliveries_total{{event="{event}"}} {count}' for event, count in found.received),
+        "# HELP agent_hub_github_deliveries_refused_total GitHub webhook deliveries the hub refused, by reason.",
+        "# TYPE agent_hub_github_deliveries_refused_total counter",
+        *(f'agent_hub_github_deliveries_refused_total{{reason="{reason}"}} {count}' for reason, count in found.refused),
+        "# HELP agent_hub_github_delivery_lag_seconds_max Largest lag (payload time to receipt) of the last hour.",
+        "# TYPE agent_hub_github_delivery_lag_seconds_max gauge",
+        f"agent_hub_github_delivery_lag_seconds_max {round(found.lag_max, 3)}",
+        "# HELP agent_hub_github_delivery_lag_seconds_sum Sum of the lags of the deliveries of the last hour.",
+        "# TYPE agent_hub_github_delivery_lag_seconds_sum gauge",
+        f"agent_hub_github_delivery_lag_seconds_sum {round(found.lag_sum, 3)}",
+        "# HELP agent_hub_github_delivery_lag_seconds_count Deliveries of the last hour that name their time.",
+        "# TYPE agent_hub_github_delivery_lag_seconds_count gauge",
+        f"agent_hub_github_delivery_lag_seconds_count {found.lag_count}",
+    ]
+
+
+def render(
+    sizes: Sizes, active: int, wall: float, webhooks: Measure | None = None, *, data: Volume | None = None
+) -> str:
+    """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries and data volume at Unix
+    time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -115,6 +147,7 @@ def render(sizes: Sizes, active: int, wall: float, data: Volume | None = None) -
         "# TYPE agent_hub_database_bytes_per_active_task gauge",
         f"agent_hub_database_bytes_per_active_task {sizes.database // max(active, 1)}",
         *_volume_lines(data),
+        *_webhooks(webhooks),
     ]
     return "\n".join(lines) + "\n"
 
@@ -140,4 +173,14 @@ def write_atomic(directory: Path, text: str) -> Path:
 
 def write(connection: psycopg.Connection[Any], directory: Path, wall: float, data_dir: Path | None = None) -> Path:
     """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`."""
-    return write_atomic(directory, render(measure(connection), active_tasks(connection), wall, volume(data_dir)))
+    now = datetime.fromtimestamp(wall, UTC)
+    return write_atomic(
+        directory,
+        render(
+            measure(connection),
+            active_tasks(connection),
+            wall,
+            webhook_measure(connection, now),
+            data=volume(data_dir),
+        ),
+    )

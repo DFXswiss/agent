@@ -53,7 +53,7 @@ def test_the_textfile_names_the_size_per_active_task(store: Store, tmp_path: Pat
 
 
 def test_the_checkpoint_tables_are_vacuumed_early(store: Store) -> None:
-    """Migration 0100_context_chunk_autovacuum: storage parameters only (ADR-111 addendum 2026-12-07)."""
+    """Migration 0101_context_chunk_autovacuum: storage parameters only (ADR-111 addendum 2026-12-07)."""
     with store.hub.pool.connection() as connection:
         rows = dict(
             connection.execute(
@@ -72,7 +72,7 @@ def test_the_checkpoint_tables_are_vacuumed_early(store: Store) -> None:
 
 def test_the_textfile_names_the_data_volume(store: Store, tmp_path: Path) -> None:
     """ADR-111 addendum 2026-12-07: size, free bytes and used ratio of the database's file system, only when set."""
-    text = textfile.render(Sizes(3000, ()), 1, 1.0, textfile.Volume(size=1000, free=150))
+    text = textfile.render(Sizes(3000, ()), 1, 1.0, data=textfile.Volume(size=1000, free=150))
     assert "agent_hub_data_volume_size_bytes 1000\n" in text
     assert "agent_hub_data_volume_free_bytes 150\n" in text
     assert "agent_hub_data_volume_used_ratio 0.85\n" in text
