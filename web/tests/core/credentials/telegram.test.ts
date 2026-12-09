@@ -1,8 +1,8 @@
 // The user's Telegram bot in the browser (settings section "Telegram"): the `telegram_bot` body exactly as the contract
 // allows it, the token form and its bot ID, reading the record (verified and opened, never the token), connecting with
 // the plaintext `bot_id` (another user's bot is `bot_in_use`; a new token of the same bot keeps the linked accounts),
-// removing a linked account as the record's next version, disconnecting, the hub's state of the bot, and the link of a Telegram account (`telegram.link {code_hash}` to the
-// device of the hosted orchestrator's main session).
+// removing a linked account as the record's next version, disconnecting, the hub's state of the bot, and the link of a
+// Telegram account (`telegram.link {code_hash}` to the device of the hosted orchestrator's main session).
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';

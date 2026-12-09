@@ -1,8 +1,8 @@
 // U-WEB-credentials-telegram-bot: the user's own Telegram bot for the hosted orchestrator (ADR-706) is a credential
-// kind of its own; the closed check of every kind (`validBody`) takes the body check of `core/credentials/telegram-body`
-// and agrees with every fixture of contracts/credentials/telegram_bot.json, plus the two rules the schema cannot state -
-// the bot_id is the number before the colon of the token, no account is linked twice. Its summary shows nothing: its one
-// place is the settings section "Telegram" (rule E-61).
+// kind of its own; the closed check of every kind (`validBody`) takes the body check of
+// `core/credentials/telegram-body` and agrees with every fixture of contracts/credentials/telegram_bot.json, plus the
+// two rules the schema cannot state - the bot_id is the number before the colon of the token, no account is linked
+// twice. Its summary shows nothing: its one place is the settings section "Telegram" (rule E-61).
 import { describe, expect, it } from 'vitest';
 import { CREDENTIAL_KINDS, isCredentialKind, summarize, validBody } from '../../../src/core/credentials/records';
 import { isTelegramBotBody, MAX_ACCOUNTS } from '../../../src/core/credentials/telegram-body';

@@ -1394,7 +1394,8 @@
    "MAX_DESCRIPTION_CHARS": "size",
    "MAX_POLL_TIMEOUT_S": "time",
    "MAX_RETRY_AFTER_S": "time",
-   "TEXT_MAX_UNITS": "external"
+   "TEXT_MAX_UNITS": "external",
+   "UPDATE_LIMIT": "page"
   },
   "src/agent_runner/telegram/forms.py": {
    "MAX_ACCOUNTS": "open",

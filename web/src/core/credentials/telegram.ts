@@ -328,7 +328,8 @@ export async function loadTelegramStatus(context: RequestsContext): Promise<Tele
 
 /** A fresh link code (module comment). */
 export function newLinkCode(): string {
-  return crockford32(random(5));
+  // five bits per Crockford-32 character: 8 characters are 5 random bytes, no padding bit
+  return crockford32(random((LINK_CODE_LENGTH * 5) / 8));
 }
 
 /** `b64u(SHA-256("telegram-link\0" || code))`. */

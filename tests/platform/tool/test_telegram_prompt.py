@@ -76,30 +76,30 @@ def orch(tmp_path: Path, hub: HubFake, account: User, vm_relay: RelayFake, place
 
 
 def view(task: str | None, session: str | None, phase: str = "running") -> dict[str, Any]:
-    """`GET /v1/me/orchestrator` as `agent_hub.agents.hosted.view` answers it (`me-orchestrator-get.response.json`)."""
+    """`GET /v1/me/orchestrator` as `agent_hub.agents.hosted.view` answers it (`me-orchestrator-get.response.json`):
+    the newest hosted orchestrator and the list of them, newest first."""
     if task is None:
-        return {"orchestrator": None}
-    return {
-        "orchestrator": {
-            "task_id": task,
-            "number": 1,
-            "org_id": OTHER,
-            "wg_id": OTHER,
-            "task_state": "open",
-            "created_at": "2026-12-07T10:00:00.000Z",
-            "session": None if session is None else {"session_id": session, "state": "idle", "device_id": None},
-            "agent": None,
-            "status": {
-                "phase": phase,
-                "step": None,
-                "since": "2026-12-07T10:00:00.000Z",
-                "reason": None,
-                "until": None,
-                "resumable": phase in {"ended", "paused"},
-                "prompt_waiting": False,
-            },
-        }
+        return {"orchestrator": None, "orchestrators": []}
+    found = {
+        "task_id": task,
+        "number": 1,
+        "org_id": OTHER,
+        "wg_id": OTHER,
+        "task_state": "open",
+        "created_at": "2026-12-07T10:00:00.000Z",
+        "session": None if session is None else {"session_id": session, "state": "idle", "device_id": None},
+        "agent": None,
+        "status": {
+            "phase": phase,
+            "step": None,
+            "since": "2026-12-07T10:00:00.000Z",
+            "reason": None,
+            "until": None,
+            "resumable": phase in {"ended", "paused"},
+            "prompt_waiting": False,
+        },
     }
+    return {"orchestrator": found, "orchestrators": [found]}
 
 
 def answer(hub: HubFake, body: object) -> None:

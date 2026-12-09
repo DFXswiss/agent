@@ -1,11 +1,12 @@
 // "Link a Telegram account": the device request `telegram.link` to the device of the hosted orchestrator's main session
-// (`core/credentials/telegram.ts`), sent from the click on the button, or the note that all accounts are linked. Without a hosted orchestrator on a device that is running, connecting or paused
-// (`LINK_PHASES`) the flow says so and points to the page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
-// (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read) as
-// the countdown of GitHub's device code (`CodeExpiry`, only while the request is open),
-// `done` (the runner wrote the record with the account; the section reads it again), expired (wrong codes never end the
-// request: the device counts them per Telegram sender) or another failure with its reason. "Close" (offered once the
-// start has its outcome) leads back to the button.
+// (`core/credentials/telegram.ts`), sent from the click on the button, or the note that all accounts are linked.
+// Without a hosted orchestrator on a device that is running, connecting or paused (`LINK_PHASES`) the flow says so and
+// points to the page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
+// (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read)
+// as the countdown of GitHub's device code (`CodeExpiry`, only while the request is open), `done` (the runner wrote the
+// record with the account; the section reads it again), expired (wrong codes never end the request: the device counts
+// them per Telegram sender) or another failure with its reason. "Close" (offered once the start has its outcome) leads
+// back to the button.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { checkProgress } from '../../../../core/credentials/login';

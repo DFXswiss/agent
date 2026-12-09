@@ -1,6 +1,6 @@
 // The body of the `telegram_bot` credential record (`contracts/credentials/telegram_bot.json`): the user's own Telegram
-// bot (its token, the bot ID the token names, the bot's username for the deep link), the Telegram accounts linked to the
-// user's hosted orchestrator and the time the user confirmed the notice that Telegram bot chats are not end-to-end
+// bot (its token, the bot ID the token names, the bot's username for the deep link), the Telegram accounts linked to
+// the user's hosted orchestrator and the time the user confirmed the notice that Telegram bot chats are not end-to-end
 // encrypted. A leaf module (no import of the record code), so the closed check of every kind can name it too.
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';

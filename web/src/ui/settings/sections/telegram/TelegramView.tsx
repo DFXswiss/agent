@@ -1,13 +1,13 @@
-// Settings section "Telegram": the user's own Telegram bot for the hosted orchestrator, the one place of it (rule E-61).
-// - Without a bot: the notice that Telegram bot chats are not end-to-end encrypted, its confirmation and its button,
-//   in English and German whatever the language of the interface (`NOTICE_LOCALES`), confirmed first, then
-//   the token (a password field; its text lives only in this form until the sealing call and is cleared after it) and
-//   the optional username for the deep link. `bot_in_use` (another account's bot) has its own sentence.
-// - With a bot: its ID and username, the confirmed notice, the state the hub reports (`GET /v1/me/telegram`, shown as it
-//   is), the linked Telegram accounts (user ID and link time; each removable), "Link a Telegram account"
-//   (`TelegramLink`) and "Disconnect the bot" with one confirmation. While the hub reports `token_revoked` or `mismatch`,
-//   whose texts ask to connect the bot again, the same notice and token form follow the state: a new token of the same
-//   bot keeps the linked accounts (`connectTelegram`).
+// Settings section "Telegram": the user's own Telegram bot for the hosted orchestrator, its one place (rule E-61).
+// - Without a bot: the notice that Telegram bot chats are not end-to-end encrypted, its confirmation and its button, in
+//   English and German whatever the language of the interface (`NOTICE_LOCALES`), confirmed first, then the token (a
+//   password field; its text lives only in this form until the sealing call and is cleared after it) and the optional
+//   username for the deep link. `bot_in_use` (another account's bot) has its own sentence.
+// - With a bot: its ID and username, the confirmed notice, the state the hub reports (`GET /v1/me/telegram`, shown as
+//   it is), the linked Telegram accounts (user ID and link time; each removable), "Link a Telegram account"
+//   (`TelegramLink`) and "Disconnect the bot" with one confirmation. While the hub reports `token_revoked` or
+//   `mismatch`, whose texts ask to connect the bot again, the same notice and token form follow the state: a new token
+//   of the same bot keeps the linked accounts (`connectTelegram`).
 // The record is opened and sealed in the browser under the user's `CK` (`core/credentials/telegram`); the token never
 // reaches this view from the record.
 import { useCallback, useEffect, useState } from 'react';
