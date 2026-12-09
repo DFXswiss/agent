@@ -206,8 +206,8 @@ jobs:
     # 9 minutes, under ten; the measured seconds per test file go to the job summary (scripts/pytest_shard.py) so the
     # shard count can be lowered to what the measurements allow. A held run skips the shards (ADR-823). A pull
     # request runs the targets of `plan` in its shard count, a push all of tests/platform in twenty-eight
-    # (scripts/affected_tests.py SHARDS: on 9 December runners differed 1.8 times in speed, and nineteen ran out). The image is
-    # pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
+    # (scripts/affected_tests.py SHARDS: on 9 December runners differed 1.6 times in speed, and nineteen ran out).
+    # The image is pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages. A head the platform CI
     # passed skips the shards (ADR-817).
     needs: [review-1, scope, plan]
