@@ -179,17 +179,15 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
       {notMoved !== null && (
         <div role="alert" data-testid="github.accounts.release-not-moved">
           <p>{t('identities.release-not-moved')}</p>
-          <ul className="list-disc pl-5">
-            {notMoved.map((wg) => (
-              <li key={wg} data-testid={`github.accounts.release-not-moved.${wg}`}>
-                <WorkgroupLabel
-                  org={releasable.get(wg)}
-                  wg={wg}
-                  format={(workgroup, org) => t('github.release.workgroup', { workgroup, org })}
-                />
-              </li>
-            ))}
-          </ul>
+          {notMoved.map((wg) => (
+            <p key={wg} className="pl-4" data-testid={`github.accounts.release-not-moved.${wg}`}>
+              <WorkgroupLabel
+                org={releasable.get(wg)}
+                wg={wg}
+                format={(workgroup, org) => t('github.release.workgroup', { workgroup, org })}
+              />
+            </p>
+          ))}
         </div>
       )}
       {failed !== null && open?.kind !== 'remove' && (
