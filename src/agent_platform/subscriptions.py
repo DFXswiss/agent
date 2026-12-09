@@ -1198,11 +1198,110 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     if not isinstance(block, dict) or not _served_valid(block):
         raise unverified("response_invalid")
     current = block.get("current")
-    return {
+    shown = {
         "access": block.get("access"),
         "now": "none" if current is None else names.named(current),
         "served": [names.named(item) for item in block["served"]],
         "unattributed_tokens": block.get("unattributed_tokens"),
+    }
+    if "decision" in block:
+        # only `GET /v1/sessions/{session}` of a hub that decides the model access carries it (ADR-818 section 8)
+        shown["decision"] = session_decision(block["decision"], names)
+    return shown
+
+
+CANDIDATE_TEXTS = ("subscription_id", "label", "reason", "measured_at", "until")
+DECISION_SHOWN = ("seq", "trigger", "decided_at", "applied", "kind", "source", "wait", "reason", "most_free")
+OWN_ACCESS = {"api_key": "the owner's own API key", "subscription": "the owner's own subscription"}
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _candidate_valid(item: object) -> bool:
+    """One subscription of a decision as `contracts/api/objects.json` `session_access_candidate` describes it."""
+    return (
+        isinstance(item, dict)
+        and item.get("source") in ("shared", "file")
+        and all(item.get(name) is None or isinstance(item.get(name), str) for name in CANDIDATE_TEXTS)
+        and isinstance(item.get("eligible"), bool)
+        and all(item.get(name) is None or _number(item.get(name)) for name in ("free_percent", "rank"))
+        and _count(item.get("placements"))
+    )
+
+
+def _decision_valid(found: dict[str, Any]) -> bool:
+    """`subscriptions.decision` of a session as `contracts/api/objects.json` `session_access_decision` describes
+    it."""
+    chosen, candidates, wait = found.get("chosen"), found.get("candidates"), found.get("wait")
+    return (
+        isinstance(candidates, list)
+        and all(_candidate_valid(item) for item in candidates)
+        and (chosen is None or _candidate_valid(chosen))
+        and all(isinstance(found.get(name), str) for name in ("trigger", "decided_at"))
+        and all(found.get(name) is None or isinstance(found.get(name), str) for name in ("kind", "source", "reason"))
+        and all(isinstance(found.get(name), bool) for name in ("applied", "most_free"))
+        and _count(found.get("seq"))
+        and (wait is None or (isinstance(wait, dict) and isinstance(wait.get("until"), str)))
+    )
+
+
+def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
+    """A subscription of a decision as the tool shows it, named as `list` names it: an own record by its `name`,
+    another owner's by its `label` (`shared-` and the last eight characters of its ID), a token file by its label and
+    one the hub sent without a name by none; its figure as `subscriptions summary` writes it (`net_free`, with
+    `net_free_percent` the hub's number)."""
+    record, free = item.get("subscription_id"), item.get("free_percent")
+    own = {} if record is None else names.get(record)
+    label = item.get("label") if record is None else subsummary.shared_label(record)
+    return {
+        **{key: value for key, value in item.items() if key != "free_percent"},
+        "own": bool(own),
+        "name": own.get("name"),
+        "label": None if own else label,
+        "net_free": None if free is None else subsummary.percent(free),
+        "net_free_percent": free,
+    }
+
+
+def decision_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
+    """Why the session runs on its model access, in one line (the line of the session's page in the web client)."""
+    wait, kind = found["wait"], found["kind"]
+    if chosen is not None:
+        name = chosen["name"] or chosen["label"] or "a subscription of the organization"
+        free = chosen["net_free"]
+        if free is None:
+            text = f"Runs on {name} - no reading of its quota yet."
+        elif found["most_free"]:
+            text = f"Runs on {name} - {free} free, the most of the subscriptions it may use."
+        else:
+            text = f"Runs on {name} - {free} free; it keeps the subscription it runs on while that stays usable."
+    elif kind == "platform":
+        text = "Runs on DFX platform access."
+    elif kind is not None:
+        text = f"Runs on {OWN_ACCESS.get(kind, kind)}."
+    else:
+        text = f"No model access ({found['reason'] or 'no reason named'})."
+    return text if wait is None else f"{text} Waits for model quota until {wait['until']}."
+
+
+def session_decision(found: object, names: OwnNames) -> dict[str, Any] | None:
+    """The hub's `subscriptions.decision` of a session (ADR-818 section 8) as the tool shows it: why the session runs
+    on its model access - the ordered access, the chosen subscription and every other candidate named as `list`
+    names them (`_candidate`), with the figure the decision was made with as `subscriptions summary` writes it, and
+    `text`, the explanation in one line. Nothing is computed here: the figures, the rank and `most_free` are the
+    hub's. None for a session the hub never decided for; a malformed one is `response_invalid`."""
+    if found is None:
+        return None
+    if not isinstance(found, dict) or not _decision_valid(found):
+        raise unverified("response_invalid")
+    chosen = None if found["chosen"] is None else _candidate(found["chosen"], names)
+    return {
+        **{key: found.get(key) for key in DECISION_SHOWN},
+        "chosen": chosen,
+        "candidates": [_candidate(item, names) for item in found["candidates"]],
+        "text": decision_text(found, chosen),
     }
 
 

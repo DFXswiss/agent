@@ -83,6 +83,161 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
+def _candidate(free: float | None = None, **more: Any) -> Json:
+    """A subscription of a decision as the hub sends it (`session_access_candidate`)."""
+    return {
+        "source": "shared",
+        "eligible": True,
+        "reason": None,
+        "free_percent": free,
+        "measured_at": None if free is None else "2026-12-04T09:55:00.000Z",
+        "placements": 0,
+        "rank": free,
+        "until": None,
+        **more,
+    }
+
+
+def _decision(chosen: Json | None, *candidates: Json, **more: Any) -> Json:
+    return {
+        "seq": 2,
+        "trigger": "reading",
+        "decided_at": "2026-12-04T10:00:00.000Z",
+        "applied": True,
+        "kind": "subscription",
+        "source": None if chosen is None else chosen["source"],
+        "wait": None,
+        "reason": None,
+        "chosen": chosen,
+        "most_free": chosen is not None,
+        "candidates": list(candidates),
+        **more,
+    }
+
+
+def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-818 section 8: `subscriptions.decision` of `session show` - the chosen subscription named as `subscriptions
+    list` names it, with the figure "net free" as `subscriptions summary` writes it, and the other candidates."""
+    own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    theirs = uuid7()
+
+    def shown(decision: Json | None) -> Any:
+        sessions_of(hub).served[session] = {**_block("subscription", None), "decision": decision}
+        code, found = tool.run("session", "show", "--session", session)
+        assert code == 0, found
+        return found["subscriptions"]["decision"]
+
+    used_up = _candidate(0, source="file", label="max-02", eligible=False, reason="used_up",
+                         until="2026-12-04T14:05:00.000Z")  # fmt: skip
+    found = shown(
+        _decision(
+            _candidate(72.46, source="file", label="max-01", placements=1, rank=62.46),
+            _candidate(40.0, subscription_id=own),
+            _candidate(12.0, subscription_id=theirs),
+            _candidate(),  # one the reader may not see by name
+            used_up,
+        )
+    )
+    assert (found["seq"], found["trigger"], found["decided_at"], found["applied"]) == (
+        2,
+        "reading",
+        "2026-12-04T10:00:00.000Z",
+        True,
+    )
+    assert (found["kind"], found["source"], found["wait"], found["reason"], found["most_free"]) == (
+        "subscription",
+        "file",
+        None,
+        None,
+        True,
+    )
+    # the figure as `subscriptions summary` writes it, and the hub's number beside it: nothing is computed here
+    chosen = found["chosen"]
+    assert (chosen["label"], chosen["net_free"], chosen["net_free_percent"]) == ("max-01", "72.5%", 72.46)
+    assert (chosen["placements"], chosen["rank"], chosen["own"], chosen["name"]) == (1, 62.46, False, None)
+    assert "free_percent" not in chosen
+    assert found["text"] == "Runs on max-01 - 72.5% free, the most of the subscriptions it may use."
+    mine, shared, hidden, full = found["candidates"]
+    # an own record by its name, another owner's by its label, a hidden one by nothing
+    assert (mine["own"], mine["name"], mine["label"], mine["net_free"]) == (True, "Team", None, "40%")
+    assert (shared["own"], shared["name"], shared["label"]) == (False, None, f"shared-{theirs[-8:]}")
+    assert (hidden["own"], hidden["name"], hidden["label"], hidden["net_free"]) == (False, None, None, None)
+    assert (full["label"], full["eligible"], full["reason"], full["until"], full["net_free"]) == (
+        "max-02",
+        False,
+        "used_up",
+        "2026-12-04T14:05:00.000Z",
+        "0%",
+    )
+    assert "owner_id" not in str(found)
+    # a kept subscription that is not the freest any more, one without a reading, and one without a name
+    kept = shown(_decision(_candidate(12.0, subscription_id=theirs), most_free=False))
+    assert kept["text"] == (
+        f"Runs on shared-{theirs[-8:]} - 12% free; it keeps the subscription it runs on while that stays usable."
+    )
+    unread = shown(_decision(_candidate(subscription_id=own), most_free=False))
+    assert unread["text"] == "Runs on Team - no reading of its quota yet."
+    unnamed = shown(_decision(_candidate(55.0)))
+    assert unnamed["text"] == (
+        "Runs on a subscription of the organization - 55% free, the most of the subscriptions it may use."
+    )
+    # the other kinds of access, a wait and no access at all
+    wait = {"until": "2026-12-04T14:05:00.000Z", "dfx_choice": True}
+    texts = {
+        "platform": "Runs on DFX platform access.",
+        "api_key": "Runs on the owner's own API key.",
+        "subscription": "Runs on the owner's own subscription.",
+    }
+    for kind, text in texts.items():
+        assert shown(_decision(None, kind=kind))["text"] == text
+    waiting = shown(_decision(None, kind=None, wait=wait, reason="model_quota_exhausted"))
+    assert waiting["text"] == (
+        "No model access (model_quota_exhausted). Waits for model quota until 2026-12-04T14:05:00.000Z."
+    )
+    assert (waiting["chosen"], waiting["candidates"], waiting["wait"]) == (None, [], wait)
+    assert shown(_decision(None, kind=None))["text"] == "No model access (no reason named)."
+    # a session the hub never decided for
+    assert shown(None) is None
+    broken: Any
+    for broken in (
+        [],
+        {},
+        _decision(None, seq=-1),
+        _decision(None, trigger=None),
+        _decision(None, decided_at=7),
+        _decision(None, applied="yes"),
+        _decision(None, most_free=None),
+        _decision(None, kind=7),
+        _decision(None, reason=7),
+        _decision(None, wait="soon"),
+        _decision(None, wait={"dfx_choice": True}),
+        _decision(None, candidates="none"),
+        {**_decision(None), "chosen": "max-01"},
+        _decision(None, "x"),  # type: ignore[arg-type]
+        *(_decision(None, {**_candidate(1.0), name: value}) for name, value in MALFORMED_CANDIDATE),
+    ):
+        sessions_of(hub).served[session] = {**_block("subscription", None), "decision": broken}
+        assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
+
+
+MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
+    ("source", "own"),
+    ("subscription_id", 7),
+    ("label", 7),
+    ("reason", 7),
+    ("measured_at", 7),
+    ("until", 7),
+    ("eligible", "yes"),
+    ("free_percent", "half"),
+    ("free_percent", True),
+    ("rank", "first"),
+    ("placements", -1),
+)
+"""One malformed field each of a subscription of a decision."""
+
+
 MALFORMED: tuple[tuple[str, object], ...] = (
     ("primary", "no"),
     ("requests", -1),
