@@ -599,10 +599,16 @@ def _follow_up_placement(
     )
 
 
-def _start_progress(connection: Connection, task: TaskRow, actor: Actor, now: datetime) -> bool:
+def _start_progress(
+    connection: Connection, task: TaskRow, actor: Actor, now: datetime, *, running_only: bool = False
+) -> bool:
     """An agent starts on a prompt (a captured task's first, or a new one after the last ended): todo becomes
     inProgress, and a closed task reopens (completed becomes inProgress through the trigger `task_status`); either
-    change is a row `task.fields` of the task's history (ADR-455 section 1). True when the task reopens."""
+    change is a row `task.fields` of the task's history (ADR-455 section 1). True when the task reopens. A prompt with
+    `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706)."""
+    if running_only:
+        # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
+        raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
         audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
@@ -665,10 +671,7 @@ def add_prompt(
             waiting = False
             refresh_task(connection, task, now, actor, outcome.effects)
         elif main is None or main.state in ENDING or task.state == "closed":
-            if running_only:
-                # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
-                raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
-            reopen = _start_progress(connection, task, actor, now)
+            reopen = _start_progress(connection, task, actor, now, running_only=running_only)
             move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)
             create_main_session(
