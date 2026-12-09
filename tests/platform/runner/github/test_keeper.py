@@ -702,9 +702,9 @@ def test_a_pull_request_from_a_fork_is_told_when_it_starts_to_conflict(
 def test_a_fork_conflict_github_computed_against_an_older_base_tip_is_not_told(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """c92f3ca0: GitHub answers the `mergeable` false and `base.sha` of a base tip it computed before while it computes
-    for the current one (the double's fault `mergeable_stale`). Before, the keeper told that conflict for the current
-    tip, which merged cleanly; now the merge of the current base tip into the fork's head must confirm it."""
+    """c92f3ca0: GitHub answers the `mergeable` false of a base tip it computed before while it computes for the current
+    one (the double's fault `mergeable_stale`). Before, the keeper told that conflict for the current tip, which merged
+    cleanly; now the merge of the current base tip into the fork's head must confirm it."""
     github = start_github(world=reader_world())
     files = guest(tmp_path)
 
