@@ -114,7 +114,8 @@ be carried out.
   (`WP-00.json`, ..., `WP-SUB.json`) for the verdicts `moves` and `removed`. A name no file holds fails the suite (a
   new decision); a listed name the scan no longer finds fails as well (a stale entry), so the lists shrink with every
   move.
-- Each package file holds exactly as many entries as its `ceiling`, which may only go down. Each work package edits
+- Each package file holds exactly as many entries as its `ceiling`, which may only go down: against the merge base
+  with `origin/develop` the guard fails when a package file gains an entry or its ceiling rises. Each work package edits
   only its own file, so parallel packages never touch the same file or line of the guard. A runner setting of a moved
   or removed item is listed in `WP-00.json`, the package that removes deciding settings from `config.py`, or in
   `WP-32.json` for the credential settings section 6 of ADR-538 refuses at the strip (or in the file of its own item's

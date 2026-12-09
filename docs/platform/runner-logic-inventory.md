@@ -137,7 +137,9 @@ lowers that file's `ceiling` in the same pull request.
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
   for the credential settings ADR-538 refuses at the strip (the four settings of MI-02 stay with `WP-LOAD.json`);
 - a listed name the scan no longer finds fails (the lists shrink), and each package file holds exactly as many entries
-  as its `ceiling` (375 together today), which only goes down. Each package edits only its own file, so
+  as its `ceiling` (375 together today), which only goes down: against the merge base with `origin/develop` a
+  package file may gain no entry and its ceiling may not rise, except for a decision the inventory had missed (an
+  entry whose item is new). Each package edits only its own file, so
   parallel packages never touch the same file or line of the guard; the figures of this document are those of its
   date and are not updated by the packages.
 

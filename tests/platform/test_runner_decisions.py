@@ -13,8 +13,9 @@ that picture true for every later pull request:
 - every listed name must still be found (a stale entry fails, so the lists shrink when a decision moves to the hub);
 - every runner setting (`agent_runner.config.NAMES`) is listed as well;
 - a name whose item has the verdict "moves" or "removed" is listed in the file of the item's work package, and each
-  package file holds exactly as many entries as its `ceiling`, which only goes down; so parallel work packages never
-  edit the same file;
+  package file holds exactly as many entries as its `ceiling`; so parallel work packages never edit the same file;
+- against its merge base with `origin/develop`, a package file gains no entry and its `ceiling` does not rise, except
+  for a decision the inventory had missed (an entry whose item the base's inventory does not have);
 - the module table names, for every module, each item the allow-list gives its names.
 
 A new decision on the device therefore fails here until it is either built in the hub instead or recorded as an item
@@ -27,6 +28,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import subprocess
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,6 +75,9 @@ and a deciding name of `config.py` itself, is listed in the file of one of them,
 package."""
 CONFIG_MODULE = "agent_runner.config"
 STAYS_FILE = "stays"
+BASE_REF = "origin/develop"
+"""The branch a change is compared with: its package files may not grow against their merge base (ADR-820 section 6),
+as in `test_legacy_untouched.py`."""
 
 FUNCTION_WORDS = re.compile(
     r"(^|_)(choose|chooses|choice|pick|picks|select|selects|selection|rank|ranks|ranking|score|scores|prefer|preferred|"
@@ -343,6 +348,58 @@ def file_problems(
     return problems
 
 
+def _entries(document: dict[str, object]) -> dict[str, str]:
+    """`module:name` or `setting:NAME` -> its item, of one allow-list document."""
+    entries = {
+        f"{module}:{name}": item for module, names in _names_of(document).items() for name, item in names.items()
+    }
+    entries.update({f"setting:{name}": item for name, item in _settings_of(document).items()})
+    return entries
+
+
+def growth_problems(
+    base: dict[str, dict[str, object]], head: dict[str, dict[str, object]], base_items: set[str]
+) -> list[str]:
+    """What a change adds to a work package's file against the base (ADR-820 section 6): a name or setting the base's
+    file did not list, or a raised `ceiling`. The one exception is a decision the inventory had missed: an entry whose
+    item is not in the base's inventory may be added, and the ceiling rises by as many such entries."""
+    problems: list[str] = []
+    for stem, document in sorted(head.items()):
+        if stem in (NOT_DECISIONS_FILE, STAYS_FILE) or stem not in base:
+            continue
+        before = _entries(base[stem])
+        added = {key: item for key, item in _entries(document).items() if key not in before}
+        problems += [f"{stem}: {key} added for {item}" for key, item in added.items() if item in base_items]
+        missed = sum(1 for item in added.values() if item not in base_items)
+        ceiling, old = document.get("ceiling"), base[stem].get("ceiling")
+        if isinstance(ceiling, int) and isinstance(old, int) and ceiling > old + missed:
+            problems.append(f"{stem}: ceiling {old} raised to {ceiling}")
+    return problems
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+
+
+def base_state(root: Path, ref: str = BASE_REF) -> tuple[dict[str, dict[str, object]], set[str]]:
+    """The allow-list documents and the inventory's item IDs at the merge base of `ref` and HEAD (empty before the
+    guard reached the base)."""
+    found = _git(root, "merge-base", ref, "HEAD")
+    if found.returncode != 0:
+        pytest.fail(f"git merge-base {ref} HEAD failed: {found.stderr.strip()} (fetch {ref} first)")
+    base = found.stdout.strip()
+    folder = ALLOW_LISTS.relative_to(ROOT).as_posix()
+    listing = _git(root, "ls-tree", "--name-only", f"{base}:{folder}").stdout.split()
+    documents: dict[str, dict[str, object]] = {}
+    for name in sorted(listing):
+        if name.endswith(".json"):
+            document = json.loads(_git(root, "show", f"{base}:{folder}/{name}").stdout)
+            assert isinstance(document, dict), name
+            documents[name.removesuffix(".json")] = document
+    inventory = _git(root, "show", f"{base}:{INVENTORY.relative_to(ROOT).as_posix()}").stdout
+    return documents, set(inventory_items(inventory))
+
+
 def cell_problems(
     listed: dict[str, dict[str, str]], rows: dict[str, str], paths: dict[str, str], items: dict[str, str]
 ) -> list[str]:
@@ -404,6 +461,14 @@ def test_the_allow_list_files_keep_their_rules() -> None:
     assert twice == []
     packages = work_packages(WORK_PACKAGES.read_text(encoding="utf-8"))
     assert file_problems(documents, _items(), packages) == []
+
+
+def test_the_package_files_only_shrink() -> None:
+    base, base_items = base_state(ROOT)
+    assert growth_problems(base, _documents(), base_items) == [], (
+        "a work package's allow-list grew: build the decision in the hub instead (ADR-820 section 6); only a decision "
+        "the inventory had missed may be added, as a new item"
+    )
 
 
 def test_every_runner_setting_is_listed() -> None:
@@ -592,3 +657,57 @@ def test_the_allow_list_rules_find_every_break(tmp_path: Path) -> None:
     }
     assert cell_problems(listed, rows, paths, items) == ["m: WV-03", "n: WV-02", "gone: WV-04"]
     assert modules(tmp_path, [], ["agent_cli.pg"]) == {"agent_cli.pg": tmp_path / "agent_cli" / "pg.py"}
+
+
+def test_the_growth_check_finds_every_raise() -> None:
+    base: dict[str, dict[str, object]] = {
+        "stays": {"names": {"m": {"A_S": "WV-02"}}},
+        "WP-01": {"ceiling": 2, "names": {"m": {"B_S": "WV-01"}}, "settings": {"VM_CPUS": "WV-01"}},
+        "WP-02": {"ceiling": 1, "names": {"m": {"C_S": "WV-03"}}},
+    }
+    head: dict[str, dict[str, object]] = {
+        "stays": {"names": {"m": {"A_S": "WV-02", "Z_S": "WV-02"}}},
+        "WP-01": {"ceiling": 2, "names": {"m": {"B_S": "WV-01"}}, "settings": {"VM_CPUS": "WV-01"}},
+        "WP-02": {"ceiling": 1, "names": {"m": {"C_S": "WV-03"}}},
+        "WP-03": {"ceiling": 9, "names": {"m": {"D_S": "WV-01"}}},
+    }
+    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
+    head["WP-01"] = {"ceiling": 1, "names": {"m": {}}, "settings": {"VM_CPUS": "WV-01"}}
+    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
+    head["WP-02"] = {"ceiling": 2, "names": {"m": {"C_S": "WV-03", "E_S": "WV-03"}}}
+    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == [
+        "WP-02: m:E_S added for WV-03",
+        "WP-02: ceiling 1 raised to 2",
+    ]
+    head["WP-02"] = {"ceiling": 2, "names": {"m": {"C_S": "WV-03", "E_S": "WV-09"}}}
+    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
+    head["WP-02"] = {"ceiling": 3, "names": {"m": {"C_S": "WV-03", "E_S": "WV-09"}}, "settings": {"VM_PREFIX": "WV-03"}}
+    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == [
+        "WP-02: setting:VM_PREFIX added for WV-03",
+        "WP-02: ceiling 1 raised to 3",
+    ]
+
+
+def test_the_base_state_is_read_from_git(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "develop")
+    git("config", "user.email", "guard@example.invalid")
+    git("config", "user.name", "guard")
+    git("commit", "-q", "--allow-empty", "-m", "before the guard")
+    git("update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert base_state(tmp_path) == ({}, set())
+    folder = tmp_path / ALLOW_LISTS.relative_to(ROOT)
+    folder.mkdir(parents=True)
+    (folder / "WP-01.json").write_text('{"ceiling": 1, "names": {"m": {"B_S": "WV-01"}}}', encoding="utf-8")
+    (folder / "notes.txt").write_text("not an allow-list", encoding="utf-8")
+    inventory = tmp_path / INVENTORY.relative_to(ROOT)
+    inventory.parent.mkdir(parents=True)
+    inventory.write_text("| WV-01 | high | moves | x |\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "the guard")
+    git("update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert base_state(tmp_path) == ({"WP-01": {"ceiling": 1, "names": {"m": {"B_S": "WV-01"}}}}, {"WV-01"})
+    with pytest.raises(pytest.fail.Exception, match="fetch origin/elsewhere first"):
+        base_state(tmp_path, "origin/elsewhere")
