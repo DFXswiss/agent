@@ -396,62 +396,61 @@ counts as offline: the hub reads the switch from the database on every placement
 next session after a stop, the next attempt after a refusal, re-scheduling, the move after a device failure of §4.6.5),
 so a task whose chosen device is closed waits `placement_offline` and a workgroup whose every device is closed waits
 `device_offline`, exactly as with offline devices. Running sessions, their prompts and resumes, their subagents (which
-start on their parent's device) and their work VMs are not touched. Levels: (1) device with a VM of this workgroup
-in state `running`; (2) device with a `stopped` VM of this workgroup; (3) a new VM. A device with `vm_slots_free = 0`
-and no VM of the workgroup is skipped. **Order** (ADR-471 §4, ADR-626; `agent_hub.scheduler.core.ranked`, the first
-key that differs decides): a device that would take the session only as the last resort (level 4, below) after all
-others; a device whose work starts wait (**Work VM queue**, below) after one whose do not; a device whose inbox is
-catching up (below) after one that is not; a device whose **CPU load with its starts
-in flight** is over its admission's bound after one that is not - the load is the reported `cpu_load_pct` plus
-`ceil(starting x 75 / cpus)` points, `starting` being the sessions the hub placed there that do not work yet (states
-`requested` … `prompt_delivering` and `resuming`, every workgroup; not a main session that started without a first
-prompt and waits in `prompt_delivering` for the person until a prompt waits for its delivery), each 75 % of one core;
-a device short of memory (the memory half of the capacity warning below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
-the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib` less
-`memory_queued_mib`, `Capacity.host_free_mib`) measured from the device with the most of it, in steps of one session VM (8 GiB) - each step measured from the best device among those that tie on
-every key before it (last resort, work starts wait, catching up, CPU over, memory short, and for the RAM step the CPU
-step); the level; the most `vm_slots_free`; the most
-free VM memory budget; the smallest device ID. A runner that does not report `cpu_load_pct` with `cpu_load_max_pct` counts as on its
-bound (headroom 0, not over); one without `cpus` adds nothing for its starts. So among the devices that are not the last
-resort, whose work starts do not wait and that are not catching up, a running VM of the workgroup (level 1) never wins on a device over its CPU bound while
-another such device is under its own, and within 20 points of headroom
-and one VM of RAM the level decides (no new VM elsewhere, no flapping, for a small difference). Every placement writes
-the hub's log line `scheduler.placed session= device= level= new_vm= cpu=<reported>+<starts_pct>/<bound> starting=
-memory_free_mib= passed_over=<device>:<key>,…` (`<starts_pct>`: the percentage points the starts in flight add,
-`starting`: their number, `memory_free_mib`: the free host RAM the order uses, the reported `memory_free_mib` less
-`memory_queued_mib`) naming, for every other usable device, the first key it lost on (INFO on the logger `agent_hub.scheduler`, which the hub's log configuration writes to stderr).
-Estimates: (1) 2500 ms, (2) 6500 ms, (3) with `pool_ready > 0` 3000 ms else 8000 ms.
-No candidate: task stays `scheduling` with reason `device_offline` or `capacity_exhausted`; the hub re-runs the
+start on their parent's device) and their work VMs are not touched.
+
+**The load score and the order** (rule E-69, ADR-819; `agent_hub.scheduler.core`). Every device measures the CPU use
+and the RAM use of the whole device and reports both in the heartbeat it sends every 15 seconds (`cpu_use_pct`,
+`memory_use_pct`, whole percentages from 0 to 100, both or neither; `05-runner.md` §3.4). The hub computes one **load
+score** per device, `min(100, max(cpu_use_pct, memory_use_pct))` (`core.score`), stamps the measurement with its own
+clock at the receipt of the heartbeat, stores every measurement (`hub.device_load`, append-only, one row per heartbeat
+that carries one) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
+`agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8). A new session goes to the **eligible
+device with the lowest stored score; among equal scores the smallest device ID wins. That is the whole order**
+(`core.judge`, `core.choose`): nothing else orders the devices - no level, no CPU bound, no starts in flight, no free
+RAM or free slots as a rank, no waiting work VM queue, no inbox catch-up. A workgroup's running VM on one device is no
+reason to prefer that device: when another eligible device has a lower score the session goes there, and a new VM
+starts there if the workgroup has none. Every session placed between two measurements sees the same stored scores, so
+all of them go to the same device while it stays eligible; the hub adds nothing to a score for the sessions it just
+placed (ADR-819 §7).
+
+**Eligible** is a yes or a no before the order, never a rank; a device that fails one point is no candidate, whatever
+its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
+(above); (2) **keys** - it holds the wraps it needs; (3) **paid** - not a platform device of an organization whose
+credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
+before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
+default, so a device that never reported a measurement, a device of a runner release before E-69 and a device whose
+measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below): a VM of the workgroup
+on the device with room, or a new VM is possible; (6) **not refused since its last report** (below). The fit also
+gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
+6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
+
+Every placement writes the hub's log line `scheduler.placed session= device= score= new_vm=yes|no pinned=yes|no
+candidates=<device>:<score>,… not_eligible=<device>:<reason>,…` (INFO on the logger `agent_hub.scheduler`, which the
+hub's log configuration writes to stderr): `candidates` names every eligible device with the score the decision used,
+in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
+with the first point it failed on - `offline`, `keys`, `unpaid`, `none` (it never reported a score),
+`stale(<seconds>)`, `full`, `refused` - or `-`.
+No candidate: task stays `scheduling` with reason `device_offline`, `load_unknown` (devices are online, hold the keys
+and are paid, but none of them has a fresh score; the hub also logs `scheduler.waiting session= reason=load_unknown
+not_eligible=…` once per change of the reason) or `capacity_exhausted`; the hub re-runs the
 scheduler when a device of the workgroup connects, reports capacity or is opened again by a platform operator, and
 the browser shows the real reason.
-**Several VMs per workgroup (ADR-075 §3):** candidates include devices assigned through the organization
-(`device_assign_org`). A device counts at level (1) only while a running VM of the workgroup has room, at level (2)
-only with a stopped VM with room, and otherwise at level (3) a new VM: a ready pool VM (`pool_ready > 0`) or
-`vm_slots_free > 0`; else it is skipped. No fixed number bounds the sessions of a VM or the VMs of a workgroup
+**Room, and several VMs per workgroup (ADR-075 §3):** candidates include devices assigned through the organization
+(`device_assign_org`). A device has room for the session while a running VM of the workgroup has room, or a stopped
+one, or a VM of it in another state, or a new VM is possible: a ready pool VM (`pool_ready > 0`) or
+`vm_slots_free > 0`; else it is not eligible (`full`). No fixed number bounds the sessions of a VM or the VMs of a workgroup
 (ADR-075 addendum 2): a current runner reports no `sessions_per_vm`, so every running VM has room for the hub and
 the runner measures it itself (`05-runner.md` §3.3); only for an older runner that still reports `sessions_per_vm`
 the room is that number minus its occupying sessions (states `requested` … `stopping` without `suspended`, after the
 workgroup's sessions placed there without a VM yet). The former `AGENT_HUB_VMS_PER_WG` is ignored. Each placement of
-a re-scheduling round is booked on its device (a pending session; at level (3) also a slot; and a start in flight, its
-CPU, ADR-626). A task with a chosen
-device (`placement`) considers only that device and, with a VM, only that VM's room; when the device is no longer a
-candidate the choice is ignored (automatic). **Inbox catch-up:** a device whose last pull with cursors and without
-`kinds` (§6.1 `GET /v1/device/pull`) did not drain the workgroup's scope (`device_presence.inbox_drained`; empty
-after a connect until its next pull) is still catching up: a new prompt would wait there behind older events. It goes
-after every other device with room (levels 1-3) whose work starts do not wait (**Work VM queue**, below) and before
-a device whose work starts wait or a level-4 device; when no other device with room has work starts that do not wait,
-it is chosen by the rest of the order, without a waiting reason (the pull skips the epochs it never held, so the catch-up is short). **Work VM
-queue** (until ADR-631 moves tasks off a device that is short of room, the complete answer): a device whose newest VM
-start queue (VM-QUEUE, `08-monitoring.md` §4.2; its `ts` within 60 s of the hub's clock) holds a work start that had waited longer than 60 s
-(`WORK_WAIT_SECONDS`, the runner's alarm bound `SLOW_QUEUE_SECONDS`) when the device sampled it cannot start a work VM
-now, and the session's work VMs would run there (`13-work-vm.md`). It goes after every other device with room (levels
-1-3), also after one still catching up, over its CPU bound or short of memory, and before a level-4 device; when every device with room is such a device the order
-is the one above, without a waiting reason - the queue never keeps a session from being placed. The hub does not know
-whether a session will need a work VM, so every session is ordered this way, also away from a device with a running VM
-of the workgroup (level 1). The rule fails open where the hub cannot see the wait: a queue whose `ts` is more than 60 s
-behind or ahead of the hub's clock (a device clock off by more, samples arriving late, a `ts` in the future), the gap between two requests of a task after a
-time-out (its place is kept without a queue entry), and an entry whose `since` cannot be read (ADR-471 addendum of
-2026-12-07). Reasons
+a re-scheduling round is booked on its device (a pending session and, when it needs a new VM, a slot): that is room,
+not order - no start in flight is counted for the order (ADR-819 §7). A task with a chosen
+device (`placement`) considers only that device and, with a VM, only that VM's room: the chosen device is the only
+candidate and must be eligible like any other - its score is logged and decides nothing; without a fresh score the
+task waits `load_unknown`. When the device is no longer assigned the choice is ignored (automatic). A device whose
+inbox is still catching up (`device_presence.inbox_drained`, written by the pull of §6.1) and a device whose work
+starts wait in its VM start queue (VM-QUEUE, `08-monitoring.md` §4.2) are no longer passed over: their score is the
+only signal (both were ranks of the order that ADR-819 ended). Reasons
 while waiting and their category for the situation view:
 `capacity_exhausted`, `placement_full` (the chosen device or VM is full) and `wg_vm_limit` (no longer given; kept for
 tasks stored with it) →
@@ -459,9 +458,10 @@ tasks stored with it) →
 devices with room are assigned only through the organization and lack the wrap of the workgroup's current key; target
 of ADR-538 §4a, step P7: a runner device of the platform is judged by the sealed-session feature its release
 announces and by a central executor holding the workgroup's current key, not by holding the workgroup key itself),
-`no_device` (no active device assigned) and `platform_access_required` (no device assigned, the org has no device of
-its own and no platform access) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
-only platform devices could take it) → `waiting_for_credit`. A new VM (level 3) also needs, when the device reports
+`no_device` (no active device assigned), `platform_access_required` (no device assigned, the org has no device of
+its own and no platform access) and `load_unknown` (no device reports its load: the online devices with the keys have
+no fresh load score, ADR-819 §6) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
+only platform devices could take it) → `waiting_for_credit`. A new VM also needs, when the device reports
 `disk_free_mib`, at least 20480 MiB free. The device state no longer sends `vm_new_allowed` (absent = a new VM is
 allowed; the runner reads an older hub's value past). The hub re-runs the scheduler also after a placement change. Tasks waiting
 with `platform_access_required`, or with `no_device` while no device could be assigned, are listed for the operator
@@ -470,39 +470,32 @@ with `platform_access_required`, or with `no_device` while no device could be as
 open task with `capacity_exhausted` and prompts are pending there, the hub creates the next main session (an
 *attempt*: its first transition `requested` carries the reason `capacity_exhausted`) in the same transaction, without
 showing the task `failed` in between; the attempt takes over the undelivered prompts (§4.6.3) and is placed by this
-scheduler. A device that refused counts with `vm_slots_free = 0` until its next heartbeat, and for the refused
-workgroup neither a stopped nor a running VM exempts it from needing a free slot until it reports one (the runner
-measured its running VM full, HOT-32), so the attempt goes to another device with room; only when no device can take
-it, the refused device's running VM is asked again (level 4, its room may be back), else the attempt waits
-`scheduling` (`capacity_exhausted`). Not after the user
+scheduler. A device that refused is not eligible for the refused workgroup (`refused`), and counts with
+`vm_slots_free = 0` and no pool VM for every workgroup, **until its next heartbeat** after the refusal; then it is
+judged from its report like every other device (ADR-819 §5, point 7: one rule of one interval for both, in place of
+the former stay behind "until another session of the workgroup is placed there"). There is no last resort: the
+attempt goes to the eligible device with the lowest score, and when no device is eligible it waits
+`scheduling` (`capacity_exhausted`) and is placed with the next report that makes one eligible. Not after the user
 stopped the session. Refusals in a row for the same prompts (sessions refused before they ever worked) up to
 `AGENT_HUB_CAPACITY_REFUSALS` (default 3) are placed at once; from then on the next attempt waits `scheduling`
 (`capacity_exhausted`) and is not placed before `AGENT_HUB_REFUSAL_HOLD_SECONDS` (default 60, `session.not_before`)
 – the task never fails for want of capacity (ADR-075 §7). The attempt resumes from the last session that
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
-**A device over its capacity** (ADR-626 and its addendum of 2026-12-07): the order above puts a device over its CPU
-bound (with its starts in flight) or short of memory after every usable device that is not, at every level - a running
-VM of the workgroup does not make it win; only the last resort, a device whose work starts wait and a device catching
-up rank after it - on every path that places a main session (a new task, a follow-up after a stop, an attempt after a
-refusal, re-scheduling, a failover). Its runner refuses a new main session with
-`capacity_exhausted` while the host is over its CPU bound or less than a tenth of its RAM above the reserve is really
-free, also into a running VM with room (`05-runner.md` §3.3), so the hub's lag of a heartbeat places the attempt
-elsewhere as above. When every candidate is over its capacity the hub still places the session (the least over first);
-the attempt right after a refusal that it sends back to the refusing device is the last resort and is admitted there
-(`vm.host_last_resort`), also for a chosen device: the runner reads the refusal from its store and ties it to the
-attempt by the session's `resume_from` (no session of the task ran in between), so each device refuses a task at most
-once in a row however long the attempts are held back, and an old refusal lets no later session through - except when
-the hub names no `resume_from` because the previous main session had not ended when the new one was created (a
-failover successor): then an older refusal of the task on that device admits it once (ADR-626 addendum of
-2026-12-07). A running session, a follow-up to a live session, a resume on its own VM and a subagent are not refused
-for it.
-Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
-short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
-(`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM once the work VMs
-waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 < vm_memory_budget_mib`; a device
-without that RAM is short). Next to it every device list carries `capacity_reasons`, what the hub found short
-(`contracts/changes/CAPACITY-STATE.md`, `scheduler.core.Capacity.reasons`; each figure short below a tenth of the RAM
-above the reserve): `cpu`; `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM
+**The hub decides alone** (ADR-819 §8, in place of the former rule "a device over its capacity"): the same order
+holds on every path that places a main session (a new task, a follow-up after a stop, an attempt after a refusal,
+re-scheduling, a failover). The runner measures and reports; it ranks nothing and sends no session back because it
+finds itself busy: it refuses a session the hub placed only for what is physically impossible - no RAM or disk for
+the VM, the macOS VM limit, a VM that cannot be cloned or booted (`05-runner.md` §3.3) - with `capacity_exhausted`,
+and the hub then applies the one-interval rule above. The runner's former host check of new main sessions (its CPU
+bound and "less than a tenth of the RAM really free"), its refusal reasons for it and the last-resort admission tied
+to the hub's `resume_from` are removed.
+Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when it is short of the room
+for a new VM (`contracts/changes/CAPACITY-STATE.md`): less than 10 % of the RAM above the reserve free for a new VM
+once the work VMs waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 <
+vm_memory_budget_mib`; a device without that RAM is short). The warning shows room, not load, and orders nothing; the
+CPU is no reason of it any more (`contracts/changes/E-69.md`: the reason `cpu` ended). Next to it every device list
+carries `capacity_reasons`, what the hub found short (`scheduler.core.Capacity.reasons`; each figure short below a
+tenth of the RAM above the reserve): `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM
 is free, but the room the promise to the VMs leaves (`memory_free_mib` below the measured figure) is not; `queued` –
 the work and CI VMs waiting in the device's queue leave too little once they have their RAM (beside `memory` or
 `promised` as well; alone when the RAM itself is free); `slots` – see below. Web and agent tool show these reasons;
@@ -510,18 +503,20 @@ they decide none themselves. A runner that does not report these inputs yet is j
 vm_slots_total < 0.1` (`slots`); a runner before CAPACITY-STATE reports `memory_free_mib` already less its queue and no
 `memory_measured_free_mib` (a short figure is `memory`). Such a runner (ADR-364) derives both counters from the bytes of the real host -
 `vm_slots_total` the VMs of its default size the RAM above the reserve holds, `vm_slots_free` those that fit into what
-is really free now, and 0 while its CPU is over its bound - so that warning says that the host is really short as
-well, but not why; `vm_memory_used_mib` is the memory the host really uses. The metric of the same warning (alert
+is really free now (what the RAM holds; the CPU takes no slot, ADR-819 §8) - so that warning says that the host is
+really short as well, but not why; `vm_memory_used_mib` is the memory the host really uses. The metric of the same warning (alert
 rule, `08-monitoring.md`) is the runner's own.
 Every device row of every device list (`GET /v1/workgroups/{wg}`, `…/device-candidates`, `GET /v1/orgs/{org}/devices`,
 `GET /v1/monitoring/overview`, `GET /v1/platform/fleet`) carries the hub's figures of that rule
 (`agent_hub.scheduler.core.Capacity.fields`), which the web and the agent tool show without judging the inputs again:
 `capacity_reasons` (above),
 `memory_use` `{used_mib, budget_mib, share, short, low_below_mib}` (the memory in use, at most the budget, its share,
-whether it is short, and the free RAM under which it is - a tenth of the budget), `cpu_use` (null without both
-`cpu_load_pct` and `cpu_load_max_pct`, else `{load_pct, bound_pct, short, share, cores, load_cores, bound_cores}`, the
-cores and the figures in cores null without the reported `cpus`) and `session_limit` (an older runner's
-`sessions_per_vm`, null without a limit).
+whether it is short, and the free RAM under which it is - a tenth of the budget), `load` (the device's load, ADR-819
+§9: null for a device that never reported a measurement, else `{score_pct, cpu_pct, memory_pct, measured_at, fresh}` -
+the stored score, the CPU use and the RAM use it was computed from, the hub's time of the measurement and whether the
+score is fresh at the hub's clock, so no client judges the age a second time; `agent_hub.scheduler.load.load_json`)
+and `session_limit` (an older runner's `sessions_per_vm`, null without a limit). The former `cpu_use` (the load
+average against the admission's bound) is removed; a row that carries it is invalid.
 
 **Short and room (ADR-631 §1).** The scheduler places a *new* session; what a task already has stayed on its device
 until ADR-631. A device is **short** while its capacity warning is on and its VM start queue (VM-QUEUE,
@@ -537,7 +532,9 @@ processes never count the same room twice. With these terms the hub moves a task
 (§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
 `child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a). All of it
 only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` (default off, until implementation step 5 of ADR-631 is
-merged); until ADR-626 is merged the terms are today's `capacity_low` and free RAM, behind one function.
+merged). Since ADR-819 "room for a task" includes that the device is eligible for it by this scheduler (a fresh load
+score among the points), and among several devices with room the one with the lowest load score is the target; the
+terms of the former order of the devices (CPU over its bound, the headroom step, the free RAM as a rank) are gone.
 
 #### 4.6.3 Follow-up prompts
 
@@ -860,14 +857,14 @@ a response with header `final:true` arrives (success or error – the outcome is
 
 | Endpoint | Right | Request → Response |
 |---|---|---|
-| `GET /v1/monitoring/overview` | org:member | `?org=` → `{devices:[{device_id,online,capacity,capacity_low,capacity_reasons,memory_use,cpu_use,session_limit,latest}],vms:[{vm_id,device_id,wg_id,state,latest}] (only own wgs),sessions:[{session_id,task_id,wg_id,state,vm_id,latest,usage,context_share}] (wg:read),sessions_total,truncated,devices_truncated,summary:{capacity_low,memory_alarms,unassigned}}`; at most 2 000 sessions, the most recently active first; the devices of the org's device list (cap 10 000, `devices_truncated` when cut); every sample (`latest`, also in the SSE `metrics` frames) carries `net_rx_rate`/`net_tx_rate`, the bytes per second since the entity's sample before (null without one or after a counter reset; computed on read, so older samples have them too), `mem_share`/`disk_share`/`guest_mem_available_share` (used over present, null without both, without a positive present value or when the used value exceeds it, `agent_hub.monitoring.read.share`) and `stale_at` (60 s after `ts`: a client greys the sample once its clock is past it); `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names; `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`) |
+| `GET /v1/monitoring/overview` | org:member | `?org=` → `{devices:[{device_id,online,capacity,capacity_low,capacity_reasons,memory_use,load,session_limit,latest}],vms:[{vm_id,device_id,wg_id,state,latest}] (only own wgs),sessions:[{session_id,task_id,wg_id,state,vm_id,latest,usage,context_share}] (wg:read),sessions_total,truncated,devices_truncated,summary:{capacity_low,memory_alarms,unassigned}}`; at most 2 000 sessions, the most recently active first; the devices of the org's device list (cap 10 000, `devices_truncated` when cut); every sample (`latest`, also in the SSE `metrics` frames) carries `net_rx_rate`/`net_tx_rate`, the bytes per second since the entity's sample before (null without one or after a counter reset; computed on read, so older samples have them too), `mem_share`/`disk_share`/`guest_mem_available_share` (used over present, null without both, without a positive present value or when the used value exceeds it, `agent_hub.monitoring.read.share`) and `stale_at` (60 s after `ts`: a client greys the sample once its clock is past it); `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names; `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`) |
 | `GET /v1/monitoring/series` | as overview for the entity | `?entity_kind=&entity_id=&metric=` and either `&range=` (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`: the hub answers the window of the range that ends with the bucket holding its clock, `agent_hub.monitoring.read.RANGES`) or `&from=&to=&step=` (`step` ≥ 15 s raw within 7 h, ≥ 300 s from rollups) → `{points:[[ts,value]],from,to,step,rollup}`; besides the stored metrics the rates `net_rx_rate`/`net_tx_rate` (bytes per second between a bucket's newest counter value and the one of the bucket with a value before it; null for the first one and after a reset) |
 | `GET /v1/orgs/{org}/audit` | org:admin (all), org:member (rows of wgs with wg:read and own actions) | `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58; a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; indexes of migration `0084_audit_time_window`); rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58) |
 | `GET /v1/me/audit` | user | `?before=&limit=&from=&to=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit |
 | `GET /v1/orgs/{org}/audit/verify` | org:admin | → `{ok,head:{seq,hash},checkpoint}` |
 | `POST /v1/telemetry/ui` | anon | `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5) |
 | `GET /v1/platform/ui-health` | platform:inviter | `?days=` (1–90, default 7) → `{from,rows:[{day,version,view,reports,count,blocked_ms,max_bucket}]}` newest day first, at most 10 000 rows (`truncated`) |
-| `GET /v1/platform/fleet` | platform:admin | → `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,cpu_use,session_limit,name_hint?,latest,stale,cpu_share,group_counts}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,vms,memory_alarms},devices_truncated?,vms_truncated?,orgs_truncated?}` (`group` of a VM: `broken`, `stopped` for a stopping or stopped one, else its kind; `group_counts` the device's listed VMs per group; `cpu_share` the `cpu_ratio` of the device's newest sample over its CPUs and a VM's `memory_share` the `mem_used_bytes` of its newest sample over its `size.memory_bytes`, each null without both or above 100 % (`agent_hub.monitoring.read.share`); every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`): every device that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min, `ci` reserved for 16-ci-runners.md; `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`). `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2). Every read is bounded (ADR-086 §2). Operational data only: no name, no task, no title, no text of an organization (names are sealed, `06-web.md` §7.6; the only text is the reason a platform operator wrote for a pause); every read is in the audit (`read.platform.fleet`); `08-monitoring.md` §6.2 |
+| `GET /v1/platform/fleet` | platform:admin | → `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,session_limit,name_hint?,latest,stale,cpu_share,group_counts}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,vms,memory_alarms},devices_truncated?,vms_truncated?,orgs_truncated?}` (`group` of a VM: `broken`, `stopped` for a stopping or stopped one, else its kind; `group_counts` the device's listed VMs per group; `cpu_share` the `cpu_ratio` of the device's newest sample over its CPUs and a VM's `memory_share` the `mem_used_bytes` of its newest sample over its `size.memory_bytes`, each null without both or above 100 % (`agent_hub.monitoring.read.share`); every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`): every device that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min, `ci` reserved for 16-ci-runners.md; `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`). `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2). Every read is bounded (ADR-086 §2). Operational data only: no name, no task, no title, no text of an organization (names are sealed, `06-web.md` §7.6; the only text is the reason a platform operator wrote for a pause); every read is in the audit (`read.platform.fleet`); `08-monitoring.md` §6.2 |
 | `PUT /v1/platform/devices/{device}/pause` | platform:operator | `{paused:true,reason}` or `{paused:false}` → `{device_id,changed,pause:{at,by,reason}|null}`: closes the device for new sessions (`reason`: one line of 1-200 characters without control characters and not only spaces U+0020; the agent tool checks the same rule) or opens it again (ADR-075 addendum 11, §4.6.2; `agent_hub.platform.pause`). Idempotent: a device closed or open already is left as it is (`changed: false`; a closed one keeps its first time, operator and reason). Each change writes an audit row, `device.pause` (empty detail; the reason stays on the device row) or `device.resume {since}` (actor: the operator, target: the device); an opening re-runs the scheduler for the waiting sessions of the device's workgroups. `400 request_invalid` (pointer `/reason`) for a reason without `paused: true` or none with it, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device. Neither stops nor moves anything that runs (no drain; the evacuation is the runbook's, `runbooks/device-certification.md` §5). CLI: `agent-platform device pause --device <id> --reason <text>`, `agent-platform device resume --device <id>` |
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`
