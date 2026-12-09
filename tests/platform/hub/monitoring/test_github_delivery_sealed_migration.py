@@ -59,14 +59,16 @@ def test_the_plaintext_of_earlier_deliveries_leaves_the_table_files(hub_db: HubD
                 (seq, f"delivery-{seq}", hook, event, action, REPO, SHA, 4242, "success", AT, AT),
             )
     node_before, before = _on_disk(hub_db)
-    assert REPO.encode() in before and SHA.encode() in before  # the reading below sees what the table holds
+    # the reading below sees what the table holds
+    assert REPO.encode() in before
+    assert SHA.encode() in before
 
-    earlier = len(list((tmp_path / "previous").glob("*.sql")))
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations()) - earlier}", 0)
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
 
     node_after, after = _on_disk(hub_db)
     assert node_after != node_before  # rewritten, not only altered
-    assert REPO.encode() not in after and SHA.encode() not in after
+    assert REPO.encode() not in after
+    assert SHA.encode() not in after
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         rows: list[tuple[Any, ...]] = writer.execute(KEPT).fetchall()
         clustered = writer.execute(
@@ -77,4 +79,5 @@ def test_the_plaintext_of_earlier_deliveries_leaves_the_table_files(hub_db: HubD
         (1, "delivery-1", "check_run", "completed", AT, AT, None, None),
         (2, "delivery-2", "pull_request", "closed", AT, AT, None, None),
     ]
-    assert clustered is not None and clustered[0] == 0  # no lasting CLUSTER mark on the table
+    assert clustered is not None
+    assert clustered[0] == 0  # no lasting CLUSTER mark on the table
