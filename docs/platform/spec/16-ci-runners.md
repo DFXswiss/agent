@@ -1495,7 +1495,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    Since [ADR-817](../adr/817-ci-never-queues-for-hours.md) the controller names the head with every `check`
    (repository, pull request number, head SHA, base branch) and the runner gives the command these, checked, as
    `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers, no
-   credential - so a command can fetch the history the archive leaves out; and when room is short the controller
+   credential - so a command can fetch the history the archive leaves out (a check handed over carries the head in its
+   sealed `spec.json`, and the target gives the command the same variables; a payload of an older source without a
+   head runs without them, an invalid head ends `error` `request_invalid`); and when room is short the controller
    starts the checks of release pull requests first, then those of a repair of the target branch (title "Unblocks
    develop" or label `unblocks-develop`), then the rest, each rank in the order the Review 1 comments were found;
    once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).

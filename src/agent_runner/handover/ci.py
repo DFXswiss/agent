@@ -38,7 +38,9 @@ it back and keeps it queued at the controller until its own admission would star
 **Target** (`reconcile`, every reconcile of the device state): each check of `ci_handovers` this runner does not run yet
 is fetched (`objects.fetch`), unpacked into the scratch directory and run by the area like a local check (`Area.take`),
 which reports `running` once its VM is there and `ended` with the controller's answer at its end (`report`, `POST
-/v1/device/ci-handovers/{handover}/report`). A listed `cancel` cancels it. A check listed `running` that this runner
+/v1/device/ci-handovers/{handover}/report`). Its `spec.json` carries the controller's head next to the check (`head`),
+so the command gets the same `AGENT_CI_*` as on the source (ADR-817); a head the area refuses ends the check `error`
+(`request_invalid`) like a refused spec. A listed `cancel` cancels it. A check listed `running` that this runner
 does not know (it restarted) is reported `gone`. One this device cannot read now (`restore_failed`,
 `context_unavailable` - the hub or the object not reachable, a key epoch this device does not know yet) is reported
 `gone` before it started, so the source takes it back and keeps it queued (`never_ran`); one whose object or payload is

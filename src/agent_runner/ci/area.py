@@ -85,14 +85,19 @@ through the hub's pull links, spec 16 section 18.6 - decided from the records, s
 while the controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions
 (`403`, which refuses a check the same way): `check` refuses it with `handover_deferred` but sets no back-off, so it
 stays queued at the controller (never in this device's VM queue, which ends after `WORKVM_QUEUE_SECONDS`), the other
-checks of its size are handed as usual, and it starts here once the admission would start its VM. The hub hands checks
+checks of its size are handed as usual, and it starts here once the admission would start its VM. After any
+`handover_deferred` the checks of later heads stay queued at the controller as well (strict order, ADR-817: no later
+head takes the room the deferred check waits for). The hub hands checks
 only to devices that announce a CI area (feature `ci.checks`, `agent_runner.sync.ws.features`). A handed check that is
 `gone` without `started_at` never ran there (a target without a CI area after all, the hub expired its booking, or
 one whose copy it cannot read now: `restore_failed`, `context_unavailable`): it is taken back and waits here like a
 check the admission would not start - `result` answers `queued`, and a later `result` or `check` of it starts it once
 `can_start` holds, never before (it was handed because this device is short; its VM queue would end it `error` after
 `WORKVM_QUEUE_SECONDS`); a cancel ends it `cancelled` at once. The device with room runs a handed check with `take`
-like a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. A cancel of a
+like a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. The sealed
+`spec.json` carries the controller's head next to the check (`head`), so `take` gives the command the same `AGENT_CI_*`
+as step 3 (`head_env`: an invalid head is refused like an invalid spec, a payload of an older source without a head
+runs without them). A cancel of a
 handed check is forwarded (`CiHandover.cancel` repeats a failed one) and the check is pruned `KEEP_S` after it. A
 **report** of a handed check takes its facts from the hub's listing (`_facts`): `started_at` is the hub time the target
 reported it `running` (`CiHandover.started`), and once it ended the duration, exit code, counts and log are the
@@ -273,6 +278,10 @@ def spec_of(value: object) -> Spec:
     return Spec(name, command, cwd, str(size), timeout)
 
 
+HEAD_KEYS = ("repo", "number", "sha", "base_ref")
+"""The head a check runs on as the controller names it (`head_env`)."""
+
+
 def head_env(value: object) -> tuple[tuple[str, str], ...]:
     """The environment of a check's command from the head the controller names (module docstring step 3); none when it
     names none (an older controller). Every value is checked, so nothing but a repository name, a number, a commit SHA
@@ -281,7 +290,7 @@ def head_env(value: object) -> tuple[tuple[str, str], ...]:
         return ()
     if not isinstance(value, dict):
         raise LinkRefused("request_invalid")
-    repo, number, sha, base = (value.get(key) for key in ("repo", "number", "sha", "base_ref"))
+    repo, number, sha, base = (value.get(key) for key in HEAD_KEYS)
     # the base branch by the controller's own rule for it (`github.REF`), so every head it accepts is one this takes
     if (
         repo_name(repo) is None
@@ -311,6 +320,8 @@ class Check:
     archive: Path
     env: tuple[tuple[str, str], ...] = ()
     """The command's environment (`head_env`)."""
+    head: dict[str, Any] | None = None
+    """The head the controller named (`HEAD_KEYS`), handed with the check so the target builds the same `env`."""
     state: str = "queued"
     reason: str | None = None
     exit_code: int | None = None
@@ -497,7 +508,9 @@ class Area:
 
     async def check(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         owner, spec, archive = owner_of(body.get("owner")), spec_of(body.get("check")), body.get("archive")
-        env = head_env(body.get("head"))
+        head = body.get("head")
+        head_env(head)  # refused before anything else; a head it takes is a dict with every key of `HEAD_KEYS`
+        facts = {name: head[name] for name in HEAD_KEYS} if isinstance(head, dict) else None
         key = body.get("key")
         if (
             not isinstance(archive, str)
@@ -515,7 +528,7 @@ class Area:
         self._keys[key] = (lock, users + 1)
         try:
             async with lock:
-                return await self._check(key, owner, spec, self.spool / archive, env)
+                return await self._check(key, owner, spec, self.spool / archive, facts)
         finally:
             users = self._keys[key][1] - 1
             if users:
@@ -524,9 +537,9 @@ class Area:
                 del self._keys[key]
 
     async def _check(
-        self, key: str, owner: Owner, spec: Spec, path: Path, env: tuple[tuple[str, str], ...]
+        self, key: str, owner: Owner, spec: Spec, path: Path, head: dict[str, Any] | None
     ) -> Mapping[str, Any]:
-        """`check` while it holds the key."""
+        """`check` while it holds the key; `head` as `check` took it (`head_env`)."""
         self._prune()
         # a restarted controller asks again for a check that runs or ran; one it superseded is wanted again (the head
         # or the base's definition came back) and runs anew
@@ -537,7 +550,7 @@ class Area:
             return {"check_id": joined.check_id}
         if not await bulkio.run(path.is_file):
             raise LinkRefused("archive_missing")
-        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path, env)
+        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path, head_env(head), head)
         handed = await self._hand(found)
         self.checks[found.check_id] = found
         if handed is not None:
@@ -592,7 +605,8 @@ class Area:
                 str | None,
                 await self.handover.hand(
                     HandedOwner(owner.org_id, owner.wg_id, owner.task_id, owner.session_id),
-                    asdict(found.spec),
+                    # the head goes with the check (`take` gives its command `AGENT_CI_*`); none: an older controller
+                    asdict(found.spec) | ({} if found.head is None else {"head": found.head}),
                     found.archive,
                     SIZES[found.spec.size][1],
                     key=found.key,
@@ -680,10 +694,12 @@ class Area:
         archive: Path,
         report: Callable[[str, Mapping[str, Any]], Awaitable[None]],
     ) -> bool:
-        """Run a check another device handed over like a local one (`agent_runner.handover.ci`); False for a check
-        whose spec this runner refuses."""
+        """Run a check another device handed over like a local one (`agent_runner.handover.ci`), with the head the
+        source packed next to it as the command's environment (`head_env`; none in the payload of an older source);
+        False for a check whose spec or head this runner refuses."""
         try:
             checked = spec_of(dict(spec))
+            env = head_env(spec.get("head"))
         except LinkRefused:
             return False
         found = Check(
@@ -692,6 +708,7 @@ class Area:
             Owner(owner.org_id, owner.wg_id, owner.task_id, owner.session_id),
             checked,
             archive,
+            env,
             taken_for=handover,
             report=report,
         )

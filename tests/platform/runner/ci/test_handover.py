@@ -17,6 +17,7 @@ import pytest
 
 from agent_runner.ci.area import DEFER_S, TIME, Area, owner_of
 from agent_runner.ci.controller import Controller
+from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkRefused
 from agent_runner.handover import objects
 from agent_runner.handover.ci import KEPT_S, UNASKED_S, CiHandover, Forbidden
@@ -28,7 +29,7 @@ from tests.platform.contracts.harness import Contracts
 
 from ..workvm.kit import World
 from .kit import ORG, PR_SESSION, PR_TASK, REPO, SHA, WG, config
-from .test_area import ARCHIVE, LOG, OWNER, PASSING, TAIL, check, head_archive, report, request
+from .test_area import ARCHIVE, HEAD, LOG, OWNER, PASSING, TAIL, check, head_archive, report, request
 
 HANDOVER = "01930060-0000-7000-8000-000000000060"
 
@@ -50,7 +51,13 @@ class Handover:
     async def hand(
         self, owner: HandedOwner, spec: Mapping[str, Any], archive: Path, memory_mib: int, *, key: str
     ) -> str | None:
-        self.handed.append((owner, spec, archive.read_bytes(), memory_mib))
+        """Records the spec as the target reads it from the sealed `spec.json` (`objects.pack`, `objects.unpack`)."""
+        payload, copy = archive.with_name(archive.name + ".payload"), archive.with_name(archive.name + ".copy")
+        objects.pack(payload, spec, "head.tar.gz", archive)
+        sealed = objects.unpack(payload, "head.tar.gz", copy)
+        payload.unlink()
+        copy.unlink()
+        self.handed.append((owner, sealed, archive.read_bytes(), memory_mib))
         return self.target
 
     def unanswered(self, _key: str) -> bool:
@@ -142,6 +149,20 @@ def test_a_check_that_would_not_start_is_handed_and_answered_from_the_hub(world:
         assert any(line.startswith("runner.ci check_handed") for line in world.logs)
 
     _run(world, body, spool=spool, handover=handover)
+
+
+def test_a_handed_check_carries_the_head_in_its_sealed_spec(world: World, spool: Path) -> None:
+    """ADR-817 with ADR-631 section 8: the head the controller named goes into `spec.json` next to the check, so the
+    target gives the command the same `AGENT_CI_*`; nothing else of the request is added."""
+    handover = Handover()
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        await area.handle("check", {**request(), "head": {**HEAD, "ignored": "x"}})
+
+    _run(world, body, spool=spool, handover=handover)
+    [(_owner, spec, _archive, _memory)] = handover.handed
+    assert spec == {**check(), "head": HEAD}
 
 
 def test_a_check_asked_again_while_it_is_handed_joins_it_and_a_deferred_one_frees_its_key(
@@ -753,23 +774,29 @@ def test_a_burst_of_checks_the_hub_refuses_stays_queued_at_the_controller(world:
     spool.mkdir()
     handover = Handover(target=None)
     github = FakeGitHub(spool)
-    github.reviewed.add(SHA)  # the head's Review 1 comment exists (ADR-655): the check is not held
+    later = "8" * 40
+    github.open.append(Pull(8, later, "develop"))  # a later head of the same rank
+    github.reviewed |= {SHA, later}  # the heads' Review 1 comments exist (ADR-655): no check is held
 
     async def body(area: Area) -> int:
         await _full(area)
         await _pull_operation(area, REPO, 7)
+        await _pull_operation(area, REPO, 8, n=2)
         settings = config(spool=str(spool), task_url=TASK_URL)
         control = Controller(settings, AreaLink(area), github, world.logs.append, clock=lambda: 103.0, wall=lambda: 1e6)
         await control.poll()
         for _ in range(3):
             await control.advance()
         assert all(run.state == "queued" for head in control.heads.values() for run in head.runs)
+        assert [run.state for run in control.heads[(REPO, 8)].runs] == ["queued", "queued"]
         return control.metrics.deferred
 
     deferred = _run(world, body, spool=spool, handover=handover)
-    assert deferred == 6  # two checks over three ticks, each still queued
-    # one upload per size, then the back-off holds that size: no upload, audit and delete per tick
-    assert [spec["size"] for _owner, spec, _archive, _memory in handover.handed] == ["standard", "large"]
+    assert deferred == 12  # two checks of two heads over three ticks, each still queued
+    # one upload per size, then the back-off holds that size: no upload, audit and delete per tick; the later head
+    # stays queued behind the deferred one (strict order, ADR-817) and is never handed
+    handed = [(spec["size"], spec["head"]["number"]) for _owner, spec, _archive, _memory in handover.handed]
+    assert handed == [("standard", 7), ("large", 7)]
     assert all(state == "pending" for state, _description in _statuses(github, "agent/unit"))
     assert all(state == "pending" for state, _description in _statuses(github, "agent/lint"))
 
@@ -800,6 +827,38 @@ def test_a_handed_check_runs_on_the_device_with_room_and_is_reported(world: Worl
     _run(world, body)
     assert [state for state, _answer in reports] == ["running", "ended"]
     assert reports[-1][1]["state"] == "passed"
+    assert world.started[-1]["env"] == {}  # the payload of an older source names no head
+
+
+def test_a_handed_check_s_command_gets_the_head_the_source_packed(world: World, tmp_path: Path) -> None:
+    """ADR-817 on the device with room: the head in the sealed `spec.json` becomes `AGENT_CI_*` as for a local check;
+    a head this runner refuses refuses the whole check (`request_invalid` at the source), nothing runs."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    archive = tmp_path / "head.tar.gz"
+    archive.write_bytes(head_archive())
+
+    async def report(_state: str, _answer: Mapping[str, Any]) -> None:
+        return None
+
+    async def body(area: Area) -> None:
+        owner = HandedOwner(**OWNER)
+        for bad in ("o/r#7", {**HEAD, "sha": "abc"}, {**HEAD, "number": True}):
+            assert not await area.take(HANDOVER, owner, {**check(), "head": bad}, archive, report)
+        assert area.checks == {}
+        assert await area.take(HANDOVER, owner, {**check(), "head": HEAD}, archive, report)
+        [found] = area.checks.values()
+        assert found.task is not None
+        await found.task
+        assert area.taken_answer(HANDOVER)["state"] == "passed"
+
+    _run(world, body)
+    assert len(world.started) == 1
+    assert world.started[-1]["env"] == {
+        "AGENT_CI_REPOSITORY": REPO,
+        "AGENT_CI_PULL_REQUEST": "7",
+        "AGENT_CI_HEAD_SHA": SHA,
+        "AGENT_CI_BASE_REF": "develop",
+    }
 
 
 def test_a_handed_check_cancelled_before_its_vm_ends_cancelled(world: World, tmp_path: Path) -> None:
