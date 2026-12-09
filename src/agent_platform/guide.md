@@ -1029,7 +1029,7 @@ instructed; `credentials list` shows the projects and the released workgroups.
 
 **Deploy to Cloudflare Pages** (sessions): the operation `cloudflare.pages_deploy`, never `wrangler pages deploy`
 with a token of your own and never from a local computer. Build in the work VM and copy the output to a plain
-directory below `/workspace` (`dir`; a git-ignored or linked entry is refused). Pages Functions are compiled in the
+workspace directory (`dir`, relative; a git-ignored or linked entry is refused). Pages Functions are compiled in the
 work VM, without a token: `npx wrangler@4 pages functions build functions --outfile deploy/functions/_worker.bundle
 --output-config-path deploy/functions/functions-filepath-routing-config.json --output-routes-path
 deploy/functions/_routes.json --build-output-directory deploy/build` (`functions`). The device takes the files from
