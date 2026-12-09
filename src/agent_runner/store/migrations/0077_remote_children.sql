@@ -2,21 +2,29 @@
 -- `agent_runner.subagents.remote`).
 --
 -- On the parent's device: `runner.remote_child`, one row per child the hub placed on another device (the registration
--- answered `child_elsewhere`), with only the state the hub lists for it (`remote_children`) and when it ended
--- (`ended_at`); it is no `runner.session` row, so the reconcile, the tick, `Turns` and the views of local children
--- never see it. The turn ends its device reported are not in that row but in `runner.remote_child_event`: the
--- `session.output` events of such a child the inbox verified, and its
+-- answered `child_elsewhere`): the child's session (`session_id`), its parent session, task, organization and
+-- workgroup (`parent_id`, `task_id`, `org_id`, `wg_id`), the parent's `subagent.request` (`operation_id`), when this
+-- device learned of the child (`created_at`), its state (`state`: `requested` until the hub lists it in
+-- `remote_children`, then the state listed there, `stopped` when the hub does not list it from `fresh_s` after
+-- `created_at` on) and when this device saw it end (`ended_at`); it is no `runner.session` row, so the reconcile, the
+-- tick, `Turns` and the views of local children never see it. The turn ends its device reported are not in that row
+-- but in `runner.remote_child_event`: the `session.output` events of such a child the inbox verified, and its
 -- `session.status` marks naming the instruction a turn began with or ended with (`instruction_id`; `turn_end` set for
--- the end mark, which the child's device writes where it ends the turn itself), kept as received with the author's
--- signing key (opened again only into memory), for its result and pings; a turn ends at the end mark naming its
--- instruction above its start mark in `scope_seq` (the child's own order).
+-- the end mark, which the child's device writes where it ends the turn itself), each with its event ID (`event_id`),
+-- the child (`session_id`), its kind (`kind`) and its place in the child's own order (`scope_seq`), kept as received
+-- (`sealed`, opened again only into memory) with the author's signing key (`author_sig`) and when this device received
+-- it (`received_at`), for its result and pings; a turn ends at the end mark naming its instruction above its start
+-- mark in `scope_seq`.
 --
 -- On the child's device: `runner.child_params`, the verified `operation.params` events of `subagent.request` and
--- `subagent.instruct` operations of other devices, kept as received, from which a child placed here takes its
--- instructions once the hub lists them (`child_prompts`). `runner.subagent_instruction.requested_model`: the `model_id`
--- the `subagent.request` of such a child named, kept with its first instruction, because this device has no operation
--- row of its parent's request (`subagents.instructions.requested_model`): a resumed child keeps its requested model and
--- its model family's week counts (HOT-31, ADR-641 section 6), as for a local child. NULL for every other row.
+-- `subagent.instruct` operations of other devices, each with its event ID (`event_id`), its operation
+-- (`operation_id`), organization and workgroup (`org_id`, `wg_id`) and the session it names, the child's parent
+-- (`session_id`), kept as received (`sealed`) with the author's signing key (`author_sig`) and when this device kept
+-- it (`kept_at`), from which a child placed here takes its instructions once the hub lists them (`child_prompts`).
+-- `runner.subagent_instruction.requested_model`: the `model_id` the `subagent.request` of such a child named, kept
+-- with its first instruction, because this device has no operation row of its parent's request
+-- (`subagents.instructions.requested_model`): a resumed child keeps its requested model and its model family's week
+-- counts (HOT-31, ADR-641 section 6), as for a local child. NULL for every other row.
 --
 -- `runner.outbox` accepts the item `child_prompt` since `0073_child_prompt_item`.
 CREATE TABLE runner.remote_child (

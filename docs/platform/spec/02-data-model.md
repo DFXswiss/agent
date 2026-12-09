@@ -377,8 +377,9 @@ usage deltas of a session merged over 10 s before they become one outbox item `u
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
 when each was handed over, accepted and its turn ended, no text, ADR-088 §1; ADR-631 §7 (migration
 `0077_remote_children`, `agent_runner.subagents.remote`): `remote_child` – on the parent's device a child the hub
-placed on another device, with the state the hub lists for it, one small row per child kept like `session`,
-`remote_child_event` – the verified `session.output` events and the marks (`session.status`) with which the child's
+placed on another device, with its session, parent, task, organization and workgroup IDs, the parent's
+`subagent.request`, when the device learned of it, the state the hub lists for it and when it ended, one small row per
+child kept like `session`, `remote_child_event` – the verified `session.output` events and the marks (`session.status`) with which the child's
 device names the instruction a turn began and ended with (`turn_end` for the end mark) of such a child, kept sealed
 as received and dropped a day after the child ended, `child_params` – on the child's device the verified
 `operation.params` events of `subagent.request`/`subagent.instruct` of other devices, kept sealed as received for a

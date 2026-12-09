@@ -7,8 +7,10 @@ extension point `<area>/device_state.py:SECTION`).
   the harness context. A runner that gets no section (an older hub) does no local pre-check and shows the limits as
   unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
-  (`agent_hub.operations.remote.listing`): not ended or ended within the last hour, with their state and the
-  instructions their device accepted. Empty while no child runs elsewhere (always, with `AGENT_HUB_CAPACITY_MOVE` off).
+  (`agent_hub.operations.remote.listing`): not ended or ended within the last hour, with their state, the
+  instructions their device accepted (`accepted`; never the `subagent.request` the child was placed with) and those it
+  refused (`refused`, each with its code), both only while their operation is `accepted` or `executing`, oldest first,
+  at most `LIST_MAX` each. Empty while no child runs elsewhere (always, with `AGENT_HUB_CAPACITY_MOVE` off).
 """
 
 from __future__ import annotations
