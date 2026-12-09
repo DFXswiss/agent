@@ -14,8 +14,9 @@
   else the binding of the session it continues after a device failure or a failed attempt (`failover_of`), else - for
   a child whose parent runs on another device and for which neither its task nor its request (`requested_model`,
   ADR-818 section 5) chose a model - its parent's binding as the parent's own device state lists it (ADR-791 section
-  2: the parent's own, else that of its `failover_of`; the same binding the hub decides the child's access within,
-  `agent_hub.models.access.BOUND_FAMILY`), absent while none is bound: the runner then serves the session only from
+  2: the parent's own, else that of its `failover_of`; the hub decides the child's access within the parent's own
+  binding, `agent_hub.models.access.BOUND_FAMILY`, which a parent that requests a child always has), absent while
+  none is bound: the runner then serves the session only from
   that family and on that model, whatever the preferences say. A local child is bound to its parent's binding by the
   hub's first order (`agent_hub.models.access.bind`). A child whose request named a `model_id`
   keeps that model as a required model on its device, which drops a listed binding

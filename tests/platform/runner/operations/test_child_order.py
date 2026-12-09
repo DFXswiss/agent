@@ -175,6 +175,10 @@ def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -
         assert took.pop() == (None, orders.ChildModel(None, False))
         await request("c", child_access=ORDER)
         assert took.pop() == (orders.parse(ORDER), None)
+        # a child the hub placed on another device (ADR-631 section 7) takes its order from that device's state: the
+        # answer names both as for every child, and this device keeps neither (`pipeline._decide`)
+        await request("d", child_access=ORDER, child_model=MODEL, child_elsewhere=True)
+        assert took.pop() == (None, None)
         # the model reaches the child's start: required where the hub says so, else the parent's as a preference
         parent = await kit_.kit.stored(sid)
         decided = controller.child_desired(parent, CHILD, None, orders.parse(ORDER), orders.parse_model(MODEL))

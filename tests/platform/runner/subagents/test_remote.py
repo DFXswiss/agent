@@ -19,7 +19,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
 from agent_runner.inbox.dispatch import VerifiedEvent
-from agent_runner.model import retry
+from agent_runner.model import orders, retry
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.prompts import retention as prompt_retention
@@ -64,6 +64,8 @@ MOVING = {"capacity_move": {"api": 1}}
 DECIDES = {"subscriptions": {"api": 6, "shared": [], "duplicates": []}}
 """The section of a hub that decides the model access of every session (ADR-818 section 5): the child placed here
 starts on the access order of its entry (`placed_desired`, the kit's order)."""
+CHILD_ORDER = {"seq": 1, "kind": "platform", "wait": None, "cause": {"trigger": "child", "reason": None}}
+"""The access order the hub answers for a child with the registration of its `subagent.request`."""
 
 
 def state(found: SKit, *, moving: bool = True, **fields: Any) -> None:
@@ -147,10 +149,21 @@ async def placed_elsewhere(found: SKit) -> tuple[str, str, str]:
     parent = await found.parent()
     child = uuid7()
     state(found, remote_children=[listed(child, parent, "agent_starting")])  # its device started it
-    op = await found.subagent(
-        parent, child=child, decision={"state": "accepted", "child_session_id": child, "child_elsewhere": True}
-    )
+    # the answer of a hub that decides the access names the child's order and model for every child (ADR-818)
+    decision = {
+        "state": "accepted",
+        "child_session_id": child,
+        "child_elsewhere": True,
+        "child_access": CHILD_ORDER,
+        "child_model": {"model_id": None, "required": False},
+    }
+    op = await found.subagent(parent, child=child, decision=decision)
     assert (op.state, op.result) == ("succeeded", {"session_id": child})
+    # the child's own device carries its order out: this device keeps neither
+    assert (orders.remembered(found.env.context, child), orders.remembered_model(found.env.context, child)) == (
+        None,
+        None,
+    )
     return parent, child, op.id
 
 
