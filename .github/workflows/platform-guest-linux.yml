@@ -3,16 +3,10 @@
 # uploaded .coverage.linux.* files. Runs on a GitHub-hosted runner (ADR-552).
 name: platform-guest-linux
 
-# Runs once per change through platform-runner.yml (workflow_call); workflow_dispatch allows a manual run. `held`: the
-# job `review 1` of the calling run could not decide whether the heavy CI starts (ADR-823); the job then fails at once,
-# so its check is never green while the tests did not run. A held run does not call it at all.
+# A heavy suite (ADR-863): it runs only on an explicit manual start, through the manual run of platform-runner.yml
+# (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment.
 on:
   workflow_call:
-    inputs:
-      held:
-        type: boolean
-        required: false
-        default: false
   workflow_dispatch:
 
 permissions:
@@ -24,11 +18,6 @@ jobs:
     # every job stays under ten minutes; platform-runner.yml's combine (2 minutes) waits for this one
     timeout-minutes: 7
     steps:
-      - name: The CI trigger was decided
-        if: inputs.held
-        run: |
-          echo "::error title=review 1::the job review 1 could not decide whether the heavy CI starts"
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

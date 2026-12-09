@@ -316,13 +316,16 @@ class HubConfig:
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
     capacity_move: bool = False
     """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
-    the devices and asks for the moves of `agent_hub.capacity`, and places the child of an accepted `subagent.request`
+    the devices and asks for the moves of `agent_hub.capacity`, places the child of an accepted `subagent.request`
     on a device with room (`agent_hub.operations.placement.device_for`, called by
-    `agent_hub.operations.children.create_child`), so a device state may list `remote_children` and `child_prompts`
-    (default `0`: no release is asked and no operation refused, every child starts on its parent's device, and an open
-    mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its prompts for
-    the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which completes
-    the move of a session released before - so switching the gate off strands no mark)."""
+    `agent_hub.operations.children.create_child`), so a device state may list `remote_children` and `child_prompts`,
+    and hands a `test.run` or a CI check of a device short of room to a device with room (`agent_hub.handover`), so a
+    device state may list `handed_runs`, `ci_handovers` and `handover_room` (default `0`: no release is asked and no
+    operation refused, every child starts on its parent's device, every run and check stays on its session's device,
+    and an open mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its
+    prompts for the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which
+    completes the move of a session released before - so switching the gate off strands no mark; a run or check handed
+    before the gate went off still ends on its target)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""

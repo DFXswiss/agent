@@ -1791,7 +1791,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Anforderung): automatisch laufen nur `platform-static` und `platform-web`; `test`, `platform-runner` und
   `platform-web-e2e` laufen nur mit dem Label `CI` oder von Hand, nie bei einem Push auf einen Branch, nie nach
   Zeitplan, und die Release-Pull-Requests dieses Repositories auf GitHub erst mit dem Label `CI` („Ready for review“
-  ist bei ihnen keine Anforderung, sie müssen zum Mergen ohnehin bereit sein).
+  ist bei ihnen keine Anforderung, sie müssen zum Mergen ohnehin bereit sein); seit 2026-12-09
+  [ADR-863](adr/863-heavy-suites-only-by-manual-start.md) (Anordnung des Owners, am selben Tag berichtigt: das Label
+  `CI` ist nur für die schnellen, kleinen Prüfungen da): die aufwendigen Prüfungen (`test`, `platform-runner` mit den
+  Linux-Gast-Tests, `platform-web-e2e`) laufen nur noch, wenn sie jemand ausdrücklich von Hand startet
+  (`workflow_dispatch`); kein Pull-Request-Ereignis, kein Label (auch nicht `CI`), weder „Ready for review“ noch der
+  Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten. Das Label `CI`
+  startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu. Ein Pull Request
+  wird allein mit den schnellen Prüfungen bereit; Pflicht ist dafür nur noch die kleine Prüfung `platform-pr-check`. Der
+  Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer

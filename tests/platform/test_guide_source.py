@@ -24,6 +24,8 @@ import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
+from agent_runner.workvm.manager import WORKSPACE as CI_WORKSPACE
+from tests.platform.test_agent_ci_check import ci as ci_check
 from tests.platform.test_docs import links
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -105,6 +107,35 @@ def test_the_web_build_writes_the_source_over_whatever_public_holds() -> None:
     # and checked on the real output of two builds, byte for byte against the source
     check = (REPO_ROOT / "web" / "scripts" / "build-check.mjs").read_text("utf-8")
     assert "...guideProblems(dir)," in check
+
+
+def machine_path(root: str) -> re.Pattern[str]:
+    """`pathPattern` of `web/scripts/build-check.mjs`: `root` as a whole path, not as a piece of a longer name."""
+    return re.compile(rf"(?<![\w.~-]){re.escape(root.rstrip('/'))}(?![\w.~-])", re.ASCII)
+
+
+def ci_machine_paths() -> tuple[str, str]:
+    """The roots `absolutePathProblems` of `build-check.mjs` looks for when the platform CI runs `build:check`: the
+    checkout, which the CI VM unpacks into `WORKSPACE` (`agent_runner.ci.area`), and `HOME` of the account that
+    `scripts/agent_ci_check.py` runs the web suite as (`as_user`)."""
+    return CI_WORKSPACE, f"/home/{ci_check.USER}"
+
+
+def test_the_guide_names_no_path_of_the_ci_machine() -> None:
+    # The build writes the guide's bytes as agents.md, and `build:check` refuses an output file that names a path of
+    # the build machine; in the platform CI those are the CI VM's checkout and the account's home (release #826).
+    roots = ci_machine_paths()
+    assert roots == ("/workspace", "/home/ci")
+    text = SOURCE.read_text("utf-8")
+    assert [root for root in roots if machine_path(root).search(text)] == []
+
+
+def test_a_machine_path_is_found_only_as_a_whole_path() -> None:
+    workspace = machine_path("/workspace/")
+    assert workspace.search("a plain directory below `/workspace` (`dir`)")
+    assert workspace.search("in /workspace/web and file:///workspace")
+    assert not workspace.search("the scratch file ./workspace.json, /workspaces and ~/workspace")
+    assert not workspace.search("the work VM's workspace directory")
 
 
 def test_nothing_reads_a_former_copy() -> None:

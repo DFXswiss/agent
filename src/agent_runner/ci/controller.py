@@ -53,10 +53,12 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   this head" and it stays queued (`agent_ci_checks_held_total`); a runner or GitHub that does not answer holds it as
   well. A new head needs its own Review 1. The head of a release rule's pull request is not held (step 2): its
   commits were each reviewed in their own pull request.
-- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
-  controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head, digest of the
-  definition and name, so a restarted controller joins a check that still runs, and with the head it checks -
+- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission) or the hub
+  hints that another device would take it now (`handover_room`, ADR-631 section 8): the controller takes a check
+  only for capacity there is (spec 16 section 6.6); otherwise it waits (`agent_ci_checks_deferred_total`). A check
+  the runner refuses with `handover_deferred` (the hub took no handover after all) stays queued the same way.
+  Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
+  controller joins a check that still runs, and with the head it checks -
   repository, pull request number, head SHA and base branch - which the runner gives the check's command as the
   environment `AGENT_CI_*`, ADR-817), its status says "running". When room is short, the heads go in the order of
   `priority_of` (ADR-817): the release pull requests first, then those whose title starts with "Unblocks develop" or
@@ -135,7 +137,7 @@ from typing import Any, Protocol
 from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import NOT_READY, Owner
+from agent_runner.ci.area import DEFERRED, NOT_READY, Owner
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import PATH, Check, DefinitionError, parse, stamped, version_of
@@ -941,6 +943,9 @@ class Controller:
         except LinkDown:
             return True  # the runner is away: try again on the next tick (it answers no later head either)
         except LinkRefused as refused:
+            if refused.code == DEFERRED:  # the hub would not take it now (ADR-631 section 8): still queued
+                self.metrics.deferred += 1
+                return False  # it waits for room like a check without capacity
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
             await self._ended(head, run, {"state": "error", "reason": refused.code})

@@ -345,19 +345,21 @@ def bound_to_device(connection: Connection, task_id: UUID | str, session_id: UUI
 
 
 def remote_child_reported_busy(connection: Connection, task_id: UUID | str) -> bool:
-    """The hook of implementation step 4 (ADR-631 sections 2, 5 and 7): a child of the task on another device has a
-    routed instruction its device has not accepted yet, or a job runs in one of its work VMs - which the child's device
-    reports with the child's state, so it counts also while the child is `idle`. Neither exists before step 4 (no
-    child is placed on another device, no instruction routed to one, no job reported with a child's state), which adds
-    those rows and answers here from them; until then there is none."""
-    del connection, task_id
-    return False
+    """What implementation step 4 (#675) knows of the task's children on another device (ADR-631 sections 2, 5 and
+    7), from its rows: `agent_hub.operations.remote.busy` - a child on another device than its parent works, or has not
+    ended and holds an instruction (`hub.child_prompt`) its device has neither accepted nor refused while its operation
+    is live, or a job runs in one of its work VMs (`hub.child_jobs`, reported with the child's state, so it counts also
+    while the child is `idle`). Imported here, not at the top: `agent_hub.operations.remote` imports
+    `agent_hub.sessions.transitions`, which imports this package."""
+    from agent_hub.operations import remote  # noqa: PLC0415 - remote imports sessions.transitions, which imports this
+
+    return remote.busy(connection, task_id) is not None
 
 
 def remote_child_busy(connection: Connection, task_id: UUID | str) -> bool:
     """A child of the task on another device than the task's main session is listed in a state other than `idle`,
-    `suspended` or final, or the hook of step 4 reports it busy (`remote_child_reported_busy`: a routed instruction not
-    yet accepted, a running job): the main device cannot see its turn, jobs or operations, so it keeps the task from a
+    `suspended` or final, or step 4 reports it busy (`remote_child_reported_busy`: an instruction neither accepted nor
+    refused, a running job): the main device cannot see its turn, jobs or operations, so it keeps the task from a
     release and from a cut (ADR-631 sections 2 and 5)."""
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = %s AND c.depth > 0"

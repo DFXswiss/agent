@@ -30,9 +30,11 @@ on:
         type: boolean
         default: false
   workflow_run:
-    # The pull request event signal and each CI workflow whose completion can change
-    # readiness. Never include this guard workflow itself or the job loops.
-    workflows: ["a38 pr event", "test", "platform-static", "platform-runner", "platform-web"]
+    # Only the pull request event signal (ADR-863): the guard runs at most once per
+    # real pull request event, never once more for every finished CI workflow. The
+    # schedule above reconciles a pull request after its CI finished; comments and a
+    # manual run start it at once. Never include this guard workflow itself or the job loops.
+    workflows: ["a38 pr event"]
     types: [completed]
 
 permissions:
