@@ -188,9 +188,19 @@ stops the hub from storing what it does not need. Two changes:
   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB before), the value the production hub runs with. A
   larger checkpoint is refused as before (`413 quota_exceeded`, scope `object`) and stays on its runner device: the
   runner keeps its local copy and reports it (ADR-072 §6). Refusing to store is no deletion; the refusal writes the
-  audit row `session.context_refused` as before and removes nothing. The limit bounds checkpoints only: a log
-  (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit `AGENT_HUB_LOG_MAX_OBJECT_BYTES`
-  (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the limit that applied.
+  audit row `session.context_refused` as before and removes nothing. A later checkpoint of the same session above that
+  limit is not sent again: the runner keeps it local the same way (`upload_skipped`, ADR-072 §6), so each such session
+  is audited at its first refusal and does not send 30 MiB every 10 minutes for nothing. The limit bounds checkpoints
+  only: a log (ADR-080, up to `AGENT_RUNNER_LOG_MAX_MIB`, 256 MiB) has its own object limit
+  `AGENT_HUB_LOG_MAX_OBJECT_BYTES` (default 8 GiB, the former shared limit, so logs are unchanged); a refusal names the
+  limit that applied.
+- **C. A checkpoint holds no bundle of `github.bundle`** (owner's decision of 2026-12-09). The runner leaves
+  `bundles/<owner>/<name>/git.bundle` out before sealing and keeps its directory (`agent_runner.contexts.gitpart`):
+  GitHub holds its commits, and one bundle of this repository (44 MB, gzip does not shrink it) is above 32 MiB on its
+  own. A restore names every bundle it left out in the restore note, to fetch again with `github.bundle` before a
+  clone (`archive.Context.bundles`, `restore.pending_text`); nothing else reads the file (the A38 hold and the
+  public-repository check read the operations). The log line `checkpoint_taken` counts it (`bundle_files`,
+  `bundle_bytes`).
 
 No migration and no change of the hub API or the contracts; the guest and the runner leave the file history out
 (ADR-072 addendum 2026-12-08). Nothing is deleted: the checkpoints already stored stay under the rules of section 1,
