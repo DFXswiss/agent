@@ -102,7 +102,9 @@ and every control the page had and the place each has afterwards.
 ### 2. The criteria
 
 Each criterion is a rule a test or a reviewer can measure. The guard of section 4 enforces C2, C3, C7, C8, C9 and C12;
-the review enforces the others (REVIEW.md "Calm pages").
+the review enforces the others (REVIEW.md "Calm pages"). `REVIEW.md` is a file of the legacy side, so the check that the
+platform work leaves legacy files alone names it as a file that may change (`ORDERED_RULE_FILES` in
+`tests/platform/test_legacy_untouched.py`).
 
 - **C1 – Two sizes.** Every criterion holds at a desktop viewport of 1470 × 923 and a phone viewport of 390 × 844 CSS
   px. *Reason:* 1470 × 923 is the window the review measured in, so before and after compare; 390 × 844 is a common
