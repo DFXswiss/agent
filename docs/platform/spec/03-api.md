@@ -528,7 +528,9 @@ average against the admission's bound) is removed; a row that carries it is inva
 
 **Short and room (ADR-631 §1).** The scheduler places a *new* session; what a task already has stayed on its device
 until ADR-631. A device is **short** while its capacity warning is on (`capacity_low`, above) and its VM start queue
-(VM-QUEUE, `hub.device_vm_queue`, not stale) holds a start that had waited longer than `SLOW_QUEUE_SECONDS` (60 s) when
+(VM-QUEUE, `hub.device_vm_queue`; fresh: its sample lies within 60 s of the hub's clock, behind or ahead, judged by
+the database, so a sample time out of range is no queue and never an error; `agent_hub.capacity.room.fresh_queues`)
+holds a start that had waited longer than `SLOW_QUEUE_SECONDS` (60 s) when
 the device sampled it, judged per entry (an unreadable entry proves no wait; `agent_hub.capacity.room.waited_long`): a
 work start (kind `work`), and for a CI check also a CI start (kinds `work` and `ci`);
 a device **has room for a task** when it is one of this scheduler's candidates for the task's main session (pin, keys

@@ -4,7 +4,8 @@ The terms short and room are those of ADR-631 section 1 as ADR-819 amended it; t
 `agent_hub.capacity.room` for them and repeats none of their bounds:
 
 - The source device is **short** (`short`, `agent_hub.capacity.room.is_short`) while its capacity warning is on
-  (`Capacity.low`) and its VM start queue (VM-QUEUE, not stale) holds a start of the run's kinds that had waited longer
+  (`Capacity.low`) and its VM start queue (VM-QUEUE, fresh by `agent_hub.capacity.room.fresh_queues`: sampled within
+  the stale bound of the hub's clock, behind or ahead) holds a start of the run's kinds that had waited longer
   than `agent_hub.capacity.room.SLOW_QUEUE_SECONDS` when the device sampled it (a test run waits behind work starts,
   `WORK_KINDS`, a CI check behind work and CI starts, `CI_KINDS`).
 - A device **has room** for a run that needs `need_mib` (the RAM of the run's VM the runner named) when it is one of the

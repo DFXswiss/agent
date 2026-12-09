@@ -2,7 +2,8 @@
 hub process judges alike.
 
 - A device is **short** (`is_short`) while its capacity warning is on (`Capacity.low`) and its VM start queue
-  (VM-QUEUE, `hub.device_vm_queue`, `agent_hub.monitoring.vm_queue`, not stale) holds a work start (kind `work`) that
+  (VM-QUEUE, `hub.device_vm_queue`; fresh: sampled within the monitoring's stale bound of the hub's clock, behind or
+  ahead, judged by the database, `fresh_queues`) holds a work start (kind `work`) that
   had waited longer than `SLOW_QUEUE_SECONDS` (the runner's alarm bound) when the device sampled it, judged per entry
   (`waited_long`). "Short" is ADR-631's term for moving what a task already has; it is no key of the placement, which
   orders the devices by their load score alone (ADR-819).
@@ -33,7 +34,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -41,7 +42,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.monitoring.read import SESSION_GRACE
+from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, judge
@@ -56,6 +57,8 @@ WORK = "work"
 WORK_KINDS = frozenset({WORK})
 """The starts that make a device short for a task or a test run: work starts only (a CI check also waits behind CI
 starts, `agent_hub.handover.target.CI_KINDS`)."""
+Queue = tuple[datetime, object]
+"""The sample time and the entries of a device's fresh VM start queue, as stored (`fresh_queues`)."""
 
 
 @dataclass(frozen=True)
@@ -66,8 +69,8 @@ class Device:
     kind: str
     owner_org: str | None
     capacity: Capacity
-    queue: Mapping[str, Any] | None
-    """The newest queue the device reported (`agent_hub.monitoring.vm_queue.queues`), None without one."""
+    queue: Queue | None
+    """Its fresh VM start queue (`fresh_queues`); None without one, also for a sample whose time is out of range."""
 
     def source(self) -> load.Source:
         return load.Source(self.device_id, self.kind, self.owner_org)
@@ -91,18 +94,33 @@ def waited_long(sampled: datetime, entry: object, kinds: frozenset[str] = WORK_K
     return since is not None and (sampled - since).total_seconds() > SLOW_QUEUE_SECONDS
 
 
-def slow_work(queue: Mapping[str, Any] | None, kinds: frozenset[str] = WORK_KINDS) -> list[Mapping[str, Any]]:
-    """The starts of `kinds` (default the work starts) of a fresh queue that had waited longer than
+def fresh_queues(connection: Connection, device_ids: list[Any], now: datetime) -> dict[Any, tuple[datetime, object]]:
+    """The sample time and the entries of the newest VM start queue of each of `device_ids` whose `ts` lies within the
+    monitoring's stale bound of the hub's clock, behind or ahead (module docstring). The database judges the stored
+    `ts`, so no device-supplied time is formatted, parsed or shifted here: a row out of range is simply not returned
+    and never affects the row of another device."""
+    bound = timedelta(seconds=STALE_SECONDS)
+    rows = connection.execute(
+        "SELECT device_id, ts, entries FROM hub.device_vm_queue WHERE device_id = ANY(%s) AND ts BETWEEN %s AND %s",
+        (device_ids, now - bound, now + bound),
+    ).fetchall()
+    return {row[0]: (row[1], row[2]) for row in rows}
+
+
+def slow_work(queue: Queue | None, kinds: frozenset[str] = WORK_KINDS) -> list[Mapping[str, Any]]:
+    """The starts of `kinds` (default the work starts) of a fresh queue (`fresh_queues`) that had waited longer than
     `SLOW_QUEUE_SECONDS` when the device sampled it, each judged by `waited_long` (aged at the sample's `ts`, an
-    entry of another shape or with an unreadable `since` proves no wait); a stale or missing queue, or entries that
-    are no list: none. Never raises."""
-    if queue is None or queue["stale"] or not isinstance(queue["entries"], list):
+    entry of another shape or with an unreadable `since` proves no wait); no fresh queue, or entries that are no
+    list: none. Never raises."""
+    if queue is None:
         return []
-    sampled = parse_time(queue["ts"])
-    return [entry for entry in queue["entries"] if waited_long(sampled, entry, kinds)]
+    sampled, entries = queue
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if waited_long(sampled, entry, kinds)]
 
 
-def waiting_work(queue: Mapping[str, Any] | None) -> set[str]:
+def waiting_work(queue: Queue | None) -> set[str]:
     """The tasks with a work start that had waited longer than `SLOW_QUEUE_SECONDS` (`slow_work`)."""
     return {str(entry["task_id"]) for entry in slow_work(queue) if entry.get("task_id") is not None}
 
@@ -126,7 +144,7 @@ def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
 
 
 def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -> dict[str, Device]:
-    found = queues(connection, (UUID(str(row[0])) for row in rows), now)
+    found = fresh_queues(connection, [UUID(str(row[0])) for row in rows], now)
     return {
         str(row[0]): Device(
             str(row[0]),

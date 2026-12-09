@@ -24,6 +24,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CI_CHECKS
 from agent_hub.failover import sweep
 from agent_hub.handover import checks, jobs, runs, target
+from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.operations import placement
 from agent_hub.scheduler.core import LOAD_FRESH_SECONDS
@@ -34,7 +35,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, World, new_id
-from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.outbox.support import Outbox, item, sample
 from tests.platform.hub.tasks.support import Desk
 
 SHORT = {
@@ -258,6 +259,57 @@ def test_short_needs_the_warning_and_a_slow_work_start(scene: Scene) -> None:
     assert not _short(scene, scene.short)  # no queue
     with scene.desk.hub.pool.connection() as connection:
         assert not target.short(connection, new_id(), scene.now())  # an unknown device
+
+
+def test_a_sample_ahead_of_the_hubs_clock_beyond_the_stale_bound_is_not_short(scene: Scene) -> None:
+    """The queue counts while its sample lies within the monitoring's stale bound of the hub's clock, behind or ahead
+    (`agent_hub.capacity.room.fresh_queues`): a device whose clock runs ahead proves no wait by a sample of the
+    future, however long its start says it waited."""
+    shifts = (
+        (-STALE_SECONDS, True),
+        (-STALE_SECONDS - 1, False),
+        (STALE_SECONDS, True),
+        (STALE_SECONDS + 1, False),
+        (7200, False),
+    )
+    for shift, fresh in shifts:
+        scene.queue(scene.short, waited=900)
+        scene.desk.execute(
+            "UPDATE hub.device_vm_queue SET ts = %s WHERE device_id = %s",
+            scene.now() + timedelta(seconds=shift),
+            scene.short.id,
+        )
+        assert _short(scene, scene.short) is fresh, shift
+
+
+@pytest.mark.parametrize("ts", ["9999-12-31T23:59:59.999Z", "0001-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z"])
+def test_a_sample_time_out_of_range_is_not_short_and_breaks_no_registration(scene: Scene, ts: str) -> None:
+    """The outbox accepts any `ts` of its pattern and the hub stores it. The database judges the stored time, so such
+    a row is no fresh queue: the device is not short for a test run or a CI check, nothing raises, the row of the
+    other device is judged as before, and a `test.run` registered on the device is accepted and stays there."""
+    scene.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id)
+    slow = {
+        "kind": "work",
+        "task_id": None,
+        "memory_mib": 4096,
+        "cpus": 2,
+        "since": format_time(scene.now() - timedelta(seconds=900)),
+        "reason": "memory",
+        "hold": False,
+    }
+    queue = {"counts": {"session": 0, "work": 1, "ci": 0}, "entries": [slow]}
+    seq = scene.outbox.position(scene.short) + 1
+    stored = item(seq, "metrics", {"samples": [sample("device", scene.short.id, ts, vm_queue=queue)]})
+    assert scene.outbox.statuses(stored, device=scene.short) == [(seq, "ok", None)]
+    assert scene.desk.rows("SELECT count(*) FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id) == [(1,)]
+    scene.queue(scene.room)
+    assert not _short(scene, scene.short)
+    with scene.desk.hub.pool.connection() as connection:
+        assert not target.short(connection, scene.short.id, scene.now(), kinds=target.CI_KINDS)
+        assert capacity_room.device(connection, scene.short.id, scene.now()).queue is None
+        assert capacity_room.device(connection, scene.room.id, scene.now()).queue is not None
+    task, session = scene.session()
+    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]
 
 
 def test_short_is_the_capacity_warning_whatever_the_load_score(scene: Scene) -> None:

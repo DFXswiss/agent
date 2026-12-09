@@ -29,6 +29,7 @@ from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.failover import sweep, watchdog
+from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import placement
 from agent_hub.outbox import handlers_session
@@ -448,7 +449,7 @@ def test_a_queue_entry_is_judged_as_the_scheduler_judges_it(moves: Moves) -> Non
     assert _short_now(moves) == (False, set())
     broken = {"kind": "work", "task_id": task, "since": "2026-02-31T00:00:00.000Z"}
     slow = {"kind": "work", "task_id": None, "since": format_time(moves.now() - timedelta(seconds=120))}
-    assert room.slow_work({"stale": False, "ts": format_time(moves.now()), "entries": {"work": [slow]}}) == []
+    assert room.slow_work((moves.now(), {"work": [slow]})) == []
     moves.desk.execute(
         "UPDATE hub.device_vm_queue SET ts = %s, entries = %s WHERE device_id = %s",
         moves.now(),
@@ -489,9 +490,54 @@ def test_waited_long_counts_the_kinds_it_is_given_and_never_raises(
     """One entry of a queue is slow when it is a start of one of the kinds asked for that had waited longer than
     `SLOW_QUEUE_SECONDS` at the sample; an entry of another shape or with an unreadable `since` proves no wait."""
     assert room.waited_long(SAMPLED, entry, kinds) is slow
-    queue = {"stale": False, "ts": format_time(SAMPLED), "entries": [entry]}
-    assert bool(room.slow_work(queue, kinds)) is slow
-    assert room.slow_work({**queue, "stale": True}, kinds) == []
+    assert bool(room.slow_work((SAMPLED, [entry]), kinds)) is slow
+    assert room.slow_work(None, kinds) == []
+
+
+OUT_OF_RANGE = ("9999-12-31T23:59:59.999Z", "0001-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z")
+"""Sample times the outbox's pattern accepts that lie far outside the stale bound of the hub's clock."""
+
+
+def _queues(moves: Moves, *devices: Actor) -> dict[str, room.Queue]:
+    """`room.fresh_queues` of the devices as the hub reads them now, by device ID."""
+    with moves.desk.hub.pool.connection() as connection:
+        found = room.fresh_queues(connection, [UUID(device.id) for device in devices], moves.now())
+    return {str(device_id): queue for device_id, queue in found.items()}
+
+
+def test_a_sample_is_fresh_within_the_stale_bound_behind_or_ahead(moves: Moves) -> None:
+    """A queue counts while its sample lies within the monitoring's stale bound of the hub's clock, behind or ahead
+    (`room.fresh_queues`); the row of a device that reported none is absent, and a stale row of one device changes
+    nothing for another."""
+    moves.desk.online(moves.short, SHORT)
+    moves.queue(moves.room)
+    assert set(_queues(moves, moves.short, moves.room)) == {moves.room.id}
+    shifts = ((-STALE_SECONDS, True), (-STALE_SECONDS - 1, False), (STALE_SECONDS, True), (STALE_SECONDS + 1, False))
+    for shift, fresh in shifts:
+        sampled = moves.now() + timedelta(seconds=shift)
+        moves.queue(moves.short, waited=900, ts=sampled)
+        found = _queues(moves, moves.short, moves.room)
+        assert set(found) == ({moves.short.id, moves.room.id} if fresh else {moves.room.id}), shift
+        assert _short_now(moves)[0] is fresh, shift
+        if fresh:
+            assert found[moves.short.id][0] == sampled
+            assert isinstance(found[moves.short.id][1], list)
+
+
+@pytest.mark.parametrize("ts", OUT_OF_RANGE)
+def test_a_sample_time_out_of_range_never_breaks_a_round_or_a_prompt(moves: Moves, ts: str) -> None:
+    """The outbox accepts any `ts` of its pattern. The database judges the stored time, so such a row is no fresh
+    queue: its device is not short, neither the round nor a prompt raises or asks for a release, and the row of
+    another device is judged as before."""
+    task, session = moves.task()
+    moves.make_short()
+    moves.queue(moves.room)
+    moves.desk.execute("UPDATE hub.device_vm_queue SET ts = %s::timestamptz WHERE device_id = %s", ts, moves.short.id)
+    assert set(_queues(moves, moves.short, moves.room)) == {moves.room.id}
+    assert _short_now(moves) == (False, set())
+    assert moves.run() == 0
+    moves.prompt(task)
+    assert moves.mark(session).requested_at is None
 
 
 def test_no_device_with_room_keeps_the_task(moves: Moves) -> None:
