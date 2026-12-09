@@ -151,7 +151,8 @@ def _admit(context: HubContext, device: UUID, request: service.Request) -> Admis
 
 
 def _still_permitted(context: HubContext, admission: Admission) -> bool:
-    """No session of the task began to resume or moved outside the permitted access while the query ran."""
+    """The hub knows of no session of the task that is resuming, outside the permitted access or on no known access
+    (`service.outside_anthropic`); a report still on its way is not seen (ADR-775 section 3)."""
     with context.pool.connection() as connection:
         return not service.outside_anthropic(connection, admission.operation.task_id)
 
