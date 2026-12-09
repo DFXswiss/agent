@@ -14,8 +14,9 @@ that picture true for every later pull request:
 - every runner setting (`agent_runner.config.NAMES`) is listed as well;
 - a name whose item has the verdict "moves" or "removed" is listed in the file of the item's work package, and each
   package file holds exactly as many entries as its `ceiling`; so parallel work packages never edit the same file;
-- against its merge base with `origin/develop`, a package file gains no entry and its `ceiling` does not rise, except
-  for a decision the inventory had missed (an entry whose item the base's inventory does not have);
+- against its merge base with `origin/develop`, a package file lists no more entries for an item than before (a
+  rename keeps the count) and its `ceiling` does not rise, except for a decision the inventory had missed (an entry
+  whose item the base's inventory does not have);
 - the module table names, for every module, each item the allow-list gives its names.
 
 A new decision on the device therefore fails here until it is either built in the hub instead or recorded as an item
@@ -29,6 +30,7 @@ import ast
 import json
 import re
 import subprocess
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -360,17 +362,23 @@ def _entries(document: dict[str, object]) -> dict[str, str]:
 def growth_problems(
     base: dict[str, dict[str, object]], head: dict[str, dict[str, object]], base_items: set[str]
 ) -> list[str]:
-    """What a change adds to a work package's file against the base (ADR-820 section 6): a name or setting the base's
-    file did not list, or a raised `ceiling`. The one exception is a decision the inventory had missed: an entry whose
-    item is not in the base's inventory may be added, and the ceiling rises by as many such entries."""
+    """What a change adds to a work package's file against the base (ADR-820 section 6): more entries for an item than
+    the base's file lists for it, or a raised `ceiling`. Entries are counted per item, so renaming a listed name keeps
+    the count. The one exception is a decision the inventory had missed: entries of an item that is not in the base's
+    inventory may be added, and the ceiling rises by as many such entries."""
     problems: list[str] = []
     for stem, document in sorted(head.items()):
         if stem in (NOT_DECISIONS_FILE, STAYS_FILE) or stem not in base:
             continue
-        before = _entries(base[stem])
-        added = {key: item for key, item in _entries(document).items() if key not in before}
-        problems += [f"{stem}: {key} added for {item}" for key, item in added.items() if item in base_items]
-        missed = sum(1 for item in added.values() if item not in base_items)
+        before = Counter(_entries(base[stem]).values())
+        grown = {item: count - before[item] for item, count in Counter(_entries(document).values()).items()}
+        grown = {item: more for item, more in sorted(grown.items()) if more > 0}
+        problems += [
+            f"{stem}: {before[item] + more} entries for {item}, {before[item]} at the base"
+            for item, more in grown.items()
+            if item in base_items
+        ]
+        missed = sum(more for item, more in grown.items() if item not in base_items)
         ceiling, old = document.get("ceiling"), base[stem].get("ceiling")
         if isinstance(ceiling, int) and isinstance(old, int) and ceiling > old + missed:
             problems.append(f"{stem}: ceiling {old} raised to {ceiling}")
@@ -676,14 +684,16 @@ def test_the_growth_check_finds_every_raise() -> None:
     assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
     head["WP-02"] = {"ceiling": 2, "names": {"m": {"C_S": "WV-03", "E_S": "WV-03"}}}
     assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == [
-        "WP-02: m:E_S added for WV-03",
+        "WP-02: 2 entries for WV-03, 1 at the base",
         "WP-02: ceiling 1 raised to 2",
     ]
+    head["WP-02"] = {"ceiling": 1, "names": {"m": {"RENAMED_S": "WV-03"}}}
+    assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
     head["WP-02"] = {"ceiling": 2, "names": {"m": {"C_S": "WV-03", "E_S": "WV-09"}}}
     assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == []
     head["WP-02"] = {"ceiling": 3, "names": {"m": {"C_S": "WV-03", "E_S": "WV-09"}}, "settings": {"VM_PREFIX": "WV-03"}}
     assert growth_problems(base, head, {"WV-01", "WV-02", "WV-03"}) == [
-        "WP-02: setting:VM_PREFIX added for WV-03",
+        "WP-02: 2 entries for WV-03, 1 at the base",
         "WP-02: ceiling 1 raised to 3",
     ]
 
