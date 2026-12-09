@@ -23,8 +23,8 @@
    session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; the task's
    model as a required model when the entry carries one, `model.policy.task_model`, ADR-641 section 2 - so a resume
    runs a changed task model with `--model`; a child that asked for a model at its start keeps it as a required model,
-   `Desired.model_required`); a continued conversation whose model the chosen access does not allow gets an allowed
-   model explicitly (`model.carry`, ADR-081 section 4 point 10);
+   `Desired.model_required`); a continued conversation whose model is known gets a model the chosen access allows
+   explicitly (`model.carry`, ADR-081 section 4 point 10);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the

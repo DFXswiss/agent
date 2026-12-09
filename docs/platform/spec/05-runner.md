@@ -2165,10 +2165,13 @@ of the session's entry (the task's model, else the owner's `model_id`) if allowe
 else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
 no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
 default: only the kinds whose catalog allows it are tried. A start or resume that continues a conversation (`--resume`
-or a restored checkpoint) whose last model the chosen kind does not allow (the restored transcript's model, else the
-session's recorded `model_id`) gets an explicit model of that kind instead of `null`, because Claude Code would go on
-with the transcript's model: the `model_id_pref` when allowed, else the session's model on that kind before its model
-pause (`runner.model_pause.from_model`), else the kind's first allowed model (ADR-081 §4 point 10, `model.carry`).
+or a restored checkpoint) and whose kind names no model gets an explicit one when the conversation's model is known
+(the restored transcript's model, else the session's recorded `model_id`), because Claude Code would go on with the
+transcript's model: a model the kind does not allow is replaced by the `model_id_pref` when allowed, else the
+session's model on that kind before its model pause (`runner.model_pause.from_model`), else the kind's first allowed
+model; after a changed preference the kind's first allowed model; else the recorded model again (a restored
+transcript's allowed model needs none). A session without a recorded model keeps `null` unless it was ever paused for
+model quota (then the kind's first allowed model). ADR-081 §4 point 10, `model.carry`.
 Chosen kind and model are reported in `session_transition`. Exhausted
 subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
 settings and the task's consent (§10.7, ADR-081).

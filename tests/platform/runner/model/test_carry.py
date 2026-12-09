@@ -1,6 +1,7 @@
-"""U-RUN-model (ADR-081 section 4 point 10, `model.carry`): a conversation continued on an access whose catalog does not
-allow the model it last ran names an allowed model explicitly; one that never left its access keeps Claude Code's
-default (`null`, no `--model`).
+"""U-RUN-model (ADR-081 section 4 point 10, `model.carry`): a continued conversation whose model is known names a model
+its access allows explicitly - the carried one when the access does not allow the last one, the kind's default after a
+changed preference, else the same again; one that never left its access keeps the CLI's default (`null`, no
+`--model`).
 
 The first test is the flow of task #813: the operator's pool used up -> moved to the platform model -> the pool
 released -> the idle, suspended session resumed on the pool. Before the fix the resume sent `model_id: null`, Claude
@@ -12,15 +13,16 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-from agent_runner.model import carry, fallback, limits
-from agent_runner.model.catalog import AccessPolicy
+from agent_runner.model import access, carry, fallback, limits
+from agent_runner.model.catalog import AccessPolicy, load_catalog
 from agent_runner.model.limits import EXHAUSTED, Limit
 from agent_runner.prompts.resume import RESUMED, Resumer
 from agent_runner.sessions import records
 
-from ..sessions.kit import session_id
+from ..sessions.kit import desired, session_id
 from .fallback_kit import AT, HOUR, FKit, entry, fallback_kit, state
 from .kit import FLASH, OPUS, model_env
 from .test_operator import pool_dir
@@ -89,8 +91,8 @@ def test_a_session_back_from_the_platform_model_resumes_on_an_allowed_model(stor
         assert back["model"] == {"access": "subscription", "model_id": OPUS, "env": {}}
         stored = await found.stored(sid)
         assert (stored.model_access, stored.model_id) == ("subscription", OPUS)
-        carried = f"runner.session model_carried session_id={sid} access=subscription from={FLASH} to={OPUS}"
-        assert carried in found.log()
+        carried = f"model_named session_id={sid} access=subscription from={FLASH} to={OPUS} reason=carried"
+        assert f"runner.session {carried}" in found.log()
         causes = [a["detail"]["cause"] for a in await found.env.audits() if a["action"] == "session.model_switched"]
         assert causes == ["exhausted", "released"]
         # the hub learns the model with the session's next transition (the resumed agent is ready)
@@ -99,11 +101,31 @@ def test_a_session_back_from_the_platform_model_resumes_on_an_allowed_model(stor
             assert await records.advance(conn, senv.outbox, sid, "idle", at=senv.at()) is not None
         transitions = [b for b in await found.kit.of_kind("session_transition") if b["session_id"] == sid]
         assert transitions[-1]["model_id"] == OPUS
-        # the conversation now runs on that model: the next resume needs no `--model` again
+        # the next resume (a wake for a terminal, or an idle suspend before any turn ran on that model: the transcript
+        # may still name the platform model) names the model again
         again = await resume_idle(found, sid)
-        assert again["model"] == {"access": "subscription", "model_id": None, "env": {}}
-        assert (await found.stored(sid)).model_id is None
+        assert again["model"] == {"access": "subscription", "model_id": OPUS, "env": {}}
+        assert (await found.stored(sid)).model_id == OPUS
+        assert f"session_id={sid} access=subscription from={OPUS} to={OPUS} reason=kept" in found.log()
         await found.env.sync.pusher.drain()  # the contract-checking hub takes every item
+
+    run(store_dsn, tmp_path, body)
+
+
+def test_a_session_left_on_a_refused_model_by_the_former_rule_gets_going(store_dsn: str, tmp_path: Path) -> None:
+    """The six sessions of 2026-12-08 and #813: their resume back to the pool recorded `model_id` null while their
+    transcript still names the platform model. They were paused for model quota, so their next resume names the
+    kind's default model."""
+
+    async def body(found: FKit) -> None:
+        sid = await on_pool(found)
+        await to_platform(found, sid)
+        await limits.release(found.context, [A, B])
+        async with found.env.pool.connection() as conn:
+            await records.update(conn, sid, model_access="subscription", model_id=None)
+        back = await resume_idle(found, sid)
+        assert back["model"] == {"access": "subscription", "model_id": OPUS, "env": {}}
+        assert f"session_id={sid} access=subscription from=None to={OPUS} reason=paused" in found.log()
 
     run(store_dsn, tmp_path, body)
 
@@ -116,9 +138,46 @@ def test_a_session_that_never_left_its_access_keeps_the_default(store_dsn: str, 
         assert resumed["model"] == {"access": "subscription", "model_id": None, "env": {}}
         stored = await found.stored(sid)
         assert (stored.model_access, stored.model_id) == ("subscription", None)
-        assert "model_carried" not in found.log()
+        assert "model_named" not in found.log()
 
     run(store_dsn, tmp_path, body)
+
+
+def test_a_cleared_task_model_reaches_the_continued_conversation(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-641 section 3: a session whose task's model was cleared runs the person's default from its next resume.
+    Without `--model` the conversation would stay on the task's model, so the kind's default is named; a resume after
+    that, or one whose earlier resolution this daemon does not know (a restart), keeps the model."""
+
+    async def body(found: FKit) -> None:
+        sid = session_id(1)
+        found.set_desired(state(entry(1, model_id_pref=SONNET, model_required=True)))
+        assert (await found.start(1, model_id_pref=SONNET, model_required=True)).started, found.log()
+        assert created(found, sid)["model"]["model_id"] == SONNET
+        async with found.env.pool.connection() as conn:
+            await records.update(conn, sid, claude_session_id=CLAUDE)
+        found.set_desired(state(entry(1)))
+        cleared = await resume_idle(found, sid)
+        assert cleared["model"]["model_id"] == OPUS
+        assert f"session_id={sid} access=subscription from={SONNET} to={OPUS} reason=default" in found.log()
+        assert (await resume_idle(found, sid))["model"]["model_id"] == OPUS
+        # the task's model again, then a restart of the daemon forgets the resolution before the clear
+        found.set_desired(state(entry(1, model_id_pref=SONNET, model_required=True)))
+        assert (await resume_idle(found, sid))["model"]["model_id"] == SONNET
+        found.set_desired(state(entry(1)))
+        access.provisions(found.context).models.clear()
+        assert (await resume_idle(found, sid))["model"]["model_id"] == SONNET
+
+    run(store_dsn, tmp_path, body)
+
+
+def test_the_catalog_lists_the_default_model_of_a_kind_first() -> None:
+    """05 section 10.5: the first allowed model of a kind whose default is `null` is the model the CLI takes by default
+    (observed with the pinned CLI against a stub that records the requested model: a new conversation without
+    `--model` asked for this model)."""
+    catalog = load_catalog(None)
+    for kind in ("subscription", "api_key"):
+        assert catalog.policy(kind).default is None
+        assert catalog.policy(kind).allowed[0] == OPUS
 
 
 def test_the_model_before_the_pause_and_a_kind_without_models(store_dsn: str, tmp_path: Path) -> None:
@@ -132,6 +191,7 @@ def test_the_model_before_the_pause_and_a_kind_without_models(store_dsn: str, tm
             await conn.execute("UPDATE runner.model_pause SET from_model = %s WHERE session_id = %s", (SONNET, sid))
         back = await resume_idle(found, sid)
         assert back["model"]["model_id"] == SONNET
+        assert (await resume_idle(found, sid))["model"]["model_id"] == SONNET  # and keeps it
         # a catalog whose kind allows no model at all: nothing to name, the request stays as the selection made it
         async with found.env.pool.connection() as conn:
             await records.update(conn, sid, model_id=FLASH)
@@ -156,9 +216,10 @@ def test_the_rule_and_the_notes() -> None:
     assert carry.continues({"resume_claude_session_id": CLAUDE})
     assert carry.continues({"restore": {"claude_session_id": CLAUDE}})
     assert not carry.continues({"resume_claude_session_id": None})
-    # a note without a daemon context is dropped; one with a context is taken exactly once
+    # without a daemon context nothing is kept; with one a note is taken exactly once
     carry.note(None, session_id(1), FLASH)
-    assert carry.taken(None, session_id(1)) == (False, None)
+    carry.before(SimpleNamespace(context=None), desired(1))
+    assert carry.taken(None, session_id(1)) == (False, None, False)
 
     class Context:
         pass
@@ -166,6 +227,6 @@ def test_the_rule_and_the_notes() -> None:
     context = Context()
     carry.note(context, session_id(1), FLASH)
     carry.note(context, session_id(2), None)
-    assert carry.taken(context, session_id(1)) == (True, FLASH)
-    assert carry.taken(context, session_id(1)) == (False, None)
-    assert carry.taken(context, session_id(2)) == (True, None)
+    assert carry.taken(context, session_id(1)) == (True, FLASH, False)
+    assert carry.taken(context, session_id(1)) == (False, None, False)
+    assert carry.taken(context, session_id(2)) == (True, None, False)

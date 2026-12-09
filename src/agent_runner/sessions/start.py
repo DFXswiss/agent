@@ -14,8 +14,8 @@ queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
    changed by the request amenders of `sessions.extensions`; an older guest that refuses the sender line with
    `400 request_invalid` gets the same request once more without it, logged and reported once per VM,
    `prompts.speaker.unsupported`, ADR-083), then
-   `PUT .../credential` (the transition follows both). A request that restores a conversation whose model the chosen
-   access does not allow names an allowed model explicitly, recorded on the session (`model.carry`, ADR-081 section 4
+   `PUT .../credential` (the transition follows both). A request that restores a conversation whose model is known
+   names a model explicitly, one the chosen access allows, recorded on the session (`model.carry`, ADR-081 section 4
    point 10);
 5. `agent_starting`: the guest registers the prompt hash and starts the agent once the credential is there.
 
@@ -447,7 +447,9 @@ class Starter:
             raise StartFailed("guest_unreachable")
 
     async def _model(self, desired: Desired) -> tuple[selection.Choice, dict[str, Any]]:
-        """Access kind, model and credential of the session (`model.access`, RUN-12)."""
+        """Access kind, model and credential of the session (`model.access`, RUN-12); `model.carry` first notes whether
+        the session's model preference changed since its last resolution."""
+        carry.before(self.env, desired)
         try:
             resolved = await access.resolve(self.env, desired)
         except access.AccessRefused as exc:

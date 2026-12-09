@@ -182,13 +182,18 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    records the requested model). A subscription and an API key run on the catalog default `null` (no `--model`), so
    a session that ran on `platform` and was moved back (point 5, cause `released`) kept requesting the platform model,
    and the gateway refused every request with `400 The model is not allowed for this session`. Every start and resume
-   that continues a conversation therefore names a model explicitly when its access names none and the model the
-   conversation last ran (the restored transcript's, else the session's recorded model) is not allowed for that
-   access: the owner's or task's model when allowed, else the model the session ran on that access kind before its
-   pause (`runner.model_pause`), else the first model the catalog allows for the kind (the catalog lists Claude Code's
-   default model of the kind first, 05 §10.5). The model is recorded on the session and reported, so the hub shows it.
-   A conversation that never ran a model outside its access keeps `null`. Whether a session may cross model families
-   at all is a separate rule; this point only ensures that no session sends a model its access refuses.
+   that continues a conversation therefore names a model explicitly when its access names none and the conversation's
+   model is known (the restored transcript's, else the model the runner recorded for the session): one the access does
+   not allow is replaced by the owner's or task's model when allowed, else the model the session ran on that access
+   kind before its pause (`runner.model_pause`), else the kind's default model; after a changed model preference (a
+   cleared task model, a changed personal default; ADR-641 section 3) the kind's default model is named, which the
+   conversation would not reach without `--model` either; otherwise the model the runner named before is named again
+   (the transcript may not hold it yet). The kind's default model is the first one the catalog allows for it (the
+   catalog lists the CLI's default model of the kind first, 05 §10.5, checked by a test). A session whose model is not
+   recorded keeps `null`, unless it was ever paused for model quota: it may have crossed families while `null` was
+   recorded (every session the former rule left on a refused model), and gets the kind's default model. The model is
+   recorded on the session and reported, so the hub shows it. Whether a session may cross model families at all is a
+   separate rule; this point only ensures that no session sends a model its access refuses.
 
 ### 5. The human and the session are told
 - **Session**: one sentence as the continuation prompt, `"The platform switched this session's model access from

@@ -63,7 +63,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    resumed on it - when the runner knows the entry the session was last resolved with (a session it has not resolved
    since its own restart keeps its model until its next resume, so a restart or a deploy switches nothing). A changed
    personal default (`PUT /v1/me/settings`) switches no running session; it applies at a session's next start or
-   resume, as before.
+   resume, as before. (Amended 2026-12-09, ADR-081 section 4 point 10:) the CLI continues a conversation on its
+   transcript's model when it gets no `--model`, so a resume to the default names the kind's default model
+   explicitly; a session whose last resolution the runner does not know (after its restart) is resumed on the model
+   it was last given until its preference changes again.
 4. **One list: `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`).** For a task of the organization
    it answers the caller's `default` (`settings`), every model of the catalog in catalog order with `label`, `retires`,
    context window, output limit and list prices, and per access - `subscription` (the caller's own), `operator` (the

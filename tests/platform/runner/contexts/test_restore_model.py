@@ -80,9 +80,8 @@ def test_a_successor_restored_from_a_platform_conversation_names_an_allowed_mode
         assert request["model"] == {"access": "subscription", "model_id": OPUS, "env": {}}
         stored = await ck.pk.kit.stored(session_id(2))
         assert (stored.model_access, stored.model_id) == ("subscription", OPUS)
-        assert f"model_carried session_id={session_id(2)} access=subscription from={FLASH} to={OPUS}" in str(
-            ck.pk.kit.lines
-        )
+        named = f"model_named session_id={session_id(2)} access=subscription from={FLASH} to={OPUS} reason=carried"
+        assert named in str(ck.pk.kit.lines)
 
     run(rig, body)
 
