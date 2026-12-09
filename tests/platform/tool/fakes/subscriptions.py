@@ -176,6 +176,11 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if checked["epoch"] != user.cred_epoch:
             return 409, {"error": "epoch_stale"}
         version = 0 if row is None else int(row["version"])
+        stored = found.records.get(record_id)
+        if stored is not None and stored["record"] == record:
+            # the identical record again (a resend whose first answer was lost) is answered as unchanged, as in the
+            # hub (`agent_hub.credentials.records`)
+            return 200, {"version": version}
         if body["expected_version"] != version:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         found.records[record_id] = {"owner_id": user.id, "record": record}

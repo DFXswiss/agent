@@ -43,7 +43,10 @@ async def waits(found: FKit) -> list[tuple[str | None, bool]]:
     return [(item["wait_until"], item["dfx_choice"]) for item in await found.kit.of_kind("session_wait")]
 
 
-def test_a_running_wait_is_reported_when_it_starts_changes_and_ends(store_dsn: str) -> None:
+def test_a_running_wait_is_reported_when_it_starts_changes_and_ends(store_dsn: str, tmp_path: Path) -> None:
+    """The DFX choice is the organization's pool, of the session's own family (ADR-791: DFX access over OpenRouter
+    never serves a session bound to the Claude family)."""
+
     async def body(found: FKit) -> None:
         assert (await found.start()).started
         await found.state(session_id(), "working")
@@ -64,10 +67,10 @@ def test_a_running_wait_is_reported_when_it_starts_changes_and_ends(store_dsn: s
         assert (item["session_id"], item["at"]) == (session_id(), "2026-11-18T11:06:40.000Z")
         await found.env.sync.pusher.drain()  # the contract-checking hub takes the items
 
-    run(store_dsn, None, body, desired_state=state(entry(1)))
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
 
 
-def test_a_waiting_start_in_the_start_chain_and_the_credit_flipping_the_choice(store_dsn: str) -> None:
+def test_a_waiting_start_in_the_start_chain_and_the_credit_flipping_the_choice(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         await mark(found)
         assert (await found.start()).started  # held in the start chain: reported at its start
@@ -81,7 +84,7 @@ def test_a_waiting_start_in_the_start_chain_and_the_credit_flipping_the_choice(s
         session = await found.stored(session_id())
         assert not await credit.credit_holds(found.kit.session_env, session)
 
-    run(store_dsn, None, body, desired_state=state(entry(1)))
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
 
 
 def test_the_recheck_of_an_unusable_own_credential_moves_once_per_period(store_dsn: str) -> None:

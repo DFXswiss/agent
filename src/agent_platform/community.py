@@ -570,7 +570,8 @@ def community_post(account: Account, text: str, name: str | None) -> dict[str, A
     local = _local(account)
     message = _sealed(account, key, chosen, cleaned, local.get("kept"))
     try:
-        answer = account.call("POST", "/v1/community/messages", {"message": message})
+        with account.rate_refusals():  # the post limit is the community's own (ADR-069): the caller hears its wait
+            answer = account.call("POST", "/v1/community/messages", {"message": message})
     except PlatformError as error:
         limited = _hub_error(error) == "rate_limited"
         if error.code == "hub_unreachable" or limited:
