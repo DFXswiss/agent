@@ -196,6 +196,7 @@ def test_the_reasons_a_session_leaves_its_access_for(keys: Keys) -> None:
     _record(keys, writer, SUBSCRIPTION)
     _record(keys, writer, "anthropic_api_key")
     _settings(keys, "auto", own_to_dfx=True)
+    pooled = _further(keys, keys.bill.scene.reader.id, 20)
     session, order = _placed(keys, device)
     assert order == Order("subscription", "own")
 
@@ -209,26 +210,30 @@ def test_the_reasons_a_session_leaves_its_access_for(keys: Keys) -> None:
     assert moved(access.STORED) == (2, "api_key", _former("removed"), "unusable")
     # the runner of the device refused the access (it does not open there): unusable
     _mark(keys, limits.own_api_key(writer), "runner_refused", session, until=_now(keys) + timedelta(seconds=300))
-    assert moved(access.REFUSAL) == (3, "platform", _former("unusable", "api_key"), "unusable")
+    # - the session moves inside its provider family, to a subscription of the organization: DFX access, which the
+    # device has and the owner's setting allows, never takes a session bound to the Claude family (ADR-791)
+    assert moved(access.REFUSAL) == (3, "subscription", _former("unusable", "api_key"), "unusable")
     # the owner's preference no longer names the access the session runs on: the walk decides, the access was free
     _end_limits(keys, limits.own_api_key(writer))
     _settings(keys, "api_key")
-    assert moved(access.SETTING) == (4, "api_key", _former("released", "platform"), "released")
-    # the task's model must run on an access whose catalog allows it: the former access cannot be used
+    assert moved(access.SETTING) == (4, "api_key", _former("released", "operator"), "released")
+    # the task's model is no reason: a session never changes its model, so a model only DFX access runs leaves the
+    # session where it is (ADR-791: it applies to the task's next session)
     _settings(keys, "auto", own_to_dfx=True)
     keys.execute(
         "UPDATE hub.task SET model_id = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
         DEEPSEEK,
         session,
     )
-    assert moved(access.MODEL) == (5, "platform", _former("unusable", "api_key"), "unusable")
-    assert _switches(keys, session)[-1]["to_model"] == DEEPSEEK
+    _again(keys, session, access.MODEL)
+    assert _current(keys, session)[:2] == (4, "api_key")
     # an order without an access names what the session ran on as well, and writes no row of a switch
     _settings(keys, "subscription")
+    _mark(keys, pooled, "blocked", session)
     rows = len(_switches(keys, session))
     _again(keys, session, access.SETTING)
     current = _current(keys, session)
-    assert (current[1], current[5]["former"]) == (None, _former("released", "platform"))
+    assert (current[1], current[5]["former"]) == (None, _former("released", "api_key"))
     assert len(_switches(keys, session)) == rows
 
 
@@ -426,21 +431,22 @@ def test_a_start_is_tried_on_a_refused_own_subscription_as_the_runner_tried_it(k
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _record(keys, writer, SUBSCRIPTION)
+    _record(keys, writer, "anthropic_api_key")
     _settings(keys, "auto", own_to_dfx=True)
     session, order = _placed(keys, device)
     kept, _order = _placed(keys, device)
     assert order == Order("subscription", "own")
     _mark(keys, OWN(writer), "blocked", session)
-    # the session on the refused record leaves it: another access is allowed
+    # the session on the refused record leaves it: another access of its provider family is allowed (ADR-791)
     _again(keys, session, access.OBSERVATION)
-    assert _current(keys, session)[:2] == (2, "platform")
+    assert _current(keys, session)[:2] == (2, "api_key")
     # a new session and a child session start on the own subscription
     assert _decide(keys, _session(keys, device), _now(keys)) == Order("subscription", "own")
     child = _child(keys, session, device, model_id=OPUS)
     assert _decide(keys, child, _now(keys), trigger=access.CHILD) == Order("subscription", "own")
     # the session that left it is not moved back while its access serves: for it the record is free, and not taken
     _again(keys, session)
-    assert _current(keys, session)[:2] == (2, "platform")
+    assert _current(keys, session)[:2] == (2, "api_key")
     # the model picker offers the subscription as a start gets it ("My subscriptions" shows the block)
     with keys.hub.pool.connection() as connection:
         at = _now(keys)
@@ -483,16 +489,19 @@ def test_a_session_that_stopped_gets_no_renewed_row(keys: Keys) -> None:
     _record(keys, writer, SUBSCRIPTION)
     kept, _order = _placed(keys)
     ended, _order = _placed(keys)
-    moved, _order = _placed(keys)
+    # one session of the owner runs on DFX access, bound to that provider family (ADR-791): the subscription never
+    # serves it (a session of the Claude family would be tried on the subscription again - the block counts for the
+    # session on it alone)
+    moved = _session(keys, model_id=DEEPSEEK, bound_family="openrouter", bound_model_id=DEEPSEEK)
+    keys.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, cause, applied, decided_at)"
+        " VALUES (%s, 1, 'platform', '{}', true, %s)",
+        moved,
+        _now(keys),
+    )
     for session in (kept, ended, moved):
         _mark(keys, OWN(writer), "blocked", session)
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", ended)
-    # one session left the subscription for DFX access: its task runs a model only DFX access serves (a session whose
-    # model the own subscription serves would be tried on it again - the block counts for the session on it alone)
-    keys.execute("UPDATE hub.session_access SET kind = 'platform', source = NULL WHERE session_id = %s", moved)
-    keys.execute(
-        "UPDATE hub.task SET model_id = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)", DEEPSEEK, moved
-    )
     # a stored API key ends no block of the subscription, and any other kind of record is no model access
     assert sorted(_stored(keys, writer, "anthropic_api_key")) == sorted([kept, moved])
     assert _stored(keys, writer, "github") == []
@@ -561,11 +570,12 @@ def test_a_running_child_is_never_ordered_onto_another_upstream(keys: Keys) -> N
     _mark(keys, pooled, "exhausted", child, until=until)
     for session in (parent, child, unstarted):
         _again(keys, session, access.READING)
-    # the main session is suspended and resumed on DFX access; so is the order of a child that has not started
-    assert _current(keys, parent)[:3] == (2, "platform", None)
-    assert _current(keys, unstarted)[:3] == (2, "platform", None)
-    # the running child waits for the release of the subscription its gateway holds
+    # nobody crosses to DFX access (ADR-791: every one of them is bound to the Claude family with its first order):
+    # the main session waits on the subscription, and a child that has not started gets no access for now
     wait = {"until": format_time(until), "dfx_choice": False}
+    assert _current(keys, parent)[:5] == (2, "subscription", SHARED, pooled, wait)
+    assert _current(keys, unstarted)[:5] == (2, None, None, None, wait)
+    # the running child waits for the release of the subscription its gateway holds
     cause = {"trigger": "reading", "reason": access.QUOTA, "former": _former("exhausted", "operator", until)}
     assert _current(keys, child)[:6] == (2, None, None, None, wait, cause)
     # the wait keeps what its gateway holds: the next look does not order DFX access either
@@ -585,9 +595,11 @@ def test_a_running_child_is_never_ordered_onto_another_upstream(keys: Keys) -> N
     assert _current(keys, child)[5]["reason"] == access.UNAVAILABLE
     # a child that runs on DFX access stays on its upstream as well: a free subscription does not take it
     _end_limits(keys, pooled)
-    keys.execute("UPDATE hub.session SET model_access = 'platform' WHERE id = %s", unstarted)
-    _again(keys, unstarted)
-    assert _current(keys, unstarted)[:3] == (2, "platform", None)
+    on_dfx = _child(keys, parent, device, model_id=DEEPSEEK, bound_family="openrouter", bound_model_id=DEEPSEEK)
+    assert _decide(keys, on_dfx, _now(keys), applied=True, trigger=access.CHILD) == Order("platform")
+    keys.execute("UPDATE hub.session SET model_access = 'platform' WHERE id = %s", on_dfx)
+    _again(keys, on_dfx)
+    assert _current(keys, on_dfx)[:3] == (1, "platform", None)
 
 
 # --- the occasions ---
@@ -619,12 +631,15 @@ def test_the_settings_of_the_owner_are_an_occasion(keys: Keys, published: Memory
     assert _waits(keys, waiting)[:2] == (None, False)
     assert _notified(keys, waiting) == [(writer.id, f"subscription:operator:{format_time(until)}")]
     assert keys.device.id in [str(entry.audience.id) for entry in published.items() if entry.frame == "reconcile"]
-    # the preference alone is an occasion as well: an org device without a DFX key has no DFX access
+    # a preference for the other provider family changes nothing for a bound session (ADR-791): it stays in its own
     put(model_access="platform")
+    assert len(_log(keys, waiting)) == 3
+    # a preference inside its family is an occasion as well: the owner has no own API key
+    put(model_access="api_key")
     assert _current(keys, waiting)[:2] == (4, None)
     assert _current(keys, waiting)[5]["reason"] == access.UNAVAILABLE
     # and so is the preferred model; a decision that gives the same order records nothing
-    put(model_access="platform", model_id=DEEPSEEK)
+    put(model_access="api_key", model_id=OPUS)
     assert len(_log(keys, waiting)) == 4
 
 
@@ -632,25 +647,30 @@ def test_the_model_of_the_task_is_an_occasion(keys: Keys) -> None:
     writer = keys.bill.scene.writer
     keys.bill.platform(keys.device)
     pooled = _further(keys, writer.id, 20)
-    session, order = _placed(keys, keys.device)
+    # a session whose order no runner carried out is bound to nothing yet (ADR-791, ADR-818 section 11)
+    session = _session(keys, keys.device, model_id=OPUS)
+    assert _decide(keys, session, _now(keys), applied=False) == Order("subscription", SHARED, pooled)
+    bound, order = _placed(keys, keys.device)
     assert order == Order("subscription", SHARED, pooled)
     settings.unbind()
-    task = _task_of(keys, session)
     # every device of the organization knows a task's model (ADR-641), next to what it announced before
     keys.execute("UPDATE hub.device SET features = array_append(features, 'task.model')")
 
-    def model(model_id: str | None) -> None:
-        response = writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": model_id})
+    def model(of: str, model_id: str | None) -> None:
+        response = writer.browser.put(f"/v1/tasks/{_task_of(keys, of)}/model", json={"model_id": model_id})
         assert response.status_code == 200, response.text
 
-    # a model only DFX access serves: the session moves there
-    model(DEEPSEEK)
-    cause = {"trigger": "model", "reason": None, "former": _former("unusable", "operator")}
-    assert _current(keys, session)[:6] == (2, "platform", None, None, None, cause)
-    assert _switches(keys, session)[-1]["to_model"] == DEEPSEEK
+    # a model only DFX access serves: the session that is not bound yet is decided for it
+    model(session, DEEPSEEK)
+    assert _current(keys, session)[:3] == (2, "platform", None)
+    assert _current(keys, session)[5]["trigger"] == "model"
     # the same model again is no occasion
-    model(DEEPSEEK)
+    model(session, DEEPSEEK)
     assert len(_log(keys, session)) == 2
+    # a bound session never changes its model: the task's model applies to the task's next session
+    model(bound, DEEPSEEK)
+    assert len(_log(keys, bound)) == 1
+    assert _switches(keys, bound) == []
 
 
 def test_only_the_sessions_a_record_can_serve_are_asked_when_it_changes(keys: Keys) -> None:
@@ -842,14 +862,19 @@ def test_the_periodic_job_asks_for_a_session_whose_access_got_a_limit_after_its_
     # an access that cannot run out keeps the refusal under a key of its own: an own API key, and DFX access
     refused(limits.own_api_key(writer))
     assert (undecided(), occasions.review(hub)) == ([session], 1)
-    assert _current(keys, session)[:2] == (3, "platform")
+    # no access of its provider family is left (ADR-791: DFX access never takes it): an order without one is no
+    # placement, so no limit asks for the session any more - the job looks at every live session without an access
+    # itself, and its order stays while nothing serves it
+    assert _current(keys, session)[:2] == (3, None)
+    # a new session of the owner is bound to nothing yet and runs on DFX access while the own records are refused
+    session, order = _placed(keys, device)
+    assert order == Order("platform")
     refused(limits.platform_key(device.id))
-    assert (undecided(), occasions.review(hub)) == ([session], 1)
-    # no access is left: an order without one is no placement, so no limit asks for the session any more - the job
-    # looks at every live session without an access itself, and its order stays while nothing serves it
-    assert _current(keys, session)[:2] == (4, None)
-    assert (undecided(), occasions.review(hub)) == ([], 1)
-    assert _current(keys, session)[:2] == (4, None)
+    # (the job looks at the first session as well: it has no access)
+    assert (undecided(), occasions.review(hub)) == ([session], 2)
+    assert _current(keys, session)[:2] == (2, None)
+    assert (undecided(), occasions.review(hub)) == ([], 2)
+    assert _current(keys, session)[:2] == (2, None)
 
 
 def test_the_review_looks_without_a_lock_and_decides_only_what_changes(
@@ -939,8 +964,12 @@ def test_the_model_a_session_runs_on_a_subscription_is_judged_once(keys: Keys) -
     later = _now(keys) + timedelta(hours=6)
     _mark(keys, OWN(writer), "refused_model", session, model=DEEPSEEK, until=later)
     assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", "own")
-    # the model the session does run there: refused, so the session waits for the refusal to pass
+    # the model a session does run there: refused, so a session that starts on it waits for the refusal to pass
     _settings(keys, "subscription", FABLE)
-    _mark(keys, OWN(writer), "refused_model", session, model=FABLE, until=later)
+    other = _session(keys, model_id=OPUS)
+    _mark(keys, OWN(writer), "refused_model", other, model=FABLE, until=later)
+    assert _decide(keys, other, _now(keys), applied=True) == Order("subscription", "own", None, later, False)
+    # the first session is bound to the subscription's default model (ADR-791): the refusal is not of its model
     _again(keys, session, access.OBSERVATION)
-    assert _current(keys, session)[4] == {"until": format_time(later), "dfx_choice": False}
+    assert _current(keys, session)[:2] == (1, "subscription")
+    assert _current(keys, session)[4] is None

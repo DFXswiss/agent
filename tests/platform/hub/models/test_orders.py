@@ -560,23 +560,33 @@ def test_a_refused_own_record_and_a_refused_dfx_access(keys: Keys) -> None:
     assert _refuse(keys, session, "unreadable") == ("ok", None)
     assert [row[0] for row in _refusals(keys, limits.own_key(writer))] == ["unreadable"]
     assert _current(keys, session)[:3] == (2, "api_key", "own")
-    # the API key neither: DFX access, which the owner's setting allows
+    # the API key neither: nothing of the session's provider family is left. Its first order bound it to the Claude
+    # family (ADR-791, ADR-818 section 11), so DFX access, which the owner's setting allows, is not its next access:
+    # it waits for the first refusal's end
     assert _refuse(keys, session, "missing", seq=2) == ("ok", None)
     assert [row[0] for row in _refusals(keys, limits.own_api_key(writer))] == ["missing"]
-    assert _current(keys, session)[:3] == (3, "platform", None)
-    # the platform key of the device cannot be read: nothing is left, and the session waits for the first refusal's end
-    assert _refuse(keys, session, "unreadable", seq=3) == ("ok", None)
-    assert [row[0] for row in _refusals(keys, limits.platform_key(device.id))] == ["unreadable"]
     current = _current(keys, session)
-    former = {"access": "platform", "why": "unusable", "until": None}
+    former = {"access": "api_key", "why": "unusable", "until": None}
     cause = {"trigger": "refusal", "reason": access.UNAVAILABLE, "former": former}
-    assert (current[0], current[1], current[5]) == (4, None, cause)
+    assert (current[0], current[1], current[5]) == (3, None, cause)
     assert current[4] is not None
     # an order without an access names nothing to refuse: the refusal is taken, no limit is made
     limits_before = keys.rows("SELECT count(*) FROM hub.access_limit")
-    assert _refuse(keys, session, "order_invalid", seq=4) == ("ok", None)
+    assert _refuse(keys, session, "order_invalid", seq=3) == ("ok", None)
     assert keys.rows("SELECT count(*) FROM hub.access_limit") == limits_before
-    assert _current(keys, session)[0] == 4
+    assert _current(keys, session)[0] == 3
+    # a new session of the owner is bound to nothing yet: while the own records are refused on the device, DFX access
+    # serves it
+    fresh, order = _placed(keys, device)
+    assert order == Order("platform")
+    # the platform key of the device cannot be read: nothing is left, and the session waits for the first refusal's end
+    assert _refuse(keys, fresh, "unreadable") == ("ok", None)
+    assert [row[0] for row in _refusals(keys, limits.platform_key(device.id))] == ["unreadable"]
+    current = _current(keys, fresh)
+    former = {"access": "platform", "why": "unusable", "until": None}
+    cause = {"trigger": "refusal", "reason": access.UNAVAILABLE, "former": former}
+    assert (current[0], current[1], current[5]) == (2, None, cause)
+    assert current[4] is not None
     # the per-device DFX key of an org device
     _kind(keys, keys.issuer, "org")
     _settings(keys, "platform")
@@ -734,9 +744,10 @@ def test_the_registration_answers_the_model_the_childs_order_was_decided_for(key
 
     # nothing names a model
     assert answered() == (NO_MODEL, (None, False))
-    # the owner's default: a preference
+    # the owner's default: a preference for the decision - which binds the child to it with its order (ADR-791,
+    # ADR-818 section 11), so the answer names it as the model the child runs for its lifetime
     _settings(keys, "auto", FABLE)
-    assert answered() == ({"model_id": FABLE, "required": False}, (FABLE, False))
+    assert answered() == ({"model_id": FABLE, "required": True}, (FABLE, True))
     # the task's model: required, also for a child that names none - before the owner's default
     _task(keys, parent, model_id=OPUS)
     assert answered() == ({"model_id": OPUS, "required": True}, (OPUS, True))
