@@ -3,6 +3,7 @@
 // flagged), the hub key ID, and plain explanations: what the hub sees and cannot see (04-crypto.md section 7), that
 // end-to-end encryption in the browser depends on the delivered JavaScript and how to compare the build hash with the
 // published one (04-crypto.md section 9), and that execution devices process the plaintext of their workgroups.
+import '../../../core/i18n/lazy/security';
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';

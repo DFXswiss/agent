@@ -51,7 +51,7 @@ EXCEPTIONS = {
     "passkey add": "opens the user's browser for the new passkey (test_security)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
-    "optimize adopt": "takes the output of an analysis task's session, which only a runner writes (test_optimize)",
+    "optimize adopt": "takes the answer of a process analysis task, which this account has none of (test_optimize)",
     "telegram-prompt": "the guest's own command in the hosted orchestrator's session VM, its input from the guest and "
     "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
 }
@@ -236,6 +236,7 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<invitation link>": str(second["invite_link"]),
         "<your user's name>": "Ada",
         "<name>": "Carol",
+        "<model_id>": "default",  # `task model`: clears the task's own model (an ID the hub offers depends on it)
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",
@@ -264,9 +265,10 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
 def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pytest.MonkeyPatch, part: int) -> None:
     # a device request the device double never answers (`credentials check`) waits one second, not its default 60
     monkeypatch.setattr(creds, "DEFAULT_WAIT_S", 1)
-    # every example runs: the examples of one agent outgrow its limit of 600 requests a minute (`limits.PER_MINUTE`),
-    # and on a fast run the later ones were only refused with `429 rate_limited` instead of running
-    monkeypatch.setitem(limits.PER_MINUTE, "agent", 10**9)
+    # the examples run back to back, far faster than any person: without the limit of an agent's key each one is judged
+    # on its merits (the tool waits out a `429 rate_limited`, `agent_platform.hub`, so at 600 a minute the run would
+    # take minutes; a refusal for the rate is no answer of an example)
+    monkeypatch.setitem(limits.PER_MINUTE, "agent", 1_000_000)
     values, ada = account(real)
     found = commands()
     order = parts()[part]
