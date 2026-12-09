@@ -400,7 +400,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
         ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
         ("github_wait_at", TS),
-        ("bound_family", T),  # ADR-791, migration 0097_session_model_binding: the session's provider family
+        ("bound_family", T),  # ADR-791, migration 0099_session_model_binding: the session's provider family
         ("bound_model_id", T),  # and its model, both fixed for its lifetime
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
@@ -1220,7 +1220,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
     # presence rows, also against the previous hub code (migration 0095_device_presence_kept), and the guard of a
-    # session's model binding (ADR-791, migration 0097_session_model_binding)
+    # session's model binding (ADR-791, migration 0099_session_model_binding)
     assert functions == [
         ("device_presence_kept",),
         ("prune_browser",),
@@ -1282,6 +1282,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
+        ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1442,6 +1443,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
+                "skills.failed",  # ADR-433, migration 0098_skill_sets
             ],
         ),
         (

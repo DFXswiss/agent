@@ -11,8 +11,12 @@ from typing import Any
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
 from agent_runner.model import gateways
-from agent_runner.prompts.resume import Resumer, desired_of
+from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions import records
+from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.records import LocalSession
+from agent_runner.sessions.service import SessionService
+from agent_runner.startguard import reconcile
 from agent_runner.subagents.controller import child_desired, inherited
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
@@ -241,13 +245,12 @@ def test_a_resumed_child_keeps_its_requested_model(rig: Rig) -> None:
         )
         assert (await found.subagent(parent, child=plain)).state == "succeeded"
         senv = found.ops.kit.session_env
-        resumer = Resumer(senv)
-        kept = await resumer._child_model(desired_of(senv, await found.stored(flash)))
+        kept = await child_model(senv, desired_of(senv, await found.stored(flash)))
         assert (kept.model_id_pref, kept.model_required) == ("deepseek/deepseek-v4.1-flash-1017", True)
         unchanged = desired_of(senv, await found.stored(plain))
-        assert await resumer._child_model(unchanged) == unchanged
+        assert await child_model(senv, unchanged) == unchanged
         main = desired_of(senv, await found.stored(parent))
-        assert await resumer._child_model(main) == main
+        assert await child_model(senv, main) == main
         # the week of its model's family counts for a running session on a required model (ADR-641 section 6); a
         # bound session runs its bound model as a required one (ADR-791), whatever its entry names now
         flash_row, plain_row, main_row = [await found.stored(sid) for sid in (flash, plain, parent)]
@@ -272,6 +275,49 @@ def test_a_resumed_child_keeps_its_requested_model(rig: Rig) -> None:
         listed = wire(replace(main, model_id_pref=main_row.model_id, model_required=True))
         senv.desired = {"sessions": [listed]}
         assert await gateways.required_week(senv, main_row) == main_row.model_id
+
+    run(rig, body)
+
+
+def test_a_stalled_child_is_set_up_again_on_its_requested_model(rig: Rig) -> None:
+    """Review 2 of #641: a child that asked for a model of its own keeps it when its stalled start is set up again
+    (`startguard.reconcile`), also when the hub's entry names the task's model as a required one (ADR-641 section 2);
+    a child that asked for none is set up again on what that entry names."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        flash, plain = uuid7(), uuid7()
+        assert (await found.subagent(parent, child=flash, model_id="deepseek/deepseek-v4.1-flash-1017")).state == (
+            "succeeded"
+        )
+        assert (await found.subagent(parent, child=plain)).state == "succeeded"
+        senv = found.ops.kit.session_env
+        task_model = "claude-fable-5-2"
+        entries = []
+        for child in (flash, plain):
+            stored = await found.stored(child)
+            assert stored.state == "agent_starting"
+            entries.append(wire(replace(desired_of(senv, stored), model_id_pref=task_model, model_required=True)))
+        senv.desired = {"sessions": entries}  # the hub lists both children with the task's model
+        service = SessionService(senv)
+        restarts: list[Desired] = []
+
+        async def restart(session: LocalSession, desired: Desired) -> bool:
+            restarts.append(desired)
+            return True
+
+        service.starter.restart = restart  # type: ignore[method-assign]
+        context = SimpleNamespace(subagent_controller=SimpleNamespace(specs={flash: object(), plain: object()}))
+        for child in (flash, plain):
+            await reconcile._start_again(context, service, await found.stored(child))
+        kept, task = restarts
+        assert (kept.session_id, kept.model_id_pref, kept.model_required) == (
+            flash,
+            "deepseek/deepseek-v4.1-flash-1017",
+            True,
+        )
+        assert (task.session_id, task.model_id_pref, task.model_required) == (plain, task_model, True)
 
     run(rig, body)
 

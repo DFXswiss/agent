@@ -383,11 +383,16 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
   invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
-  the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
+  the older ones with the first page. One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
+  §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
+  cannot read fails the organization's starts loudly instead of being missing. The hub records which scopes a pull in this form drained; the scheduler places
   a new session on a device that is still catching up on the workgroup only when no other device with room has work
   starts that do not wait (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
-  30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
+  30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull. The features of
+  the upgrade (`Agent-Features`) are computed again after every heartbeat, off the event loop; when they differ from
+  what the connection announced (the login program was installed or removed, `login.cli_missing`, §11.2) the runner
+  ends the connection (`runner.sync features_changed`) and the next one announces the new set.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
   `/usr/sbin/system_profiler SPHardwareDataType` (20 s at most) and takes `Model Name` and `Chip` without the maker's
   word "Apple" ("Mac Studio M5 Ultra"; an Intel Mac by its model alone); on Linux it reads the firmware tables
@@ -1339,7 +1344,8 @@ exactly one session and serves only that session's data.
 
 Context checkpoints (ADR-072 §§2, 7; `agent_guest/contexts.py`; review KOR-33): the export reads only the
 conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, its companion directory,
-`todos/<id>*`, `file-history/<id>/`; every `.jsonl` cut after its last line feed) and the workspace, as root with
+`todos/<id>*`; every `.jsonl` cut after its last line feed; never Claude Code's `file-history/<id>/`, ADR-072 addendum
+2026-12-08, which the runner also leaves out of an older guest's archive) and the workspace, as root with
 `O_NOFOLLOW` and only files of the session user; it never exports settings, `.claude.json`, commands, agents, skills
 or credentials. The workspace keeps execute bits (`0755`/`0644`), empty directories and links whose target stays
 inside it; protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), links leaving it, devices, foreign
@@ -1986,8 +1992,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   and `prompt_event_id` (also when the guest reports the end first), so the hub repeats the turn after a late answer
   or a device failure right after the cut.
 - **The next session** is the hub's (03-api.md §4.6.3): on another device it restores the final checkpoint like every
-  follow-up (`resume_from`); after a cut its `failovers` entry carries `cut: true` and the restore waits for that
-  checkpoint and repeats the cut prompt (§6.6).
+  follow-up (`resume_from`) (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the
+  ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub
+  holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path); after a cut its
+  `failovers` entry carries `cut: true` and the restore waits for that checkpoint and repeats the cut prompt (§6.6).
 - **A child on another device** (ADR-631 §7): §13. The parent's device cannot see its turn, so the hub keeps the
   parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
   final, has a routed instruction its device has not accepted yet, or runs a job: the child's device reports `jobs`
@@ -2042,6 +2050,26 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   its 65 536 characters. Rules that do not open or are outside the contract start the session without them (fact line
   `runner.rules unusable … reason=…`, never the text). They are no fact lines: a resumed conversation keeps the rules
   of its first start. `RULES.md` says they apply to the whole session and never lift a rule of the harness.
+- Organization skills (ADR-433, rule E-68): the inbox consumer `skills.settings` keeps the newest verified
+  `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0076_skill_settings`; an event
+  without a valid `ref` is refused like every inbound check, one whose body is outside the contract is audited the same
+  way and kept, so the start fails `settings_unreadable` instead of using an older setting; the migration pulls the
+  organization scopes once more from their start, for the settings an older runner skipped). The request amender `skills.org` (`on_resume`) runs at
+  every start and resume: the source of the session's workgroup (its override, else the organization's source; none:
+  nothing is added); the guest must have the change `ADR-433-skills`; the source is pinned (`GET /repos/{repo}/commits/{ref}`)
+  with the task owner's own GitHub connection (`credentials.acting.opened_for_start`), the listed skill directories
+  are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
+  the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
+  `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
+  `# Organization skills`, before the personal rules, each under `## <name>` in a code fence longer than any backtick
+  run of it (the sandbox denies the `Skill` tool and reads below the home, so this block is what the model reads; at
+  most 56 Ki characters of block per set). A resumed or restored conversation whose known block differs gets the
+  block of its start through session notices: announced, then in pieces of at most 3 000 characters on the following
+  hook answers (Claude Code adds at most 10 000 characters of a hook's context, shared with the other texts of the
+  answer; `sessions.notice_keys`, `take_notice`). The runner runs the guest's own check before
+  it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s, all within 480 s (below the watchdog's 600 s
+  for `vm_ready`). Every start records the sealed `session.status` `skills` and the outbox audit
+  `session.skills`; a failure fails the start `skills_unavailable`.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
   `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.
   Placed via `--append-system-prompt-file` (top-level system prompt; Spike C: mid-conversation system messages
@@ -2058,7 +2086,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   otherwise there is none. The notice (`agent.dfx.swiss session notice: <sentence>` and, after a blank line,
   `Current facts of this session (they replace the ones in your instructions):` with the lines) is handed out once
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
-  restart of the control process neither loses nor repeats it. The conversation's history is never replaced.
+  restart of the control process neither loses nor repeats it. The conversation's history is never replaced. A
+  changed block of the organization's skills (ADR-433 section 4) is announced in that notice and follows as further
+  notices, one piece of at most 3 000 characters on each following decorated hook answer (Claude Code adds at most
+  10 000 characters of a hook's context, which the sender line, the draft pull request notice, the waiting
+  instruction and a ping notice of the same answer share); it becomes known with its last piece, and a new start during the hand-over
+  hands the block of that start over again.
 
 ## 9. Pings (ADR-020)
 
@@ -2129,7 +2162,7 @@ settings and the task's consent (§10.7, ADR-081).
 **One model and provider family per session** (ADR-791): the first resolution of a session binds it to the family of
 the access it chose - `claude` (the owner's own subscription and API key, the operator's pool and the shared
 subscriptions) or `openrouter` (`platform`) - and to its model (`runner.session.bound_family`/`bound_model_id`,
-runner migration `0076_session_model_binding`; the hub stores the same from the first transition, `binding` of the
+runner migration `0077_session_model_binding`; the hub stores the same from the first transition, `binding` of the
 device state). Every later resolution of the session - a resume, a move after a used-up access, a probe of the
 reconcile step `model_fallback`, a successor after a failure on another device (the hub's `binding`) - walks only the
 kinds of that family (those of the preference, else all of the family in the order of `auto`) and runs the bound model
@@ -2383,17 +2416,29 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   own credential the owner is no longer `own`), moved the same way instead of failing (a `switch` pause without
   `until`; "The platform switched this session's model access from <from> to <to> because <from> was removed. Continue
   the interrupted work."; audit cause `unusable`; ADR-081 §4 point 9). A subagent session is moved in
-  place but never paused (`model_quota_exhausted`). A running session is never moved back; a credit pause comes
+  place but never paused; without another file its turn ends on the provider's refusal and is continued once its
+  access is free again (model rate limit, below). A running session is never moved back; a credit pause comes
   first. Every switch writes the outbox audit `session.model_switched` `{from_access, to_access, from_model, to_model,
   cause: exhausted|unusable|released|renewed, until}`; the access values are `subscription`, `operator` (an operator
   subscription), `api_key` and `platform`. The hub tells the task's owner with the notification `model.switched`
   (`ref` = `<from>:<to>:<until or empty>`), except for the cause `renewed`.
-- **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a main session whose turn Claude Code ended
-  with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle` `stop_error`) is
-  continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn ends normally -
+- **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
+  turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
+  `stop_error`) is continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn
+  ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for an unknown release) for up to 8 days, the
+  longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
   turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
-  (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit or model pause drops it. The
+  (`runner.turn_retry`). A person's waiting prompt or an ended session drops it; while a credit or model pause holds
+  the session it stays due. A model pause counts the idle session as interrupted, so it continues the turn with its
+  own sentence at the release (and marks the retry handed over, so the turn is not continued twice; the same after a
+  renewal sentence); after a credit pause the retry continues the session itself. The wait shows in the task list
+  through the model pause's `session_wait` (its release time); the retry itself reports nothing to the hub, because
+  there a `wait_until` means the session holds its prompts. A subagent's turn ended this way stays its instruction's
+  turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent being stopped, its
+  continuation waits while its access is used up - until the release, following a release that moves, and due at once
+  when the access is free again earlier (an earlier release, another file of the pool; `retry.align` at every run of
+  the model fallback) -, and when the platform gives up the turn ends and the subagent fails as before. The
   continuation acts for the person of the turn it continues like the other continuations below: it takes the
   session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`) and is stored with that person
   (`runner.platform_prompt`, cause `retry`), so that turn keeps its person; its GitHub steps still act only with
@@ -2493,7 +2538,9 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `dfx_key_usage {key_ref, org_id, device_id, spent_micro_usd, at}` and sets `limit = spent + min(headroom_usd,
   AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (5))`. A new key's limit and every raise above the highest limit counted for
   the key count against `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500) per UTC day of the issuer (`sync_state`
-  `dfx_key_granted`; a raise counts before the change): beyond it a request is refused and a raise takes only what is
+  `dfx_key_granted`; a raise counts before the change, and a lowered key raised back counts nothing; the highest
+  limit counted for a key is known per daemon, so after a restart a raise counts above the key's limit at the
+  provider): beyond it a request is refused and a raise takes only what is
   left, until the next day. Each platform device with the management key is an issuer with its own bounds.
   `disabled` switches the key off at the provider, `revoke` reads the final spend, reports it and deletes the key. The
   credit pause of ADR-062 §6 acts on an org device's `platform` sessions; sessions on own access there are never
@@ -2548,7 +2595,13 @@ mailbox's). With `subscription_id` step 5 reads the current record (`GET /v1/dev
 `name`, `note` and `use` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
 /v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the primary record is never written this way
 (`upstream_error`). A malformed field ends `upstream_error` before the program starts. The runner announces the
-feature `subscriptions`, so clients send these fields only to such a device.
+feature `subscriptions`, so clients send these fields only to such a device - but only while its login program
+(`LOGIN_ARGV`, by default the same `claude` as `SUBSCRIPTION_LOGIN_ARGV`) resolves in its `PATH` as the login resolves
+it (`sync.ws.login_ready`, the program and lookup of the doctor check `login_cli`): while it is missing it announces `login.cli_missing` instead of
+`subscriptions` and `subscriptions.parallel`, the hub serves no subscription purpose from it (03-api.md §4.1; so it
+also takes no `mailbox.check {subscription_id}`, which clients send by `subscription_parallel`), and the
+agent tool answers `no_device` with `login_cli_missing` when no other device can take the login (2026-12-07: a device
+without Claude Code took every login and failed each with `login_cli_failed`).
 
 **Screen, not raw text (ADR-051, KOR-21).** `claude setup-token` draws a terminal UI: it places words with cursor
 positioning instead of spaces, erases lines and overwrites single cells. The runner therefore replays the PTY output
@@ -3093,8 +3146,12 @@ even part of the window (a session's own operation requests; background work for
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
 or waited by the pipeline, §12 step 3). The repository and the checks of a commit named by its SHA are answered from
 the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
-permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same token
-and URL is joined.
+permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same key and
+URL is joined; the key of the kept answers is the token's digest, for a GitHub App's installation tokens the App, the
+installation, the repository and the permission set every token of that key shares (ADR-809 section 1). The branch
+keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query
+per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
+section 3).
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message
@@ -3274,7 +3331,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Turns.** A child keeps running after a turn: when a turn ends (`idle`), the last assistant message (≤ 64 KiB)
   is the result of that instruction and the parent gets the ping `subagent.finished` (per turn, ping ID stable per
   child and instruction, `ref` = the child; only for a parent that has not ended). A turn that ends with
-  `StopFailure` fails the child `agent_exited`. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
+  `StopFailure` fails the child `agent_exited` - except a retryable model error (`rate_limit`, `overloaded`,
+  `server_error`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
+  only when it gives up does the child fail. Until then the parent's next instruction waits as behind any running
+  turn and the result answers `working`; `subagent.stop` ends the wait. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
   like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
   window (section 11.3b; a child woken so is `idle` once its agent is ready and is suspended again the same way). A

@@ -1,0 +1,14 @@
+{
+  "state": "skills",
+  "outcome": "loaded",
+  "origin": "org",
+  "repo": "example-org/team-skills",
+  "ref": "main",
+  "manifest": "skills.json",
+  "sha": "4f1c0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0",
+  "skills": [
+    "review-rules",
+    "release-checklist"
+  ],
+  "error": null
+}

@@ -1,4 +1,4 @@
--- 0097_session_model_binding: the model and provider family a session is bound to (ADR-791; 02-data-model.md
+-- 0099_session_model_binding: the model and provider family a session is bound to (ADR-791; 02-data-model.md
 -- section 2.4).
 --
 -- `bound_family` is the provider family that may serve the session: `claude` (the owner's own subscription or API key,

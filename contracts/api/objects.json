@@ -1801,7 +1801,8 @@
         "support.access",
         "support.people",
         "subscription.attention",
-        "task.reply"
+        "task.reply",
+        "skills.failed"
       ]
     },
     "notification_ref": {
@@ -2154,6 +2155,31 @@
           "additionalProperties": false
         },
         {
+          "type": "object",
+          "description": "skills.failed (ADR-433 section 5): the settings.skills event the start used (null for none) and the skill error",
+          "properties": {
+            "setting": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "error": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          "required": [
+            "setting",
+            "error"
+          ],
+          "additionalProperties": false
+        },
+        {
           "type": "null"
         }
       ]
@@ -2182,7 +2208,8 @@
             "members",
             "devices",
             "workgroups",
-            "workgroup_settings"
+            "workgroup_settings",
+            "org_skills"
           ]
         },
         "org": {

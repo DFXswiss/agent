@@ -72,6 +72,7 @@ FAILURE_REASONS = frozenset(
         "device_failed",
         "stalled",
         "device_short",
+        "skills_unavailable",
         "model_not_allowed",
     }
 )

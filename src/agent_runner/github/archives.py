@@ -8,11 +8,13 @@ repository.
 `plain(context, github, repo, sha, into)` puts the plain tar of the commit (`tarsafe.repack`: regular files and
 directories, no top directory, the checks of an untrusted archive) at `into`, a path in the operation's scratch
 directory, as a hard link of the kept file (so trimming the cache never removes a file in use). It downloads and
-rewrites the tarball only when no kept file exists for the same token, repository and commit - the key is a digest of
-the token's digest, the repository in lower case and the SHA, so an archive is only ever given to the token GitHub
-gave it to. The key also names the format of the plain tar (`FORMAT`), so a kept file written before executable bits
-were kept (HOT-62) is never taken again. One download per key runs at a time; the others wait for it and then take the
-kept file.
+rewrites the tarball only when no kept file exists for the same key of the client's kept answers, repository and
+commit - the key is a digest of `GitHubClient.cache_key` (the token's digest, or for a GitHub App's installation token
+the key every token of the same App, installation, repository and permission set shares, `quota.installation_key`,
+ADR-809 section 1), the repository in lower case and the SHA, so an archive is only ever given to a credential GitHub
+gives that commit to. The key also names the format of the plain tar (`FORMAT`), so a kept file written before
+executable bits were kept (HOT-62) is never taken again. One download per key runs at a time; the others wait for it
+and then take the kept file.
 
 The kept files live in `<runner home>/github-archives` (`root`), at most `CACHE_BYTES` together; the least recently
 used go first (`trim`). All file work runs outside the event loop's thread

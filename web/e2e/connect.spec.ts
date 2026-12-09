@@ -317,7 +317,7 @@ test('connects an agent on another computer with the two codes; notification, ba
   await page.goto('/notifications');
   await page.getByTestId('login.submit').click();
   const banner = page.getByTestId('shell.remote-agent');
-  await expect(banner).toContainText('Your main orchestrator runs on another computer (build-server), connected');
+  await expect(banner).toContainText('One of your orchestrators runs on another computer (build-server), connected');
   const notice = page.locator('[data-testid="notifications.item"][data-kind="agent.account_change"]').first();
   await expect(notice).toHaveText(/An AI agent on another computer \(“Claude Code”\) became one of your orchestrators/);
   await notice.click();
