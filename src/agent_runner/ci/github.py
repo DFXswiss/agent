@@ -83,6 +83,9 @@ ARCHIVE_MAX = 2 * 1024**3
 DESCRIPTION_MAX = 140
 STATES = frozenset({"pending", "success", "failure", "error"})
 CHECK_RUNS_KEPT = 10_000
+APPROVAL = "agent/approval"
+"""The approval gate's check (`approval_policy` `check_name`), posted through the same App: never a result of agent CI;
+the definition reserves the name too (`definition.RESERVED`)."""
 RUN_TITLES = {
     "queued": "queued",
     "in_progress": "running",
@@ -266,9 +269,10 @@ class AppGitHub:
     tokens: dict[int, tuple[str, float]] = field(default_factory=dict)
     gate: RateGate = field(default_factory=RateGate)
     cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
-    check_runs: dict[tuple[str, str, str], tuple[int, bool]] = field(default_factory=dict)
-    """(repository, head, name) -> the check run's ID and whether it started; at most `CHECK_RUNS_KEPT`, oldest out
-    first. A run this map lost (a restart) is created anew on the next report."""
+    check_runs: dict[tuple[str, str, str], tuple[int, bool, bool]] = field(default_factory=dict)
+    """(repository, head, name) -> the check run's ID, whether it started and whether it completed; at most
+    `CHECK_RUNS_KEPT`, oldest out first. A run this map lost (a restart), or one that completed, is followed by a new
+    run of that name on the next report; GitHub shows the newest."""
 
     def _client(self, token: str) -> GitHubClient:
         return GitHubClient(
@@ -372,6 +376,8 @@ class AppGitHub:
     ) -> None:
         if state not in STATES:
             raise ValueError(state)
+        if context == APPROVAL:
+            raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         text = description if len(description) <= DESCRIPTION_MAX else description[: DESCRIPTION_MAX - 3] + "..."
         body: dict[str, object] = {"state": state, "context": context, "description": text}
         if target_url is not None:
@@ -399,9 +405,13 @@ class AppGitHub:
         report of `context` on `sha`, then updated in place; its ID."""
         if state not in STATES:
             raise ValueError(state)
+        if context == APPROVAL:
+            raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         status, conclusion = run_phase(state, description)
         key = (repository.key, sha, context)
         known = self.check_runs.get(key)
+        if known is not None and known[2]:
+            known = None  # GitHub never moves a completed run back: a check judged again is a new run of that name
         now = iso(self.wall())
         body: dict[str, object] = {
             "status": status,
@@ -435,7 +445,7 @@ class AppGitHub:
 
         number: int = await self._call(repository, write)
         self.check_runs.pop(key, None)
-        self.check_runs[key] = (number, started or status == "in_progress")
+        self.check_runs[key] = (number, started or status == "in_progress", conclusion is not None)
         while len(self.check_runs) > CHECK_RUNS_KEPT:
             del self.check_runs[next(iter(self.check_runs))]
         return number

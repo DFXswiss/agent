@@ -8,7 +8,8 @@ the checks run on the head's code, and the merge gate requires each of them (ste
 ]}
 ```
 
-- `name`: 1-40 of `[a-z0-9_-]`, unique, not `ci` (`RESERVED`); the commit status context is `agent/<name>`.
+- `name`: 1-40 of `[a-z0-9_-]`, unique, not `ci` or `approval` (`RESERVED`); the commit status context is
+  `agent/<name>`.
 - `command`: 1-4096 characters, run with `bash -lc` as root in a fresh VM, in `/workspace/<cwd>` (the repository at
   the head of the pull request; `cwd` a relative path without `..`, default the root).
 - `size`: `standard`, `large` or `xlarge` (default: the repository's size of the configuration).
@@ -35,8 +36,10 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 CWD = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 COMMAND_MAX = 4096
 TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 3600, 60, 21600
-RESERVED = frozenset({"ci"})
-"""Names no check takes: `agent/ci` is the aggregate of a head's checks (`aggregate.CONTEXT`)."""
+RESERVED = frozenset({"ci", "approval"})
+"""Names no check takes: `agent/ci` is the aggregate of a head's checks (`aggregate.CONTEXT`); `agent/approval` is the
+approval gate's verdict, posted through the same App (ADR-871 section 2): a check of the pull request's code must never
+report under that name."""
 
 
 class DefinitionError(Exception):

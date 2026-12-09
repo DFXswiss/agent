@@ -18,7 +18,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_doubles.ci.github import CiGitHub, Installation
 from agent_runner.ci import github as ci_github
 from agent_runner.ci import install
-from agent_runner.ci.definition import stamped
+from agent_runner.ci.definition import DefinitionError, stamped
+from agent_runner.ci.definition import parse as parse_definition
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, iso, run_phase
 from agent_runner.ci.repos import ConfigError, parse
 from agent_runner.github import merge
@@ -108,6 +109,43 @@ def test_a_check_goes_from_queued_through_running_to_completed_with_its_times_an
     assert "started_at" not in double.run_writes[2][2]
 
 
+def test_a_check_judged_again_after_it_completed_is_a_new_run() -> None:
+    """GitHub never moves a completed check run back (the double refuses it as GitHub does): a head checked again -
+    a changed definition of the base, a head that comes back - gets a new run of that name, which GitHub shows."""
+    double = _double()
+    clock = [NOW]
+    app = _app(double, clock)
+    repository = replace(config().repositories[0], reports="check_runs")
+
+    def report(state: str, description: str) -> None:
+        asyncio.run(app.status(repository, SHA, state=state, context="agent/test", description=description))
+
+    report("pending", "running")
+    report("success", "passed")
+    report("pending", "queued")
+    clock[0] = NOW + 5
+    report("pending", "running")
+    report("failure", "failed")
+    assert sorted(double.check_runs) == [1, 2]
+    assert (double.check_runs[1]["conclusion"], double.check_runs[2]["conclusion"]) == ("success", "failure")
+    assert double.check_runs[2]["started_at"] == iso(NOW + 5)
+    assert [(method, number) for method, number, _ in double.run_writes] == [
+        ("POST", 1),
+        ("PATCH", 1),
+        ("POST", 2),
+        ("PATCH", 2),
+        ("PATCH", 2),
+    ]
+    status, _headers, _body = double.handle(
+        "PATCH",
+        f"/repos/{REPO}/check-runs/1",
+        {"authorization": f"Bearer {next(iter(double.tokens))}"},
+        "",
+        b'{"status": "queued"}',
+    )
+    assert status == 422
+
+
 def test_both_reports_post_the_status_and_the_check_run() -> None:
     double = _double()
     app = _app(double, [NOW])
@@ -141,6 +179,23 @@ def test_an_answer_without_an_id_is_unavailable(monkeypatch: pytest.MonkeyPatch)
     repository = replace(config().repositories[0], reports="check_runs")
     with pytest.raises(GitHubUnavailable):
         asyncio.run(app.status(repository, SHA, state="pending", context="agent/test", description="queued"))
+
+
+def test_agent_ci_never_reports_under_the_approval_gates_name() -> None:
+    """The gate and agent CI share the App the rulesets trust for `agent/approval`: a check of the pull request's code
+    must never post that name (ADR-871 section 2)."""
+    with pytest.raises(DefinitionError):
+        parse_definition(b'{"checks": [{"name": "approval", "command": "true"}]}')
+    double = _double()
+    app = _app(double, [NOW])
+    for reports in ("statuses", "check_runs", "both"):
+        repository = replace(config().repositories[0], reports=reports)
+        with pytest.raises(ValueError, match="agent/approval"):
+            asyncio.run(app.status(repository, SHA, state="success", context="agent/approval", description="passed"))
+    with pytest.raises(ValueError, match="agent/approval"):
+        asyncio.run(app.check_run(repository, SHA, state="success", context="agent/approval", description="passed"))
+    assert double.statuses == []
+    assert double.check_runs == {}
 
 
 def test_the_remembered_runs_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:

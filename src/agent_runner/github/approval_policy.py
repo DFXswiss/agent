@@ -35,7 +35,8 @@ OVERRIDE_PATH = ".github/agent-approval.json"
 ENVIRONMENTS = ("dev", "stg", "prd")
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
 TOP_KEYS = frozenset({"schema", "check_name", "environments", "repositories", "a38"}) | RULE_KEYS
-A38_KEYS = frozenset({"inline", "guard_removed"})
+A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
+LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
 GUARD_CHECK = "A38 / report ({base})"
 """The guard's status in `required_checks`: not required of a repository whose guard is removed (`Policy.a38_for`)."""
 OVERRIDE_KEYS = frozenset({"schema"}) | RULE_KEYS
@@ -109,6 +110,9 @@ class Policy:
     a38_guard_removed: tuple[str, ...] = ()
     """Repositories (patterns) whose guard workflows are removed: their guard status is not required any more; each is
     one of `a38_inline` (`parse` refuses another), so no repository is ever left without the A38 judgment."""
+    a38_accounts: frozenset[str] = frozenset()
+    """The accounts whose commit statuses count for `required_checks` (the guards' posters: `github-actions[bot]`, a
+    repository's guard App); a status of that name from anybody else counts for nothing."""
 
     def a38_for(self, repo: str) -> tuple[bool, bool]:
         """`(inline, guard_removed)` of `owner/name`."""
@@ -217,7 +221,8 @@ def parse(data: Any) -> Policy:
     removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
-    return Policy(check, environments, repositories, _rule(entry), inline, removed)
+    accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
+    return Policy(check, environments, repositories, _rule(entry), inline, removed, frozenset(accounts))
 
 
 def load(path: Path = PATH) -> Policy:

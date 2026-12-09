@@ -66,6 +66,8 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
+import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -75,7 +77,7 @@ from agent_cli.a38_errors import GuardError
 from agent_runner.github import app, approval_policy, ops
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.merge import GOOD_CONCLUSIONS, checks_of, checks_state
+from agent_runner.github.merge import GOOD_CONCLUSIONS, checks_of, checks_state, statuses_of
 
 TYPE = "github.approval_gate"
 """The background reader's type (`app.WANTED`): its App token's permissions."""
@@ -134,6 +136,11 @@ class Facts:
     waiver: bool = False
     a38_reasons: tuple[str, ...] = ()
     """Why the A38 guard's own assessment, made by the gate (`assess_sync`, `a38.inline`), does not pass."""
+    report_ok: bool = False
+    """The A38 report gate holds: the gate's own assessment passed (`a38.inline`), else the guard's status from one of
+    its accounts is `success` (`a38.accounts`)."""
+    head_repo: str = ""
+    """`owner/name` of the head's repository (a fork's for a fork's pull request)."""
 
 
 class HeadMoved(Exception):
@@ -193,13 +200,23 @@ def evaluate(rule: approval_policy.Rule, facts: Facts) -> Decision:
         reasons.append(UNSETTLED)
     reasons.extend(_checks_reasons(facts))
     reasons.extend(f"A38: {reason}" for reason in facts.a38_reasons)
-    review1 = True
+    reviewed = True
     if base is not None and base.reviews == "a38":
         left = [reason for reason in facts.review_reasons if not (facts.waiver and reason == SECOND_REVIEW_MISSING)]
         reasons.extend(f"review: {reason}" for reason in left)
-        review1 = set(facts.review_reasons) <= {SECOND_REVIEW_MISSING}
+        reviewed = not left
+    # the guard's own rule for releasing held runs (docs/a38-guard.md, "How fork GitHub Actions are meant to work",
+    # step 5): the report gate and the full review rule, on an allowed head of this pull request
     unchanged_ci = facts.ci_changed is False
-    release = rule.release_held_runs and facts.open and allowed and not facts.shared and unchanged_ci and review1
+    release = (
+        rule.release_held_runs
+        and facts.open
+        and allowed
+        and not facts.shared
+        and unchanged_ci
+        and reviewed
+        and facts.report_ok
+    )
     return Decision(not reasons, tuple(reasons[:MAX_REASONS]), release, None if base is None else base.merge)
 
 
@@ -326,21 +343,57 @@ def reviews_sync(
     return tuple(str(reason) for reason in reasons), waived(rule, comments, snap.head_sha), snap.head_sha
 
 
-def assess_sync(api: GateApi, repo: str, number: int) -> tuple[tuple[str, ...], str | None]:
+PATTERNS_VARIABLE = "A38_ATTRIBUTION_PATTERNS"
+"""The Actions variable the guard workflows hand the guard its attribution patterns in; the gate reads the same one."""
+_PATTERNS_LOCK = threading.Lock()
+"""The guard reads its patterns from the process environment only (legacy code, unchanged): one assessment at a time
+sets them there."""
+
+
+async def patterns_of(client: GitHubClient, repo: str) -> str | None:
+    """The attribution patterns the repository's guard uses: its Actions variable `PATTERNS_VARIABLE`, else the
+    organization's (`GET …/actions/variables/{name}`); None when neither exists or is readable - the guard then fails
+    every assessment, never passes one."""
+    owner = repo.split("/", 1)[0]
+    for path in (
+        f"/repos/{repo}/actions/variables/{PATTERNS_VARIABLE}",
+        f"/orgs/{owner}/actions/variables/{PATTERNS_VARIABLE}",
+    ):
+        try:
+            answer = await client.request("GET", path)
+        except GitHubError as error:
+            if error.kind in ("not_found", "forbidden"):
+                continue
+            raise
+        value = answer.data.get("value") if isinstance(answer.data, dict) else None
+        if isinstance(value, str):
+            return value
+    return None
+
+
+def assess_sync(api: GateApi, repo: str, number: int, patterns: str | None) -> tuple[tuple[str, ...], str | None]:
     """The A38 guard's own assessment of the pull request (`agent_cli.a38_guard.assess_pull`, read only: `dry_run`,
     nothing written) as the guard would publish it - the author's report, the workflows and policy migrations, the
-    reviews - and the head it judged (ADR-871 section 8: the gate takes over the guard's judgment before the guard
-    workflows go). Its reasons, none when it passes; any failure of the guard's code is a reason, never a pass; only a
-    transient GitHub failure is raised."""
-    from agent_cli.a38_guard import assess_pull  # noqa: PLC0415
+    attribution scan with `patterns`, the reviews - and the head it judged (ADR-871 section 7: the gate takes over the
+    guard's judgment before the guard workflows go). Its reasons, none when it passes; any failure of the guard's code
+    is a reason, never a pass; only a transient GitHub failure is raised."""
+    from agent_cli.a38_guard import ATTRIBUTION_PATTERNS_ENV, assess_pull  # noqa: PLC0415
 
     guard: Any = api
-    try:
-        found = assess_pull(guard, repo, number, dry_run=True)
-    except Transient:
-        raise
-    except Exception as error:  # fail closed, as `reviews_sync`
-        return (f"assessment unreadable: {type(error).__name__}: {str(error)[:200]}",), None
+    with _PATTERNS_LOCK:
+        before = os.environ.get(ATTRIBUTION_PATTERNS_ENV)
+        os.environ[ATTRIBUTION_PATTERNS_ENV] = patterns or ""
+        try:
+            found = assess_pull(guard, repo, number, dry_run=True)
+        except Transient:
+            raise
+        except Exception as error:  # fail closed, as `reviews_sync`
+            return (f"assessment unreadable: {type(error).__name__}: {str(error)[:200]}",), None
+        finally:
+            if before is None:
+                os.environ.pop(ATTRIBUTION_PATTERNS_ENV, None)
+            else:
+                os.environ[ATTRIBUTION_PATTERNS_ENV] = before
     head = found.head_sha or None
     if found.ok:
         return (), head
@@ -378,6 +431,19 @@ async def changes_ci(client: GitHubClient, repo: str, number: int) -> bool | Non
     return False
 
 
+async def trusted_states(
+    client: GitHubClient, repo: str, sha: str, names: tuple[str, ...], accounts: frozenset[str]
+) -> dict[str, str]:
+    """The state of the newest status of each of `names` on `sha` that one of `accounts` posted (`a38.accounts`); a
+    name none of them posted is absent. No read when no name is asked."""
+    found: dict[str, str] = {}
+    if names:
+        for status in await statuses_of(client, repo, sha):
+            if status.creator in accounts and status.context in names:
+                found.setdefault(status.context, status.state)
+    return found
+
+
 async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
     """Open pull requests of a list (`/pulls`, `/commits/{sha}/pulls`) with their head commits."""
     found: dict[int, str] = {}
@@ -399,6 +465,7 @@ async def read_facts(
     *,
     inline: bool = False,
     guard_removed: bool = False,
+    accounts: frozenset[str] = frozenset(),
 ) -> Facts:
     """The facts of pull request `number` (module docstring, "What it judges")."""
     data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
@@ -417,18 +484,26 @@ async def read_facts(
     # here, and only as a commit status: a check run can be named anything. A status can be posted by any workflow
     # whose token may write statuses, so a reviewed base never takes a head that changes workflows (`ci_changed`), and
     # the repositories' default workflow token is read-only (ADR-871 section 2)
-    contexts = {status["context"] for status in statuses}
-    present = {run["name"] for run in runs} | contexts
+    present = {run["name"] for run in runs} | {status["context"] for status in statuses}
     ruleset = await required_of(client, repo, base_ref, check_name)
-    kept = rule if not guard_removed else replace(
-        rule, required_checks=tuple(name for name in rule.required_checks if name != approval_policy.GUARD_CHECK)
-    )
-    missing = tuple(
-        dict.fromkeys(
-            [name for name in ruleset if name not in present]
-            + [name for name in kept.checks_for(base_ref) if name not in contexts]
+    kept = (
+        rule
+        if not guard_removed
+        else replace(
+            rule, required_checks=tuple(name for name in rule.required_checks if name != approval_policy.GUARD_CHECK)
         )
     )
+    # the policy's checks count only as the newest status of one of the guard's accounts (`a38.accounts`): the combined
+    # status names no poster, and anybody who may write statuses could post the name
+    policy_checks = kept.checks_for(base_ref)
+    trusted = await trusted_states(client, repo, head_sha, policy_checks, accounts)
+    missing = tuple(
+        dict.fromkeys(
+            [name for name in ruleset if name not in present] + [name for name in policy_checks if name not in trusted]
+        )
+    )
+    not_green = tuple(f"{name} ({state})" for name, state in trusted.items() if state != "success")
+    guard_check = approval_policy.GUARD_CHECK.replace(approval_policy.BASE_TOKEN, base_ref)
     sharing = await _open_numbers(client, f"/repos/{repo}/commits/{head_sha}/pulls")
     reasons: tuple[str, ...] = ()
     waiver = False
@@ -445,9 +520,10 @@ async def read_facts(
             raise HeadMoved
     a38: tuple[str, ...] = ()
     if inline:
+        patterns = await patterns_of(client, repo)
         api = GateApi(client, asyncio.get_running_loop())
         try:
-            a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number)
+            a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns)
         except Transient as transient:
             raise transient.error from None
         if assessed is not None and assessed != head_sha:
@@ -458,6 +534,8 @@ async def read_facts(
     if ops.obj(again.get("head")).get("sha") != head_sha:
         raise HeadMoved
     mergeable = data.get("mergeable")
+    state = checks_state(runs, statuses)
+    report_ok = not a38 if inline else trusted.get(guard_check) == "success"
     return Facts(
         repo=repo,
         number=number,
@@ -467,9 +545,11 @@ async def read_facts(
         head_ref=str(head.get("ref")),
         base_ref=base_ref,
         mergeable=mergeable if isinstance(mergeable, bool) else None,
-        checks=checks_state(runs, statuses),
-        failing=failing,
+        checks="failure" if not_green and state == "success" else state,
+        failing=failing + not_green,
         missing=missing,
+        report_ok=report_ok,
+        head_repo=head_repo if isinstance(head_repo, str) else "",
         truncated=found["truncated"] is True,
         same_repo=isinstance(head_repo, str) and isinstance(base_repo, str) and head_repo.lower() == base_repo.lower(),
         ci_changed=ci_changed,
@@ -541,7 +621,9 @@ def wake(context: Any, item: Mapping[str, Any]) -> bool:
     gate = gate_for(context)
     if not gate.active or len(gate.wanted) >= MAX_KEPT:
         return False  # the gate does not run here (nothing would ever take the queue), or the sweep covers the rest
-    own = event == "check_suite" and found[1] is None
+    # GitHub names the pull requests of a same-repository head in a suite's event too, so the number says nothing about
+    # whose suite it is; the commit the gate just published on does
+    own = event == "check_suite" and found[2] is not None
     if own and gate.quiet.get((repo.lower(), str(found[2])), 0.0) > gate.clock():
         return False  # the suite event of the gate's own check run; a status or workflow run always wakes
     gate.wanted.add(found)
@@ -628,6 +710,14 @@ async def release(client: GitHubClient, gate: Gate, rule: approval_policy.Rule, 
             continue
         if run.get("status") != "completed" or run.get("conclusion") != "action_required":
             continue  # only a run GitHub holds; the filter of the listing is checked again here
+        source = run.get("head_repository")
+        source_name = source.get("full_name") if isinstance(source, Mapping) else None
+        if (
+            not isinstance(source_name, str)
+            or source_name.lower() != facts.head_repo.lower()
+            or run.get("head_branch") != facts.head_ref
+        ):
+            continue  # a run of another fork or branch at the same commit is no run of this pull request
         if not isinstance(path, str) or path.split("@", 1)[0] in rule.never_release:
             continue
         await client.request("POST", f"/repos/{facts.repo}/actions/runs/{run_id}/approve")
@@ -647,7 +737,16 @@ async def judge(
 ) -> Decision:
     """Read, judge, release held runs and publish for one pull request."""
     inline, removed = policy.a38_for(repo)
-    facts = await read_facts(client, rule, repo, number, policy.check_name, inline=inline, guard_removed=removed)
+    facts = await read_facts(
+        client,
+        rule,
+        repo,
+        number,
+        policy.check_name,
+        inline=inline,
+        guard_removed=removed,
+        accounts=policy.a38_accounts,
+    )
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
     _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock()))
     decision = evaluate(rule, facts)

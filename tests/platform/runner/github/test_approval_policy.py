@@ -91,6 +91,8 @@ def change(path: list[Any], value: Any) -> dict[str, Any]:
         (["a38"], DELETE, "misses keys"),
         (["a38", "inline"], "DFXswiss/*", "a38.inline"),
         (["a38", "guard_removed"], ["DFXswiss/app"], "left unjudged"),
+        (["a38", "accounts"], [], "a38.accounts"),
+        (["a38", "accounts"], ["not a login!"], "out of form"),
         (["bases"], {}, "non-empty"),
         (["bases"], {"bad branch": {"heads": "feature", "reviews": "a38", "merge": "agent"}}, "no branch name"),
         (["bases", "develop", "heads"], [], "bases.develop.heads"),
@@ -115,11 +117,16 @@ def test_every_form_error_fails_closed(path: list[Any], value: Any, message: str
 
 def test_the_a38_switch_over_goes_repository_by_repository_and_never_leaves_one_unjudged() -> None:
     assert policy.load().a38_for("DFXswiss/app") == (False, False)  # shipped: the guards still judge everywhere
-    data = change(["a38"], {"inline": ["DFXswiss/app", "DFXswiss/agent"], "guard_removed": ["DFXswiss/app"]})
+    accounts = ["github-actions[bot]"]
+    data = change(
+        ["a38"], {"inline": ["DFXswiss/app", "DFXswiss/agent"], "guard_removed": ["DFXswiss/app"], "accounts": accounts}
+    )
     found = policy.parse(data)
     assert found.a38_for("dfxswiss/APP") == (True, True)
     assert found.a38_for("DFXswiss/agent") == (True, False)
     assert found.a38_for("DFXswiss/front-api") == (False, False)
+    assert found.a38_accounts == frozenset(accounts)
+    assert policy.load().a38_accounts == frozenset({"github-actions[bot]", "dfxswiss-pr-guard[bot]"})
 
 
 def test_the_policy_must_be_an_object() -> None:

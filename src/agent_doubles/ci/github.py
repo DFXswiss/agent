@@ -29,7 +29,8 @@
   - `POST /repos/{owner}/{repo}/check-runs` (`checks: write`, ADR-871 section 10): a new check run of `name` and
     `head_sha` kept in `check_runs` by its new ID, `201` with `{id}`; `422` without `name` or `head_sha`;
   - `PATCH /repos/{owner}/{repo}/check-runs/{id}` (`checks: write`): the fields of the body replace those of the run,
-    `200`; `404` for an ID it does not keep;
+    `200`; `404` for an ID it does not keep; `422` for a completed run asked back to `queued` or `in_progress`, as
+    GitHub refuses it;
   - `GET /repos/{owner}/{repo}/compare/{base}...{head}` (`contents: read`) of two branches of `branches`: `status`,
     `ahead_by` (the commits of the head the base lacks) and `behind_by`; `404` when a branch does not exist;
   - `POST /repos/{owner}/{repo}/pulls` (`pull_requests: write`) with `title`, `head`, `base` and `body`: the pull
@@ -333,6 +334,9 @@ class CiGitHub:
         found = self.check_runs.get(number)
         if found is None or found["repo"] != repo:
             return self._json(404, NOT_FOUND)
+        if found.get("status") == "completed" and data.get("status") not in (None, "completed"):
+            # GitHub does not move a completed check run back to queued or in progress
+            return self._json(422, {"message": "Invalid request."})
         found.update(data)
         self.run_writes.append(("PATCH", number, data))
         return self._json(200, {"id": number})

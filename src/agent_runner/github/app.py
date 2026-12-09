@@ -162,6 +162,10 @@ WANTED: Mapping[str, Mapping[str, str]] = {
         "checks": "write",
         "statuses": "read",
         "actions": "write",
+        # the guard's attribution patterns for the gate's own A38 assessment (the repository's or the organization's
+        # Actions variable)
+        "actions_variables": "read",
+        "organization_actions_variables": "read",
     },
 }
 ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"contents"})}
