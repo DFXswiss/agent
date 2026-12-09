@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.credentials import cache
 from agent_runner.model import access, ordered, orders
 from agent_runner.model.access import AccessRefused, Stamp, provisions
 from agent_runner.model.orders import Order
@@ -189,11 +190,12 @@ def test_a_record_this_device_cannot_use_refuses_the_order(store_dsn: str) -> No
         assert "kind=anthropic_api_key reason=key_missing" in "\n".join(found.lines)
         assert [item["reason"] for item in await found.of_kind("access_refused")] == ["unreadable", "unreadable"]
         # a further subscription's body under the owner's own kind is no own subscription at all: missing
+        # (and nothing is logged as unusable for it)
         store_record(env, "claude_subscription", {**subscription_body(), "use": {"pool": False, "orgs": []}}, version=2)
-        assert await access.owner_status(found.session_env, desired().owner_id, "claude_subscription") in (
-            access.MISSING,
-            access.UNUSABLE,
-        )
+        await cache.refresh_owner(env.context, desired().owner_id)
+        unusable = "\n".join(found.lines).count("credential_unusable")
+        assert await access.owner_status(found.session_env, desired().owner_id, "claude_subscription") == access.MISSING
+        assert "\n".join(found.lines).count("credential_unusable") == unusable
 
     run(store_dsn, body)
 
