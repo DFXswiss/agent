@@ -31,7 +31,8 @@ runner records:
 - it is not known (`null`): `null` again (no `--model`, as before), unless the session was ever paused for model quota
   (`model.pauses.ever`) and nothing was restored (**paused**): such a conversation may have run another family while
   the runner recorded `null` - every session a resume of the former rule left on a refused model - and gets the kind's
-  default model.
+  default model. Such a session that still runs its agent (`stuck`) is suspended by `prompts.deliver` at once when idle
+  or before a prompt, so this resume comes with its next prompt.
 
 The model the conversation last ran is the restored transcript's (`note`, set by the restore amender from
 `archive.Context.last_model`) when the request restores one, else the session's recorded `runner.session.model_id`
@@ -104,6 +105,25 @@ def before(env: Any, desired: Desired) -> None:
 def done(env: Any, session_id: str) -> None:
     """The model of the session's start or resume is recorded: a changed preference reached it (`before`)."""
     notes(env.context).changed.discard(session_id)
+
+
+STUCK = "named-model"
+"""The `prompts.deliver` switch target of a session `stuck` names (its resume names the model, `fit`)."""
+PAUSED_SQL = "SELECT session_id::text FROM runner.model_pause"
+
+
+async def paused_sessions(conn: Any) -> set[str]:
+    """The sessions ever paused for model quota (`model.pauses.ever` of all of them at once)."""
+    return {row[0] for row in await (await conn.execute(PAUSED_SQL)).fetchall()}
+
+
+def stuck(catalog: Any, session: Any, paused: bool) -> bool:
+    """A running main session the former rule may have left on a refused model: no model recorded on a kind whose
+    catalog allows models, and ever paused for model quota (`paused`) - its conversation may still run the platform
+    model. `prompts.deliver` suspends it like a session whose task's model changed, so its resume names the kind's
+    default model (`fit`, reason `paused`) and records it; then it is no longer stuck."""
+    allowed = catalog.policy(session.model_access or "").allowed
+    return paused and session.depth == 0 and session.model_id is None and bool(allowed)
 
 
 def continues(request: dict[str, Any]) -> bool:

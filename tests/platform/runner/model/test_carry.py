@@ -131,6 +131,35 @@ def test_a_session_left_on_a_refused_model_by_the_former_rule_gets_going(store_d
     run(store_dsn, tmp_path, body)
 
 
+def test_a_running_session_left_on_a_refused_model_is_switched_at_once(store_dsn: str, tmp_path: Path) -> None:
+    """Such a session may still run its agent on the platform model when the fixed runner starts: the deliverer
+    suspends it at once when idle, and a prompt that reaches it idle first suspends it (`carry.stuck`), so its resume
+    names the model - once: the resume records the model, and the session is no longer stuck."""
+
+    async def body(found: FKit) -> None:
+        sid = await on_pool(found)
+        await to_platform(found, sid)
+        await limits.release(found.context, [A, B])
+        async with found.env.pool.connection() as conn:
+            await records.update(conn, sid, model_access="subscription", model_id=None, state="idle")
+        deliverer = found.deliverer
+        # a prompt reaching it idle: switched first; not again while that switch was tried and the session stays idle
+        assert await deliverer._switch_target(await found.stored(sid)) == carry.STUCK
+        deliverer.switched[sid] = carry.STUCK
+        assert await deliverer._switch_target(await found.stored(sid)) is None
+        del deliverer.switched[sid]
+        # the idle rule: suspended at once, long before the idle time
+        await deliverer.suspend_idle()
+        assert ("control", (sid, "suspend")) in found.guest.calls
+        assert f"model_switch session_id={sid} model={carry.STUCK} at=idle" in found.log()
+        back = await resume_idle(found, sid)
+        assert back["model"] == {"access": "subscription", "model_id": OPUS, "env": {}}
+        await found.state(sid, "idle")
+        assert await deliverer._switch_target(await found.stored(sid)) is None
+
+    run(store_dsn, tmp_path, body)
+
+
 def test_a_session_that_never_left_its_access_keeps_the_default(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         sid = await on_pool(found)
@@ -140,6 +169,11 @@ def test_a_session_that_never_left_its_access_keeps_the_default(store_dsn: str, 
         stored = await found.stored(sid)
         assert (stored.model_access, stored.model_id) == ("subscription", None)
         assert "model_named" not in found.log()
+        # never paused: not stuck, the idle rule waits its time
+        await found.state(sid, "idle")
+        assert await found.deliverer._switch_target(await found.stored(sid)) is None
+        await found.deliverer.suspend_idle()
+        assert ("control", (sid, "suspend")) not in found.guest.calls
 
     run(store_dsn, tmp_path, body)
 

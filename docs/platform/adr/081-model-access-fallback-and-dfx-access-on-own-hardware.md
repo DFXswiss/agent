@@ -191,8 +191,10 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    (the transcript may not hold it yet). The kind's default model is the first one the catalog allows for it (the
    catalog lists the CLI's default model of the kind first, 05 §10.5, checked by a test). A session whose model is not
    recorded keeps `null`, unless it was ever paused for model quota: it may have crossed families while `null` was
-   recorded (every session the former rule left on a refused model), and gets the kind's default model. The model is
-   recorded on the session and reported, so the hub shows it. Whether a session may cross model families at all is a
+   recorded (every session the former rule left on a refused model), and gets the kind's default model; such a session
+   that still runs its agent is suspended at once when it is idle or a prompt reaches it, like a session whose task's
+   model changed (ADR-641 section 3), so that resume comes with its next prompt. The model is recorded on the session
+   and reported, so the hub shows it. Whether a session may cross model families at all is a
    separate rule; this point only ensures that no session sends a model its access refuses.
 
 ### 5. The human and the session are told

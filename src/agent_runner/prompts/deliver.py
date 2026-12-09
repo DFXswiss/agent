@@ -119,7 +119,7 @@ from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.inbox.pull import load_cursors
-from agent_runner.model import access, selection
+from agent_runner.model import access, carry, pauses, selection
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs import audit
 from agent_runner.orgs.keys import load_scope_key
@@ -666,6 +666,10 @@ class Deliverer:
             return None
         target = self._new_model(session)
         if target is None:
+            async with self.env.transaction() as conn:
+                paused = await pauses.ever(conn, session.id)
+            target = self._stuck(session, paused)
+        if target is None:
             return None
         async with self.env.transaction() as conn:
             if session.id in await orchestrator_store.session_ids(conn):
@@ -682,7 +686,9 @@ class Deliverer:
         - else, only when the task's model was cleared - the session's last resolution was made with a required model
           (`access.Provisions.models`, `model_required` true) and its entry is no longer required -: what the resume
           would resolve for the session's access kind from the person's default (`selection.choose_model`; the
-          operator's pool is kind `subscription`), and the resume stores exactly that model. A clear that resolves to
+          operator's pool is kind `subscription`); the resume stores that model (for Claude Code's default the kind's
+          default model, which `model.carry` names), and its resolution's recorded preference (not required) keeps the
+          switch from repeating. A clear that resolves to
           the model the session runs needs no switch: it is recorded as resolved with the entry's preference (not
           required), as a resume would have recorded it. A changed personal default
           (`PUT /v1/me/settings`: the entry's preference changes, never required) never switches a running session; it
@@ -710,6 +716,14 @@ class Deliverer:
             return None
         label = DEFAULT_TARGET if target is None else target
         return None if self.switched.get(session.id) == label else label
+
+    def _stuck(self, session: LocalSession, paused: bool) -> str | None:
+        """`carry.STUCK` for a main session the former rule may have left on a refused model (`model.carry.stuck`,
+        ADR-081 section 4 point 10): switched like a changed task's model, so its resume names the model; None
+        otherwise, and when that was tried already while the session stayed idle (`switched`)."""
+        if not carry.stuck(self.env.catalog, session, paused) or self.switched.get(session.id) == carry.STUCK:
+            return None
+        return carry.STUCK
 
     async def _holds_while_working(self, session: LocalSession) -> bool:
         """The guest of the session's VM holds a prompt for a working session, tells the agent and keeps it through a
@@ -909,6 +923,7 @@ class Deliverer:
                 if session.state == "prompt_delivering"
                 and not await guest_features.current_guest(conn, session.vm_id, WAITING_TERMINAL)
             }
+            paused = await carry.paused_sessions(conn)
         # a person's terminal is or was on its pane (KONZEPT E-56): nobody suspends it, and its idle time restarts
         on_pane = attached.touched(attached.DELIVERY)
         # the attach counts the release decision reads (`prompts.release`) go with their main session
@@ -924,8 +939,9 @@ class Deliverer:
             since = self.idle_since.setdefault(session_id, now)
             if session_id in busy:
                 continue
-            # the task's model changed: suspended at once, so its next turn resumes on that model (ADR-641 section 3)
-            target = self._new_model(session)
+            # the task's model changed: suspended at once, so its next turn resumes on that model (ADR-641 section 3);
+            # so is a session the former rule may have left on a refused model (ADR-081 section 4 point 10)
+            target = self._new_model(session) or self._stuck(session, session_id in paused)
             if now - since < self.idle_seconds and target is None:
                 continue
             if target is not None:
