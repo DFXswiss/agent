@@ -1461,7 +1461,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
-   stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
+   stops answering (`error`, `vm_lost`). As for a test run (HOT-45), a poll without an answer does not end the check:
+   the area asks again every poll, reports the silence to the work VMs (their alarm `workvm_unresponsive` after two
+   minutes) and ends the check `vm_lost` only after 15 minutes without any answer (log line `runner.ci unresponsive`),
+   at once when the VM no longer knows the job or its row is no longer `running`. Always: the output is kept as an encrypted log of the task (`Capturer`, like a
    work VM job's log, its `ref` the job ID), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
    Since [ADR-817](../adr/817-ci-never-queues-for-hours.md) the controller names the head with every `check`
    (repository, pull request number, head SHA, base branch) and the runner gives the command these, checked, as
