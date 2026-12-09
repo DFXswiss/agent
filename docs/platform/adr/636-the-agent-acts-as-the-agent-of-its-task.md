@@ -95,8 +95,8 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
    child takes no person from a typed `subagent.request` (`acting.stamp`); the runner reports no `triggered_by` to the
    hub for a typed `subagent.request` or `subagent.instruct` (`operations.register.CHILD_TYPES`), so neither the hub's
    child row nor a child on another device (ADR-631 section 7, `subagents.remote`) gets the guess
-   (`agent_hub.sessions.attribution`). For every other operation of the turn that person is named as
-   `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
+   (`agent_hub.sessions.attribution`). For every other operation of the turn that person is named as its
+   `triggered_by` and so as `on_behalf_of` of the hub's audit row `operation.<state>`
    (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself. The name is
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
    words and so stays closed to a typed turn: switching a working mode on (`task.mode`, ADR-098 section 3) quotes the
