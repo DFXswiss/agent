@@ -236,23 +236,13 @@ describe('mac.restore (ADR-325)', () => {
   });
 });
 
-describe('telegram.link', () => {
-  const HASH = 'q'.repeat(42) + 'A';
-
-  it('carries the hash of the link code only, never as a follow-up', () => {
+describe('telegram.link without its checks (ADR-706)', () => {
+  // the checks of the request and of `done` load with `core/credentials/telegram.ts` (tests/core/credentials/
+  // telegram.test.ts); a failure is checked here, as for every kind
+  it('refuses every body until core/credentials/telegram.ts registered the kind, except a failure', () => {
     expect(isRequestKind('telegram.link')).toBe(true);
-    expect(validRequestBody('telegram.link', { code_hash: HASH }, false)).toBe(true);
-    expect(validRequestBody('telegram.link', { code_hash: HASH }, true)).toBe(false);
-    expect(validRequestBody('telegram.link', { code_hash: 'q'.repeat(42) + 'B' }, false)).toBe(false);
-    expect(validRequestBody('telegram.link', { code_hash: 'ABCD2345' }, false)).toBe(false);
-    expect(validRequestBody('telegram.link', { code_hash: HASH, code: 'ABCD2345' }, false)).toBe(false);
-    expect(validRequestBody('telegram.link', {}, false)).toBe(false);
-  });
-
-  it('is answered done or failed', () => {
-    expect(checkResponseBody('telegram.link', { step: 'done' })).toEqual({ step: 'done' });
-    expect(checkResponseBody('telegram.link', { step: 'done', valid: true })).toBeNull();
-    expect(checkResponseBody('telegram.link', { step: 'progress', stage: 'verified' })).toBeNull();
+    expect(validRequestBody('telegram.link', { code_hash: 'q'.repeat(42) + 'A' }, false)).toBe(false);
+    expect(checkResponseBody('telegram.link', { step: 'done' })).toBeNull();
     for (const code of ['upstream_error', 'timeout', 'busy', 'credential_missing'])
       expect(checkResponseBody('telegram.link', { step: 'failed', code }), code).toEqual({ step: 'failed', code });
     expect(checkResponseBody('telegram.link', { step: 'failed', code: 'bot_in_use' })).toBeNull();

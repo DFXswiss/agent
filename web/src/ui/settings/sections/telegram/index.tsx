@@ -23,6 +23,6 @@ export const section: SettingsSection = {
   id: 'telegram',
   page: 'connections',
   order: 64,
-  titleKey: 'telegram.title',
+  titleKey: 'settings.telegram.title',
   Component: LazyTelegramSection,
 };

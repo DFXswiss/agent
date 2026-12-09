@@ -6,9 +6,6 @@
   "error.code": "Fehlercode: {code}",
   "error.reload": "Neu laden",
   "loading": "Wird geladen…",
-  "code.expires": "Der Code läuft in {time} ab.",
-  "code.expired": "Der Code ist abgelaufen.",
-  "code.expires.announce": "Der Code läuft in weniger als {minutes} Min. ab.",
   "screen-unavailable.title": "Diese Seite konnte nicht geladen werden",
   "screen-unavailable.body": "Ihr Teil der App ist nicht angekommen: Die Verbindung zum Server war unterbrochen, oder der empfangene Code hat die Integritätsprüfung nicht bestanden und wurde abgelehnt.",
   "screen-unavailable.action": "Lade die Seite neu, sobald die Verbindung wieder steht."

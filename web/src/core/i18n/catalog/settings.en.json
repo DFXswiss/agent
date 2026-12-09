@@ -23,5 +23,6 @@
   "rules.removed": "Removed. New sessions start without personal rules.",
   "rules.remove-failed": "Removing failed: {reason}",
   "rules.version": "Version {version}",
-  "skills.title": "Organization skills"
+  "skills.title": "Organization skills",
+  "telegram.title": "Telegram"
 }

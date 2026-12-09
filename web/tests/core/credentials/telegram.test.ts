@@ -32,7 +32,7 @@ import {
   startLink,
   STATES,
 } from '../../../src/core/credentials/telegram';
-import { validRequestBody } from '../../../src/core/requests/bodies';
+import { checkResponseBody, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { RequestError } from '../../../src/core/requests/client';
 import { actor } from '../log/world';
@@ -482,6 +482,24 @@ describe('loadTelegramStatus', () => {
 });
 
 describe('the link of a Telegram account', () => {
+  it('registers the checks of telegram.link: the hash of the code only, answered done', () => {
+    // loaded with this module (`registerKind`), not with the first load: requests/bodies.ts refuses the kind before
+    const HASH = 'q'.repeat(42) + 'A';
+    expect(validRequestBody('telegram.link', { code_hash: HASH }, false)).toBe(true);
+    expect(validRequestBody('telegram.link', { code_hash: HASH }, true)).toBe(false);
+    expect(validRequestBody('telegram.link', { code_hash: 'q'.repeat(42) + 'B' }, false)).toBe(false);
+    expect(validRequestBody('telegram.link', { code_hash: 'ABCD2345' }, false)).toBe(false);
+    expect(validRequestBody('telegram.link', { code_hash: HASH, code: 'ABCD2345' }, false)).toBe(false);
+    expect(validRequestBody('telegram.link', {}, false)).toBe(false);
+    expect(checkResponseBody('telegram.link', { step: 'done' })).toEqual({ step: 'done' });
+    expect(checkResponseBody('telegram.link', { step: 'done', valid: true })).toBeNull();
+    expect(checkResponseBody('telegram.link', { step: 'progress', stage: 'verified' })).toBeNull();
+    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'credential_missing' })).toEqual({
+      step: 'failed',
+      code: 'credential_missing',
+    });
+  });
+
   it('draws an 8-character Crockford-32 code and hashes it with its label', async () => {
     const code = newLinkCode();
     expect(code).toHaveLength(LINK_CODE_LENGTH);

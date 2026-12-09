@@ -5,6 +5,7 @@
 // (Ctrl+O) and stays in the tab Chat. A prompt that
 // still waits in the queue does not reach this renderer: the tab draws it below the conversation as Claude Code draws
 // a queued message (`TerminalTab.tsx`), and here once it was delivered.
+import '../../core/i18n/lazy/channel';
 import { promptChannel } from '../../core/chat/channel';
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
@@ -32,7 +33,7 @@ export function ClaudePrompt({ item }: ChatItemProps) {
   });
   return (
     <div data-testid="claude.prompt" data-withdrawal={withdrawal ?? undefined} data-channel={channel ?? undefined}>
-      <Meta at={at} who={channel === null ? name : `${name} · ${t(`task.chat.via.${channel}`)}`} />
+      <Meta at={at} who={channel === null ? name : `${name} · ${t(`channel.via.${channel}`)}`} />
       <PromptBar testId="chat.prompt.text">
         <LinkedText text={shown} />
       </PromptBar>

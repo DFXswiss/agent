@@ -6,6 +6,7 @@
 // signed whose body names the channel `telegram` (a Telegram text of the hosted orchestrator; `core/chat/channel.ts`)
 // is marked "via Telegram" next to its author.
 import '../../core/i18n/lazy/queue';
+import '../../core/i18n/lazy/channel';
 import { promptChannel } from '../../core/chat/channel';
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
@@ -59,7 +60,7 @@ export function Prompt({ item }: ChatItemProps) {
           <>
             {' '}
             <span className="rounded bg-gray-100 px-1" data-testid="chat.prompt.channel" data-channel={channel}>
-              {t(`task.chat.via.${channel}`)}
+              {t(`channel.via.${channel}`)}
             </span>
           </>
         )}{' '}

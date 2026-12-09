@@ -150,7 +150,12 @@ const linked = (hub: TelegramHub, t: CredWorld) => hub.seed(botBody(), { author:
 
 describe('TelegramView', () => {
   it('is the settings section "Telegram" on the page "Connections"', () => {
-    expect(section).toMatchObject({ id: 'telegram', page: 'connections', order: 64, titleKey: 'telegram.title' });
+    expect(section).toMatchObject({
+      id: 'telegram',
+      page: 'connections',
+      order: 64,
+      titleKey: 'settings.telegram.title',
+    });
   });
 
   it('loads its view lazily from the entry of the settings registry', async () => {
@@ -643,7 +648,7 @@ describe('TelegramView', () => {
   it('shows a record that does not open, which can be connected again or disconnected', async () => {
     const { hub } = await page({ seed: (h) => h.seed(botBody({ bot_id: 1 })) });
     expect(await screen.findByTestId('telegram.unverifiable')).toHaveAttribute('data-code', 'params_invalid');
-    // the credential list's text of an unverifiable record (`credentials.unverifiable.why`, `credentials.list.unused`)
+    // the credential list's text of an unverifiable record (`credentials.unverifiable.why`, `telegram-bot.list.unused`)
     expect(screen.getByTestId('telegram.unverifiable')).toHaveTextContent(
       'Not verifiable (params_invalid): this record is not used. Connect the bot again or disconnect it.',
     );

@@ -49,5 +49,7 @@
   "link.failed": "Das Konto konnte nicht verknüpft werden: {reason}",
   "disconnect": "Bot trennen",
   "disconnect.confirm": "Den Bot trennen? Sein Token und alle verknüpften Konten werden gelöscht; Telegram erreicht deinen Orchestrator nicht mehr.",
-  "disconnect.yes": "Trennen"
+  "disconnect.yes": "Trennen",
+  "list.manage": "Im Abschnitt Telegram verwalten",
+  "list.unused": "dieser Eintrag wird nicht verwendet."
 }

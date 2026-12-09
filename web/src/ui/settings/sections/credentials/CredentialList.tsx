@@ -18,6 +18,8 @@ import { useReason } from '../github/reason';
 import { section as telegram } from '../telegram';
 import { BUTTON } from './DevicePicker';
 import { useUnverifiable } from './unverifiable';
+// the texts of the Telegram bot's row (`telegram-bot.list.*`) load with the list, not with the first load
+import '../../../../core/i18n/lazy/telegram-bot';
 
 /** The one place of the Telegram bot: the section "Telegram" on its page (a page without an organization). */
 const TELEGRAM_PLACE = `${pagePath(telegram.page, null)}#${sectionAnchor(telegram.id)}`;
@@ -111,7 +113,7 @@ export function CredentialList({
   // section "Telegram", which connects it again or disconnects it (the row names that place once)
   const unverifiable = (kind: CredentialKind, code: string): string =>
     code === 'author_not_writer' || kind === 'telegram_bot'
-      ? why(code, t('credentials.list.unused'))
+      ? why(code, t('telegram-bot.list.unused'))
       : t('credentials.list.unverifiable', { code });
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
@@ -173,7 +175,7 @@ export function CredentialList({
                   to={TELEGRAM_PLACE}
                   data-testid="credentials.item.telegram_bot.manage"
                 >
-                  {t('credentials.list.telegram')}
+                  {t('telegram-bot.list.manage')}
                 </Link>
               ) : (
                 <button

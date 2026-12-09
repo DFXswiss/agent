@@ -49,5 +49,7 @@
   "link.failed": "The account could not be linked: {reason}",
   "disconnect": "Disconnect the bot",
   "disconnect.confirm": "Disconnect the bot? Its token and every linked account are deleted; Telegram no longer reaches your orchestrator.",
-  "disconnect.yes": "Disconnect"
+  "disconnect.yes": "Disconnect",
+  "list.manage": "Manage it in the section Telegram",
+  "list.unused": "this record is not used."
 }

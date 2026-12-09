@@ -459,7 +459,7 @@ export function TelegramView() {
       {record?.status === 'unverifiable' && status !== null && (
         <>
           <p role="alert" className="text-red-800" data-testid="telegram.unverifiable" data-code={record.code}>
-            {unverifiable(record.code, `${t('credentials.list.unused')} ${t('telegram-bot.unverifiable.action')}`)}
+            {unverifiable(record.code, `${t('telegram-bot.list.unused')} ${t('telegram-bot.unverifiable.action')}`)}
           </p>
           <StatusLine status={status} />
           <ConnectForm onConnected={reload} />

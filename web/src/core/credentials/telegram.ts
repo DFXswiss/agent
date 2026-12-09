@@ -28,7 +28,9 @@
 //   `no_orchestrator`.
 //   `newLinkCode` draws the 8-character Crockford-32 code, `codeHash` is
 //   `b64u(SHA-256("telegram-link\0" || code))`, `startLink` seals and posts `{code_hash}`; the code itself never leaves
-//   the browser except in the deep link the user opens (`deepLink`).
+//   the browser except in the deep link the user opens (`deepLink`). The bodies of `telegram.link` are checked here and
+//   registered with `requests/bodies.ts` when this module loads (`registerKind`): it is not part of the first load
+//   (06-web.md section 12.2), and the link is sent only through it.
 import { b64uEncode } from '../encoding/b64u';
 import { concat, utf8 } from '../encoding/bytes';
 import { uuid7 } from '../encoding/ids';
@@ -50,8 +52,16 @@ import {
   type RequestsContext,
   submitRequest,
 } from '../requests/client';
+import { B64U_32_RE, keysAre, matches, registerKind } from '../requests/bodies';
 import { currentKey, listOwnKeys } from './records';
 import { botIdOf, isTelegramBotBody, type TelegramBotBody, USERNAME_RE } from './telegram-body';
+
+// the request: the hash of the link code the user sends to the bot; the answer: the account is linked (the record's
+// next version, which the runner wrote, names it)
+registerKind('telegram.link', {
+  request: (body, followUp) => !followUp && keysAre(body, ['code_hash']) && matches(body.code_hash, B64U_32_RE),
+  response: (body) => body.step === 'done' && keysAre(body, ['step']),
+});
 
 export const KIND = 'telegram_bot';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);

@@ -1,9 +1,11 @@
 // The expiry of a code the user enters elsewhere (the GitHub device code, the Telegram link code): the time left as
 // `m:ss`, re-read every second, then "expired". A live region announces it once per started minute and at expiry, not
-// every second (06-web.md section 12.3). Its test IDs are `<testId>.expires` and `<testId>.announce`.
+// every second (06-web.md section 12.3). Its test IDs are `<testId>.expires` and `<testId>.announce`. Its texts are in
+// the lazily loaded area `countdown`, as only lazily loaded sections show it (06-web.md section 12.2).
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
 import { useNow } from './useNow';
+import '../../core/i18n/lazy/countdown';
 
 /** `m:ss` of a remaining time. */
 export function remaining(ms: number): string {
@@ -18,10 +20,14 @@ export function CodeExpiry({ expiresAt, testId }: { readonly expiresAt: number; 
   return (
     <>
       <p data-testid={`${testId}.expires`} data-expired={left <= 0}>
-        {left > 0 ? t('app.code.expires', { time: remaining(left) }) : t('app.code.expired')}
+        {left > 0 ? t('countdown.code.expires', { time: remaining(left) }) : t('countdown.code.expired')}
       </p>
       <LiveRegion
-        text={left > 0 ? t('app.code.expires.announce', { minutes: Math.ceil(left / 60_000) }) : t('app.code.expired')}
+        text={
+          left > 0
+            ? t('countdown.code.expires.announce', { minutes: Math.ceil(left / 60_000) })
+            : t('countdown.code.expired')
+        }
         testId={`${testId}.announce`}
       />
     </>
