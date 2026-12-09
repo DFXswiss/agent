@@ -160,10 +160,13 @@ of the feed never grows with the deliveries of the past (every device reads it a
 
 
 def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LIMIT) -> dict[str, Any]:
-    """`{events, next, hooks}`: the deliveries after `after` (oldest first, at most `limit`; without `after` none, only
-    `next`, the current end, so a device that starts reads from now on), `next` the `seq` to ask after, and the active
-    hooks' owners with the time of their last delivery."""
+    """`{events, next, more, epoch, hooks}`: the deliveries after `after` (oldest first, at most `limit`; without
+    `after` none, only `next`, the current end, so a device that starts reads from now on), `next` the `seq` to ask
+    after, `epoch` the platform key's epoch new deliveries are sealed for (`sealed_fields`; absent while none is
+    certified, so a device knows whether it can route what comes), and the active hooks' owners with the time of their
+    last delivery."""
     top = connection.execute("SELECT COALESCE(max(seq), 0) FROM hub.github_delivery").fetchone()
+    newest = connection.execute("SELECT max(epoch) FROM hub.platform_key").fetchone()
     events: list[dict[str, Any]] = []
     if after is not None:
         rows = connection.execute(
@@ -179,6 +182,7 @@ def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LI
         "events": events,
         "next": following,
         "more": len(events) == limit,
+        **({} if newest is None or newest[0] is None else {"epoch": int(newest[0])}),
         "hooks": [
             {"owner": str(owner), **({} if last is None else {"last_delivery_at": format_time(last)})}
             for owner, last in hooks

@@ -3169,7 +3169,8 @@ event's routed fields with the platform key of its `epoch` it holds (`04-crypto.
 here changes nothing and is logged `open_failed`, the slow fallback covers it); each event ends
 exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
 waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
-(three minutes after its last answer) the repository and the checks of a commit are answered from the kept answer for
+(three minutes after its last answer, and only while the device holds the key of the epoch the answer names and every
+event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
 10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
 event starts the branch keeper's next round early (at least 15 s after the last). `github.get_checks` with
 `wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the

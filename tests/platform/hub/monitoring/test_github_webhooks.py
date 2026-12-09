@@ -243,6 +243,9 @@ def test_without_a_certified_platform_key_nothing_routed_is_kept(watch: Watch) -
     assert send(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
     assert watch.desk.rows("SELECT event, epoch, sealed FROM hub.github_delivery") == [("push", None, None)]
     assert [row[1:] for row in stored(watch)] == [("push", None, None, None, None, None)]
+    # Review 2: the feed names no epoch, so no device counts the hook as live while nothing can be routed
+    with watch.hub.pool.connection() as connection:
+        assert "epoch" not in store.feed(connection, 0, watch.now())
 
 
 def test_the_textfile_job_writes_the_delivery_figures(watch: Watch, tmp_path: Any) -> None:
@@ -306,7 +309,8 @@ def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
     reader = watch.fleet.client(platform)
     start = reader.get("/v1/device/github-events")
     assert start.status_code == 200, start.text
-    assert start.json() == {"events": [], "next": 0, "more": False, "hooks": [{"owner": "dfx-org"}]}
+    # `epoch`: the certified epoch new deliveries are sealed for
+    assert start.json() == {"events": [], "next": 0, "more": False, "epoch": 1, "hooks": [{"owner": "dfx-org"}]}
     secret = secret_of(hook)
     for n in range(3):
         sha = f"{n + 1:x}" * 40

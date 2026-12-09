@@ -54,6 +54,11 @@
     "more": {
       "type": "boolean"
     },
+    "epoch": {
+      "description": "The epoch of the platform key new deliveries are sealed for; absent while none is certified. A device counts the hooks as live only while it holds this epoch's key.",
+      "type": "integer",
+      "minimum": 1
+    },
     "hooks": {
       "type": "array",
       "maxItems": 20,
