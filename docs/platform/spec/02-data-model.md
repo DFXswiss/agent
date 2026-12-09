@@ -97,6 +97,7 @@ the hub refuses the kind), the stored ones are deleted by `agent-hub storage-cle
 | `session` | `id` PK, `task_id`, `org_id`, `wg_id`, `owner_id` (task owner), `github_identity` NULL (KOR-47), `device_id` NULL, `vm_id` NULL, `parent_session_id` NULL, `origin_operation_id` NULL, `depth` int (0 = main), `state` (§2.4.1), `state_reason` NULL, `model_access` CHECK in (`subscription`,`api_key`,`platform`) NULL, `model_id` NULL, `agent_kind` default `claude-code`, `agent_version` NULL, `estimate_ms` int NULL, `created_at`, `ready_at` NULL, `first_working_at` NULL, `ended_at` NULL, `context_restore` CHECK in (`restored`,`fallback`) NULL, `context_reason` NULL (closed list `contracts/common.json#/$defs/context_reason`), `interrupted_at` NULL, `interruption_ended_at` NULL, `failover_of` NULL, `redeliver_event_id` NULL, `restore_object` NULL (KOR-58), `orchestrator_at` timestamptz NULL (KOR-57, hub migration 0032: the task owner's latest request to make the session the main orchestrator, `11-agent-access.md` §11), `recovery_of` NULL, `recovery_cause` NULL, `recovery_attempt` smallint NULL, `placed_at` NULL (HOT-51, migration 0059), `local_seen_at` timestamptz NULL, `local_control` CHECK in (`interrupt`,`stop`) NULL (the last call of a local session's starter's agent and a control kept for it; ADR-308 second revision, hub migration 0065; history only since ADR-484 and migration `0076_local_sessions_removed`, nothing writes them), `bound_family` CHECK in (`claude`,`openrouter`) NULL, `bound_model_id` NULL (ADR-791, hub migration `0101_session_model_binding`: the provider family and model the session is bound to, set once by its first transition that reports a model access - `subscription`/`api_key` are `claude`, `platform` is `openrouter` - and never changed afterwards, which the trigger `session_binding_fixed` enforces; `bound_model_id` NULL is the family's default model; read as `session_row.binding` and handed to the device as `binding`, to a successor with `failover_of` as well) | `context_*`: how a main session continued the conversation (ADR-072 §7, KOR-33): `fallback` always with a fallback reason (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` - the checkpoint's session was served across provider families, ADR-791, hub migration `0101_session_model_binding`); `restored` with no reason or `workspace_partial`/`workspace_omitted`/`golden_switch` (the session's VM was switched to a newer golden while it was paused, ADR-093 §4); null with no reason (checked by the constraint `session_context_reason`) |
 | `task_attention` [P] | `task_id` PK, `org_id`, `wg_id`, `owner_id`, `category` CHECK in (`needs_decision`,`blocked`,`working`,`done`), `reason` (code), `ref_kind` CHECK in (`operation`,`session`) NULL, `ref_id` NULL, `since`, `seq` ≥ 1, `subagents_total`, `subagents_active` (subagent sessions not `stopped`/`failed`), `updated_at`; CHECK (`ref_kind` NULL) = (`ref_id` NULL); indexes (`org_id`,`category`,`since` DESC,`task_id` DESC), (`wg_id`,`category`,`since`), (`owner_id`,`category`,`wg_id`); `event` gets the partial index (`task_id`,`received_at` DESC) WHERE `kind` = `prompt` | projection, ADR-076 (KOR-39); derived from task, session and operation metadata; written by `agent_hub.attention.store.refresh`, and by `agent_hub.attention.store.announce`, which only raises `updated_at` and resends the record after a change of the task's chosen device (contracts/changes/ATTENTION-STATE.md); exported with the org |
 | `session_transition` [AO] | (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by` | drives the countdown status list |
+| `session_release` [AO] | (`session_id`,`seq`) PK, `kind` CHECK in (`requested`,`answered`,`cut`,`closed`), `at` (hub time of the change), `requested_at`, `target` NULL, `cut`, `event_id` NULL (CHECK `cut` = (`event_id` NOT NULL)), `need_mib` ≥ 0, `outcome` CHECK in (`releasing`,`cutting`,`busy`) NULL, `closed_at` NULL; no foreign key, the writer may only add rows (hub migration `0102_task_move_marks`) | ADR-631, KONZEPT E-66: the release mark of a main session (`session.release_*`, below) after each change - a request, the device's answer, its cut with the turn's prompt, the clearing of the mark - kept for good, so the next request, which replaces the columns, loses nothing (`agent_hub.sessions.prompts.release_history`); exported with the org |
 | `task_mode` | (`task_id` FK `task`,`mode`) PK, `version`, `state` CHECK in (`on`,`off`), `chosen_by`, `way` CHECK in (`web`,`tool`,`sentence`,`inherited`), `op_id` NULL (always set for `sentence`), `origin_task` NULL (set exactly for `inherited`), `changed_at`, `changed_by` NULL (the hub), `reason` CHECK in (`person`,`session`,`chooser_left`) NULL, `driver_state` jsonb NULL, `settings_sealed` jsonb NULL; index (`chosen_by`) WHERE `state` = `on` (hub migration 0057, KOR-75) | working modes of a task (ADR-098 §3, [18-working-modes.md](18-working-modes.md)); written only by `agent_hub.modes.store` through the ways of ADR-098 §3, never by a migration or by default; exported with the org |
 | `vm` | `id` text PK (`vm-<8 hex>`), `device_id`, `wg_id` NULL, `state` CHECK in (`pool`,`assigning`,`running`,`stopping`,`stopped`,`deleted`), `golden_version`, `cpus`, `memory_mib`, `disk_gib`, `created_at`, `state_at`, `upgrade` jsonb NULL, `replaced_by` NULL, `switch_requested_at` NULL, `switch_requested_by` NULL (hub migration 0035, KOR-70) | reported by runner; `upgrade` is the switch status of an outdated workgroup VM (`contracts/common.json#/$defs/vm_upgrade`, NULL once current), `replaced_by` the VM of the newest golden that replaced it; `switch_requested_*` a member with administration rights who asked for the switch now (until the VM is current or deleted, ADR-093) |
 
@@ -160,28 +161,37 @@ stays) and `interruption_ended_at` (its device was back before a move; interrupt
 `failover_of` (the lost session a successor continues), `redeliver_event_id` (the prompt a lost session hands to its
 successor again), `restore_object` (the checkpoint pinned for a successor).
 
-A task that moves off a device short of room (ADR-631, hub migration `task_move_marks`, numbered at its merge; written
-only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 is merged): on the main
-session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the request;
-not a state, the session keeps its state) and `release_closed_at` (cleared again on `busy`, without an answer within
-`RELEASE_TIMEOUT`, or at the end of the session; the mark is open while the first is set and the second is not),
-`release_target` (the device with room the hub chose, `ON DELETE SET NULL`), `release_cut` (the request cuts a turn
-that waits for a work VM, ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut;
-CHECK `session_release_mark`) and `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item
-`session_release`); on the next main session a move created, `moved_from` (the released session, unique: at most one
-next session per release) and, after a cut, `failover_of` = the cut session, read as `session_row.cut`; on the task,
-`task.moved_at` (its newest move to another device: the cooldown `MOVE_COOLDOWN` of the job `capacity.rebalance`; a
-request answered `busy` or not answered starts none) and `task.move_after_turn` (set while a turn that could not be cut
-runs, ADR-631 §6 step 5). The reason with which the device ends a released session `stopping` and `stopped` is the
-session failure reason `device_short` (`contracts/enums/session-failure-reasons.json`), the reason of the request and
-of the audit row `task.moved` is `contracts/common.json#/$defs/move_reason`. A test run handed to a device with room
-(ADR-631 §8) is booked on the operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a handed CI check
-in `hub.ci_handover` (the migration `handed_runs`, implementation step 5); a child placed on another device keeps its
-instructions in `child_prompt` and a running job of it in `child_jobs` (the migration `child_prompts`, §2.5,
-implementation step 4); the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the
-contracts). The migrations `task_move_marks`, `child_prompts` and `handed_runs` of the open pull requests are named
-without a number: each takes the next free number of its series when its pull request is merged, and that pull request
-puts its real stem in here.
+A task that moves off a device short of room (ADR-631, hub migration `0102_task_move_marks`; a mark is set only while
+the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 is merged; with the gate off an open
+mark is still cleared - by the job's `marks.expire` and at the end of the session, whose carry-over completes the move
+of a session released before - and kept in `session_release`, so switching the gate off strands no mark): on the main
+session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the
+request; not a state, the session keeps its state) and `release_closed_at` (cleared again on `busy`, without an
+answer within `RELEASE_TIMEOUT`, or at the end of the session; the mark is open while the first is set and the second
+is not), `release_target` (the device with room the hub chose, `ON DELETE RESTRICT`), `release_cut` (the request
+cuts a turn that waits for a work VM,
+ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut; CHECK
+`session_release_mark`), `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item
+`session_release`) and `release_need_mib` (integer ≥ 0: the task's need at the request - its work VMs and its starts
+waiting in a VM start queue -, booked on the target while the mark is open and for the next session until it has a VM,
+also after the device withdrew the waiting start at a cut; CHECK `session_release_mark`: set exactly when
+`release_requested_at` is set, kept after the mark is cleared like `release_target`); on the next main session a move
+created, `moved_from` (the released session, unique: at most one next session per release) and, after a cut,
+`failover_of` = the cut session, read as `session_row.cut`; on the task, `task.moved_at` (its newest move to another
+device: the cooldown `MOVE_COOLDOWN` of the job `capacity.rebalance`; a request answered `busy` or not answered starts
+none) and `task.move_after_turn` (set while a turn that could not be cut runs, ADR-631 §6 step 5). The reason with
+which the device ends a released session `stopping` and `stopped` is the session failure reason `device_short`
+(`contracts/enums/session-failure-reasons.json`), the reason of the request and of the audit row `task.moved` is
+`contracts/common.json#/$defs/move_reason`. The `release_*` columns hold only the newest request of the session, which
+the next request replaces; every request, answer, cut and clearing is kept for good in `session_release` [AO] (KONZEPT
+E-66, the hub does not delete; table above), and `moved_from` restricts the delete of the session it names (`ON DELETE
+RESTRICT`). A test run handed to a device with room (ADR-631 §8) is booked on the
+operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a handed CI check in `hub.ci_handover` (the
+migration `handed_runs`, implementation step 5); a child placed on another device keeps its instructions in
+`child_prompt` and a running job of it in `child_jobs` (the migration `child_prompts`, §2.5, implementation step 4);
+the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts). The migrations
+`child_prompts` and `handed_runs` of the open pull requests are named without a number: each takes the next free
+number of its series when its pull request is merged, and that pull request puts its real stem in here.
 
 Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
 the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),

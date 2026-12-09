@@ -1625,7 +1625,9 @@ Prompts for a session are delivered strictly in event order. A prompt for a `wor
 the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
 A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
 are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
-holds the task's new prompts back meanwhile and the next main session takes them (03-api.md §4.6.3).
+holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
+takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
+end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
 
 **Instruction waiting (2026-12-02).** A turn can last hours (the agent polls test runs and waits for subagents), and
 instructions that waited for its end never arrived, an explicit stop among them. The runner therefore hands the head

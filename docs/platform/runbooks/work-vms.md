@@ -143,8 +143,9 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   the audit holds no `runner.alert` `workvm_start_wait` for the device since the restart (the runner log line
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
   `slot`, `cpu`, `memory`, `disk` or `turn`, and whether it got its VM). Every start logs the same reason in `runner.workvm start_phases … held_back=`.
-- **A task moves off a device short of room** (ADR-631; only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, off
-  until implementation step 5 of ADR-631 is merged): while a device is over its bound and a work start waits longer
+- **A task moves off a device short of room** (ADR-631; asked only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`,
+  off until implementation step 5 of ADR-631 is merged; with the gate off a session released before still ends and
+  moves, and open release marks are still cleared): while a device is over its bound and a work start waits longer
   than 60 s, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
   VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents and hands test runs
   and CI checks there. On the short device this shows as sessions ending `stopped` with `device_short` and their work
@@ -152,7 +153,9 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   requests=… starts=…`), audit rows `task.moved` and `ci.handover`, and the note "Moved to … because … had no room" on
   the task page. That is by design, not a fault. A `workvm_start_wait` alert while another device has room means the
   task could not move (a turn with an effect outside the platform, a terminal attached, a pinned task, a dedicated Mac,
-  the main orchestrator, a child busy on another device: 03-api.md §4.6.3, §4.6.5) or the gate is off.
+  the main orchestrator, a child busy on another device: 03-api.md §4.6.3, §4.6.5), the device answered `busy` to the
+  cut of the waiting turn (the task then moves right after that turn, and the hub does not ask that turn again), or the
+  gate is off.
 - The slot accounts follow what the admission admits (the RAM above the reserve times the overcommit, at most 250):
   a release that raises their number needs `workvm install` again as root; until then the daemon logs
   `runner.workvm slots_short installed=… possible=…` and uses the accounts it has.

@@ -58,6 +58,16 @@ INTERRUPTED_SQL = (
     "(interrupted_at IS NOT NULL AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at))"
 )
 """SQL over a `hub.session` row: it is interrupted now (ADR-087 section 2)."""
+
+
+def failover_cut_sql(failover_of: str) -> str:
+    """SQL: the session whose `failover_of` column is `failover_of` (qualified, e.g. `s.failover_of`) continues a turn
+    cut on a device short of room (ADR-631 section 6 step 4): the session it continues answered the release request
+    `cutting`. Read wherever `failover_of` is read; the hub's attempts after a refused or failed start keep
+    `failover_of` (`agent_hub.sessions.retry`, `agent_hub.sessions.recovery`) and with it the cut."""
+    return f"EXISTS (SELECT 1 FROM hub.session cut WHERE cut.id = {failover_of} AND cut.release_outcome = 'cutting')"
+
+
 DEVICE_FAILED = "device_failed"
 """The task's reason while its main session is interrupted, and the end reason of a session the hub moved away from a
 failed device (ADR-087)."""

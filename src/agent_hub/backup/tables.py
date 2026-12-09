@@ -155,6 +155,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_pin", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
+    # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
+    TableRule("session_release", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
     TableRule("operation", ORG_ROWS),
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),
