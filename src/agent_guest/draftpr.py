@@ -154,18 +154,25 @@ def _task(context: ControlContext, session_id: str) -> tuple[str, str] | None:
 
 
 def _first(
-    db: sqlite3.Connection, context: ControlContext, *, session_id: str, task_id: str, state: dict[str, Any], repo: str
+    db: sqlite3.Connection,
+    context: ControlContext,
+    *,
+    session_id: str,
+    is_subagent: bool,
+    state: dict[str, Any],
+    repo: str,
 ) -> str | None:
     """The instruction of a main session's change of ``repo`` when it is the first one without a known pull request
     (module docstring), recorded; None otherwise. The task's first change of ``repo`` is journaled once, also a
-    subagent's, which records nothing else. The caller settles the pair once its transaction committed (``_settle``)."""
+    subagent's, which records nothing else. The caller reads ``is_subagent`` before its transaction (no file read
+    under the journal lock) and settles the pair once the transaction committed (``_settle``)."""
     if repo in state["prs"] or repo in state["repos"]:
         return None
     if repo not in state["journaled"]:
         state["journaled"].append(repo)
         at = iso_ms(context.journal.clock.now())
         context.journal.insert(db, JOURNAL_KIND, {"since": at, "at": at}, session_id)
-    if subagent(context, session_id):
+    if is_subagent:
         return None
     state["repos"].append(repo)
     return INSTRUCTION.format(repo=repo)
@@ -196,13 +203,14 @@ def observe(context: ControlContext, session_id: str, path: str | None) -> str |
     repo = None if path is None else checkout_repo(workspace, path)
     if path is not None and (repo is None or not settled(context).isdisjoint({(task_id, repo), (session_id, repo)})):
         return None
+    is_subagent = repo is not None and subagent(context, session_id)  # read before the journal lock
     with context.journal.transaction() as db:
         state = _load(db, task_id)
         before = _copy(state)
         if repo is None:
             text = state["notices"].pop(session_id, None)
         else:
-            text = _first(db, context, session_id=session_id, task_id=task_id, state=state, repo=repo)
+            text = _first(db, context, session_id=session_id, is_subagent=is_subagent, state=state, repo=repo)
         _save(db, task_id, state, before)
     if repo is not None:  # only a committed record settles the pair: a rollback leaves it to the next write
         _settle(context, state, task_id=task_id, session_id=session_id, repo=repo)
@@ -216,6 +224,7 @@ def event(context: ControlContext, session_id: str, kind: str, repo: str) -> Non
     if found is None:
         return
     task_id, key = found[0], repo.lower()
+    is_subagent = kind != OPENED and subagent(context, session_id)  # read before the journal lock
     with context.journal.transaction() as db:
         state = _load(db, task_id)
         before = _copy(state)
@@ -223,7 +232,7 @@ def event(context: ControlContext, session_id: str, kind: str, repo: str) -> Non
             if key not in state["prs"]:
                 state["prs"].append(key)
         else:
-            text = _first(db, context, session_id=session_id, task_id=task_id, state=state, repo=key)
+            text = _first(db, context, session_id=session_id, is_subagent=is_subagent, state=state, repo=key)
             if text is not None:
                 state["notices"][session_id] = text
         _save(db, task_id, state, before)

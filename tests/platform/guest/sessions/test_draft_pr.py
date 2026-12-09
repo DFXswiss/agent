@@ -10,6 +10,7 @@ research files, later changes and a known pull request say nothing.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from types import SimpleNamespace
 from typing import Any
@@ -228,6 +229,40 @@ def test_a_subagent_is_never_told_but_its_first_change_is_journaled(
     assert observe(api_client, f"{WORK}/repos/o/main/a.py") == draftpr.INSTRUCTION.format(repo="o/main")
     known(manager)
     assert not draftpr.subagent(context, SESSION)
+
+
+def test_the_depth_is_read_before_the_journal_lock(
+    api_client: ApiClient,
+    manager: sessions.SessionManager,
+    session: Session,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The session's meta file is read outside ``journal.transaction`` (guest-wide lock, ``BEGIN IMMEDIATE``)."""
+    known(manager, depth=1)
+    inside: list[bool] = []
+    held = [False]
+    transaction, depth = context.journal.transaction, sessions.SessionManager.depth
+
+    @contextlib.contextmanager
+    def watched_transaction() -> Any:
+        held[0] = True
+        try:
+            with transaction() as db:
+                yield db
+        finally:
+            held[0] = False
+
+    def watched_depth(self: sessions.SessionManager, session_id: str) -> int | None:
+        inside.append(held[0])
+        return depth(self, session_id)
+
+    monkeypatch.setattr(context.journal, "transaction", watched_transaction)
+    monkeypatch.setattr(sessions.SessionManager, "depth", watched_depth)
+    assert observe(api_client, CODE) is None
+    event(api_client, draftpr.COMMIT, repo="o/committed")
+    event(api_client, draftpr.OPENED, repo="o/opened")  # an opened pull request needs no depth
+    assert inside == [False, False]
 
 
 def test_a_main_session_is_told_after_its_subagent_changed_the_repository_first(
