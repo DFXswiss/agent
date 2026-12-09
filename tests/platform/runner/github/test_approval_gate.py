@@ -411,6 +411,17 @@ def test_facts_of_a_list_of_checks_read_only_in_part_are_marked(monkeypatch: pyt
     assert approval_gate.TRUNCATED in approval_gate.evaluate(RULE, found).reasons
 
 
+def test_a_policy_check_counts_only_as_a_commit_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A workflow of the pull request can name a check run like the A38 guard's report; only its status counts."""
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False))
+    named = FakeClient(routes_of(pull(), [run("build"), run(A38)]))
+    found = asyncio.run(approval_gate.read_facts(named, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
+    assert found.missing == (A38,)
+    posted = FakeClient(routes_of(pull(), [run("build")], [{"context": A38, "state": "success"}]))
+    found = asyncio.run(approval_gate.read_facts(posted, RULE, REPO, 5, "agent/approval"))  # type: ignore[arg-type]
+    assert found.missing == ()
+
+
 def test_a_verdict_is_published_once_per_head_and_again_when_it_changes() -> None:
     gate = approval_gate.Gate(clock=lambda: 100.0)
     client = FakeClient({("POST", f"/repos/{REPO}/check-runs"): {"id": 1}})
@@ -574,6 +585,8 @@ def test_events_wake_the_gate_with_what_they_name_but_not_its_own_check() -> Non
     assert approval_gate.wake(context, {"event": "pull_request", "repo": REPO, "number": 5})
     assert approval_gate.wake(context, {"event": "check_suite", "repo": REPO, "head_sha": HEAD, "number": True})
     assert not approval_gate.wake(context, {"event": "check_suite", "repo": REPO, "head_sha": OTHER})  # its own
+    assert approval_gate.wake(context, {"event": "status", "repo": REPO, "head_sha": OTHER})  # another service's
+    assert approval_gate.wake(context, {"event": "workflow_run", "repo": REPO, "head_sha": OTHER})
     assert approval_gate.wake(context, {"event": "status", "repo": REPO, "head_sha": OTHER, "number": 6})
     assert not approval_gate.wake(context, {"event": "check_run", "repo": REPO, "number": 5})
     assert not approval_gate.wake(context, {"event": "push", "repo": REPO, "number": 5})
@@ -708,6 +721,49 @@ def test_judge_repo_finds_pull_requests_of_commits_and_of_a_sweep(monkeypatch: p
     without_sweep = approval_gate.judge_repo(context, fake, POLICY, REPO, numbers={5}, commits=set(), sweep=False)
     assert asyncio.run(without_sweep) == 1
     assert judged == [5]  # no list of open pull requests is read outside a sweep
+
+
+def test_a_repository_whose_rule_cannot_be_read_loses_its_successes(monkeypatch: pytest.MonkeyPatch) -> None:
+    withdrawn: list[tuple[str, str]] = []
+
+    async def withdraw_repo(client: Any, gate: Any, check: str, *, repo: str, why: str) -> list[int]:
+        withdrawn.append((repo, why))
+        return []
+
+    monkeypatch.setattr(approval_gate, "withdraw_repo", withdraw_repo)
+    context = round_context()
+    meta = {("GET", f"/repos/{REPO}"): {"default_branch": "develop"}}
+    path = f"/repos/{REPO}/contents/{approval_policy.OVERRIDE_PATH}"
+    cases: list[tuple[Any, type[Exception], str]] = [
+        (FakeClient({**meta, ("GET", path): {"content": 1}}), approval_policy.PolicyInvalid, "invalid"),
+        (FakeClient({("GET", f"/repos/{REPO}"): GitHubError("server_error", status=502)}), GitHubError, "server_error"),
+    ]
+    for client, raised, why in cases:
+        with pytest.raises(raised):
+            asyncio.run(
+                approval_gate.judge_repo(context, client, POLICY, REPO, numbers={5}, commits=set(), sweep=False)
+            )
+        assert withdrawn[-1][0] == REPO
+        assert why in withdrawn[-1][1]
+
+
+def test_withdraw_repo_withdraws_every_judged_pull_request_of_the_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+
+    async def withdraw(client: Any, gate: Any, check: str, *, repo: str, number: int, why: str) -> bool:
+        calls.append(number)
+        if number == 2:
+            raise GitHubError("forbidden", status=403)
+        return number == 1
+
+    monkeypatch.setattr(approval_gate, "withdraw", withdraw)
+    gate = approval_gate.Gate()
+    for key in ((REPO.lower(), 1), (REPO.lower(), 2), (REPO.lower(), 3), ("dfxswiss/other", 4)):
+        gate.judged[key] = (HEAD, 0.0)
+    client: Any = FakeClient()
+    found = asyncio.run(approval_gate.withdraw_repo(client, gate, "agent/approval", repo=REPO, why="x"))
+    assert found == [1]
+    assert calls == [1, 2, 3]  # one failed write does not stop the others; another repository is left alone
 
 
 def test_a_round_acts_only_through_an_app_of_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:

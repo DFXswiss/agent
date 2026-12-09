@@ -161,6 +161,7 @@ def test_an_override_narrows_and_keeps_the_rest() -> None:
         ({"bases": {"staging": {"heads": "feature", "reviews": "none", "merge": "agent"}}}, "widens the heads"),
         ({"bases": {"staging": {"heads": ["develop", "x"], "reviews": "none", "merge": "agent"}}}, "widens the heads"),
         ({"bases": {"develop": {"heads": "feature", "reviews": "none", "merge": "agent"}}}, "drops the reviews"),
+        ({"bases": {"develop": {"heads": ["staging"], "reviews": "a38", "merge": "agent"}}}, "lets a base branch"),
         ({"bases": {"main": {"heads": ["staging"], "reviews": "none", "merge": "agent"}}}, "gives the merge"),
         ({"required_checks": []}, "drops a required check"),
         ({"release_held_runs": {"enabled": True, "never": []}}, "widens the release"),
@@ -172,6 +173,15 @@ def test_an_override_out_of_form_or_wider_fails_closed(data: dict[str, Any], mes
     body = data if "schema" in data or not data else {"schema": policy.SCHEMA, **data}
     with pytest.raises(policy.PolicyInvalid, match=message):
         policy.override(CENTRAL, body)
+
+
+def test_an_override_that_leaves_out_bases_keeps_them_no_feature_heads() -> None:
+    feature = {"heads": "feature", "reviews": "a38", "merge": "agent"}
+    only = policy.override(CENTRAL, {"schema": policy.SCHEMA, "bases": {"develop": feature}})
+    assert set(only.bases) == {"develop"}
+    assert not only.head_allowed("develop", "main", same_repo=True)
+    assert not only.head_allowed("develop", "staging", same_repo=True)
+    assert only.head_allowed("develop", "feature-a", same_repo=True)
 
 
 def test_an_override_never_switches_on_a_release_the_center_keeps_off() -> None:

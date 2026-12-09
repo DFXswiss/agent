@@ -146,7 +146,8 @@ approves nothing):
 - `environments` `{dev: true, stg: false, prd: false}`: the feature switch (section 6).
 
 A repository may only narrow its rule in its trusted default branch's `.github/agent-approval.json` (the keys `bases`,
-`required_checks`, `release_held_runs`, `review2_waiver`): fewer bases or heads, reviews where none were asked, a
+`required_checks`, `release_held_runs`, `review2_waiver`): fewer bases or heads (a base branch of the central policy
+stays no feature head, also where the override leaves that base out), reviews where none were asked, a
 person's merge where the agent merged, more checks, no release or more workflows never released, fewer waiver
 accounts; anything wider fails closed, so a change merged by an agent never relaxes the gate. The pull request's own
 head never counts.
@@ -161,15 +162,17 @@ no session can ask for an approval, and a person or session influences it only t
   device and no second executor opens the App's key for it or judges twice (E-62).
 - **When.** Every `pull_request`, `pull_request_review`, `issue_comment`, `check_suite`, `workflow_run` and `status`
   event of the webhook feed (ADR-798 addendum 1) names the pull request or commit to judge; `check_run` events are left
-  out (the suite's event follows them), and so is an event that names only a commit the gate published on in the last
-  minute - the event of its own check run. A burst is judged together after 10 s. A sweep every 10 minutes reads the
+  out (the suite's event follows them), and so is a `check_suite` event that names only a commit the gate published on
+  in the last minute - the suite of its own check run; a `status` or `workflow_run` event always wakes it. A burst is judged together after 10 s. A sweep every 10 minutes reads the
   list of open pull requests of each repository an event named before (one request, `304` while unchanged) and judges
   those whose head it has not judged, or not within an hour, so a lost delivery costs at most 10 minutes for a new head
   and an hour for a changed fact of a known head. Nothing polls while nothing changes.
 - **What** (`evaluate`, a pure function): open and no draft; a base of the policy and a head the release rule allows;
   no other open pull request with the same head commit (a check run belongs to a commit, so a shared head would share
   the verdict); `mergeable` true (unknown is not approved); every check the base branch's rulesets require
-  (`GET /repos/{r}/rules/branches/{b}`) and every `required_checks` of the policy present on the head, and every check
+  (`GET /repos/{r}/rules/branches/{b}`; GitHub also matches its App at the merge) and every `required_checks` of the
+  policy - only as a commit status, since a workflow the pull request adds can name a check run anything - present on
+  the head, and every check
   run and status of the head green - none failed, cancelled, held (`action_required`) or still running, at least one
   exists, and the list was read whole - except `agent/approval` itself; for `reviews: a38` the A38 guard's own rule
   (`agent_cli.a38_review.evaluate_review_gate` with the trusted `pr-guard.json`: Review 1 on the head, Review 2 unless
@@ -182,7 +185,9 @@ no session can ask for an approval, and a person or session influences it only t
   is blocked at once, with no request; the gate judges the new head on its `pull_request` event. A changed verdict on
   the same head (a check turned red, a blocking Review 2) posts a new run, which GitHub's required check follows. When
   a pull request cannot be judged (a read fails), a success the gate published on the last head it knows of it is
-  replaced by a `failure` naming the failed read: an uncertain state never keeps an approval.
+  replaced by a `failure` naming the failed read, and so is every success of a repository whose rule cannot be read
+  (an invalid override, a failed read): an uncertain state keeps no approval wherever the App can still write. Where it
+  cannot (no installation token), the success stays until the next round that can write.
 - **Held runs.** With `release_held_runs` the gate approves the initial `pull_request` runs of the head that GitHub
   holds for a fork (`action_required`, attempt 1) once the base asks no reviews or Review 1 of the head exists
   (ADR-692), never a workflow of `never`, never a run of another commit, never for a shared head. It never dispatches,

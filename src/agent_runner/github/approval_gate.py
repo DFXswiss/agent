@@ -12,8 +12,9 @@ for the environment of the device's hub (`approval_policy.environment_of`).
 
 **When it judges**: the webhook feed (`events.route` hands every `pull_request`, `pull_request_review`,
 `issue_comment`, `check_suite`, `workflow_run` and `status` event to `wake`; `check_run` events are left out, the
-suite's event follows them, and so is a commit's event for `QUIET_S` after the gate published on it, which is the
-event of its own check run) names the pull request or the commit; a slow sweep (`SWEEP_S`) reads the list of open pull
+suite's event follows them, and so is a `check_suite` event that names only a commit the gate published on within
+`QUIET_S`, which is the suite of its own check run - a `status` or `workflow_run` event always wakes it) names the
+pull request or the commit; a slow sweep (`SWEEP_S`) reads the list of open pull
 requests of every repository an event named before and judges those whose head it has not judged, or not within
 `REJUDGE_S`. Nothing polls while nothing changes.
 
@@ -21,7 +22,9 @@ requests of every repository an event named before and judges those whose head i
 of the policy and its head may target it (the release rule `develop` -> `staging` -> `main`, a listed head only from
 the repository itself, never a fork's branch of that name); no other open pull request has the same head commit (a
 check run belongs to a commit, so a shared head would share the verdict); GitHub reports no conflict (`mergeable`
-true); every check the base branch's rulesets require and every `required_checks` of the policy is present on the head,
+true); every check the base branch's rulesets require (as check run or status; GitHub matches its App at the merge)
+and every `required_checks` of the policy (only as a commit status, which a workflow of the pull request cannot post
+under another App's name the way it can name a check run) is present on the head,
 and every check run and status of the head is green - none failed, cancelled, held or still running, at least one
 exists, and the list was read whole - leaving out the gate's own check; and, where the base asks for `a38` reviews,
 the A38 guard's own review rule (`agent_cli.a38_review.evaluate_review_gate`: Review 1 on the head, Review 2 unless the
@@ -34,7 +37,9 @@ never a pass.
 push takes the approval away at once, without any request. A verdict that changes on the same head (a check turned
 red, a blocking Review 2) publishes a new run, which replaces the old one in GitHub's required checks. When a
 judgment cannot be made (a read fails), a success the gate published on the last head it knows of that pull request is
-withdrawn (`withdraw`: a `failure` naming the failed read).
+withdrawn (`withdraw`: a `failure` naming the failed read), and for every pull request of a repository whose rule
+cannot be read (`withdraw_repo`). Only where the App cannot write at all (no token) does a success stay until the
+next round that can.
 
 **Held CI runs** (`release`): with `release_held_runs` (off in the shipped policy until the guards stop approving,
 ADR-871 section 8) the gate approves the initial `pull_request` runs of the head that GitHub holds for a fork
@@ -332,9 +337,17 @@ async def read_facts(
         [run["name"] for run in runs if run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS]
         + [status["context"] for status in statuses if status["state"] in ("failure", "error")]
     )
-    present = {run["name"] for run in runs} | {status["context"] for status in statuses}
-    required = (*await required_of(client, repo, base_ref, check_name), *rule.checks_for(base_ref))
-    missing = tuple(dict.fromkeys(name for name in required if name not in present))
+    # a ruleset's check is also matched by GitHub with its App at the merge; the policy's (the A38 guard's report) only
+    # here, so only a commit status counts for it - a check run of a workflow the pull request adds could bear its name
+    contexts = {status["context"] for status in statuses}
+    present = {run["name"] for run in runs} | contexts
+    ruleset = await required_of(client, repo, base_ref, check_name)
+    missing = tuple(
+        dict.fromkeys(
+            [name for name in ruleset if name not in present]
+            + [name for name in rule.checks_for(base_ref) if name not in contexts]
+        )
+    )
     sharing = await _open_numbers(client, f"/repos/{repo}/commits/{head_sha}/pulls")
     reasons: tuple[str, ...] = ()
     waiver = False
@@ -423,8 +436,9 @@ def wake(context: Any, item: Mapping[str, Any]) -> bool:
     if found[1] is None and found[2] is None:
         return False
     gate = gate_for(context)
-    if found[1] is None and gate.quiet.get((repo.lower(), str(found[2])), 0.0) > gate.clock():
-        return False  # the event of the gate's own check run
+    own = event == "check_suite" and found[1] is None
+    if own and gate.quiet.get((repo.lower(), str(found[2])), 0.0) > gate.clock():
+        return False  # the suite event of the gate's own check run; a status or workflow run always wakes
     gate.wanted.add(found)
     _keep(gate.known, repo.lower(), None)
     gate.wake.set()
@@ -472,6 +486,21 @@ async def withdraw(client: GitHubClient, gate: Gate, check_name: str, *, repo: s
     return await publish(client, gate, check_name, decision, facts)
 
 
+async def withdraw_repo(client: GitHubClient, gate: Gate, check_name: str, *, repo: str, why: str) -> list[int]:
+    """When a repository's rule cannot be read: `withdraw` for every pull request of it the gate judged; the numbers
+    whose success was withdrawn. A failure to write one is logged by the caller's round, the others still go."""
+    withdrawn: list[int] = []
+    for owner, number in list(gate.judged):
+        if owner != repo.lower():
+            continue
+        try:
+            if await withdraw(client, gate, check_name, repo=repo, number=number, why=why):
+                withdrawn.append(number)
+        except GitHubError:
+            continue
+    return withdrawn
+
+
 async def release(client: GitHubClient, gate: Gate, rule: approval_policy.Rule, facts: Facts) -> list[int]:
     """Approve the held initial `pull_request` runs of the head (module docstring); the run IDs approved."""
     runs = await client.items(
@@ -496,7 +525,13 @@ async def release(client: GitHubClient, gate: Gate, rule: approval_policy.Rule, 
 
 
 async def judge(
-    client: GitHubClient, gate: Gate, policy: approval_policy.Policy, rule: approval_policy.Rule, *, repo: str, number: int
+    client: GitHubClient,
+    gate: Gate,
+    policy: approval_policy.Policy,
+    rule: approval_policy.Rule,
+    *,
+    repo: str,
+    number: int,
 ) -> Decision:
     """Read, judge, release held runs and publish for one pull request."""
     facts = await read_facts(client, rule, repo, number, policy.check_name)
@@ -620,11 +655,18 @@ async def judge_repo(
     `_swept` chooses; the number judged. A pull request that cannot be judged loses a success of its last head
     (`withdraw`)."""
     gate = gate_for(context)
-    rule = await rule_of(client, policy, repo)
+    try:
+        rule = await rule_of(client, policy, repo)
+    except (GitHubError, approval_policy.PolicyInvalid) as error:
+        why = error.kind if isinstance(error, GitHubError) else "the repository's override is invalid"
+        await withdraw_repo(client, gate, policy.check_name, repo=repo, why=why)
+        raise
     targets = set(numbers)
     for sha in sorted(commits):
         known = gate.heads.get((repo.lower(), sha))
-        targets |= {known} if known is not None else set(await _open_numbers(client, f"/repos/{repo}/commits/{sha}/pulls"))
+        targets |= (
+            {known} if known is not None else set(await _open_numbers(client, f"/repos/{repo}/commits/{sha}/pulls"))
+        )
     if sweep:
         targets |= await _swept(client, gate, repo)
     judged = 0

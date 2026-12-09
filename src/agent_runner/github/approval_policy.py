@@ -74,18 +74,20 @@ class Rule:
     never_release: frozenset[str]
     waiver_prefix: str
     waiver_accounts: frozenset[int]
+    branches: frozenset[str] = frozenset()
+    """The base branches of the central policy: never a feature head, also where an override left a base out."""
 
     def base(self, name: str) -> BaseRule | None:
         return self.bases.get(name)
 
     def head_allowed(self, base: str, head: str, *, same_repo: bool) -> bool:
         """Whether a pull request from `head` into `base` follows the release rule: a listed head only from the
-        repository itself."""
+        repository itself, a feature head never a base branch of the central policy."""
         found = self.bases.get(base)
         if found is None:
             return False
         if found.heads is None:
-            return head not in self.bases
+            return head not in self.bases and head not in self.branches
         return same_repo and head in found.heads
 
     def checks_for(self, base: str) -> tuple[str, ...]:
@@ -179,7 +181,8 @@ def _rule(data: Mapping[str, Any]) -> Rule:
     held, never = _held(data["release_held_runs"])
     prefix, accounts = _waiver(data["review2_waiver"])
     checks = _strings(data["required_checks"], CHECK_RE, "required_checks", empty=True)
-    return Rule(_bases(data["bases"]), checks, held, never, prefix, accounts)
+    bases = _bases(data["bases"])
+    return Rule(bases, checks, held, never, prefix, accounts, frozenset(bases))
 
 
 def parse(data: Any) -> Policy:
@@ -209,9 +212,11 @@ def load(path: Path = PATH) -> Policy:
     return parse(data)
 
 
-def _narrower_base(name: str, central: BaseRule, found: BaseRule) -> None:
+def _narrower_base(name: str, central: BaseRule, found: BaseRule, branches: frozenset[str]) -> None:
     if central.heads is not None and (found.heads is None or not set(found.heads) <= set(central.heads)):
         raise PolicyInvalid(f"override widens the heads of {name}")
+    if central.heads is None and found.heads is not None and set(found.heads) & branches:
+        raise PolicyInvalid(f"override lets a base branch into {name}")
     if central.reviews == "a38" and found.reviews != "a38":
         raise PolicyInvalid(f"override drops the reviews of {name}")
     if central.merge == "human" and found.merge != "human":
@@ -232,7 +237,7 @@ def override(rule: Rule, data: Any) -> Rule:
             central = rule.bases.get(name)
             if central is None:
                 raise PolicyInvalid(f"override adds the base {name}")
-            _narrower_base(name, central, found)
+            _narrower_base(name, central, found, rule.branches)
     checks = rule.required_checks
     if "required_checks" in entry:
         checks = _strings(entry["required_checks"], CHECK_RE, "required_checks", empty=True)
@@ -248,7 +253,7 @@ def override(rule: Rule, data: Any) -> Rule:
         prefix, accounts = _waiver(entry["review2_waiver"])
         if prefix != rule.waiver_prefix or not accounts <= rule.waiver_accounts:
             raise PolicyInvalid("override widens the Review 2 waiver")
-    return Rule(bases, checks, held, never, prefix, accounts)
+    return Rule(bases, checks, held, never, prefix, accounts, rule.branches)
 
 
 def environment_of(hub_url: str | None) -> str | None:
