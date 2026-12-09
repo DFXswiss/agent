@@ -79,6 +79,12 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "telegram_counter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "ADR-706: a counter of refused updates or blocked messages of a Telegram bot; the bound of the integer columns refused and blocked of hub.telegram_bot_use; the device stops its counters there (COUNTER_MAX of the runner's and of the hub's telegram store)"
+    },
     "epoch": {
       "type": "integer",
       "minimum": 1,
@@ -792,7 +798,8 @@
         "dfx_debug",
         "personal_rules",
         "kas",
-        "cloudflare_pages"
+        "cloudflare_pages",
+        "telegram_bot"
       ]
     },
     "request_kind": {
@@ -806,7 +813,8 @@
         "vnc.open",
         "mac.restore",
         "process.profile",
-        "terminal.attach"
+        "terminal.attach",
+        "telegram.link"
       ]
     },
     "request_state": {
@@ -1037,9 +1045,11 @@
                 "not_requested",
                 "orchestrator",
                 "device_short",
-                "exists"
+                "exists",
+                "bot_in_use",
+                "record_outdated"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706)"
             }
           },
           "additionalProperties": false

@@ -438,6 +438,31 @@ TABLES = {
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
     # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
     "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
+    # the Telegram bridge of the hosted orchestrator: IDs, offsets, states and counters only (0077_telegram)
+    "telegram_poll": [
+        "owner_id",
+        "session_id",
+        "session_created_at",
+        "record_version",
+        "record_id",
+        "bot_id",
+        "update_offset",
+        "state",
+        "refused",
+        "blocked",
+        "reported_state",
+        "reported_refused",
+        "reported_blocked",
+        "retired",
+        "served",
+        "confirmed_version",
+        "linked_version",
+        "linked_record",
+        "updated_at",
+    ],
+    "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "owed", "updated_at"],
+    "telegram_out": ["session_id", "message_id", "chat_id", "state", "parts_sent", "attempts", "next_at", "updated_at"],
+    "telegram_notice": ["owner_id", "user_id", "sent_at"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)

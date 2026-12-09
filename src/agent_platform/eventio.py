@@ -99,18 +99,20 @@ def seal(
     body: object,
     *,
     ts: str | None = None,
+    event_id: str | None = None,
     **extra: str,
 ) -> dict[str, object]:
     """A user event of `kind` for `scope` = (scope kind, scope id) under its current epoch, `lh` the verified head,
-    signed at `ts` (default now); `rotation_pending` while the scope's rotation is owed (`orgs.seal_epoch`),
-    `epoch_stale` without the key."""
+    signed at `ts` (default now) with the ID `event_id` (default a new one; a given ID makes the hub refuse a second,
+    different event with it as `409 event_conflict`); `rotation_pending` while the scope's rotation is owed
+    (`orgs.seal_epoch`), `epoch_stale` without the key."""
     log = account.org_log(org)
     epoch = seal_epoch(log.state, *scope)
     key = account.keys(org).get((*scope, epoch))
     if key is None:
         raise PlatformError("hub_refused", reason="epoch_stale")
     header = new_header(
-        id=uuid7(),
+        id=uuid7() if event_id is None else event_id,
         org=org,
         scope=scope[0],
         scope_id=scope[1],

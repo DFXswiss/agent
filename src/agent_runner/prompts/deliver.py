@@ -96,7 +96,7 @@ import asyncio
 import contextlib
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -234,8 +234,9 @@ class Deliverer:
         self.trigger = asyncio.Event()
         self.locks: dict[str, asyncio.Lock] = {}
         self.wanted: dict[str, int] = {}
-        """Sessions whose `advance` waits for the lock, with the number of waiting calls: the branch keeper gives way to
-        them (review of HOT-43)."""
+        """Sessions a prompt waits for the lock of (`wanting`: `advance`, the Telegram bridge's resume), with the number
+        of waiting calls: the branch keeper gives way to them (review of HOT-43), as every other reader of `wanted`
+        does (the GitHub watch, the moved-target merge, the mode drivers)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -257,11 +258,17 @@ class Deliverer:
     def line(self, text: str) -> None:
         self.env.log(f"runner.prompts {text}")
 
-    def _backoff(self, session_id: str) -> None:
+    def backoff(self, session_id: str) -> None:
+        """The session's next resume or hand-over waits (`not_before`), twice as long as the last time; also after a
+        resume of the Telegram bridge that answered `retry` (`telegram.inbound`)."""
         delay = self.delays.get(session_id, BACKOFF_MIN_S / 2) * 2
         delay = min(max(delay, BACKOFF_MIN_S), BACKOFF_MAX_S)
         self.delays[session_id] = delay
         self.not_before[session_id] = self.env.clock() + delay
+
+    def backing_off(self, session_id: str) -> bool:
+        """The session waits for its backoff (`backoff`): nothing resumes it or hands it a prompt yet."""
+        return self.env.clock() < self.not_before.get(session_id, 0.0)
 
     def _settled(self, session_id: str) -> None:
         self.delays.pop(session_id, None)
@@ -524,7 +531,12 @@ class Deliverer:
                         # withdrawn meanwhile (a concurrent reconcile): never handed over
                         continue
                     line = await speaker.for_prompt(
-                        conn, self.env.storage_key, head.event_id, text, via_agent=head.via_agent
+                        conn,
+                        self.env.storage_key,
+                        head.event_id,
+                        text,
+                        via_agent=head.via_agent,
+                        channel=opened.channel,
                     )
                 self.line(f"first_prompt session_id={session.id} event_id={head.event_id}")
                 return InitialPrompt(prompt_id=head.event_id, text=text, speaker=line)
@@ -548,19 +560,9 @@ class Deliverer:
 
     async def advance(self, session_id: str) -> None:
         """Hand the session's next prompt to the guest when its state allows it (see the module docstring)."""
-        if self.env.clock() < self.not_before.get(session_id, 0.0):
+        if self.backing_off(session_id):
             return
-        lock = self.lock(session_id)
-        # a holder of the lock (the branch keeper) stops at its next safe point; counted, so a second `advance` waiting
-        # for the same session keeps it wanted after the first took the lock
-        self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
-        try:
-            await lock.acquire()
-        finally:
-            self.wanted[session_id] -= 1
-            if self.wanted[session_id] <= 0:
-                del self.wanted[session_id]
-        try:
+        async with self.wanting(session_id):
             while True:
                 async with self.env.transaction() as conn:
                     session = await records.get(conn, session_id)
@@ -569,6 +571,22 @@ class Deliverer:
                     return
                 if not await self._head(session, rows[0]):
                     return
+
+    @contextlib.asynccontextmanager
+    async def wanting(self, session_id: str) -> AsyncIterator[None]:
+        """Hold the session's lock for a prompt that waits for it (`advance`, the Telegram bridge's resume,
+        `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the branch keeper) stops at
+        its next safe point; counted, so a second waiter keeps the session wanted after the first took the lock."""
+        lock = self.lock(session_id)
+        self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
+        try:
+            await lock.acquire()
+        finally:
+            self.wanted[session_id] -= 1
+            if self.wanted[session_id] <= 0:
+                del self.wanted[session_id]
+        try:
+            yield
         finally:
             lock.release()
 
@@ -651,7 +669,7 @@ class Deliverer:
         if outcome != RESUMED:
             # `retry`: backoff; `ended`: stopped meanwhile; a failure reason: the session failed
             if outcome == "retry":
-                self._backoff(session.id)
+                self.backoff(session.id)
             return
         async with self.env.transaction() as conn:
             resumed = await records.get(conn, session.id)
@@ -686,7 +704,9 @@ class Deliverer:
                 attempt=True,
                 session_id=session.id,
             )
-            line = await speaker.for_prompt(conn, env.storage_key, head.event_id, opened.text, via_agent=head.via_agent)
+            line = await speaker.for_prompt(
+                conn, env.storage_key, head.event_id, opened.text, via_agent=head.via_agent, channel=opened.channel
+            )
         if not handed:
             # the row ended meanwhile (accepted, refused, withdrawn): never silent, the log names it
             self.line(f"not_handed session_id={session.id} event_id={head.event_id}")
@@ -694,7 +714,7 @@ class Deliverer:
         row = await vm_running(env, session)
         if row is None:
             self.line(f"vm_not_running session_id={session.id}")
-            self._backoff(session.id)
+            self.backoff(session.id)
             return
         if not await self._hand_over(session, head, row, opened, line):
             return
@@ -731,7 +751,7 @@ class Deliverer:
             return False
         except (GuestError, RunnerError) as exc:
             self.line(f"send_retry session_id={session.id} event_id={head.event_id} code={exc.code}")
-            self._backoff(session.id)
+            self.backoff(session.id)
             return False
         return True
 
@@ -803,7 +823,7 @@ class Deliverer:
                 await queue.set_state(conn, event_id, "typed", expected=("registered",), session_id=sid)
             elif error == "not_found":
                 await queue.set_state(conn, event_id, "pending", expected=("registered",), session_id=sid)
-                self._backoff(sid)
+                self.backoff(sid)
             else:
                 await self._refuse(conn, session, event_id, GUEST_REFUSED, ("registered",))
         self.line(f"guest_refused session_id={session.id} event_id={head.event_id} error={error}")

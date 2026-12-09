@@ -2,8 +2,12 @@
 // event, named from the org's verified `member.profile`; a person of DFX support as "Support <Name>", ADR-096), plain
 // text with its bare URLs as links (`LinkedText`, never Markdown), `CLIP_CHARS` characters at a time (HOT-05). A prompt the queue of the task names as withdrawn is marked
 // "Withdrawn", "Being withdrawn" or "Could not be withdrawn" (it had already reached the AI; ADR-083 section 3). The
-// files and images of the prompt follow the bubble (ADR-109, `attachments/PromptAttachments.tsx`).
+// files and images of the prompt follow the bubble (ADR-109, `attachments/PromptAttachments.tsx`). A prompt an agent
+// signed whose body names the channel `telegram` (a Telegram text of the hosted orchestrator; `core/chat/channel.ts`)
+// is marked "via Telegram" next to its author.
 import '../../core/i18n/lazy/queue';
+import '../../core/i18n/lazy/channel';
+import { promptChannel } from '../../core/chat/channel';
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { selectWithdrawal } from '../../core/store/slices/queue';
@@ -35,11 +39,12 @@ export function useAuthorName(author: string | null): string {
 }
 
 export function Prompt({ item }: ChatItemProps) {
-  const { at, author, body, eventId, seq } = item as TimelineItem;
+  const { at, author, authorKind, body, eventId, seq } = item as TimelineItem;
   const { app } = useAppEnv();
   const { t } = useI18n();
   const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
   const name = useAuthorName(author);
+  const channel = promptChannel(body, authorKind);
   const { shown, more } = useClipped(isRecord(body) && typeof body.text === 'string' ? body.text : '', {
     controls: 'chat',
   });
@@ -50,7 +55,16 @@ export function Prompt({ item }: ChatItemProps) {
       data-withdrawal={withdrawal ?? undefined}
     >
       <span className="text-xs text-gray-600">
-        <span data-testid="chat.prompt.author">{name}</span> <EventTime at={at} />
+        <span data-testid="chat.prompt.author">{name}</span>
+        {channel !== null && (
+          <>
+            {' '}
+            <span className="rounded bg-gray-100 px-1" data-testid="chat.prompt.channel" data-channel={channel}>
+              {t(`channel.via.${channel}`)}
+            </span>
+          </>
+        )}{' '}
+        <EventTime at={at} />
       </span>
       <p className="whitespace-pre-wrap break-words rounded-lg bg-blue-50 px-3 py-2" data-testid="chat.prompt.text">
         <LinkedText text={shown} />

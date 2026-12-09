@@ -319,11 +319,13 @@ function eventRule(header: F.Fields, author: Principal): KindRule {
   return found;
 }
 
-/** A checked event: its header, the matrix row and the author's key at `lh`. */
+/** A checked event: its header, the matrix row, the author's key at `lh` and the author's verified kind there (`user`,
+ *  `agent`, `device` or `support`: a prompt an agent signed is the only one the chat marks with its channel). */
 export interface CheckedEvent {
   readonly header: F.Fields;
   readonly rule: KindRule;
   readonly authorSig: string;
+  readonly authorKind: string;
 }
 
 /** Reader options: the device the header's session runs on (E7, when known), the excluded platform devices and the
@@ -351,7 +353,7 @@ export async function checkEvent(event: unknown, log: VerifiedLog, options: Read
   if (found.right === DEVICE_ASSIGNED_WG_SESSION && sessionDevice !== null && sessionDevice !== header.author) {
     fail('author_not_writer');
   }
-  return { header, rule: found, authorSig: author.sig };
+  return { header, rule: found, authorSig: author.sig, authorKind: author.kind };
 }
 
 /** Reader checks, then decryption with the scope key of the header's epoch (the reader's full path, 5.12). */
