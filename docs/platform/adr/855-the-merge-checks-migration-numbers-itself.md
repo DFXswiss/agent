@@ -1,0 +1,86 @@
+# ADR-855: The platform's merge checks the migration numbers itself, with or without CI
+
+Status: Accepted (2026-12-09; task c92f3ca0 of the owner's instruction after the two duplicates of the day). Amends
+[ADR-386](386-migration-numbers-of-parallel-pull-requests.md) §1: the refusal at the merge that §1 decided is now
+also made by `github.merge`, not only by a required status. Section 3 waits for decision D-855-1 of the owner.
+
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: Since the owner's decision of 2026-12-09, 12:10 CET, pull requests that passed their review are merged into develop while CI does not run, and with it no check of the migration numbers; within three hours develop got hub 0100 twice and hub 0101 twice. `github.merge`, the operation every task and orchestrator merges with, now assesses the pull request against the current tip of its base right before it merges and refuses a merge that would leave a number twice, a gap or a changed base migration, with the number to take. Merges on GitHub's own page stay guarded only by the required status `agent/migrations` of ADR-386 §1, which the owner sets.
+
+## Context
+
+- 2026-12-09: hub `0100_github_webhooks` (fd45be0) and `0100_session_model_binding` (9d0dfe7), then hub
+  `0101_session_model_binding` (1484310) and `0101_github_delivery_sealed` (8d09e2e) reached develop. A hub of that
+  state refuses to start (`migration_invalid`) or, after a repair, applies migrations in another order than its
+  database did.
+- The check exists since ADR-386 §2 (`migration_numbers.assess`), but only as the commit status `agent/migrations`,
+  posted by the CI controller per poll, and in the static job (`scripts/check_migrations.py`) on the merge result of a
+  push. Neither stopped the merges of the day: the static job does not run while CI is held, and the status stops a
+  merge only as a required check that is posted. `github.merge` read the
+  pull request, the workgroup's criteria and, where configured, the checks - never the migrations.
+- A status computed before another merge stays green after it (ADR-386 §1, the three minutes between #320 and #370):
+  only a check at the moment of the merge sees the base the merge lands on.
+
+## Decision
+
+### 1. `github.merge` checks the migrations at the merge
+
+On a base that declares series (`.agent/migrations.json`, read from the base), `github.merge` assesses the pull
+request's files (GitHub's `pulls/{n}/files`, merge base to head) against the file names of each series directory on
+the **current tip** of the base, with the same function as the status (`migration_numbers.assess`):
+
+- in the pre-check, and again in the executor right before `PUT …/pulls/{n}/merge`, so a number another merge took
+  after the pre-check is not missed;
+- any finding (`taken`, `duplicate`, `gap`, `name`, `changed`, `requires`) refuses the merge with `merge_outdated` and a
+  message that names up to three findings with the number or ID to take and the fix ("rename 0101_x.sql to
+  0103_x.sql"; `github.merge_base`, rename only the branch's own new migrations, commit with `merge: true`, push, merge
+  the new head) - `migration_numbers.merge_refusal`;
+- a repair of a duplicate on the base (ADR-504 §7) passes as it passes the status;
+- it holds whether or not any CI runs and whatever the workgroup's merge criteria say. No new error code: the head is
+  outdated against its base, which `merge_outdated` already tells sessions and auto-merge (ADR-695).
+
+A base without a declaration, a pull request that touches no series directory, and a declaration that does not fit
+check nothing: the static check of the base reports a broken declaration, and refusing here would also refuse the
+merge of its fix.
+
+Permissions (ADR-681 §2): the declaration and the directories are `contents`, which every merge token holds; the pull
+request's files need `pull_requests: read`. A company account's App token gets it only for a declaring base and only
+when no gate reads it already (`merge.MIGRATION_READS`), so a repository without series is merged with exactly the
+permissions as before.
+
+What remains: GitHub has no merge call that is conditional on the base's tip. Between the executor's read and the
+merge call (one request) a merge by another path can still land; a second platform merge in that moment is checked
+against the base it reads. The window shrinks from the time between two polls of the status to the time of one
+request.
+
+### 2. Merges on GitHub's page
+
+`github.merge` guards only merges through the platform. A merge on GitHub's page is guarded only by a required check.
+The fast one exists: `agent/migrations` (ADR-386 §2) is a commit status of the CI controller, computed from names
+without a VM and without a GitHub Actions runner, so it never waits in the queue of the Actions runs. A GitHub Actions
+job (for example `check_migrations.py` on `refs/pull/<n>/merge`, or a `merge_group` run of a merge queue) would wait in
+that queue and was therefore not chosen.
+
+For it to guard, three things are needed that no pull request can do:
+
+1. the CI controller posts it for this repository again (on 2026-12-09 the head of this pull request carried no
+   `agent/migrations` status);
+2. `agent/migrations` is a required status check of `develop` (a setting of the repository);
+3. "Require branches to be up to date before merging", or the controller's poll after every push to develop: without
+   either, a status computed before another merge stays green for up to one poll.
+
+### 3. Open decision D-855-1
+
+Whether `agent/migrations` becomes a required check of `develop`, with or without "up to date before merging" (which
+makes every open pull request merge develop in after each merge), is the owner's decision. Until it is taken, merges on
+GitHub's page are checked only after the fact, by the static job on the push to develop.
+
+## Consequences
+
+- A task, an orchestrator or auto-merge can no longer merge a pull request whose migration number develop already has,
+  that doubles one, leaves a gap or changes a merged migration; the refusal names the number to take.
+- A declaring base costs a merge two to four more `GET`s (declaration, the pull request's files, one listing per
+  series; through the response cache, ADR-370) and, for a company account's App without a gate that reads the pull
+  request, one more token.
+- The duplicates already on develop (hub 0100, 0101) are not repaired by this change: that is a repair of ADR-504 §7.

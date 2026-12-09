@@ -29,7 +29,9 @@ base to the head) against the file names of each directory on the base:
   `duplicate` (another new file of the pull request has it) or `gap` (a number would be skipped), with the number it
   has to take (`free`).
 
-Any finding blocks the merge (`Assessment.blocked`). `overlaps` names the other open pull requests on the same base
+Any finding blocks the merge (`Assessment.blocked`): `github.merge` assesses the pull request against the current tip
+of its base in its pre-check and again right before it merges, and refuses with `merge_refusal` (ADR-855), whether or
+not any CI runs. `overlaps` names the other open pull requests on the same base
 whose new migrations take a number this one takes too: a hint, since only one of them can be merged first and the
 other then has to take the next number.
 
@@ -683,6 +685,50 @@ def describe(assessment: Assessment, found: Sequence[Overlap], base_ref: str) ->
     if any(item.version >= FIRST_ID for item in found):
         return "success", _clip(f"{taken} free; also added by {others}: the lowest number keeps it{late}")
     return "success", _clip(f"{taken} free; also taken by {others}: whoever merges second renumbers")
+
+
+MERGE_LISTED = 3
+"""Findings the refusal of `github.merge` (`merge_refusal`) names at most."""
+MERGE_MESSAGE_MAX = 1024
+"""The longest error message an operation answer carries (`operations.extensions.message_text`)."""
+MERGE_FIX = (
+    "Bring the base in with github.merge_base, rename only the branch's own new migrations to the next free numbers"
+    " (and the references to them), commit with merge: true, push, and merge the new head."
+)
+
+
+def _ascii(text: str) -> str:
+    """`text` with every character that is not printable ASCII replaced by `?` (an answer's message is ASCII)."""
+    return "".join(char if " " <= char <= "~" else "?" for char in text)
+
+
+def _merge_finding(item: Finding, base_ref: str, ids: bool) -> str:
+    reason = f"{item.series} {_reason(item, base_ref, ids)}"
+    if item.free is None:
+        return reason
+    free = version_text(item.free)
+    match = ANY_FILE_RE.fullmatch(item.file)
+    if match is None:
+        return f"{reason}; the next free {'ID' if ids else 'number'} is {free}"
+    return f"{reason}; rename {item.file} to {free}_{match['name']}.sql"
+
+
+def merge_refusal(assessment: Assessment, base_ref: str) -> str | None:
+    """The message `github.merge` refuses with when merging the pull request into the current `base_ref` would leave
+    a migration version twice, a gap or another finding of `assess` (ADR-855); None when nothing blocks. It names at
+    most `MERGE_LISTED` findings with the number or ID to take, and the way to fix them; printable ASCII of at most
+    `MERGE_MESSAGE_MAX` characters."""
+    if not assessment.blocked:
+        return None
+    listed = assessment.findings[:MERGE_LISTED]
+    parts = "; ".join(_merge_finding(item, base_ref, item.series in assessment.ids) for item in listed)
+    rest = len(assessment.findings) - len(listed)
+    more = f" (+{rest} more)" if rest else ""
+    head = f"This merge would break the migration series of {base_ref}: "
+    tail = f"{more}. {MERGE_FIX}"
+    room = MERGE_MESSAGE_MAX - len(head) - len(tail)
+    named = parts if len(parts) <= room else parts[: room - 3] + "..."
+    return _ascii(head + named + tail)
 
 
 def body_of(assessment: Assessment, found: Sequence[Overlap]) -> dict[str, Any]:

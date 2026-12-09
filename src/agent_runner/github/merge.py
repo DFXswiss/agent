@@ -25,7 +25,11 @@
   `agent/<name>` that the app "agent CI" created `success` under the digest of that file (`green_of`; statuses of any
   other account or of an earlier definition do not count, and a device that names no app refuses; the aggregate
   `agent/ci` of the app `success` under that digest stands for all of them, `AGGREGATE`), `rights_denied`
-  otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not
+  otherwise, whatever the workgroup's criteria say. On a base that declares migration series (`.agent/migrations.json`)
+  the pull request's migrations are checked against the current tip of the base, in the pre-check and again right
+  before the merge call (`migration_refusal`, ADR-855): a number the base took meanwhile, a number twice, a gap or a
+  changed base migration is `merge_outdated` with the number to take - also while no CI runs. GitHub's refusals are
+  passed on: `405` (not
   mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's
   message, `409` (the head moved) `merge_outdated`. A company account's GitHub App merges a pull request whose changes
   reach below `.github/workflows/` with a token that holds `workflows: write` (`_app_widens`, `ops.widened_client`,
@@ -44,7 +48,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner.github import access, app, events, ops, push
+from agent_runner.github import access, app, events, migration_numbers, ops, push
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
 from agent_runner.operations import drain
 from agent_runner.operations import settings as workgroup_settings
@@ -475,12 +479,60 @@ def gate_reads(settings: WorkgroupSettings, gate: Gate | None) -> frozenset[str]
     return frozenset(found)
 
 
+MIGRATION_READS = frozenset({"pull_requests"})
+"""What the migration check reads beyond the operation's own permissions: the pull request's files (`pulls/{n}/files`);
+the base's declaration and directories are `contents`, which every merge token holds."""
+
+
+async def _assessed(github: GitHubClient, repo: str, number: int, base_ref: str, series: Any) -> str | None:
+    """The refusal of the migration check (`migration_numbers.merge_refusal`) for the series the base declares."""
+    reader = migration_numbers.Reader(github, declared={(repo.lower(), base_ref): series})
+    found = await reader.inputs(repo, number, base_ref)
+    if not found:  # the pull request touches no migration directory
+        return None
+    assessment = migration_numbers.assess(
+        found.series, found.base, found.changes, requires=found.requires, released=found.released
+    )
+    return migration_numbers.merge_refusal(assessment, base_ref)
+
+
+async def migration_refusal(
+    github: GitHubClient,
+    opener: Callable[[], contextlib.AbstractAsyncContextManager[GitHubClient]],
+    *,
+    repo: str,
+    number: int,
+    base_ref: str,
+    reads: frozenset[str],
+) -> str | None:
+    """The migration check of the merge (ADR-855): the pull request's new and changed migrations against the file names
+    of each series directory on the current tip of `base_ref` (`migration_numbers.assess`, the check of the status
+    `agent/migrations`), read at the merge, so it holds whether or not any CI ran. A base that declares no series, or a
+    declaration that does not fit (the static check of the base reports that one; refusing here would also refuse its
+    fix), checks nothing. `github` reads the declaration; the pull request's files need `MIGRATION_READS`, which a
+    company account's App token holds only when the gates already read them (`reads`), else `opener` opens a client
+    that does (minted only for a declaring base)."""
+    try:
+        series = await migration_numbers.read_series(github, repo, base_ref)
+    except migration_numbers.SeriesError:
+        return None
+    if not series:
+        return None
+    if reads >= MIGRATION_READS:
+        return await _assessed(github, repo, number, base_ref, series)
+    with app.reading(*reads, *MIGRATION_READS):
+        async with opener() as reader:
+            return await _assessed(reader, repo, number, base_ref, series)
+
+
 async def merge_check(request: PrecheckRequest) -> PrecheckResult:
-    gate = gate_of(request.context, str(request.params["repo"]))
-    with app.reading(*gate_reads(request.settings, gate)):
+    repo, number = str(request.params["repo"]), int(request.params["number"])
+    gate = gate_of(request.context, repo)
+    reads = gate_reads(request.settings, gate)
+    with app.reading(*reads):
         async with access.client(request) as github:
             try:
-                await _decide(
+                base_ref = await _decide(
                     github,
                     pool=request.context.pool,
                     session=request.session,
@@ -489,10 +541,15 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     failure=CheckFailed,
                     gate=gate,
                 )
+                refused = await migration_refusal(
+                    github, lambda: access.client(request), repo=repo, number=number, base_ref=base_ref, reads=reads
+                )
             except GitHubError as error:
                 if error.kind == "not_found":
                     raise CheckFailed("not_found", message="The pull request does not exist.") from None
                 raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
+    if refused is not None:
+        raise CheckFailed("merge_outdated", message=refused)
     return PrecheckResult()
 
 
@@ -518,7 +575,7 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         if reads:
             stack.enter_context(app.reading(*reads))
             reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
-        await _decide(
+        base_ref = await _decide(
             reader,
             pool=ctx.context.pool,
             session=ctx.session,
@@ -527,6 +584,16 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             failure=OperationFailed,
             gate=gate,
         )
+        refused = await migration_refusal(
+            reader,
+            lambda: ops.data_client(ctx.context, ctx.operation, ctx.data),
+            repo=str(ctx.params["repo"]),
+            number=int(ctx.params["number"]),
+            base_ref=base_ref,
+            reads=reads,
+        )
+    if refused is not None:  # the base took a number since the pre-check (another merge): refused right before ours
+        raise OperationFailed("merge_outdated", message=refused)
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     body = {"sha": str(ctx.params["head_sha"]).lower(), "merge_method": str(ctx.params.get("method", "merge"))}
     path = f"/repos/{repo}/pulls/{number}/merge"
