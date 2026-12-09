@@ -1782,7 +1782,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
   `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
   [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
-  Requests dieses Repositories.
+  Requests dieses Repositories; seit 2026-12-08
+  [ADR-823](adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) (Anordnung des Owners): die aufwendigen
+  Prüfungen starten mit dem Label `CI` (gesetzt, sobald das mängelfreie Review 1 vorliegt) oder mit „Ready for review“,
+  ein angehaltener Lauf überspringt sie statt sie fehlschlagen zu lassen, Lint und Typprüfung laufen bei jedem Push.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
