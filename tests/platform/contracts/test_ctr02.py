@@ -826,7 +826,12 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     # ADR-094 section 4 (contracts/changes/KOR-51.md)
     "github.list_reviews": ("repo number github_identity", "number head_sha reviews verdicts truncated", "", None),
-    "github.get_checks": ("repo ref github_identity", "sha state check_runs statuses truncated", "", None),
+    "github.get_checks": (
+        "repo ref github_identity wait_seconds",  # ADR-798 addendum 1: wait for the checks to finish
+        "sha state check_runs statuses truncated waited_seconds wait_ended",
+        "",
+        None,
+    ),
     "review.verdict": (
         "repo number head_sha outcome summary evidence",
         "verdict_id repo number head_sha outcome profile",
@@ -1167,6 +1172,8 @@ def test_model_catalog_example(contracts: Contracts) -> None:
 ALLOWED_OPEN = {
     **{f"mcp/hooks/{event}.request.json": ["/"] for event in SPEC_HOOK_EVENTS.split()},
     "mcp/initialize.params.json": ["/properties/clientInfo"],
+    # ADR-798 addendum 1: GitHub's webhook payload, verified by its signature; the hub reads only routed fields
+    "api/github-webhooks.request.json": ["/"],
 }
 
 
