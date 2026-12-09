@@ -1,8 +1,9 @@
 """U-RUN-model (KOR-50, ADR-081 sections 2 to 5): one main session through the whole fallback, driven by the model
 answering `429` (the gateway's `usage` records) and the usage endpoint reporting the windows full - the owner's own
-subscription used up -> the next operator file -> moved in place to the other file -> DFX access (its usage is
-`platform`) -> a second session finds everything used up and waits before its first prompt until the earliest
-release, then continues by itself; a restart keeps the limits.
+subscription used up -> the next operator file -> moved in place to the other file -> the last file used up: the
+session is bound to the Claude family (ADR-791) and waits instead of moving to DFX access, which serves only a session
+bound to it from its start (its usage is `platform`) -> a second session finds everything used up and waits before its
+first prompt until the earliest release, then continues by itself; a restart keeps the limits.
 
 Real session starts, resumes, prompt events and deliveries against the fake guest, the credential hub and a real
 store; the usage endpoint is the local double."""
@@ -33,7 +34,7 @@ async def transitions(found: FKit, sid: str) -> list[dict[str, Any]]:
     return [body for body in await found.kit.of_kind("session_transition") if body["session_id"] == sid]
 
 
-def test_own_subscription_then_operator_files_then_dfx_access_then_a_wait_that_ends_by_itself(
+def test_own_subscription_then_operator_files_then_a_wait_in_the_family_that_ends_by_itself(
     store_dsn: str, tmp_path: Path
 ) -> None:
     async def main() -> None:
@@ -84,30 +85,39 @@ async def scenario(found: FKit) -> None:  # noqa: PLR0915 - one story, step by s
     await fallback.run_once(found.deliverer)
     assert len(found.guest.texts()) == texts
 
-    # 4. the last file is used up (the readable quota decides, although the pool ignores the session's second file)
+    # 4. the last file is used up (the readable quota decides, although the pool ignores the session's second file).
+    #    The session is bound to the Claude family (ADR-791): DFX access would be allowed, but it never serves this
+    #    session - it is suspended and waits for the earliest release of its own family
     found.clock.now += operator.GRACE_S
     found.quotas.documents[token(2)] = usage_document(five=100.0, five_resets=AT + 2 * HOUR)
     found.emit(429)
     await found.consume()
     assert (await found.limit(B) or ())[:2] == ("exhausted", AT + 2 * HOUR)
+    provisioned = len(found.credentials())
     await fallback.run_once(found.deliverer)
+    assert len(found.credentials()) == provisioned
+    assert KEY not in [credential["auth_value"] for _sid, credential in found.credentials()]
+    assert ("control", (sid, "suspend")) in found.guest.calls
+    assert (await found.stored(sid)).state == "suspended"
+    pause = await found.pause_row(sid)
+    assert pause is not None
+    assert (pause.until, pause.dfx_choice) == (stamp(AT + 1800), False)
+    causes = [
+        item["detail"]["cause"] for item in await found.env.audits() if item["action"] == "session.model_switched"
+    ]
+    assert causes == ["exhausted"]
+    # a new session of the owner is bound to DFX access from its start and is charged as `platform`
+    third = session_id(3)
+    assert (await found.start(3, model_access_pref="platform")).started
     assert found.credentials()[-1][1]["auth_value"] == KEY
-    assert found.guest.texts()[-1].startswith(
-        "The platform switched this session's model access from the organization's Claude subscription to DFX model"
-        " access"
-    )
-    await found.state(sid, "working")
-    found.emit(200)
+    await found.state(third, "working")
+    found.emit(200, third, model="deepseek/deepseek-v4.1-flash-1017")
     await found.consume()
     # the newest delta waits in the 10 s usage merge (KOR-35, ADR-086 section 3): write it out before reading
     async with found.env.pool.connection() as conn, conn.transaction():
         await merge.flush(conn, found.kit.session_env, every=True)
     usage = (await found.kit.of_kind("usage"))[-1]
-    assert (usage["access_origin"], usage["cost_basis"]) == ("platform", "provider")
-    causes = [
-        item["detail"]["cause"] for item in await found.env.audits() if item["action"] == "session.model_switched"
-    ]
-    assert causes == ["exhausted", "exhausted"]
+    assert (usage["session_id"], usage["access_origin"], usage["cost_basis"]) == (third, "platform", "provider")
 
     # 5. a second session (DFX over OpenRouter not allowed after the pool): everything is used up - it starts on the
     #    access with the earliest release (file a) and waits before its first prompt

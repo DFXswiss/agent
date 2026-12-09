@@ -99,6 +99,7 @@ SPEC_GUEST = {
     # the hosted orchestrator moves with its session: contracts/changes/ADR-320.md (05-runner.md section 17.7)
     ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
@@ -271,7 +272,11 @@ SPEC_TOOLS = {
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
     # HOT-52: a pending answer names its GitHub wait (`waiting`)
-    "request_operation": ("type params idempotency_key", "operation_id status result error duplicate_of waiting"),
+    # contracts/changes/PARAMS-JSON.md: params also as the text of one JSON object
+    "request_operation": (
+        "type params params_json idempotency_key",
+        "operation_id status result error duplicate_of waiting",
+    ),
     "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting"),
     "list_operations": ("limit", "operations=operation_id,type,state,error_code,created_at"),
     # ADR-097 section 3 (contracts/changes/KOR-53.md): the analysis reads of one workgroup; the alternatives of
@@ -335,7 +340,7 @@ SPEC_TOOLS = {
     "browser_screenshot": ("path full_page snapshot", BROWSER_ANSWER),
     # ADR-110 section 5 (contracts/changes/DBG-01.md): the query DTO of the operation dfx.debug, its outcome
     "dfx_debug": (
-        "table select where groupBy orderBy limit offset",
+        "table select where where_json groupBy orderBy limit offset",
         "operation_id status result error duplicate_of waiting",
     ),
 }

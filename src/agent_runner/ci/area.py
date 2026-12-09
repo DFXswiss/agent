@@ -8,7 +8,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
 | `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
-| `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
+| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, size, timeout_seconds), `head` | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
@@ -36,7 +36,11 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
      along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
   2. the head archive `<spool>/<archive>` (written by the controller, `.tar.gz` of GitHub's tarball) is unpacked into
      `/workspace` (`UNPACK_SCRIPT`, the top directory of GitHub's archive stripped);
-  3. the command runs with `bash -lc` as root in `/workspace/<cwd>` (the job helper of the work VMs); the area follows
+  3. the command runs with `bash -lc` as root in `/workspace/<cwd>` (the job helper of the work VMs), with the head it
+     checks as its environment when the controller named it (the optional `head`: `repo`, `number`, `sha`,
+     `base_ref`; `head_env`, ADR-817): `AGENT_CI_REPOSITORY`,
+     `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers the controller read at
+     GitHub, no credential - so a command can rebuild the history GitHub's archive leaves out; the area follows
      it every `POLL_S` seconds until it ended, `timeout_seconds` passed on the **host clock** (`timed_out`: the job is
      killed), the credit of the organization was used up (`cancelled`, `credit_exhausted`), the controller cancelled
      it (`cancelled`, e.g. `superseded` by a newer head) or the VM stopped answering (`error`, `vm_lost`);
@@ -79,6 +83,7 @@ from psycopg.rows import dict_row
 
 from agent_runner.admission import CI
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
+from agent_runner.ci.github import REF
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
 from agent_runner.ci.setup import SLUG
@@ -224,6 +229,35 @@ def spec_of(value: object) -> Spec:
     return Spec(name, command, cwd, str(size), timeout)
 
 
+def head_env(value: object) -> tuple[tuple[str, str], ...]:
+    """The environment of a check's command from the head the controller names (module docstring step 3); none when it
+    names none (an older controller). Every value is checked, so nothing but a repository name, a number, a commit SHA
+    and a branch name reaches the VM."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        raise LinkRefused("request_invalid")
+    repo, number, sha, base = (value.get(key) for key in ("repo", "number", "sha", "base_ref"))
+    # the base branch by the controller's own rule for it (`github.REF`), so every head it accepts is one this takes
+    if (
+        repo_name(repo) is None
+        or not isinstance(number, int)
+        or isinstance(number, bool)
+        or not 1 <= number <= NUMBER_MAX
+        or not isinstance(sha, str)
+        or SHA.fullmatch(sha) is None
+        or not isinstance(base, str)
+        or REF.fullmatch(base) is None
+    ):
+        raise LinkRefused("request_invalid")
+    return (
+        ("AGENT_CI_REPOSITORY", str(repo)),
+        ("AGENT_CI_PULL_REQUEST", str(number)),
+        ("AGENT_CI_HEAD_SHA", sha),
+        ("AGENT_CI_BASE_REF", str(base)),
+    )
+
+
 @dataclass
 class Check:
     check_id: str
@@ -231,6 +265,8 @@ class Check:
     owner: Owner
     spec: Spec
     archive: Path
+    env: tuple[tuple[str, str], ...] = ()
+    """The command's environment (`head_env`)."""
     state: str = "queued"
     reason: str | None = None
     exit_code: int | None = None
@@ -389,6 +425,7 @@ class Area:
 
     async def check(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         owner, spec, archive = owner_of(body.get("owner")), spec_of(body.get("check")), body.get("archive")
+        env = head_env(body.get("head"))
         key = body.get("key")
         if (
             not isinstance(archive, str)
@@ -409,7 +446,7 @@ class Area:
         path = self.spool / archive
         if not path.is_file():
             raise LinkRefused("archive_missing")
-        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path)
+        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path, env)
         self.checks[found.check_id] = found
         found.task = asyncio.ensure_future(self._run(found))
         found.task.add_done_callback(lambda task: self._settled(found, task))
@@ -483,7 +520,9 @@ class Area:
         try:
             started = await shell(
                 jobs.start_argv(job_id, cwd, found.spec.timeout_seconds),
-                stdin=jobs.start_input(found.spec.command, [], None),
+                stdin=jobs.start_input(
+                    found.spec.command, [{"name": name, "value": value} for name, value in found.env], None
+                ),
                 timeout=30.0,
                 limit=4096,
             )

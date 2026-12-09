@@ -126,16 +126,21 @@
         },
         "params": {
           "type": "object",
-          "description": "parameters of the type; checked against ops/<type>.params.json (an unknown type or invalid parameters are recorded and answered with status rejected)",
+          "description": "parameters of the type; checked against ops/<type>.params.json (an unknown type or invalid parameters are recorded and answered with status rejected). Give params or params_json, exactly one of them.",
           "additionalProperties": {}
+        },
+        "params_json": {
+          "type": "string",
+          "description": "the same parameters as one JSON-encoded object, e.g. \"{\\\"repo\\\":\\\"example-org/example-repo\\\",\\\"number\\\":42}\"; use it when the params object arrives empty (a model path that cannot send an object of free keys). Parsed by the guest and then checked exactly like params; text that is no JSON object is params_invalid.",
+          "minLength": 2,
+          "maxLength": 1048576
         },
         "idempotency_key": {
           "$ref": "#/$defs/idempotency_key"
         }
       },
       "required": [
-        "type",
-        "params"
+        "type"
       ],
       "additionalProperties": false
     },
@@ -3777,8 +3782,14 @@
         },
         "where": {
           "type": "object",
-          "description": "WHERE tree: leaf {kind:leaf, column, op, value?} with op = != < <= > >= IN 'NOT IN' LIKE ILIKE 'IS NULL' 'IS NOT NULL' (IN/NOT IN: an array of at most 100 values; IS NULL/IS NOT NULL: no value; strings at most 1024 characters); {kind:and|or, children:[1-5 nodes]}; {kind:not, child:node}. Depth at most 5, at most 200 nodes and 50 leaves.",
+          "description": "WHERE tree: leaf {kind:leaf, column, op, value?} with op = != < <= > >= IN 'NOT IN' LIKE ILIKE 'IS NULL' 'IS NOT NULL' (IN/NOT IN: an array of at most 100 values; IS NULL/IS NOT NULL: no value; strings at most 1024 characters); {kind:and|or, children:[1-5 nodes]}; {kind:not, child:node}. Depth at most 5, at most 200 nodes and 50 leaves. Give where or where_json, not both.",
           "additionalProperties": {}
+        },
+        "where_json": {
+          "type": "string",
+          "description": "the same WHERE tree as one JSON-encoded object, e.g. \"{\\\"kind\\\":\\\"leaf\\\",\\\"column\\\":\\\"amlCheck\\\",\\\"op\\\":\\\"=\\\",\\\"value\\\":\\\"Pass\\\"}\"; use it when the where object arrives empty (a model path that cannot send an object of free keys). Parsed by the guest and then checked exactly like where; text that is no JSON object is params_invalid.",
+          "minLength": 2,
+          "maxLength": 65536
         },
         "groupBy": {
           "type": "array",

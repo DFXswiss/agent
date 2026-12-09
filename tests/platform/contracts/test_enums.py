@@ -116,6 +116,8 @@ SPEC_SESSION_FAILURES = (
     " device_short"
     # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set could not be used
     " skills_unavailable"
+    # ADR-791 section 5 (contracts/changes/ADR-791.md): the session was served across provider families
+    " model_not_allowed"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -205,6 +207,11 @@ KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
+ADR706_AUDIT = "telegram.status"
+"""ADR-706: a change of the state, the claim, the reporting device or the counters of the owner's Telegram bot - a
+report of the device of the hosted orchestrator, which sends higher counters alone at most once per window of 300 s
+(ADR-063) -, each with the former device and the counters it replaced when it replaced them, or a new version of the
+record with the same bot set the state back to `unchecked`. The read `read.me.telegram` comes from INDEX.json."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
 # ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.

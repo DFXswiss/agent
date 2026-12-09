@@ -25,7 +25,7 @@ export default function MoreNav({
     ...useMenuLinks(entries, org)
       .filter((link) => !BAR_IDS.includes(link.id))
       .map(({ id, to, label, count, current }) => ({ id, to, label, count, current })),
-    { id: 'security', to: '/security', label: t('security.nav'), count: 0, current: pathname === '/security' },
+    { id: 'security', to: '/security', label: t('securitynav.link'), count: 0, current: pathname === '/security' },
   ];
   return createPortal(
     <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose}>

@@ -329,6 +329,7 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     ]
     started = world.started[-1]
     assert (started["command"], started["cwd"], started["timeout"]) == (PASSING, "/workspace/service", "600")
+    assert started["env"] == {}  # a controller that names no head (before ADR-817)
     assert [(task, total) for task, _job, total, _ref in logs] == [(PR_TASK, len(TAIL))]
     assert logs[0][3] == logs[0][1]  # the log's ref is its job ID (04-crypto.md section 4.12), like a work VM job's
     assert logs[0][3].startswith("j-")
@@ -434,6 +435,70 @@ def test_a_check_whose_vm_stopped_answering_is_not_asked_for_the_timeline(world:
     assert world.reported == []
     assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
     assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
+HEAD = {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "o/r#7",
+        [REPO, 7, SHA, "develop"],
+        {**HEAD, "repo": "no-slash"},
+        {**HEAD, "repo": None},
+        {**HEAD, "number": True},
+        {**HEAD, "number": "7"},
+        {**HEAD, "number": 0},
+        {**HEAD, "number": 2**31},
+        {**HEAD, "sha": "abc"},
+        {**HEAD, "sha": SHA.upper()},
+        {**HEAD, "sha": 5},
+        {**HEAD, "base_ref": "develop\nX=1"},
+        {**HEAD, "base_ref": "a b"},
+        {**HEAD, "base_ref": "x" * 256},
+        {**HEAD, "base_ref": None},
+    ],
+)
+def test_a_head_that_is_not_one_is_refused_before_anything_runs(world: World, spool: Path, bad: Any) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        with pytest.raises(LinkRefused, match="request_invalid"):
+            await area.handle("check", {**request(), "head": bad})
+        assert area.checks == {}
+
+    _run(world, body, spool=spool)
+
+
+def test_a_check_gets_the_head_it_checks_as_its_environment(world: World, spool: Path) -> None:
+    """ADR-817: repository, pull request, head SHA and base branch as `AGENT_CI_*`, so the command can fetch the history
+    GitHub's archive leaves out; nothing else of the request reaches the VM's environment."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = (await area.handle("check", {**request(), "head": HEAD}))["check_id"]
+        assert (await _ended(area, check_id))["state"] == "passed"
+
+    _run(world, body, spool=spool)
+    assert world.started[-1]["env"] == {
+        "AGENT_CI_REPOSITORY": REPO,
+        "AGENT_CI_PULL_REQUEST": "7",
+        "AGENT_CI_HEAD_SHA": SHA,
+        "AGENT_CI_BASE_REF": "develop",
+    }
+
+
+@pytest.mark.parametrize("base", ["_wip", "release/2026.12", "b" * 255, "a/b/c/d/e/f/g/h/i/j/k/l"])
+def test_every_base_branch_the_controller_accepts_is_taken(world: World, spool: Path, base: str) -> None:
+    """The base branch is checked by the controller's own rule (`github.REF`): a head the controller follows never ends
+    `request_invalid` here for its branch name alone."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        check_id = (await area.handle("check", {**request(), "head": {**HEAD, "base_ref": base}}))["check_id"]
+        assert (await _ended(area, check_id))["state"] == "passed"
+
+    _run(world, body, spool=spool)
+    assert world.started[-1]["env"]["AGENT_CI_BASE_REF"] == base
 
 
 def test_the_unpack_strips_github_s_top_directory() -> None:

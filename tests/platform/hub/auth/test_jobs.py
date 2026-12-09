@@ -85,6 +85,29 @@ def test_a_registration_without_accept_is_released_after_24_hours(
     assert release(hub) == 0
 
 
+def test_a_released_registration_keeps_its_telegram_bot_row_removed(
+    browser: FakeBrowser, orphan: tuple[str, Account]
+) -> None:
+    """ADR-706 section 2 (the hub never deletes a row, E-66): the user's `telegram_bot` record goes with the released
+    registration, its plaintext mirror row stays - marked `removed_at` and unclaimed, as when the record is deleted;
+    another user's row is untouched."""
+    hub = browser.hub
+    _, account = orphan
+    other = uuid.uuid4()
+    insert = (
+        "INSERT INTO hub.telegram_bot_use (id, credential_id, owner_id, bot_id, state, claimed)"
+        " VALUES (%s, %s, %s, %s, 'ok', true)"
+    )
+    with hub.pool.connection() as connection:
+        connection.execute(insert, (uuid.uuid4(), uuid.uuid4(), uuid.UUID(account.user_id), 123456))
+        connection.execute(insert, (uuid.uuid4(), uuid.uuid4(), other, 654321))
+    hub.clock.advance(DAY)
+    assert release(hub) == 1
+    query = "SELECT state, claimed, removed_at FROM hub.telegram_bot_use WHERE owner_id = %s"
+    assert rows(hub, query, uuid.UUID(account.user_id)) == [("ok", False, hub.clock())]
+    assert rows(hub, query, other) == [("ok", True, None)]
+
+
 def test_an_accepted_invitation_keeps_the_user(browser: FakeBrowser, orphan: tuple[str, Account]) -> None:
     hub = browser.hub
     _, account = orphan

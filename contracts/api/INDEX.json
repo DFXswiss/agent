@@ -1235,6 +1235,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/telegram",
+      "name": "me-telegram-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-telegram-get.request.json",
+      "response": "api/me-telegram-get.response.json",
+      "read_resource": "me.telegram",
+      "streaming": false,
+      "owner": "ADR-706"
+    },
+    {
+      "method": "GET",
       "path": "/v1/whiteboards",
       "name": "whiteboards-list",
       "section": "4.9",
@@ -1757,6 +1774,25 @@
       "read_resource": null,
       "streaming": false,
       "owner": "CTR-03"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/telegram/{owner}",
+      "name": "device-telegram-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "owner": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-telegram-put.request.json",
+      "response": "api/device-telegram-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-706"
     },
     {
       "method": "GET",
