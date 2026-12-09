@@ -8,7 +8,10 @@
 //   user, a device the verified logs entitle to the user's `CK` or the user's active agent, signature, `CK` of the
 //   record's epoch, a body of the contract). Only the bot ID, the username, the linked accounts (Telegram user ID and
 //   the link time) and the notice time leave this module - never the token, never a chat ID.
-// - `connectTelegram`: a new body sealed under the newest own `CK` and `PUT
+// - `connectTelegram`: a new body sealed under the `CK` every record goes under (`sealingKey` of `records.ts` through
+//   `currentKey`: the newest own epoch; one only an agent of the user wrapped above the user's own newest epoch only
+//   while every org log of the user is verified and not blocked, else `epoch_stale` and nothing is written,
+//   ADR-082 section 9.15) and `PUT
 //   /v1/me/credentials/telegram_bot` with the plaintext `bot_id` next to the record (the hub keeps one user per bot);
 //   another user's bot is `409 id_conflict` with `detail.reason` `bot_in_use`, refused here as `bot_in_use`. A new
 //   token of the same bot (the stored record opens and its `bot_id` is the new token's) keeps the linked accounts;
@@ -46,7 +49,7 @@ import {
   type RequestsContext,
   submitRequest,
 } from '../requests/client';
-import { listOwnKeys } from './records';
+import { currentKey, listOwnKeys } from './records';
 import { botIdOf, isTelegramBotBody, type TelegramBotBody, USERNAME_RE } from './telegram-body';
 
 export const KIND = 'telegram_bot';
@@ -165,7 +168,8 @@ export async function readTelegram(context: RequestsContext): Promise<TelegramRe
 /** Seals `body` as the version after `stored` (or the first one) and puts it with its plaintext bot ID. */
 async function put(context: RequestsContext, stored: Fields | null, body: TelegramBotBody): Promise<void> {
   const { userId, identity } = me(context);
-  const latest = (await listOwnKeys(context, userId, identity)).keys[0] ?? refuse('epoch_stale');
+  // the epoch every record is sealed under, with its check of an epoch only an agent of the user wrapped (records.ts)
+  const latest = await currentKey(context, userId, identity);
   const expected = stored === null ? 0 : (stored.version as number);
   const header = newHeader({
     id: stored === null ? uuid7(context.now()) : (stored.id as string),

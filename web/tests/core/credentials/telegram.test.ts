@@ -9,8 +9,12 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
-import { CROCKFORD32 } from '../../../src/core/crypto/agent';
-import { deleteCredential } from '../../../src/core/credentials/records';
+import { CERT_VERSION_REPLACING, CROCKFORD32, signCert } from '../../../src/core/crypto/agent';
+import { Secret } from '../../../src/core/crypto/secret';
+import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
+import { currentKey, deleteCredential, listOwnKeys } from '../../../src/core/credentials/records';
+import { setProfile } from '../../../src/core/store/slices/me';
+import { blockOrg, setLog } from '../../../src/core/store/slices/orgs';
 import { botIdOf, isTelegramBotBody, MAX_ACCOUNTS, TOKEN_RE } from '../../../src/core/credentials/telegram-body';
 import {
   codeHash,
@@ -342,6 +346,47 @@ describe('connectTelegram', () => {
     expect(hub.stored).toBeNull();
     t.store.update('me', (me) => ({ ...me, userId: null }));
     await expect(connectTelegram(t.context, input)).rejects.toMatchObject({ code: 'unauthorized' });
+  });
+
+  it("seals nothing under an epoch only the user's agent wrapped while an org log is missing or blocked", async () => {
+    // ADR-082 section 9.15, as every record (`currentKey` of records.ts): a missing or blocked log may hold the agent's
+    // revocation, so its epoch is no verdict and the write is `epoch_stale` before anything is sent
+    const { t, hub } = await telegramWorld();
+    const agent = await actor('the user agent');
+    const pub = agent.identity.public();
+    const certified = { agent: agent.id, pub, user: t.me.id, gen: 1 };
+    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
+    t.world.add(agent);
+    await t.world.batch(t.me, [{ type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen: 1, cert }]);
+    setLog(t.store, t.org, t.world.log!);
+    // the newest epoch 2 is wrapped for the user by the user's agent only
+    const slot = { scope: 'cred', scope_id: t.me.id, epoch: 2, recipient: t.me.id };
+    const wrap = await wrapKey(b64uDecode(t.me.identity.public().kem), slot, Secret.of(new Uint8Array(32).fill(2)));
+    const sig = await signWrap(agent.identity.sig.privateKey, slot, wrap);
+    t.hub.wraps.push({
+      ...slot,
+      recipient_id: t.me.id,
+      wrap,
+      sig,
+      wrapped_by: agent.id,
+      created_at: '2026-11-21T12:10:00.000Z',
+    });
+    const org = (id: string) => ({ org_id: id, default_wg: `${id} wg`, private: false, role: 'member', name: id });
+    const input = { token: TOKEN, username: '', noticeConfirmedAt: NOW };
+    // an org of the user whose log the browser has not verified
+    setProfile(t.store, { orgs: [org(t.org), org('an org without its log')] });
+    const owned = await listOwnKeys(t.context, t.me.id, t.me.identity);
+    expect([owned.keys[0]!.epoch, owned.userEpoch]).toEqual([2, 1]);
+    await expect(connectTelegram(t.context, input)).rejects.toMatchObject({ code: 'epoch_stale' });
+    // an org of the user whose log is blocked
+    setProfile(t.store, { orgs: [org(t.org), org('a blocked org')] });
+    blockOrg(t.store, 'a blocked org', { code: 'log_chain', stored: null, served: null, lh: null });
+    await expect(connectTelegram(t.context, input)).rejects.toMatchObject({ code: 'epoch_stale' });
+    expect(hub.puts).toEqual([]);
+    expect(hub.stored).toBeNull();
+    // with every log verified the agent is active: the epoch the write would go under is its epoch 2
+    setProfile(t.store, { orgs: [org(t.org)] });
+    expect((await currentKey(t.context, t.me.id, t.me.identity)).epoch).toBe(2);
   });
 });
 
