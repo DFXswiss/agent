@@ -137,6 +137,13 @@ def test_the_table_holds_the_whole_grid_and_every_kind_of_answer() -> None:
     assert any("+1/" in answer and "+0/" in answer for answer in answers)
     assert any(answer.endswith(f"/!{access.QUOTA}/!{access.QUOTA}") for answer in answers)
     assert any(answer == f"refused -> !{access.UNAVAILABLE}" for answer in answers)
+    # an own subscription its provider refused: the runner blocked token files only, so its walk answered every such
+    # case as the same case with a free own subscription - and `hub_answer` gives the hub's walk the state `refused`
+    refused = [case for case in listed if case.split(":")[1][0] == "r"]
+    free = [case for case in listed if case.split(":")[1][0] == "f" and case.endswith("0")]  # without the hosted ones
+    assert len(refused) == len(free) > 1000
+    assert all(expected[case] == expected[case.replace(":r", ":f", 1)] for case in refused)
+    assert look_of(walk_vectors.read(refused[0]))("subscription") == Step(access.REFUSED)
     hosted = {expected[case] for case in listed if case.endswith("1")}
     assert {answer.split(" ")[0] for answer in hosted} == {
         "found=operator",

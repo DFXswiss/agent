@@ -23,8 +23,11 @@ A case is one short text, `<pref>:<states>:<rules>:<serves>:<times><hosted>`, fo
 
 - `pref`: the owner's preference (`auto`, `subscription`, `api_key`, `platform`, or the unknown `other`);
 - `states`: one letter per access, in the order own subscription, own API key, the organization's subscriptions, DFX
-  access - `m` missing, `u` an own record that does not open, `f` free, `x` used up (an API key is never used up, the
-  organization's subscriptions and DFX access never unusable);
+  access - `m` missing, `u` an own record that does not open, `f` free, `x` used up, `r` an own subscription its
+  provider refused with `401`/`403` (an API key is never used up, the organization's subscriptions and DFX access
+  never unusable, only the own subscription refused: the base's limits kept such a block for token files only -
+  `Limits.active` of an own key answered its used-up rows -, so its walk read a refused own subscription as a free
+  one, and the stub answers what those limits answered);
 - `rules`: the crossing rule (`n` none, `s` the setting `fallback.own_to_dfx`, `c` the task's consent), then
   `operator_to_platform` and `duplicate` (the own subscription is one of the organization's, HOT-39) as `0` or `1`;
 - `serves`: which catalogs allow the session's required model - `all` (no model required), `subscription`, `api_key`,
@@ -73,7 +76,7 @@ SETTINGS = ("no", "setting", "consent")
 SITUATIONS = ((0, False), (0, True), (1, False), (1, True))
 """`(depth, the organization's credit is used up)` of the four orders of an answer."""
 FIELDS = ("pref", "subscription", "api_key", "operator", "platform", "crossing", "otp", "duplicate", "serves", "times")
-STATES = {"m": "missing", "u": "unusable", "f": "free", "x": "used_up"}
+STATES = {"m": "missing", "u": "unusable", "f": "free", "x": "used_up", "r": "refused"}
 RULES = {"n": "no", "s": "setting", "c": "consent"}
 TIMES = {"o": "own", "p": "pool", "t": "tie"}
 _LETTER = {name: letter for letters in (STATES, RULES, TIMES) for letter, name in letters.items()}
@@ -125,7 +128,7 @@ def cases() -> list[str]:
     found: list[str] = []
     grid = product(
         ("auto", "subscription", "api_key", "platform", "other"),
-        ("missing", "unusable", "free", "used_up"),
+        ("missing", "unusable", "free", "used_up", "refused"),
         ("missing", "unusable", "free"),
         ("missing", "free", "used_up"),
         ("missing", "free", "used_up"),
@@ -200,7 +203,8 @@ def stubbed(case: dict[str, str]) -> None:
 
     async def owner_status(_env: Any, _owner: str, credential_kind: str) -> Any:
         state = kinds[credential_kind]
-        return ("secret", 1) if state in ("free", "used_up") else state
+        # a record its provider refused still opens: the device holds its secret
+        return ("secret", 1) if state in ("free", "used_up", "refused") else state
 
     class Known:
         def wall(self) -> float:
@@ -210,6 +214,7 @@ def stubbed(case: dict[str, str]) -> None:
             return float(RECHECK_AT)
 
         def active(self, key: str) -> Any:
+            # an own subscription its provider refused has no row here: the base blocked token files only
             if key.startswith(limits.OWN) and case["subscription"] == "used_up":
                 return SimpleNamespace(until=own_at)
             if key.startswith(limits.DFX_KEY) and case["platform"] == "used_up":
