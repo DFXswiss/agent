@@ -54,7 +54,10 @@ free access:
   model picker `agent_hub.models.choice` calls it as well);
 - a session with a required model (the task's model, ADR-641 section 2) takes only steps whose catalog allows it
   (`Reader.serves`) and counts, on the own subscription, the week of its model's family (ADR-641 section 6);
-- an own record the session's device cannot open (no `CK`) is not usable now: tried again after `RECHECK`;
+- an own record the session's device cannot open (no `CK`) is not usable now: tried again after `RECHECK` - a
+  time of the next try, not a release, so a decision made again before it keeps it (`recheck`) and records nothing;
+- an own subscription that is used up without a known end (`quotas.own_release` answers a time that is not after
+  now) names no release: it is used up, and nothing waits until a time that has passed;
 - an own subscription its provider refused (`401`/`403`, a block the hub keeps since ADR-818 section 6) is no access
   only for the session that runs on it (`own_step`, `walk` with `on`, `_holds`): a start is tried on it as before,
   because the runner's walk kept such a block for token files only (`_unblocked`);
@@ -262,6 +265,8 @@ class Step:
     key: str | None = None
     until: datetime | None = None
     offered: bool = False
+    lasting: bool = False
+    """A `refused` own subscription is, besides the refusal, used up for a time nobody knows (no `until`)."""
 
 
 @dataclass
@@ -296,7 +301,9 @@ def _unblocked(found: Step) -> Step:
     that got the refusal knows that its access cannot be used."""
     if found.state != REFUSED:
         return found
-    return Step(FREE) if found.until is None else Step(USED_UP, until=found.until)
+    if found.until is None and not found.lasting:
+        return Step(FREE)
+    return Step(USED_UP, until=found.until)
 
 
 def walk(
@@ -412,6 +419,9 @@ class Scope:
     model: str | None = None
     keep: str | None = None
     waits: bool = False
+    waiting: datetime | None = None
+    """Until when the session's current order waits (`Facts.waiting`): a time of the next try keeps to it
+    (`recheck`)."""
 
 
 @dataclass(frozen=True)
@@ -537,12 +547,24 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     return found
 
 
-def deferral(entry: dict[str, Any], now: datetime) -> datetime:
+def recheck(now: datetime, span: timedelta, waiting: datetime | None = None) -> datetime:
+    """When an access without an end of its own is tried again: `span` from now - an own record the device cannot
+    open (`RECHECK`), a deferral nobody named the end of (`limits.DEFER`). Such a time is no release: read anew it
+    would move with every look. So while the session's current order waits until a time that lies ahead and no
+    later than that (`waiting`), that time stands: a decision made again inside it gives the same order, and nothing
+    new is recorded or announced. Once it has passed, the next try gets its own time."""
+    if waiting is not None and now < waiting <= now + span:
+        return waiting
+    return now + span
+
+
+def deferral(entry: dict[str, Any], now: datetime, waiting: datetime | None = None) -> datetime:
     """Until when a deferred subscription of the organization is deferred, by its entry as every reader gets it
     (`quotas.limited_files`, `agent_hub.models.choice.shared_with`): the end of the limit the hub keeps for it, or
     the end its device reports (a runner from before ADR-818 kept the deferral itself); without either the longest a
-    deferral lasts. The model picker reads the same end (`agent_hub.models.choice`)."""
-    return now + limits.DEFER if entry["until"] is None else parse_time(entry["until"])
+    deferral lasts (`recheck`: for a session whose order waits for that already, `waiting`, the time it waits
+    until). The model picker reads the same end (`agent_hub.models.choice`)."""
+    return recheck(now, limits.DEFER, waiting) if entry["until"] is None else parse_time(entry["until"])
 
 
 def _readings(entries: Iterable[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
@@ -574,7 +596,7 @@ def _files(connection: Connection, scope: Scope) -> list[Draft]:
         )
         if reason == DEFERRED:
             # a deferral ends by its time: a start with nothing else waits for it
-            until = deferral(entry, scope.now)
+            until = deferral(entry, scope.now, scope.waiting)
         found.append(Draft(f"{OPERATOR}:{entry['name']}", FILE, summary.file_row(read), reason, until))
     return found
 
@@ -700,6 +722,9 @@ class Facts:
     not bound: its first order with an access binds it (`bind`)."""
     bound: bool = False
     """The session's own row carries the binding (`hub.session.bound_family`): nothing is left to bind."""
+    waiting: datetime | None = None
+    """Until when the session's current order waits (`hub.session_access.wait`), None without an order and for one
+    that does not wait: a time of the next try keeps to it (`recheck`)."""
 
 
 CHOSEN_MODEL = "s.requested_model IS NOT NULL OR t.model_id IS NOT NULL"
@@ -729,7 +754,7 @@ SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
-    " s.bound_family IS NOT NULL"
+    " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + " WHERE s.id = %s"
 )
@@ -797,6 +822,7 @@ def facts_of(
         running=row[13],
         family=row[14],
         bound=bool(row[15]),
+        waiting=None if row[16] is None else parse_time(row[16]),
     )
 
 
@@ -820,7 +846,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     if not has_record(connection, facts.owner, CREDENTIAL[step]):
         return Step(MISSING)
     if not is_eligible(connection, facts.device, facts.owner):
-        return Step(UNUSABLE, until=facts.now + RECHECK)
+        return Step(UNUSABLE, until=recheck(facts.now, RECHECK, facts.waiting))
     own = limits.own_key(facts.owner) if step == "subscription" else limits.own_api_key(facts.owner)
     barred_until = limits.refused(connection, own, facts.device, facts.now)
     if barred_until is not None:
@@ -839,12 +865,16 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         if limit.kind == limits.REFUSED_MODEL and limit.model == model and limit.until is not None
     ]
     ends = [*([] if release is None else [release]), *refused]
-    until = max(ends) if ends else None
+    latest = max(ends) if ends else None
+    # a release that is not after `now` is unknown (`quotas.subscription_state` answers `now` for a limit without a
+    # known end): the subscription is used up and no time is named, as `candidates` and the model picker
+    # (`choice._release`) read it - never a wait until a time that has passed already
+    until = latest if latest is not None and latest > facts.now else None
     if any(limit.kind == limits.BLOCKED for limit in held):
         # its provider refused the record (`401`/`403`): no access, and no release time, until the record changes -
         # for the session that got the refusal; a start is tried on it (`_unblocked`)
-        return Step(REFUSED, until=until)
-    return Step(FREE) if until is None else Step(USED_UP, until=until)
+        return Step(REFUSED, until=until, lasting=latest is not None and until is None)
+    return Step(FREE) if latest is None else Step(USED_UP, until=until)
 
 
 def platform_step(connection: Connection, facts: Facts) -> Step:
@@ -961,7 +991,16 @@ class Reader:
         facts, model = self.facts, self.model()
         family = None if model is None else quotas.model_family(model)
         scope = Scope(
-            facts.session, self.org, facts.device, facts.platform, family, facts.now, model, self.keep, self.waits
+            facts.session,
+            self.org,
+            facts.device,
+            facts.platform,
+            family,
+            facts.now,
+            model,
+            self.keep,
+            self.waits,
+            facts.waiting,
         )
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found

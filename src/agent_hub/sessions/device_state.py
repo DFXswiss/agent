@@ -9,9 +9,9 @@
   only on an access whose catalog allows it), else the owner's default model. `binding` `{family, model_id}` once
   the session is bound (ADR-791: `bound_family`/`bound_model_id`, set by the hub with its first order of a model
   access that a runner carries out, `agent_hub.models.access.bind`, ADR-818 section 11, else by its first
-  transition that reported a model access), else the binding of the session it continues after a device failure or a failed attempt (`failover_of`),
-  absent while neither is bound: the runner then serves the session only from that family and on that model, whatever
-  the preferences say. A main session names
+  transition that reported a model access), else the binding of the session it continues after a device failure or
+  a failed attempt (`failover_of`), absent while neither is bound: the runner then serves the session only from that
+  family and on that model, whatever the preferences say. A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
