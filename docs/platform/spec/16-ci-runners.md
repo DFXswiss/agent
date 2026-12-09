@@ -1276,8 +1276,9 @@ before the hub's link. A job that is not taken is not acquired and stays at GitH
   (`runner.session`; a session of another device, which `pull` resolved through the hub's pull links, §18.6) is never
   handed - the hub hands only checks of the calling device's own sessions (`403 forbidden`): the area refuses it with
   `handover_deferred` but sets no back-off, so it stays queued at the controller (never in this device's VM queue,
-  which would end it `error` after `WORKVM_QUEUE_SECONDS`), the other checks of its size are still handed, and it
-  starts here once `can_start` holds. The records outlive a restart of the runner, so this holds also for the heads
+  which would end it `error` after `WORKVM_QUEUE_SECONDS`), the other checks of its size of the same and earlier
+  heads are still handed, the checks of later heads stay queued behind it until it starts (strict order, ADR-817),
+  and it starts here once `can_start` holds. The records outlive a restart of the runner, so this holds also for the heads
   the controller kept across it; a `403` of the room request refuses a check the same way, without a back-off.
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
   that bears its runtime. An organization without credit gets none (`credit_exhausted`).

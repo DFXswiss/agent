@@ -999,7 +999,9 @@ def test_a_check_of_a_session_on_another_device_stays_queued_at_the_controller_a
     """Spec 16 section 18.6: the hub hands only checks of the calling device's own sessions (403 for another device's
     session), so a check whose owner's session is not in the runner's records is refused `handover_deferred` without
     a room request, an upload or a back-off: it stays queued at the controller, a check of a local session of the same
-    size is still handed, and it starts here once the admission would start its VM. The records decide, not what
+    size that the controller still sends - one of the same or an earlier head; the checks of later heads stay queued at
+    the controller behind it (strict order, ADR-817, `test_controller.py`) - is still handed, and it starts here once
+    the admission would start its VM. The records decide, not what
     `pull` saw: after a restart of the runner the controller asks a fresh area for the check of a head it kept, with
     no `pull` before."""
     world.scripts[PASSING] = (TAIL, "exited", 0)

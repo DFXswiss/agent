@@ -84,10 +84,11 @@ session is not in this runner's own records (`runner.session`: a session of anot
 through the hub's pull links, spec 16 section 18.6 - decided from the records, so also after a restart of the runner
 while the controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions
 (`403`, which refuses a check the same way): `check` refuses it with `handover_deferred` but sets no back-off, so it
-stays queued at the controller (never in this device's VM queue, which ends after `WORKVM_QUEUE_SECONDS`), the other
-checks of its size are handed as usual, and it starts here once the admission would start its VM. After any
-`handover_deferred` the checks of later heads stay queued at the controller as well (strict order, ADR-817: no later
-head takes the room the deferred check waits for). The hub hands checks
+stays queued at the controller (never in this device's VM queue, which ends after `WORKVM_QUEUE_SECONDS`), and it
+starts here once the admission would start its VM. Behind any `handover_deferred` the controller still sends the other
+checks of the same and earlier heads (this area hands those of its size as usual), while the checks of later heads stay
+queued at the controller until it starts (strict order, ADR-817: no later head takes the room it waits for). The hub
+hands checks
 only to devices that announce a CI area (feature `ci.checks`, `agent_runner.sync.ws.features`). A handed check that is
 `gone` without `started_at` never ran there (a target without a CI area after all, the hub expired its booking, or
 one whose copy it cannot read now: `restore_failed`, `context_unavailable`): it is taken back and waits here like a
