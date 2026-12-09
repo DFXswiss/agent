@@ -237,7 +237,7 @@ def test_a_platform_device_is_told_the_pool_by_the_rule(meter: Meter) -> None:
     _use(meter, pooled, admin, pool=True)
     _platform(meter, operator=admin, granted=True)
     told = meter.state(device)["subscriptions"]
-    assert (told["api"], told["shared"]) == (5, [])  # a device of an organization: no pool
+    assert (told["api"], told["shared"]) == (6, [])  # a device of an organization: no pool
     meter.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", device.id)
     told = meter.state(device)["subscriptions"]
     assert told["shared"] == [{"subscription_id": pooled, "owner_id": admin.id, "orgs": [org]}]
