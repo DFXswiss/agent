@@ -142,13 +142,19 @@ the mails of a `mail.find`, a test run's output - never reaches the store (crypt
   local drafts of `event_drafts`, `operations.stored.open_stored`, `projection.open_body`) open them with the
   task's key first. An outbox item of a task carries `task_tag` (a digest, never the ID); the wipe waits while one is
   left in the outbox, acknowledged or not, or held (gate `outbox`): an acknowledged item stays until the retention
-  prunes it, and a restored hub may ask for it again (`rewind`) - only the task's key opens it for that push. The key is in memory once read (`TaskKeys.warm` at the daemon's
-  start); the session start, the pipeline and the inbox read or make it before their transactions. The sweep also
-  asks the hub about every task the device holds a key of (an event of a task that never ran here).
+  prunes it, and a restored hub may ask for it again (`rewind`) - only the task's key opens it for that push. The key
+  is in memory once read (`TaskKeys.warm` at the daemon's start); the session start, the pipeline and the inbox read
+  or make it before their transactions. The inbox keeps a task's event under the task's advisory lock
+  (`taskseal.lock`), which the wipe holds from its mark to its commit: an event is kept before the mark (then marked,
+  deleted and asked from the hub again) or after the commit (then sealed with a new key), never sealed with the
+  destroyed key above the mark. The sweep also asks the hub about every task the device holds a key of (an event of a
+  task that never ran here).
 - `runner.test_run.result` keeps the run's outcome without its output (`tail`, the last lines it printed; `summary`
   holds counts and `log` the reference of the sealed log object): the output is the operation's result.
-- Step 4 destroys the task's key inside the deleting transaction, before the commit: the file is overwritten with
-  zeros, synced, removed, and its directory synced. From then on every copy of the ciphertext - live row, dead row
+- Step 4 destroys the task's key inside the deleting transaction, before the commit: the key is forgotten, the file's
+  name removed and its directory synced, then the removed file's bytes are overwritten with zeros through the open
+  descriptor and synced - under the lock a reader of a key file takes, so no reader caches a half-destroyed key, and
+  a file of zeros is never taken for a key. From then on every copy of the ciphertext - live row, dead row
   version, WAL record, clone - is unreadable; a store restored from before the wipe reads those rows with their
   reference keys only. A failed commit leaves rows no key opens, which the next attempt deletes.
 

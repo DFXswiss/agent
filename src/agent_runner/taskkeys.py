@@ -12,9 +12,11 @@ update (`install.update`) - can no longer be opened.
   written atomically and synced; two writers keep the first one's key (`identity.write_new_file`).
 - `seal(task_id, context, plaintext)` = `crypto.storage.seal_local(key, "task", context, plaintext)`: AES-256-GCM with a
   random nonce and the row named in the AAD, as the runner's other local sealing.
-- `destroy(task_id)` overwrites the key file in place with zeros, syncs it, removes it and syncs the directory. On a
-  copy-on-write file system (APFS) the overwrite may land in new blocks, so the old 32 bytes can stay in free space
-  until reused; that is 32 random bytes among the disk's free blocks, not the results (ADR-776 section 4).
+- `destroy(task_id)` forgets the key, removes the file's name and syncs the directory, then overwrites the removed
+  file's bytes with zeros through its open descriptor and syncs them - under the lock `key` takes to read a file, so
+  no reader caches a half-destroyed key, and a file of zeros is refused (`task_key_invalid`). On a copy-on-write file
+  system (APFS) the overwrite may land in new blocks, so the old 32 bytes can stay in free space until reused; that is
+  32 random bytes among the disk's free blocks, not the results (ADR-776 section 4).
 - `open(task_id, context, blob)` raises `KeyGone` when the task has no key (wiped, or never sealed) and `decrypt_failed`
   for a blob of another key (a store restored from before a wipe: the task's next key is another one).
 
@@ -29,6 +31,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import threading
 from pathlib import Path
 
 from agent_runner.crypto import storage
@@ -53,6 +56,8 @@ class TaskKeys:
         self.directory = Path(directory)
         self._known: dict[str, bytes] = {}
         """The keys read or made by this process (`cached`), so a seal or open after the first does no file work."""
+        self._lock = threading.Lock()
+        """Held while a key is read or made from its file and while one is destroyed (they run in pool threads)."""
 
     @classmethod
     def for_home(cls, home: Path) -> TaskKeys:
@@ -64,10 +69,13 @@ class TaskKeys:
         return self.directory / f"{task_id}.key"
 
     def tasks(self) -> list[str]:
-        """The tasks this device holds a key of (file work: in the bulk-file pool)."""
-        if not self.directory.is_dir():
+        """The tasks this device holds a key of (file work: in the bulk-file pool). Only a missing directory means no
+        keys; an unreadable one raises, on every Python version (`os.scandir`, not `Path.is_dir`)."""
+        try:
+            with os.scandir(self.directory) as entries:
+                names = [entry.name.removesuffix(".key") for entry in entries if entry.name.endswith(".key")]
+        except FileNotFoundError:
             return []
-        names = (path.name.removesuffix(".key") for path in self.directory.iterdir() if path.name.endswith(".key"))
         return sorted(name for name in names if _TASK_RE.fullmatch(name))
 
     def warm(self) -> int:
@@ -84,9 +92,13 @@ class TaskKeys:
     def key(self, task_id: str, *, create: bool) -> bytes | None:
         """The task's key; with `create` a new one when it has none (module docstring), else None. File work: call it
         in the bulk-file pool (`operations.records.task_key`)."""
-        found = self.cached(task_id) or self._file_key(task_id, create=create)
+        found = self.cached(task_id)
         if found is not None:
-            self._known[task_id] = found
+            return found
+        with self._lock:  # never between `destroy`'s forgetting and removing the file
+            found = self.cached(task_id) or self._file_key(task_id, create=create)
+            if found is not None:
+                self._known[task_id] = found
         return found
 
     def _file_key(self, task_id: str, *, create: bool) -> bytes | None:
@@ -118,22 +130,24 @@ class TaskKeys:
         return storage.open_local(key, PURPOSE, context, blob)
 
     def destroy(self, task_id: str) -> bool:
-        """Forget the task's key, then overwrite, sync and remove its file; False when it had none (module
-        docstring)."""
+        """Forget the task's key, remove its file and then overwrite and sync the removed file's bytes through the
+        descriptor still open; False when it had none (module docstring). Under the same lock as `key`, and the name
+        goes first: no reader ever finds the file half overwritten, and a crash leaves no file of zeros behind."""
         path = self.path(task_id)
-        self._known.pop(task_id, None)
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            return False
-        try:
-            size = max(os.fstat(fd).st_size, KEY_BYTES)
-            os.pwrite(fd, bytes(size), 0)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        path.unlink()
-        _sync_dir(self.directory)
+        with self._lock:
+            self._known.pop(task_id, None)
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
+            except FileNotFoundError:
+                return False
+            try:
+                path.unlink()
+                _sync_dir(self.directory)
+                size = max(os.fstat(fd).st_size, KEY_BYTES)
+                os.pwrite(fd, bytes(size), 0)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         return True
 
 
@@ -144,7 +158,7 @@ def _read(path: Path) -> bytes | None:
         return None
     with os.fdopen(fd, "rb") as handle:
         found = handle.read()
-    if len(found) != KEY_BYTES:
+    if len(found) != KEY_BYTES or found == bytes(KEY_BYTES):  # all zeros: never a key (an older `destroy`)
         raise RunnerError("task_key_invalid", path.name)
     return found
 

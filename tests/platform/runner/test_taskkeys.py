@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import stat
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -50,21 +52,52 @@ def test_a_task_key_seals_opens_and_is_destroyed(tmp_path: Path) -> None:
         keys.open(TASK, CONTEXT, blob)
 
 
-def test_destroy_overwrites_the_key_before_it_removes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_destroy_removes_the_name_then_overwrites_the_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The name goes first, then the open file's bytes are overwritten with zeros and synced; a reader that asks for
+    the key meanwhile waits for the lock and finds none - it never caches a half-destroyed key."""
     keys = TaskKeys(tmp_path / "tasks")
     keys.seal(TASK, CONTEXT, b"")
     path = keys.path(TASK)
-    seen: list[bytes] = []
-    unlink = Path.unlink
+    written: list[tuple[bool, bytes]] = []
+    readers: list[threading.Thread] = []
+    found: list[bytes | None] = []
+    pwrite = os.pwrite
 
-    def watch(self: Path, missing_ok: bool = False) -> None:
-        if self == path:
-            seen.append(self.read_bytes())
-        unlink(self, missing_ok=missing_ok)
+    def watch(fd: int, data: bytes, offset: int) -> int:
+        written.append((path.exists(), data))
+        reader = threading.Thread(target=lambda: found.append(keys.key(TASK, create=False)))
+        reader.start()  # a reader of the kept chat, in another pool thread
+        readers.append(reader)
+        return pwrite(fd, data, offset)
 
-    monkeypatch.setattr(Path, "unlink", watch)
+    monkeypatch.setattr(os, "pwrite", watch)
     assert keys.destroy(TASK)
-    assert seen == [bytes(taskkeys.KEY_BYTES)]
+    readers[0].join()
+    assert written == [(False, bytes(taskkeys.KEY_BYTES))]  # removed before it was overwritten
+    assert found == [None]
+    assert keys.cached(TASK) is None
+    # a file of zeros (a crash in an older `destroy`) is never taken for a key
+    path.write_bytes(bytes(taskkeys.KEY_BYTES))
+    with pytest.raises(RunnerError) as refused:
+        keys.key(TASK, create=True)
+    assert refused.value.code == "task_key_invalid"
+
+
+def test_the_keys_of_a_missing_or_unreadable_directory(tmp_path: Path) -> None:
+    """Only a missing directory holds no keys; an unreadable one raises, on every Python version."""
+    keys = TaskKeys(tmp_path / "tasks")
+    assert keys.tasks() == []
+    keys.seal(TASK, CONTEXT, b"")
+    (tmp_path / "tasks" / "notes.txt").write_text("x")
+    (tmp_path / "tasks" / "bad.key").write_bytes(bytes(range(taskkeys.KEY_BYTES)))
+    assert keys.tasks() == [TASK]
+    (tmp_path / "tasks").chmod(0)
+    try:
+        if os.geteuid() != 0:  # root reads any directory
+            with pytest.raises(PermissionError):
+                keys.tasks()
+    finally:
+        (tmp_path / "tasks").chmod(0o700)
 
 
 def test_two_writers_keep_the_first_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

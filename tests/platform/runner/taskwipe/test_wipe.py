@@ -1620,6 +1620,30 @@ def test_without_a_blob_store_no_blob_is_removed(store_dsn: str, tmp_path: Path)
     run(store_dsn, home, body)
 
 
+def test_the_wipe_waits_for_an_inbox_that_keeps_an_event_of_the_task(store_dsn: str, tmp_path: Path) -> None:
+    """The inbox keeps a task's event under the task's lock (`taskseal.lock`); the wipe marks, deletes and destroys the
+    key under it, so no event is sealed with the destroyed key and left above the mark."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        key = taskkeys.current().path(ids.task)
+        assert taskkeys.current().key(ids.task, create=True) is not None
+        await wiper(rig).note([ids.task], [])
+        row = await rig.row(ids.task)
+        async with rig.pool.connection() as conn, conn.transaction():
+            await taskseal.lock(conn, ids.task)  # an inbox transaction keeps an event of the task
+            attempt = asyncio.ensure_future(wiper(rig).attempt(row, frozenset()))
+            await asyncio.sleep(1)
+            assert not attempt.done()
+            assert key.is_file()  # the wipe waits before its mark; the key is still there
+        assert await attempt == "done"
+        assert not key.exists()
+
+    run(store_dsn, home, body)
+
+
 def test_an_event_committed_between_the_mark_and_the_delete_stays(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

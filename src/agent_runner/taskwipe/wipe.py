@@ -54,7 +54,8 @@ other.
    names for the task and for no other task of the device; the blobs under the store's exclusive lock (a checkpoint
    or restore that holds its shared lock holds the attempt: `blobs`). Their usage rows go in step 4. This runs in the
    bulk-file pool (`bulkio.run`), never on the event loop.
-4. In one transaction: every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of whose owner
+4. In one transaction, under the task's advisory lock (`taskseal.lock`, which the inbox holds while it keeps an event
+   of the task): every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of whose owner
    columns (`OWNER_COLUMNS`: the row's own ID or the task, session, operation, checkpoint or event it belongs to)
    holds one of the IDs (`delete_rows`; the table list is read from the catalog, so a table added later is covered
    without a change here). A column that only refers to another object (a notice's `ref`, the checkpoint a session
@@ -759,6 +760,8 @@ class Wiper:
             cursor = await conn.execute("SELECT 1 FROM runner.task_wipe WHERE task_id = %s FOR UPDATE", (task_id,))
             if await cursor.fetchone() is None:
                 raise _Forgotten
+            # the inbox keeps the task's events under this lock: none commits between the mark and the key's end
+            await taskseal.lock(conn, task_id)
             held = await self.gate(conn, task_id)
             if held is not None:
                 raise _Held(held)

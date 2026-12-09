@@ -235,6 +235,8 @@ class Inbox:
             # transaction, so no file work runs in it
             await operation_records.task_key(task_id)
         async with conn.transaction():
+            if isinstance(result, VerifiedEvent) and task_id is not None:
+                await taskseal.lock(conn, task_id)  # never while the task's wipe marks, deletes and destroys its key
             if isinstance(result, _Rejected):
                 await audit.reject(
                     self.context,

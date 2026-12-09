@@ -2082,7 +2082,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   header stays in the clear, `task_tag` names the task by a digest), and the kept `operation.result` events
   (`operation_result`) and chat (`read_event`) keep only their header next to the sealed event. The wipe waits until
   no outbox item of the task is left - acknowledged by the hub and pruned by the retention, at most an hour later, or
-  held for a newer key epoch (gate `outbox`; a restored hub may ask for an acknowledged item again) - and destroys the key in its deleting transaction, so
+  held for a newer key epoch (gate `outbox`; a restored hub may ask for an acknowledged item again) - and, under the
+  task's advisory lock the inbox also takes to keep an event of the task (`taskseal.lock`), destroys the key in its deleting transaction, so
   every copy PostgreSQL keeps - dead row versions, WAL, the clone of an update - opens no more, neither with the
   storage key nor with a workgroup key.
 

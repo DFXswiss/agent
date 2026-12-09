@@ -43,6 +43,8 @@ from agent_runner.encoding import b64u_decode, b64u_encode
 TASK_CT = "task_ct"
 """The key of the sealed part of a wrapped copy."""
 TAG_PREFIX = b"agent-runner/outbox-task\x00"
+TASK_LOCK = 742180211
+"""The class of the per-task advisory lock (`lock`; two-key form, next to the store's 742180200 and 742180201)."""
 cold = 0
 """How often a writer had to read or make a key that was not in memory (`fallback`)."""
 
@@ -50,6 +52,14 @@ cold = 0
 def tag(task_id: str) -> bytes:
     """The digest that names the task of an outbox item (module docstring)."""
     return hashlib.sha256(TAG_PREFIX + task_id.encode("ascii")).digest()
+
+
+async def lock(conn: Any, task_id: str) -> None:
+    """Hold the task's advisory lock until the end of the caller's transaction (`TASK_LOCK`, the task ID's hash): the
+    inbox keeps an event of a task under it, and the wipe marks, deletes and destroys the key under it, so an event is
+    kept either before the wipe's mark (then marked and deleted, asked from the hub again) or after the wipe's commit
+    (then sealed with a new key) - never sealed with the key the wipe destroys and left above the mark."""
+    await conn.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (TASK_LOCK, task_id))
 
 
 def task_of(header: object) -> str | None:
