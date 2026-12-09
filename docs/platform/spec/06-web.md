@@ -2499,7 +2499,13 @@ navigation entry is the area `platform-fleetnav`), which brings it to 224.0 KiB 
 change). The texts of the one device card (ADR-760: its memory line, disk, network, uptime, prepared VMs, the toggle of
 its VMs, the session limit of a VM row and the monitoring page's sentences around it) are the lazily added area
 `device-card`, used only by the lazily loaded device and monitoring screens: 223.8 KiB (measured with
-`npm run build:check` on the merge of #760 with develop 2101dad2).
+`npm run build:check` on the merge of #760 with develop 2101dad2). The organization skill sets (#433), the device
+choice of a subscription login (#784) and the session start tree (#715) then took it to 225.03 KiB (develop 53d4d1b6,
+measured per first-parent commit with `initialScripts()`); the areas `security` (only the lazily loaded security page;
+the label of its link in the footer and the "More" sheet is the area `securitynav`), `platform-invites` (only the lazily
+loaded platform invitations; the label of the navigation entry is the area `platform-invitesnav`) and `profiles` (the
+role badge, the profile of a task and the profiles of a workgroup's settings, all in lazily loaded screens) are lazily
+added as well, which brings it to 220.6 KiB (measured on develop 53d4d1b6 with this change).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
