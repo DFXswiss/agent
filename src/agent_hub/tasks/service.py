@@ -35,6 +35,23 @@ notifies its author once (`prompt.waiting_for_device`). That session continues t
 state names the previous main session (`resume_from`) and the task's newest context checkpoint (`context`), which the
 runner restores before it resumes the agent (03-api.md section 4.6.3, ADR-072); only when no checkpoint can be used does
 the session start a new conversation, and the runner reports that. Replays answer the original `scope_seq` and session.
+**A task that moves** (ADR-631 sections 3 and 4, `agent_hub.capacity`): behind the gate `AGENT_HUB_CAPACITY_MOVE`, the
+room of a task whose main session waits (`idle`, `suspended`) on a short device is computed before `append_events`
+(`rebalance.prepare`), and after `lock_task` the prompt asks the device to release the session (`rebalance.on_prompt`,
+which re-reads only the bookings). While a main session is released - its mark is open and the gate is on, or it is
+`stopping` with `device_short` and no person asked to stop it (`session.control` `stop`), whatever the gate says - a
+prompt is stored and routed to it as always,
+but the hub sends no hint and creates no session: the session's end creates the next one, which takes it. After a
+person's stop the end creates no next session, so a prompt creates the next main session at once.
+With `running_only` (ADR-706: the agent tool sends it with every prompt whose sealed body names a `channel`, a text
+the user sent over Telegram) the prompt never starts a main session and never reopens the task: when the task has no
+main session, its main session is `stopping`, `stopped` or `failed`, or the task is closed, nothing is stored and the
+answer is `409 orchestrator_unavailable` with reason `not_running`, decided under the same locks as the start. The hub
+cannot read the sealed body; the flag only narrows what the sender's own write may do, so it needs no right. This holds
+also for a main session that is `stopping` for a move (`device_short`): the prompt is refused and not held, so the end
+of that session starts no main session for it. A prompt with `running_only` to a main session that still waits
+(`idle`, `suspended`) while its mark is open and the gate is on is held like any other: the move continues the running
+task, so it starts no session of its own.
 
 **`close_task`** (`POST /v1/tasks/{task}/close`, `task:write`): the task becomes `closed` (audit `task.close`), every
 live session `stopping` (the device gets `session.control {action:"stop"}`), a session that never got a device
@@ -58,6 +75,7 @@ from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
+from agent_hub.capacity import rebalance, room
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -561,10 +579,55 @@ def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> 
     return context.clock() if newest is None else max(context.clock(), newest + TICK)
 
 
+def _follow_up_placement(
+    connection: Connection,
+    task: TaskRow,
+    main: SessionRow | None,
+    now: datetime,
+    window: int,
+    *,
+    plan: room.Plan | None,
+) -> tuple[prompts.Released | None, Decision]:
+    """Where a follow-up's new main session goes: the scheduler's decision as always, except within
+    `prompts.MOVE_COOLDOWN` after the end of a session a move released that created no next session (ADR-631 section
+    4, `prompts.pending_move`): then it is placed like that end would have placed it (the stored target first,
+    `prompts.moved_to` with the room `plan` computed before the locks), and the task page shows the move
+    (`prompts.follow_up`)."""
+    move = None if main is None or task.state == "closed" else prompts.pending_move(connection, main.id, now)
+    if move is not None:
+        return move, prompts.moved_to(connection, task, move, now, plan=plan)
+    return None, load.decide(
+        connection, task.wg_id, now, window, pin=load.task_pin(connection, task.id), owner=task.owner_id
+    )
+
+
+def _start_progress(
+    connection: Connection, task: TaskRow, actor: Actor, now: datetime, *, running_only: bool = False
+) -> bool:
+    """An agent starts on a prompt (a captured task's first, or a new one after the last ended): todo becomes
+    inProgress, and a closed task reopens (completed becomes inProgress through the trigger `task_status`); either
+    change is a row `task.fields` of the task's history (ADR-455 section 1). True when the task reopens. A prompt with
+    `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706)."""
+    if running_only:
+        # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
+        raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
+    reopen = task.state == "closed"
+    if fields.start_progress(connection, task.id) or reopen:
+        audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
+    return reopen
+
+
 def add_prompt(
-    context: HubContext, user: UUID, task_id: UUID, event: dict[str, Any], *, author: str | None = None
+    context: HubContext,
+    user: UUID,
+    task_id: UUID,
+    event: dict[str, Any],
+    *,
+    author: str | None = None,
+    running_only: bool = False,
 ) -> Outcome:
-    """`POST /v1/tasks/{task}/prompts` (module docstring; `author` as for `create_task`)."""
+    """`POST /v1/tasks/{task}/prompts` (module docstring; `author` as for `create_task`; `running_only`: the prompt
+    never starts a main session and never reopens the task)."""
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
@@ -574,6 +637,12 @@ def add_prompt(
         rights.require(connection, user, rights.TASK_WRITE, wg_id=found[0], write=True, support_write=True)
         check_event(event, "/event", "prompt", task_id, found[0])
         now = _prompt_time(connection, context, task_id)
+        # ADR-631 section 4: the room of a task waiting on a short device, computed before the audit lock
+        # and the room of a follow-up after the end of a released session (`_follow_up_placement`)
+        early, planned = (
+            rebalance.prepare(connection, context.config, task_id, now),
+            prompts.task_move_plan(connection, task_id, now),
+        )
         stored = append_events(
             connection, [event], author or str(user), now=now, root_key=context.config.platform_root_key
         )
@@ -590,21 +659,24 @@ def add_prompt(
         outcome = Outcome(body={}, stored=stored)
         main = _main(connection, task_id)
         window = context.config.device_online_seconds
-        if main is None or main.state in ENDING or task.state == "closed":
-            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress, and
-            # a closed task reopens (completed becomes inProgress through the trigger `task_status`); either change is
-            # a row `task.fields` of the task's history (ADR-455 section 1)
-            reopen = task.state == "closed"
-            if fields.start_progress(connection, task.id) or reopen:
-                audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
-            decision = load.decide(
-                connection,
-                task.wg_id,
-                now,
-                window,
-                pin=load.task_pin(connection, task.id),
-                owner=task.owner_id,
+        held = (
+            main is not None
+            and task.state != "closed"
+            # ADR-706: a `running_only` prompt to an ending main session is refused below, also while a move ends it
+            and not (running_only and main.state in ENDING)
+            and rebalance.on_prompt(
+                connection, early, task, main, gate=context.config.capacity_move, effects=outcome.effects
             )
+        )
+        if held:
+            # ADR-631 section 3 step 1: the session is released for a move; its end creates the next session, which
+            # takes this prompt (no session now, no prompt to the device)
+            session_id = str(cast(SessionRow, main).id)
+            waiting = False
+            refresh_task(connection, task, now, actor, outcome.effects)
+        elif main is None or main.state in ENDING or task.state == "closed":
+            reopen = _start_progress(connection, task, actor, now, running_only=running_only)
+            move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)
             create_main_session(
                 connection,
@@ -617,6 +689,10 @@ def add_prompt(
                 reopen=reopen,
                 triggered_by=user,
             )
+            if move is not None:
+                prompts.follow_up(
+                    connection, task, move, decision, now=now, ended=cast(SessionRow, main).id, session_id=new_id
+                )
             session_id = str(new_id)
             waiting = waits_for_device(decision)
         else:

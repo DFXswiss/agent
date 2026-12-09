@@ -136,7 +136,9 @@ when unmeasured), `vm_slots_total` and `vm_slots_free` how many VMs of the defau
 and how many fit into the really free room now - both derived from the bytes, `vm_slots_free` 0 while the CPU is over
 its bound. The hub's warning `capacity_low` (`vm_slots_free < 10 % of vm_slots_total`) therefore says that the host is
 really short. The web shows "X of Y GiB memory in use" in the device list and "Z memory free" on the monitoring page;
-the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promised_mib` and the room in its capacity
+the words "VM-Plätze" and the old warning are gone. (Amended by [ADR-760](760-one-presentation-of-a-device.md),
+2026-12-07: "memory free" is no longer shown; the device's one card on "Devices" carries the memory bar, and the
+monitoring page shows no device.) `agent-runner` keeps `promised_mib` and the room in its capacity
 (`vm.capacity.Capacity`); the field for the promise on the wire is F1.
 
 Addendum (owner, 2026-12-04: "Hier verstehe ich nicht, warum der sagt, dass die Kapazität knapp ist. Berechnet er das

@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_runner.ci import aggregate
-from agent_runner.ci.area import NOT_READY, TARGET
+from agent_runner.ci.area import DEFERRED, NOT_READY, TARGET
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
@@ -28,6 +28,9 @@ from agent_runner.ci.controller import (
     HELD,
     LEFTOVER_KEEP_S,
     LEFTOVER_MAX,
+    PRIORITY_OTHER,
+    PRIORITY_RELEASE,
+    PRIORITY_UNBLOCKS,
     Controller,
     Head,
     Leftover,
@@ -35,6 +38,7 @@ from agent_runner.ci.controller import (
     Run,
     describe,
     main,
+    priority_of,
     serve,
     target_of,
     write_metrics,
@@ -44,7 +48,20 @@ from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
-from .kit import FIXED, FIXED_TASK, ORG, OTHER_OWNER, PR_OWNER, PR_TASK, REPO, SHA, config, config_data, write_config
+from .kit import (
+    FIXED,
+    FIXED_TASK,
+    ORG,
+    OTHER_OWNER,
+    OTHER_SESSION,
+    PR_OWNER,
+    PR_TASK,
+    REPO,
+    SHA,
+    config,
+    config_data,
+    write_config,
+)
 
 NEW = "b" * 40
 DEFINITION = json.dumps(
@@ -220,6 +237,8 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
         "owner": PR_OWNER.body(),
         "archive": archive.name,
         "key": f"{REPO}#7@{SHA}/{VERSION}/unit",
+        # the head the check's command gets as AGENT_CI_* (ADR-817)
+        "head": {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"},
         "check": {"name": "unit", "command": "pytest", "cwd": ".", "size": "standard", "timeout_seconds": 3600},
     }
     assert [body["size"] for body in link.ops("capacity")] == ["standard", "large"]
@@ -552,6 +571,186 @@ def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
     text = control.metrics.render(list(control.heads.values()), 100.0)
     assert "agent_ci_checks_running 2" in text
+
+
+@pytest.mark.parametrize(
+    ("pull", "release", "rank"),
+    [
+        (Pull(7, SHA, "develop"), True, PRIORITY_RELEASE),
+        (Pull(7, SHA, "develop", title="Unblocks develop: repair the runner tests"), True, PRIORITY_RELEASE),
+        (Pull(7, SHA, "develop", title="Unblocks develop: repair the runner tests"), False, PRIORITY_UNBLOCKS),
+        (Pull(7, SHA, "develop", title="01a25600 - Unblocks develop: platform-runner green"), False, PRIORITY_UNBLOCKS),
+        (Pull(7, SHA, "develop", title="unblocks DEVELOP"), False, PRIORITY_UNBLOCKS),
+        (Pull(7, SHA, "develop", title="x", labels=("bug", "unblocks-develop")), False, PRIORITY_UNBLOCKS),
+        (Pull(7, SHA, "develop", title="Fix: this unblocks develop"), False, PRIORITY_OTHER),
+        (Pull(7, SHA, "develop", title="01a25600 - Unblocks developers"), False, PRIORITY_OTHER),
+        (Pull(7, SHA, "develop", labels=("unblocks",)), False, PRIORITY_OTHER),
+        (Pull(7, SHA, "develop"), False, PRIORITY_OTHER),
+    ],
+)
+def test_the_rank_of_a_head(pull: Pull, release: bool, rank: int) -> None:
+    assert priority_of(pull, release) == rank
+
+
+class ScarceLink(FakeLink):
+    """Room for `room` checks in all (each started check takes one; nothing ends)."""
+
+    def __init__(self, room: int) -> None:
+        super().__init__()
+        self.room = room
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "capacity":
+            self.calls.append((op, body))
+            return {"fits": len(self.ops("check")) < self.room}
+        return await super().call(op, **body)
+
+
+def _scarce(tmp_path: Path, room: int, pulls: list[Pull]) -> tuple[Controller, ScarceLink, FakeGitHub, list[float]]:
+    control, _link, github, clock, _logs = _controller(tmp_path)
+    link = ScarceLink(room)
+    link.pulls = {pull.number: PR_OWNER for pull in pulls}
+    control.link = link
+    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest"}]}).encode()
+    github.open = pulls
+    return control, link, github, clock
+
+
+def _started(link: FakeLink) -> list[int]:
+    return [body["head"]["number"] for body in link.ops("check")]
+
+
+def test_when_room_is_short_a_repair_of_develop_takes_it_first(tmp_path: Path) -> None:
+    """ADR-817: the heads go by rank (`priority_of`), whatever order GitHub lists them in."""
+    pulls = [
+        Pull(3, "3" * 40, "develop", title="Feature three"),
+        Pull(4, "4" * 40, "develop", title="01a25600 - Unblocks develop: green again"),
+        Pull(5, "5" * 40, "develop", title="Feature five", labels=("unblocks-develop",)),
+    ]
+    control, link, _github, _clock = _scarce(tmp_path, 1, pulls)
+    _tick(control)
+    assert _started(link) == [4]
+    link.room = 2
+    _tick(control, poll=False)
+    assert _started(link) == [4, 5]
+    link.room = 3
+    _tick(control, poll=False)
+    assert _started(link) == [4, 5, 3]
+
+
+def test_a_smaller_check_of_a_later_head_never_takes_the_room_a_larger_one_ahead_waits_for(tmp_path: Path) -> None:
+    """ADR-817: the repair's xlarge check finds no room; the standard checks of the later head wait too, while the
+    repair's own standard check may start. Once the xlarge room is there, the order goes on."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.files["develop"] = json.dumps(
+        {
+            "checks": [
+                {"name": "platform", "command": "pytest", "size": "xlarge"},
+                {"name": "static", "command": "make lint"},
+            ]
+        }
+    ).encode()
+    github.open = [
+        Pull(3, "3" * 40, "develop", title="Feature three"),
+        Pull(4, "4" * 40, "develop", title="Unblocks develop: repair"),
+    ]
+    link.fits["xlarge"] = False
+    _tick(control)
+    assert [(body["head"]["number"], body["check"]["name"]) for body in link.ops("check")] == [(4, "static")]
+    assert control.metrics.deferred == 3  # the repair's platform check, and both checks of head 3
+    link.fits["xlarge"] = True
+    _tick(control, poll=False)
+    started = [(body["head"]["number"], body["check"]["name"]) for body in link.ops("check")]
+    assert started == [(4, "static"), (4, "platform"), (3, "platform"), (3, "static")]
+
+
+def test_a_head_without_its_archive_holds_no_room_for_the_heads_after_it(tmp_path: Path) -> None:
+    """A head that could start nothing (its archive was dropped) counts as waiting but never blocks the later heads."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest"}]}).encode()
+    github.open = [Pull(3, "3" * 40, "develop"), Pull(4, "4" * 40, "develop")]
+    asyncio.run(control.poll())
+    control.heads[(REPO, 3)].archive = None
+    _tick(control, poll=False)
+    assert [body["head"]["number"] for body in link.ops("check")] == [4]
+    assert control.metrics.deferred == 1
+
+
+class RemoteLink(FakeLink):
+    """The runner's CI area while no VM would start here: a check of a session of another device is refused
+    `handover_deferred` without a back-off (`area.py`, `reason=remote_owner`), so `capacity` still answers `fits`; a
+    check of this device's own session is handed (for the controller it starts)."""
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "check" and body["owner"]["session_id"] == OTHER_SESSION:
+            self.calls.append((op, body))
+            raise LinkRefused(DEFERRED)
+        return await super().call(op, **body)
+
+
+@pytest.mark.parametrize("remote", [True, False], ids=["behind_a_remote_check", "alone"])
+def test_a_check_kept_for_a_remote_owner_holds_the_checks_of_later_heads(tmp_path: Path, remote: bool) -> None:
+    """ADR-817 with ADR-631 section 8 (spec 16 section 17.4): the check of head 7, of a session of another device, is
+    refused `handover_deferred` on every tick and stays queued; the check of head 8, of this device's own session,
+    stays queued behind it (strict order) although the area would hand it. Without head 7 it is handed at once."""
+    control, _link, github, _clock, _logs = _controller(tmp_path)
+    link = RemoteLink()
+    link.pulls = {7: OTHER_OWNER, 8: PR_OWNER}
+    control.link = link
+    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest"}]}).encode()
+    later = Pull(8, "8" * 40, "develop")
+    github.open = [Pull(7, "7" * 40, "develop"), later] if remote else [later]
+    _tick(control)
+    for _ in range(3):
+        _tick(control, poll=False)
+    if remote:
+        assert _started(link) == [7, 7, 7, 7]  # asked on every tick, refused every time; head 8 never
+        assert [control.heads[(REPO, number)].runs[0].state for number in (7, 8)] == ["queued", "queued"]
+        assert control.metrics.deferred == 8  # per tick: the refused check, and the one of head 8 behind it
+        assert {
+            re.sub(r"^\[[0-9a-f]{12}\] ", "", status[3])
+            for status in github.statuses
+            if status[:3] == ("8" * 40, "agent/unit", "pending")
+        } == {"queued"}
+    else:
+        assert _started(link) == [8]
+        assert control.heads[(REPO, 8)].runs[0].state == "running"
+        assert control.metrics.deferred == 0
+        assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+
+
+def test_within_a_rank_the_head_reviewed_first_takes_the_room_first(tmp_path: Path) -> None:
+    pulls = [Pull(3, "3" * 40, "develop"), Pull(4, "4" * 40, "develop")]
+    control, link, _github, clock = _scarce(tmp_path, 0, pulls)
+    link.first = {"3" * 40: False, "4" * 40: True}
+    _tick(control)
+    assert control.heads[(REPO, 4)].reviewed_at == clock[0]
+    assert control.heads[(REPO, 3)].reviewed_at is None
+    clock[0] += 5.0
+    link.first["3" * 40] = True
+    _tick(control, poll=False)
+    assert control.heads[(REPO, 3)].reviewed_at == clock[0]
+    link.room = 1
+    _tick(control, poll=False)
+    assert _started(link) == [4]  # listed second by GitHub, reviewed first
+
+
+def test_ten_pull_requests_pushed_at_once_start_every_check_in_the_first_tick(tmp_path: Path) -> None:
+    """The acceptance case of ADR-817 against the controller: ten reviewed heads with four checks each - the suites of
+    this repository's `.agent/ci.json` - all start in the tick after the poll that found them, as long as the device
+    admits them; nothing waits for another pull request."""
+    pulls = [Pull(number, f"{number:040x}", "develop") for number in range(1, 11)]
+    control, link, github, _clock = _scarce(tmp_path, 1000, pulls)
+    github.files["develop"] = (Path(__file__).resolve().parents[4] / ".agent/ci.json").read_bytes()
+    _tick(control)
+    assert sorted(_started(link)) == sorted([number for number in range(1, 11) for _ in range(4)])
+    assert control.metrics.pickup == [0.0, 40]
+    assert {body["check"]["name"] for body in link.ops("check")} == {"platform", "legacy", "static", "web"}
+    text = control.metrics.render(list(control.heads.values()), 100.0)
+    assert "agent_ci_checks_waiting 0" in text
+    assert "agent_ci_checks_running 40" in text
 
 
 def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_again(tmp_path: Path) -> None:
@@ -1043,12 +1242,29 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     assert "agent_ci_checks_waiting 1" in text
     assert "agent_ci_checks_running 1" in text
     assert "agent_ci_oldest_waiting_seconds 60" in text
+    # ADR-817: a check held for Review 1 waits for the review, not for room
+    assert "agent_ci_oldest_room_wait_seconds 0" in text
+    reviewed = Head(repository, 8, SHA, None, [Run(check, 10.0), Run(check, 40.0)], reviewed=True, reviewed_at=30.0)
+    released = Head(repository, 9, SHA, None, [Run(check, 5.0)], reviewed=True)  # a release rule's head: no finding
+    text = metrics.render([head, reviewed, released], 70.0)
+    assert "agent_ci_oldest_waiting_seconds 65" in text
+    assert "agent_ci_oldest_room_wait_seconds 65" in text  # the release head's, waiting since it was queued
+    text = metrics.render([head, reviewed], 70.0)
+    assert "agent_ci_oldest_room_wait_seconds 40" in text  # from the finding at 30, not from its queueing at 10
     assert "agent_ci_poll_age_seconds 0" in text
     assert "agent_ci_pickup_seconds_sum 2.5" in text
     assert "agent_ci_check_seconds_count 1" in text
     assert "example" not in text
     metrics.polled_at = 50.0
     assert "agent_ci_poll_age_seconds 20" in metrics.render([], 70.0)
+    # ADR-817: before its first complete poll the age counts from the start, so a controller that never completes one
+    # is seen (ci-controller-polls-failing)
+    assert "agent_ci_poll_age_seconds 60" in Metrics(started_at=10.0).render([], 70.0)
+    assert "agent_ci_poll_age_seconds 5" in Metrics(started_at=10.0, polled_at=65.0).render([], 70.0)
+    control, _link, _github, clock, _logs = _controller(tmp_path)
+    assert control.metrics.started_at == clock[0]
+    kept = Metrics(started_at=1.0)
+    assert Controller(control.config, control.link, control.github, print, metrics=kept).metrics.started_at == 1.0
     assert not Head(repository, 7, SHA, None).runs
     assert Head(repository, 7, SHA, None).done
 

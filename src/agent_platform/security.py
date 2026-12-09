@@ -371,7 +371,7 @@ def register(tree: Tree) -> None:
         "remove",
         _passkey_remove,
         "remove a passkey (not the last one)",
-        example="agent-platform passkey remove --id <credential_id>",
+        example="agent-platform passkey remove --id=<credential_id>",
         words="passkey entfernen anmeldeschlüssel löschen delete security key",
     )
     sub.add_argument("--id", required=True, help="credential_id of `passkey list`")
@@ -446,7 +446,7 @@ def register(tree: Tree) -> None:
         "revoke",
         _platform_revoke,
         "revoke an open platform invitation",
-        example="agent-platform platform revoke --id <invite_id>",
+        example="agent-platform platform revoke --id=<invite_id>",
         words="plattformeinladung widerrufen zurückziehen cancel invitation withdraw",
     )
     sub.add_argument("--id", required=True)

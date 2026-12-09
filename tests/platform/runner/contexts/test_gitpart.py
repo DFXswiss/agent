@@ -8,8 +8,9 @@ import io
 import json
 import os
 import tarfile
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
@@ -19,6 +20,7 @@ from agent_runner.contexts.gittree import Base, decode, encode
 from agent_runner.github import gitobj, tarsafe
 
 from .kit import archive as context_archive
+from .kit import context_json
 
 LIMITS = archive.limits_for(64 * 1024 * 1024, 64 * 1024 * 1024)
 REPO = "repos/example-org/example-repo"
@@ -204,6 +206,37 @@ def test_an_executable_file_and_a_workspace_without_known_commit_are_kept(tmp_pa
     measured = gitpart.reduce(write(tmp_path, "w.tar", workspace()), reduced, [other], blobs(tmp_path), LIMITS)
     assert (measured.git_files, measured.repos) == (0, 0)
     assert "git.json" not in members(reduced)
+
+
+def test_the_file_history_is_left_out_with_and_without_a_base(tmp_path: Path) -> None:
+    """ADR-072 addendum 2026-12-08: an older guest's archive still carries Claude Code's file history; `reduce` leaves
+    it out whatever the bases, keeps the conversation and the workspace, and counts what it left out."""
+    history = [
+        ("transcript/file-history", None),
+        ("transcript/file-history/cid", None),
+        ("transcript/file-history/cid/abc@v1", b"old content\n"),
+        ("transcript/file-history/cid/abc@v2", b"newer\n"),
+    ]
+    data = context_archive(work=workspace(), extra=history)
+    for bases, name in (([], "none"), ([base()], "one")):
+        source = tmp_path / f"{name}.tar"
+        source.write_bytes(data)
+        target = tmp_path / f"{name}-reduced.tar"
+        measured = gitpart.reduce(source, target, bases, blobs(tmp_path), LIMITS)
+        found = members(target)
+        assert not any(path.startswith(gitpart.HISTORY) for path in found)
+        assert any(path.startswith("transcript/projects/") and path.endswith(".jsonl") for path in found)
+        assert (measured.history_files, measured.history_bytes) == (2, len(b"old content\n") + len(b"newer\n"))
+        assert "history_files=2 history_bytes=18" in measured.line()
+    # without a base the workspace stays whole and no reference is written
+    assert files_of(tmp_path / "none-reduced.tar") == {f"work/{path}": content for path, content in workspace().items()}
+    assert "git.json" not in members(tmp_path / "none-reduced.tar")
+    # a name that only starts like the file history is no part of it
+    other = tmp_path / "other.tar"
+    other.write_bytes(context_archive(work={}, extra=[("transcript/file-history-notes", b"x")]))
+    kept = gitpart.reduce(other, tmp_path / "other-reduced.tar", [], blobs(tmp_path), LIMITS)
+    assert "transcript/file-history-notes" in members(tmp_path / "other-reduced.tar")
+    assert kept.history_files == 0
 
 
 def reduced_with_change(tmp_path: Path, store: Blobs) -> tuple[Path, dict[str, bytes]]:
@@ -494,10 +527,11 @@ def test_read_git_of_archives_without_a_reference() -> None:
     assert gitpart.read_git(io.BytesIO(context_archive(work={"a": b"b"})), LIMITS) is None
 
 
-def restored(*pending: gitpart.Pending, dropped: tuple[str, ...] = ()) -> restore.Restored:
-    return restore.Restored(
-        object_id="o", context=cast(Any, None), manifest={}, pending=tuple(pending), dropped=dropped
-    )
+def restored(
+    *pending: gitpart.Pending, dropped: tuple[str, ...] = (), bundles: tuple[str, ...] = ()
+) -> restore.Restored:
+    context = replace(archive.parse_context(json.dumps(context_json()).encode()), bundles=bundles)
+    return restore.Restored(object_id="o", context=context, manifest={}, pending=tuple(pending), dropped=dropped)
 
 
 def test_the_restore_note_names_what_to_check_out_and_what_to_build_again() -> None:
@@ -513,6 +547,46 @@ def test_the_restore_note_names_what_to_check_out_and_what_to_build_again() -> N
         f"{REPO}/node_modules, {REPO}/.venv."
     )
     assert restored(dropped=("x",)).pending == ()
+    bundles = restore.pending_text(restored(bundles=("bundles/o/a", "bundles/o/b")))
+    assert bundles == (
+        " The checkpoint did not keep these git bundles; request github.bundle again before you clone one: "
+        "bundles/o/a/git.bundle, bundles/o/b/git.bundle."
+    )
+
+
+def test_a_bundle_of_github_bundle_is_left_out_and_named_at_the_restore(tmp_path: Path) -> None:
+    """Rule E-67: GitHub holds a bundle's commits, and one bundle of a large repository is above the 32 MiB of a
+    checkpoint on its own. `reduce` leaves the file out and keeps its directory; `inspect` of the reduced archive
+    names the bundle a restored session fetches again. A file of another name below `bundles/` stays."""
+    bundle = os.urandom(gitpart.PIECE + 5)
+    tree: list[tuple[str, bytes | None]] = [  # the guest writes every directory before its files
+        ("work/bundles", None),
+        ("work/bundles/notes.txt", b"kept\n"),
+        ("work/bundles/example-org", None),
+        ("work/bundles/example-org/example-repo", None),
+        ("work/bundles/example-org/example-repo/git.bundle", bundle),
+        ("work/bundles/example-org/example-repo/kept.txt", b"kept\n"),
+        ("work/bundles/example-org/other", None),
+        ("work/bundles/example-org/other/git.bundle", b"x"),
+    ]
+    source = tmp_path / "full.tar"
+    source.write_bytes(context_archive(work=workspace(), extra=tree))
+    assert archive.inspect(io.BytesIO(source.read_bytes()), LIMITS).bundles == ()  # the export holds them
+    for bases, name in (([], "none"), ([base()], "one")):
+        target = tmp_path / f"{name}-reduced.tar"
+        measured = gitpart.reduce(source, target, bases, blobs(tmp_path), LIMITS)
+        found = members(target)
+        assert not any(path.endswith("/git.bundle") for path in found)
+        assert "work/bundles/example-org/example-repo" in found
+        assert found["work/bundles/notes.txt"] == b"kept\n"
+        assert found["work/bundles/example-org/example-repo/kept.txt"] == b"kept\n"
+        assert (measured.bundle_files, measured.bundle_bytes) == (2, len(bundle) + 1)
+        assert f"bundle_files=2 bundle_bytes={len(bundle) + 1}" in measured.line()
+        context = archive.inspect(io.BytesIO(target.read_bytes()), LIMITS)
+        assert context.bundles == ("bundles/example-org/example-repo", "bundles/example-org/other")
+    assert gitpart.bundle_dir("work/bundles/o/n/git.bundle") == "bundles/o/n"
+    for other in ("work/bundles/o/git.bundle", "work/x/o/n/git.bundle", "work/bundles/o/n/m/git.bundle"):
+        assert gitpart.bundle_dir(other) is None
 
 
 def test_the_stored_tree_round_trips() -> None:

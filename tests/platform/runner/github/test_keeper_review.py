@@ -30,6 +30,7 @@ from agent_runner.credentials import acting
 from agent_runner.github import identity, keeper, merge_base, merge_prep, ops
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.prompts import queue
 from agent_runner.prompts.deliver import Deliverer as RealDeliverer
@@ -187,6 +188,57 @@ def test_a_prompt_that_arrives_while_the_keeper_takes_the_lock_comes_first(
         with pytest.raises(keeper.Skip, match="prompt_waiting"):
             await keeper.keep(deliverer, item(sid))
         assert not deliverer.locks[sid].locked()
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_prompt_queued_while_the_keeper_looks_comes_first(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The look at the session (`_interrupted`) found nothing, but a delivery asked for the lock while it ran: the
+    check right before the acquire gives way to it."""
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+    real = keeper._interrupted
+
+    async def queued_meanwhile(deliverer: Any, session_id: str, marker: int | None) -> bool:
+        found = await real(deliverer, session_id, marker)
+        deliverer.wanted.add(session_id)  # a person's prompt now waits for the session's lock
+        return found
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        head = repo(github).refs["refs/heads/feature"]
+        monkeypatch.setattr(keeper, "_interrupted", queued_meanwhile)
+        with pytest.raises(keeper.Skip, match="prompt_waiting"):
+            await keeper.keep(deliverer, item(sid))
+        assert not deliverer.lock(sid).locked()
+        assert repo(github).refs["refs/heads/feature"] == head
+        assert await rows(r) == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_keeper_waits_while_an_operation_waits_for_github(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-52: while an operation a person waits for is held for GitHub, the keeper asks GitHub nothing."""
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        pipeline = r.ok.pipeline
+        monkeypatch.setattr(pipeline_module, "existing", lambda _context: pipeline)
+        pipeline._quota_until["01930005-0000-7000-8000-0000000000ee"] = ("github_quota", 0.0, sid)
+        before = len(github.paths())
+        with pytest.raises(keeper.Skip, match="github_waiting"):
+            await keeper.keep(deliverer, item(sid))
+        assert len(github.paths()) == before
+        pipeline._quota_until.clear()
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -387,12 +439,25 @@ def test_a_clean_line_merge_uploads_its_blob_and_signs(store_dsn: str, start_git
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def inline_refused(request: httpx.Request) -> httpx.Response | None:
+    """GitHub refuses the tree with a text inline (`422`) and stores the text's blob under another SHA."""
+    if request.method == "POST" and request.url.path.endswith("/git/trees") and b'"content"' in request.content:
+        return httpx.Response(422, json={"message": "Invalid tree"})
+    found: httpx.Response | None = answering("/git/blobs", 201, {"sha": "e" * 40}, "POST")(request)
+    return found
+
+
 @pytest.mark.parametrize(
-    ("path_end", "method", "reason"),
-    [("/git/blobs", "POST", "blob_mismatch"), ("/git/trees", "POST", "tree_mismatch")],
+    ("answer", "reason"),
+    [(inline_refused, "blob_mismatch"), (answering("/git/trees", 201, {"sha": "e" * 40}, "POST"), "tree_mismatch")],
 )
 def test_github_storing_something_else_is_never_merged(
-    store_dsn: str, start_github: Any, tmp_path: Path, *, path_end: str, method: str, reason: str
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    *,
+    answer: Callable[[httpx.Request], httpx.Response | None],
+    reason: str,
 ) -> None:
     github = start_github(world=two_sided_world())
     clean_line_merge(github)
@@ -401,7 +466,7 @@ def test_github_storing_something_else_is_never_merged(
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
         head = repo(github).refs["refs/heads/feature"]
-        intercept(r, github, answering(path_end, 201, {"sha": "e" * 40}, method))
+        intercept(r, github, answer)
         with pytest.raises(keeper.Skip, match=reason):
             await keeper.keep(deliverer, item(sid))
         assert repo(github).refs["refs/heads/feature"] == head

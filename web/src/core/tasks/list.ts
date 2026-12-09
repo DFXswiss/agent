@@ -1,7 +1,7 @@
 // The task list of a workgroup (06-web.md section 5.1, 03-api.md section 4.6): `GET /v1/workgroups/{wg}/tasks`
 // newest first by latest activity (`order=activity`, KOR-32) with optional hub filters (state and the ticket fields of
 // ADR-107, `filters.ts`; `filter` is the list's key), page by page (`before` = the previous page's `next_before`, infinite
-// scroll). Rows enter the `tasks` slice, the attention record each row carries (the hub's state word of the row,
+// scroll). Rows enter the `tasks` slice, the attention record each row carries (the hub's state of the row,
 // contracts/changes/ATTENTION-STATE.md) the `attention` slice; later changes arrive as `task` and `attention` frames
 // and move rows between the loaded lists.
 // Titles are encrypted: `titles` pulls the `task.meta` events of tasks whose title is not in the store yet (newest
@@ -89,7 +89,7 @@ export async function loadTasks(
       (body.next_before === null || typeof body.next_before === 'string');
     if (!valid) throw new HubError('unavailable', 200);
     if (store.generation !== generation) return [];
-    // each row brings its attention record (the hub's state word of the row): it enters the `attention` slice, where
+    // each row brings its attention record (the hub's state of the row): it enters the `attention` slice, where
     // live frames keep it current; the task row is kept without it
     const listed = body.tasks as ListedRow[];
     const rows = listed.map(({ attention: _attention, ...row }): TaskRow => row);

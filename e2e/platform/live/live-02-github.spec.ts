@@ -123,7 +123,7 @@ function chainScenario(repo: string, branch: string, existing: string, number: n
         operation('github.comment', { repo, number, body: `Ready for review ${marker}-comment` }),
       ]),
       step('get-pull-request', { tool_result_contains: 'issuecomment-' }, [
-        operation('github.get_pull_request', { repo, number }),
+        operation('github.get_pull_request', { repo, number, brief: false }),
       ]),
       step('done', { tool_result_contains: `${marker}-comment` }, [
         { type: 'text', text: `Draft pull request #${number} is open: ${url} ${marker}-done.` },

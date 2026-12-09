@@ -1,116 +1,26 @@
 # Legacy suite (src/agent_cli, src/agent_core; CONTRIBUTING.md "Complete test coverage is mandatory") on GitHub-hosted
 # runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
 # the job `pytest` combines their coverage and checks `fail_under`. Every job stays under ten minutes (shards and timing
-# 7, review 1 3, scope and pytest 2).
-# On a pull request the tests wait for the job `review 1` (ADR-692): it passes only once the defect-free Review 1
-# comment of the head exists, and platform-review-hold re-runs a held run then; the required job `pytest` fails while
-# the run is held, it is never skipped.
+# 7, pytest 2).
+# ADR-863: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh workflow run
+# test.yml --ref <branch>`, or Actions -> test -> Run workflow. No pull request event, no label (also not the label
+# `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a gate job either. A
+# manual run always runs the whole suite with its coverage gate.
 name: test
 
 on:
-  pull_request:
-  push:
-    branches: [develop, staging, main]
+  workflow_dispatch:
 
-# actions, pull-requests and issues: the job `review 1` reads whether the release workflow is active, the pull request
-# and its comments
 permissions:
   contents: read
-  actions: read
-  pull-requests: read
-  issues: read
 
-# one group per pull request (a push: per branch): a newer head cancels the run of the older one, also on develop,
-# staging and main, where only the newest state counts
+# one group per branch: a newer manual run of the same branch cancels the older one
 concurrency:
-  group: test-${{ github.event.pull_request.number || github.ref }}
+  group: test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # The check `pytest` is required (.github/pr-guard.json), so this workflow always runs; the legacy suite itself runs
-  # only when the pull request touches a file outside the platform areas of ADR-001 (the prefixes of
-  # tests/platform/test_legacy_untouched.py), since only those can change its result, scripts/pytest_shard.py, which
-  # its shards load, the files of the platform areas it loads (tests/platform/conftest.py and its imports
-  # tests/platform/threadcheck.py and agent_runner.bulkio), or a workflow file. A push always runs it.
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      legacy: ${{ steps.scope.outputs.legacy }}
-    steps:
-      - id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          # every file, also the old name of a renamed one; a failed read, an empty list or a list GitHub cut short (it
-          # lists at most 3000 files) runs the suite
-          legacy=true
-          if [ -n "$PR" ] && files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate \
-              --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ] \
-              && listed=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename' | wc -l) \
-              && total=$(gh api "repos/$REPO/pulls/$PR" --jq '.changed_files') && [ "$listed" -eq "$total" ]; then
-            legacy=false
-            while IFS= read -r file; do
-              case "$file" in
-                # the legacy shards load the shard plugin themselves
-                scripts/pytest_shard.py) legacy=true ;;
-                # the legacy run loads the root conftest of tests/platform (its pytest_ignore_collect keeps the
-                # platform suites out) and what it imports
-                tests/platform/conftest.py|tests/platform/threadcheck.py) legacy=true ;;
-                src/agent_runner/__init__.py|src/agent_runner/bulkio.py) legacy=true ;;
-                src/agent_hub/*|src/agent_runner/*|src/agent_guest/*|src/agent_doubles/*|src/agent_platform/*) ;;
-                tests/platform/*|docs/platform/*|contracts/*|scripts/*|images/*|deploy/monitoring/*|web/*|native/*) ;;
-                e2e/platform/*|Makefile|.coveragerc-platform) ;;
-                # every other file, a workflow file included: tests/test_a38_policy_manifest.py compares every
-                # workflow's jobs with .github/a38.json
-                *) legacy=true ;;
-              esac
-            done <<< "$files"
-          fi
-          echo "legacy=$legacy" >> "$GITHUB_OUTPUT"
-          echo "legacy suite runs: $legacy"
-
-  review-1:
-    # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
-    # develop or main skips both steps and passes
-    name: review 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - name: Sources of the review hold (default branch)
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: .review-hold
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            src/agent_cli
-      - name: review 1
-        if: github.event_name == 'pull_request'
-        working-directory: .review-hold
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOLD_REPO: ${{ github.repository }}
-          HOLD_PR: ${{ github.event.pull_request.number }}
-          HOLD_HEAD: ${{ github.event.pull_request.head.sha }}
-          HOLD_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
-          PYTHONPATH=src python3 -P scripts/review_hold.py gate
-
   shard:
-    # a run held for Review 1 or a pull request without a legacy change skips the shards
-    needs: [review-1, scope]
-    if: needs.scope.outputs.legacy != 'false'
     # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes (about three times a 16-CPU machine);
     # four keep every job well within its 7.
     name: pytest ${{ matrix.shard }}/4
@@ -177,10 +87,6 @@ jobs:
 
   timing:
     # wall-clock bounds run without coverage tracing, which slows the measured code
-    # A run held for Review 1 (ADR-692) still starts this job when the legacy suite is in scope, which then fails at
-    # once: a check of this name is never skipped while the tests it would run did not run.
-    needs: [review-1, scope]
-    if: ${{ !cancelled() && needs.scope.outputs.legacy != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 7
     services:
@@ -201,11 +107,6 @@ jobs:
     env:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
     steps:
-      - name: The run is not held for Review 1
-        if: needs.review-1.result != 'success'
-        run: |
-          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -218,49 +119,28 @@ jobs:
       - run: pytest -m timing
 
   pytest:
-    # the check the pull-request lifecycle requires (.github/pr-guard.json): every shard and the coverage floor
-    # a pull request that changes no file of the legacy side passes without the suite (scope above); a run held for
-    # Review 1 (ADR-692) still runs this job, which then fails, so the required check is never skipped; a run a newer
-    # head or push cancelled starts no job here, so it takes no runner and leaves no failed check
-    needs: [review-1, scope, shard, timing]
+    # every shard, the timing tests and the coverage floor; it runs also when a job before it did not pass, and then
+    # fails; a run a newer manual run cancelled starts no job here
+    needs: [shard, timing]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: The run is not held for Review 1
-        if: needs.review-1.result != 'success'
-        run: |
-          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
-          exit 1
-      - name: The scope of the change is known
-        if: needs.scope.result != 'success'
-        run: |
-          echo "scope: ${{ needs.scope.result }}"
-          exit 1
-      - name: No file of the legacy side changed
-        if: needs.scope.outputs.legacy == 'false'
-        run: echo "Only platform areas changed (ADR-001); the legacy suite has nothing to check."
       - name: Every shard and the timing tests passed
-        if: needs.scope.outputs.legacy != 'false' && (needs.shard.result != 'success' || needs.timing.result != 'success')
+        if: needs.shard.result != 'success' || needs.timing.result != 'success'
         run: |
           echo "shard: ${{ needs.shard.result }}, timing: ${{ needs.timing.result }}"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.scope.outputs.legacy != 'false'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: needs.scope.outputs.legacy != 'false'
         with:
           python-version: "3.12"
       - run: pip install "coverage>=7.10.7"
-        if: needs.scope.outputs.legacy != 'false'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.scope.outputs.legacy != 'false'
         with:
           pattern: coverage-legacy-*
           merge-multiple: true
       - run: coverage combine
-        if: needs.scope.outputs.legacy != 'false'
       - run: coverage report
-        if: needs.scope.outputs.legacy != 'false'

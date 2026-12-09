@@ -81,6 +81,7 @@ def test_verified_events_reach_the_consumer_with_their_body(rig: Rig) -> None:
             assert first.sealed["header"] == dict(first.header)
             assert first.received_at == "2026-11-21T12:31:00.000Z"
             assert await cursors(env) == {wg: 5, spec.org: 2}
+            assert set(inbox.drained) == {wg, spec.org}  # pulled to the end (ADR-433: a start reads settings only then)
             assert await rejections(env) == []
             assert await inbox.pull_all() == 0
             assert len(recorder.seen) == 2
@@ -90,6 +91,30 @@ def test_verified_events_reach_the_consumer_with_their_body(rig: Rig) -> None:
                 query
                 == "/v1/device/pull?" + "&".join(sorted([f"cursor={spec.org}:2", f"cursor={wg}:5"])) + "&limit=200"
             )
+
+    asyncio.run(body())
+
+
+def test_pending_probes_one_event_of_the_kinds_after_the_cursor(rig: Rig) -> None:
+    """ADR-433 section 1: a start asks whether a `settings.skills` is left after the device's cursor; events of other
+    kinds of the scope, handled or held, do not count."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        world.add_event(spec.org, 1, seal(spec, "alice", "org.profile", scope="org", label="o1", body={"name": "n"}))
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            assert not await inbox.pending(spec.org, ["settings.skills"])
+            query = env.hub.targets("/v1/device/pull")[-1]
+            assert query == f"/v1/device/pull?cursor={spec.org}:0&kinds=settings.skills&limit=1"
+            source = {"source": {"repo": "example-org/team-skills", "ref": "main", "manifest": "skills.json"}}
+            world.add_event(
+                spec.org, 2, seal(spec, "alice", "settings.skills", scope="org", label="s", body=source, ref=spec.org)
+            )
+            assert await inbox.pending(spec.org, ["settings.skills"])
+            async with env.pool.connection() as conn:
+                await conn.execute("INSERT INTO runner.inbox_cursor (scope_id, scope_seq) VALUES (%s, 2)", (spec.org,))
+            assert not await inbox.pending(spec.org, ["settings.skills"])
 
     asyncio.run(body())
 
@@ -198,6 +223,45 @@ def test_a_missing_key_refreshes_the_wraps_once_then_skips(rig: Rig) -> None:
             assert [e.event_id for e in recorder.seen] == [pid("event/a/new")]
             assert len(env.hub.targets("/v1/device/wraps")) == 2
             assert f"runner.inbox key_missing scope={spec.default_wg} seq=2 epoch=3" in env.log()
+
+    asyncio.run(body())
+
+
+def test_a_consumer_that_names_unopened_gets_the_events_this_device_cannot_open(rig: Rig) -> None:
+    """ADR-433 section 1: an event of an epoch this device holds no key of, or whose body is no object, reaches a
+    consumer that names `unopened`, with its verified header and sealed form and no body; a consumer of the same kind
+    without it never sees it."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        wg = spec.default_wg
+        old = prompt(spec, label="old", epoch=3)  # an epoch this device never held
+        world.add_event(wg, 1, old)
+        world.add_event(wg, 2, prompt(spec, label="held"))
+        world.add_event(wg, 3, prompt(spec, label="list", body=["not", "an", "object"]))  # opens, but no object
+        async with rig.env(world) as env:
+            recorder, other = Recorder(), Recorder()
+            unopened: list[VerifiedEvent] = []
+
+            async def take(_context: Any, _conn: Any, event: VerifiedEvent) -> None:
+                unopened.append(event)
+
+            await ready(env, recorder)
+            consumer = Consumer("test.unopened", frozenset({"prompt"}), other.handle, unopened=take)
+            inbox = Inbox(env.context, [recorder.consumer, consumer])
+            env.context.inbox = inbox
+            assert await inbox.pull_all() == 3
+            assert [e.event_id for e in recorder.seen] == [pid("event/a/held")]
+            assert [e.event_id for e in other.seen] == [pid("event/a/held")]
+            assert [(e.event_id, e.scope_seq, e.opened, dict(e.body)) for e in unopened] == [
+                (pid("event/a/old"), 1, False, {}),
+                (pid("event/a/list"), 3, False, {}),
+            ]
+            assert unopened[0].sealed == old
+            assert recorder.seen[0].opened
+            assert await rejections(env) == []  # the body that is no object went to `unopened`, not refused
+            assert await cursors(env) == {wg: 3}
+            assert f"runner.inbox key_missing scope={wg} seq=1 epoch=3" in env.log()
 
     asyncio.run(body())
 
@@ -335,6 +399,9 @@ def test_nothing_is_pulled_without_acting_scopes_or_enrollment(rig: Rig) -> None
         async with rig.env(enrolled=False) as env:
             assert inbox_for(env.context) is None
             assert await Inbox(env.context, []).pull_all() == 0
+            # ADR-433: without enrolment nothing is known of a scope, so a setting may still wait (no request)
+            assert await Inbox(env.context, []).pending(pid("a/org"), ["settings.skills"]) is True
+            assert env.hub.targets("/v1/device/pull") == []
             await tasks.run_inbox(env.context)
             await hints.events(env.context, {"type": "events"})
             await connect.pull_now(env.context)
@@ -511,6 +578,44 @@ def test_a_blocked_scope_does_not_starve_the_others(rig: Rig) -> None:
             assert await cursors(env) == {spec.org: 3}
 
     asyncio.run(body())
+
+
+def test_only_a_scope_the_hub_has_nothing_left_of_counts_as_drained(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-631 section 7 (`Inbox.drained`, read by `subagents.remote`): a pull that ends while the hub still has events
+    (`more`) drains nothing, and a later full pull drains the scopes it reached."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        for seq in range(1, 4):
+            world.add_event(spec.default_wg, seq, prompt(spec, label=f"p{seq}"))
+        world.pull_page = 1
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 2)
+            await inbox.pull_all()
+            assert (inbox.started, inbox.drained) == (1, {})  # the hub still had an event: `more`
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 10)
+            await inbox.pull_all()
+            assert inbox.drained.get(spec.default_wg) == 2
+
+    asyncio.run(body())
+
+
+def test_a_blocked_scope_never_counts_as_drained(rig: Rig) -> None:
+    """ADR-631 section 7: a scope whose consumer fails is blocked for the pull and stays out of `Inbox.drained`, while
+    the other scopes of the same pull are drained."""
+
+    async def blocked() -> None:
+        world, spec = one_org()
+        world.add_event(spec.default_wg, 1, prompt(spec, label="p1"))
+        world.add_event(spec.org, 1, seal(spec, "alice", "org.profile", scope="org", label="o1", body={"name": "n"}))
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder(frozenset({"prompt", "org.profile"}), fail=100))
+            await inbox.pull_all()
+            assert spec.default_wg not in inbox.drained
+            assert inbox.drained.get(spec.org) == 1
+
+    asyncio.run(blocked())
 
 
 def test_a_support_author_unknown_to_the_platform_copy_refreshes_it_once(rig: Rig) -> None:

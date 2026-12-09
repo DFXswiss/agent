@@ -32,6 +32,7 @@
 //   and the signing outcome. The browser connects no company account: that is a GitHub App the agent tool stores
 //   (ADR-681).
 // - `tokenInput`: the pasted token trimmed (a copied line ends in a newline), or null when its form cannot be one.
+import { listOwnKeys } from '../credentials/records';
 import { b64uDecode } from '../encoding/b64u';
 import { parseJson } from '../encoding/json';
 import { parseTime } from '../encoding/time';
@@ -102,10 +103,9 @@ export async function credentialKey(
   identity: Identity,
   epoch: number,
 ): Promise<Secret | null> {
-  // loaded when a record is opened: the credential records stay out of the first load (06-web.md section 12.2)
-  const { opening } = await import('../credentials/records').then((records) =>
-    records.listOwnKeys(context, userId, identity),
-  );
+  // a static import: both modules are in the same lazy chunk, and a dynamic import of a module of the importing chunk
+  // has no chunk path the integrity-checking loader can read, so it refuses it (`core/assets/integrity.ts`)
+  const { opening } = await listOwnKeys(context, userId, identity);
   return opening.find((found) => found.epoch === epoch)?.key ?? null;
 }
 

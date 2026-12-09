@@ -85,6 +85,19 @@ def _row(table: str) -> dict[str, Any]:
             "received_at": NOW,
             "reported_by": None,
         },
+        "session_release": {
+            "session_id": new(),
+            "seq": 1,
+            "kind": "requested",
+            "at": NOW,
+            "requested_at": NOW,
+            "target": new(),
+            "cut": False,
+            "event_id": None,
+            "need_mib": 4096,
+            "outcome": None,
+            "closed_at": None,
+        },
         "operation_transition": {
             "operation_id": new(),
             "seq": 1,
@@ -191,6 +204,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)
     expected.append(("task", "task_status", "O", 1 | 2 | 4 | 16, "task_status"))
+    # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
+    # 0101_session_model_binding; 16 = update)
+    expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))
     assert sorted(rows) == sorted(expected)
 
 

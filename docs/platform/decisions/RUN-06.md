@@ -1,6 +1,6 @@
 # RUN-06 decisions (org device enrollment, catch-up wrapping, assignment changes, status and doctor)
 
-Small decisions of the package (05-runner.md §1.2, §2.1, §2.2 steps 4, 7, 8, §2.5, §3.5; 04-crypto.md §4.6, §5.8,
+Small decisions of the package (05-runner.md §1.2, §2.1, §2.2 steps 4, 7, 9 (catch-up, step 8 before ADR-706), §2.5, §3.5; 04-crypto.md §4.6, §5.8,
 §5.10, §5.11, §6.1, §6.3; 03-api.md §4.1 `invites/lookup`, §6.1 `enroll`, `wraps`, `state.rotation_pending`, §6.2
 `decertified`; ADR-005, ADR-007, ADR-013).
 

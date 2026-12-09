@@ -5,18 +5,21 @@
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job
 # `platform-static` of .github/a38.json, so every local CI report (`agent a38 run`) of a private adopter runs it on the
 # head it reports; here, a public repository, it runs on a GitHub-hosted runner (ADR-552). The platform tests run in
-# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes. On a
-# pull request the job starts with the step `review 1` (ADR-692): it fails, and with it the job, until the defect-free
-# Review 1 comment of the head exists; platform-review-hold re-runs a held run then.
+# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes. It is a
+# fast check (lint, format, types, no database) and runs on every push of a pull request, drafts included. The label
+# `CI` (any case) starts it again on the current head; it is the only label that does, and it starts only the fast
+# checks. The heavy suites run only on an explicit manual start (ADR-863).
 name: platform-static
 
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
 # of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
 # develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): their
-# release pull requests and every push to them run the same gate.
+# release pull requests and every push to them run the same gate. `labeled` is the label `CI` (the job's condition
+# below): any other label starts a run whose job is skipped.
 on:
   pull_request:
     branches: [develop, staging, main]
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "src/**"
       - "scripts/**"
@@ -31,50 +34,24 @@ on:
   push:
     branches: [develop, staging, main]
 
-# actions, pull-requests and issues: the step `review 1` reads whether the release workflow is active, the pull request
-# and its comments
 permissions:
   contents: read
-  actions: read
-  pull-requests: read
-  issues: read
 
-# one group per workflow and pull request (a push: per branch): a newer head cancels the run of the older one
+# one group per workflow and pull request (a push: per branch): a newer head or the label `CI` cancels the older run;
+# the run of another label has a group of its own, so it cancels nothing
 concurrency:
-  group: platform-static-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    platform-static-${{ github.event.pull_request.number || github.ref }}${{ (github.event.action == 'labeled'
+    && github.event.label.name != 'CI') && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   static:
+    # GitHub compares strings without case: the label `ci` counts as `CI`
+    if: github.event.action != 'labeled' || github.event.label.name == 'CI'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
-      # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
-      # develop skips both steps
-      - name: Sources of the review hold (default branch)
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: .review-hold
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            src/agent_cli
-      - name: review 1
-        if: github.event_name == 'pull_request'
-        working-directory: .review-hold
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOLD_REPO: ${{ github.repository }}
-          HOLD_PR: ${{ github.event.pull_request.number }}
-          HOLD_HEAD: ${{ github.event.pull_request.head.sha }}
-          HOLD_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
-          PYTHONPATH=src python3 -P scripts/review_hold.py gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

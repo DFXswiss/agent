@@ -290,6 +290,10 @@
       "group": "credential"
     },
     {
+      "action": "telegram.status",
+      "group": "credential"
+    },
+    {
       "action": "device_request.pending",
       "group": "device_request"
     },
@@ -332,6 +336,22 @@
     {
       "action": "device.resume",
       "group": "device"
+    },
+    {
+      "action": "github_hook.create",
+      "group": "github_hook"
+    },
+    {
+      "action": "github_hook.retire",
+      "group": "github_hook"
+    },
+    {
+      "action": "read.device.github_events",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.github_hooks",
+      "group": "read"
     },
     {
       "action": "whiteboard.notify",
@@ -659,6 +679,10 @@
     },
     {
       "action": "read.me.orchestrator",
+      "group": "read"
+    },
+    {
+      "action": "read.me.telegram",
       "group": "read"
     },
     {
@@ -1103,6 +1127,10 @@
     },
     {
       "action": "session.model_switched",
+      "group": "session"
+    },
+    {
+      "action": "session.skills",
       "group": "session"
     },
     {

@@ -20,7 +20,8 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    active principal at `lh` and not a decertified platform device, E3 kind/scope/author matrix and header rules, E8
    size, E4 signature, E5 right at `lh` **and** at receipt, E6 current epoch or the previous one within 600 s after
    the rotation (receipt time of the newest `scope_epoch` row; never for removed authors), E7 the session of a session
-   kind runs on the author device (`hub.session`, rows of the tasks area: same session, task and workgroup); the text
+   kind runs on the author device (`hub.session`, rows of the tasks area: same session, task and workgroup; for
+   `HANDED_KINDS` also the device an open `test.run` of the session was handed to, ADR-631 section 8); the text
    log of a local session by its starter (KONZEPT E-47, removed by ADR-484) is no longer taken: the hub names no
    starter, so E7 refuses it (`author_not_writer`) and its stored events stay readable. A `ci.check` event needs the
    binding of its run to the author device and task (`ci_run_binding`, ADR-691; `author_not_writer`). A person
@@ -177,6 +178,9 @@ def rotated_at(connection: Connection, scope: str, scope_id: str) -> datetime | 
 LATE_KINDS = frozenset({"test.run"})
 """Records a device may still bring for a moved session: the end of a test run it ran there (its kept log, ADR-087
 section 5) is a record of the past, not output beside the successor."""
+HANDED_KINDS = frozenset({"test.run"})
+"""What the device a `test.run` was handed to writes for the session while the run is open (ADR-631 section 8,
+`agent_hub.handover.runs.handed_session`): E7 takes that device as the session's device for these kinds."""
 
 
 def session_device(connection: Connection, header: Mapping[str, object]) -> str | None:
@@ -309,6 +313,11 @@ def _check(
     log, excluded = registry.log(_org_of(header))
     scope, scope_id = cast(str, header["scope"]), cast(str, header["scope_id"])
     device = session_device(connection, header) if header["kind"] in SESSION_KINDS else None
+    if device != header["author"] and header["kind"] in HANDED_KINDS and header.get("session"):
+        from agent_hub.handover import runs  # noqa: PLC0415 - the handover imports areas that import this module
+
+        if runs.handed_session(connection, header["session"], header["author"]):
+            device = cast(str, header["author"])  # ADR-631 section 8: the device a test run was handed to
     roster = support.roster(registry.platform())
     check_event_hub(
         event,

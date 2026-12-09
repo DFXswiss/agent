@@ -1,0 +1,29 @@
+{
+  "description": "Endpoints added by ADR-706 (the hosted orchestrator over Telegram): the owner reads the state of the own Telegram bot, and the device that runs the owner's hosted orchestrator's newest main session reports it (03-api.md sections 4.8 and 6.1). Metadata only: never a token, a person's Telegram ID or a text.",
+  "rights": [
+    "user",
+    "device:session"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/telegram",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/telegram/{owner}",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

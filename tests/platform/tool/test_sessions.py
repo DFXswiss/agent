@@ -52,6 +52,7 @@ def test_session_show_and_control(tool: Tool, hub: HubFake, account: User) -> No
         "vm",
         "children",
         "undelivered_control",
+        "binding",
         "subscriptions",
         "runtime_s",
         "device_reachable",
@@ -178,6 +179,10 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     assert other_task not in [row["task_id"] for row in paged]
     assert len([request for request in hub.requests if request.path == path]) == 3 + sessions.OVERVIEW_PAGES
     assert tool.run("task", "overview", "--org", "x")[1]["error"] == "invalid_argument"
+    # counters without their status and urgency objects do not verify
+    del hub.hooks[("GET", path)]
+    hub.hooks[("GET", f"/v1/orgs/{org}/tasks/counts")] = lambda body, request: (200, {"by_status": {}, "total": 2})
+    assert tool.run("task", "overview", "--org", org)[1]["reason"] == "response_invalid"
     assert private_org(hub, account) == org
 
 

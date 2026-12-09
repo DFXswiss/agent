@@ -63,9 +63,16 @@ runs the task's model as a required model (never the access default instead). Th
 (`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`) while an active device assigned to a workgroup of the org
 has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outdated`); clearing it is always allowed.
 
+`login.cli_missing`: the runner's login program (`LOGIN_ARGV`, default `claude setup-token`) is not found in its
+`PATH`; it is announced instead of `subscriptions` and `subscriptions.parallel`, and the hub chooses no such device for
+a subscription login (`agent_hub.requests.purposes.can`).
+
 `prompt.withdraw` (KOR-46, ADR-083 section 3): the runner withdraws a pending prompt listed in `prompt_queue.withdrawn`
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
+
+`ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
+a CI check of a device short of room only to such a device (`agent_hub.handover.target`).
 """
 
 from __future__ import annotations
@@ -102,12 +109,15 @@ GITHUB_APP = "github.app"
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
+CI_CHECKS = "ci.checks"
+"""The runner has a CI area that runs checks: the hub hands CI checks only to such a device (ADR-631 section 8)."""
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 24 since `log.agents_alongside` and `task.model`, ADR-432 and
-ADR-641: the 21 of `agent_runner.sync.ws.FEATURES` and the three GitHub ways) and some more; a token cut off here
-would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
+"""Room for every token a runner announces (at most 25 since `log.agents_alongside`, `task.model` and a CI area,
+ADR-432, ADR-641 and ADR-631: the 21 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and
+some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
+runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

@@ -166,16 +166,38 @@ SHOWN = ("session", "transitions", "usage", "vm", "children", "undelivered_contr
 null)."""
 
 
+FAMILY_TEXT = {
+    "claude": "Claude subscriptions and API keys",
+    "openrouter": "DFX access over OpenRouter",
+}
+"""The provider families of ADR-791 as `session show` names them."""
+
+
+def binding_of(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The binding of a session row (ADR-791) with its sentence (`text`): the provider family that may serve it and
+    the model it runs for its lifetime; None while it is not bound, from an older hub and for a malformed one."""
+    found = row.get("binding")
+    if not isinstance(found, dict) or found.get("family") not in FAMILY_TEXT:
+        return None
+    model = found.get("model_id")
+    if model is not None and not isinstance(model, str):
+        return None
+    family = str(found["family"])
+    shown = "the family's default model" if model is None else model
+    return {"family": family, "model_id": model, "text": f"{shown} on {FAMILY_TEXT[family]}, for the whole session"}
+
+
 def session_show(account: Account, session: str) -> dict[str, Any]:
-    """`session show`: the fields of `SHOWN`, the runtime, whether the device is reachable and `subscriptions`, the
-    Claude subscriptions that served the session, named as the user may read them (`subscriptions.session_served`,
-    ADR-103 section 5; null from an older hub)."""
+    """`session show`: the fields of `SHOWN`, the runtime, whether the device is reachable, the session's binding
+    (`binding_of`, ADR-791) and `subscriptions`, the Claude subscriptions that served the session, named as the user
+    may read them (`subscriptions.session_served`, ADR-103 section 5; null from an older hub)."""
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module (`metas`)
 
     answer = session_row(account, session)
     online = answer.get("device_online")
     return {
         **{key: answer.get(key) for key in SHOWN},
+        "binding": binding_of(answer["session"]),
         "subscriptions": subscriptions.session_served(answer.get("subscriptions"), subscriptions.OwnNames(account)),
         "runtime_s": runtime_seconds(answer["session"], time.time()),
         "device_reachable": online if isinstance(online, bool) else None,
@@ -283,9 +305,8 @@ class Dashboard:
 
 
 def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
-    """Per organization the workgroups the user reads (from the verified log; the others are never asked)."""
-    if query.org is not None and query.wg is not None:
-        raise PlatformError("invalid_argument")
+    """Per organization the workgroups the user reads (from the verified log; the others are never asked). `--org`
+    and `--wg` exclude each other in the parser; `task list --org` and `task view apply` name no workgroup."""
     if query.wg is not None:
         return [(find_org(account, uuid_argument(query.wg)), [query.wg])]
     orgs = [uuid_argument(query.org)] if query.org is not None else [str(o["org_id"]) for o in account.me()["orgs"]]

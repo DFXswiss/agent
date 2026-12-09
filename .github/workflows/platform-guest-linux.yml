@@ -3,16 +3,10 @@
 # uploaded .coverage.linux.* files. Runs on a GitHub-hosted runner (ADR-552).
 name: platform-guest-linux
 
-# Runs once per change through platform-runner.yml (workflow_call); workflow_dispatch allows a manual run. `held`: the
-# calling run waits for the defect-free Review 1 comment of its head (ADR-692); the job then fails at once, so its check
-# is never skipped while the tests did not run.
+# A heavy suite (ADR-863): it runs only on an explicit manual start, through the manual run of platform-runner.yml
+# (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment.
 on:
   workflow_call:
-    inputs:
-      held:
-        type: boolean
-        required: false
-        default: false
   workflow_dispatch:
 
 permissions:
@@ -24,11 +18,6 @@ jobs:
     # every job stays under ten minutes; platform-runner.yml's combine (2 minutes) waits for this one
     timeout-minutes: 7
     steps:
-      - name: The run is not held for Review 1
-        if: inputs.held
-        run: |
-          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -38,12 +27,20 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[platform-test]"
+      # The logs of a public repository's runs need a sign-in; on a failure the job summary names each failed test for
+      # every reader. It is written in this step, so the workflow needs no step condition beyond those ADR-692 plays.
       - name: Linux-only guest tests (root)
         run: |
           if ls tests/platform/guest_linux/test_*.py >/dev/null 2>&1; then
+            status=0
             sudo -E env "PATH=$PATH" COVERAGE_FILE=.coverage.linux \
               coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
-              --confcutdir=tests/platform --import-mode=importlib -m linux tests/platform/guest_linux
+              --confcutdir=tests/platform --import-mode=importlib -m linux --junitxml=guest-linux.xml \
+              tests/platform/guest_linux || status=$?
+            if [ "$status" -ne 0 ]; then
+              python3 scripts/junit_summary.py guest-linux.xml >> "$GITHUB_STEP_SUMMARY"
+              exit "$status"
+            fi
             sudo chown "$(id -u):$(id -g)" .coverage.linux.*
           else
             echo "No Linux-only guest tests yet (SBX-02 adds them)."

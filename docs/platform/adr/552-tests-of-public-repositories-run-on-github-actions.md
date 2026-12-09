@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-03)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a). Until then this decision holds as written.
+Extended by [ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): this repository's suites can be delegated to the platform CI (CI VMs of the CI controller, not work VMs); built switched off, switching on is the owner's decision.
+Amended by [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a push to `develop` no longer runs the platform shards, the guest tests or the legacy suite, and the Playwright suite of the web client no longer runs every night; the heavy suites run only on request (the label `CI` or a manual run).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no
@@ -96,24 +98,27 @@ reconciles when any of these workflows completes (`workflow_run`).
 - A public repository needs GitHub workflows that cover its tests, run on GitHub-hosted runners and finish quickly; a
   repository whose Actions are off gets no test evidence until they are on.
 - This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): four
-  legacy shards, nineteen platform shards with the PostgreSQL server of the hub tests, the guest tests, the static
+  legacy shards, twenty-eight platform shards with the PostgreSQL server of the hub tests, the guest tests, the static
   gate and the quick web checks. A shard takes whole test files, dealt out by their measured seconds (the committed
   table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
   path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time). Even
-  balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 360 s the 9-minute
-  job leaves after its setup; the platform suite therefore runs in the fewest shards that keep each within 675
-  measured worker-seconds, about 324 s, 10 % below that (`SHARD_SECONDS` and `SHARDS` of `scripts/affected_tests.py`:
-  nineteen for the whole suite, and a pull request's selection in as few as its files need). Every test
+  balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 390 s the 9-minute
+  job leaves after its setup. GitHub's runners also differ in speed: on 9 December they took between about 0.48 and
+  0.745 s per measured worker-second, and nine of nineteen shards of 675 worker-seconds ran out. The platform suite
+  therefore runs in the fewest shards that keep each within 490 measured worker-seconds, about 365 s on the slowest
+  runner seen, 6 % below the 390 s a 9-minute job leaves after 2.5 minutes of setup (`SHARD_SECONDS` and `SHARDS` of
+  `scripts/affected_tests.py`: twenty-eight for the whole suite, and a pull request's selection in as few as its files
+  need). Every test
   job has at most 9 minutes (the legacy shards and `timing` at most 7), the
   `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes. Waiting for a runner is not bounded
-  by a time limit: a full run of one head starts about 34 jobs (2 `review 1` jobs, 2 scope jobs, `plan`, 19 platform
+  by a time limit: a full run of one head starts about 43 jobs (2 `review 1` jobs, 2 scope jobs, `plan`, 28 platform
   shards, guest, combine, 4 legacy shards, timing, pytest, static, web), and GitHub runs at most as
   many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for standard runners,
   for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes
   longer than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs
   and longer jobs. Since #621 a pull request that changes code runs only the platform shards its selection needs (job
-  `plan`, `scripts/ci_plan.py`, at most 4 minutes) and the guest tests only when the selection names them; a push to
-  `develop` runs all nineteen platform shards and the guest tests. The Playwright suite of the web client takes far
+  `plan`, `scripts/ci_plan.py`, at most 4 minutes) and the guest tests only when the selection names them; a manual run (ADR-854:
+  a push to `develop` no longer starts the suite) runs all twenty-eight platform shards and the guest tests. The Playwright suite of the web client takes far
   longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
   (`platform-web-e2e.yml`), never on a pull request or a push.

@@ -98,6 +98,21 @@ def test_an_untracked_file_goes_with_an_import_of_changes_as_with_the_whole_tree
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_an_export_record_out_of_its_form_is_no_export(tmp_path: Path) -> None:
+    """The executor reads the pre-check's `workspace.json` back; a record that is not `{files: {path: blob},
+    executable: [path]}` is treated like a missing one, so the merge imports the whole tree."""
+    merge_base.save_workspace(tmp_path, {"run.sh": "b" * 64}, {"run.sh": "100755"})
+    assert merge_base.load_workspace(tmp_path) == merge_base.Workspace({"run.sh": "b" * 64}, frozenset({"run.sh"}))
+    for data in (
+        {"files": ["run.sh"], "executable": []},
+        {"files": {"run.sh": 5}, "executable": []},
+        {"files": {}, "executable": "run.sh"},
+        {"files": {}, "executable": [5]},
+    ):
+        (tmp_path / merge_base.WORKSPACE).write_text(json.dumps(data), encoding="utf-8")
+        assert merge_base.load_workspace(tmp_path) is None, data
+
+
 def test_the_tar_of_changes_lists_what_the_workspace_holds(tmp_path: Path) -> None:
     store = Store(tmp_path / "blobs")
     same, old, new = store.put(b"same\n"), store.put(b"old\n"), store.put(b"new\n")

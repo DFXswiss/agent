@@ -234,13 +234,14 @@ class Row:
     window is the file's fullest, also when the file names none)."""
 
 
-def _rank(window: str) -> int:
-    return 0 if window == "five_hour" else 1 if window == "seven_day" else 2
+def _order(window: Window) -> tuple[int, str]:
+    name = window.window
+    return (0 if name == "five_hour" else 1 if name == "seven_day" else 2, name)
 
 
 def ordered(windows: Iterable[Window]) -> list[Window]:
     """5 hours, week, then per model by name (`orderedWindows` of the web)."""
-    return sorted(windows, key=lambda window: (_rank(window.window), window.window))
+    return sorted(windows, key=_order)
 
 
 def _windows(items: list[dict[str, Any]]) -> list[Window]:
@@ -499,6 +500,29 @@ def part_free(row: Row, now: int) -> float | None:
     if state is None:
         return None
     product = window_product(row.reading.windows, now)
+    if product is None:
+        return None
+    return product if state == "usable" else 0.0
+
+
+def variant_free(row: Row, now: int, fable: bool) -> float | None:
+    """`part_free` of the row as `for_fable` shows it with the switch "Fable" off or on, without copying the row and its
+    reading (the course asks for both figures of every row at every stretch of its sample)."""
+    if unverifiable(row) or row.reading is None or row.reading.unreadable:
+        return None
+    usage = row.fable_usage if fable else row.usage
+    state = None if usage is None else usage.state
+    if state == "exhausted":
+        return 0.0
+    if state is None:
+        return None
+    if not fable:
+        windows: Iterable[Window] = (window for window in row.reading.windows if not is_fable(window.window))
+    elif row.fable_windows is not None:
+        windows = row.fable_windows
+    else:
+        windows = row.reading.windows  # `window_product` counts only the windows `for_fable` keeps (`counts`)
+    product = window_product(windows, now)
     if product is None:
         return None
     return product if state == "usable" else 0.0
@@ -887,7 +911,7 @@ class _Figures:
         # figures kept (the course asks for both at every step)
         made = measured(self.rows[index], sample, at)
         for variant in (False, True):
-            self.kept[(index, variant)] = (id(sample), passed, part_free(for_fable([made], variant)[0], at))
+            self.kept[(index, variant)] = (id(sample), passed, variant_free(made, at, variant))
         return self.kept[(index, fable)][2]
 
 

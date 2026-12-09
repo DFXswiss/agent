@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/skills/manifest.json",
+  "title": "skill set manifest",
+  "description": "The manifest of an organization skill source (ADR-433 section 3): JSON in the source repository at the configured path, listing the skill directories relative to the manifest's directory. Only the listed directories are read. Each holds SKILL.md whose frontmatter has exactly name (the directory's last segment) and description, and whose text copies no line only the platform writes (the sender line 'agent.dfx.swiss instruction from', a session notice, the ping notice 'agent.dfx.swiss notice', 'An instruction waits for this session', 'hook additional context', 'system reminder' - in any case, spacing or punctuation); every other entry is a regular file or directory (no link, no submodule, no protected name). Limits: at most 64 skills, 64 files per skill, 262144 bytes per file, 1048576 bytes for the whole set, 57344 characters for the harness block the guest renders from the SKILL.md files (each fenced under its name), 65536 bytes for the manifest file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/skill_dir"
+      },
+      "minItems": 1,
+      "maxItems": 64,
+      "description": "unique directories (checked by the runner)"
+    }
+  },
+  "required": [
+    "version",
+    "skills"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "skill_dir": {
+      "type": "string",
+      "description": "a directory relative to the manifest's directory: segments without control characters, backslash or a leading dot; no empty, . or .. segment; at most 255 characters",
+      "pattern": "^[^/\u0000-\u001f\u007f\\\\.][^/\u0000-\u001f\u007f\\\\]*(/[^/\u0000-\u001f\u007f\\\\.][^/\u0000-\u001f\u007f\\\\]*)*$",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "skill_name": {
+      "type": "string",
+      "description": "the skill's name: lower-case letters, digits and hyphens, at most 64 characters (Claude Code skill names); equal to the last segment of its directory",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"
+    },
+    "skill_file_path": {
+      "type": "string",
+      "description": "a file path inside the skill's directory: segments without control characters, backslash or a leading dot, no empty segment; at most 255 characters",
+      "pattern": "^[^/\u0000-\u001f\u007f\\\\.][^/\u0000-\u001f\u007f\\\\]*(/[^/\u0000-\u001f\u007f\\\\.][^/\u0000-\u001f\u007f\\\\]*)*$",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "skill": {
+      "type": "object",
+      "description": "one skill of a delivered set: its name and every file with its content (canonical base64url); SKILL.md among them",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/skill_name"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/skill_file_path"
+              },
+              "content_b64u": {
+                "$ref": "../common.json#/$defs/b64u",
+                "type": "string",
+                "maxLength": 349526
+              }
+            },
+            "required": [
+              "path",
+              "content_b64u"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "name",
+        "files"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

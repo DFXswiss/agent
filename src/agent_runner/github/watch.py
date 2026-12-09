@@ -33,11 +33,17 @@ differently on the same tip was never told.
    repository with `contents: read` (`ops.on_repo`, a company App's token, ADR-681): one read of the pull request
    (`GET /pulls/{n}`, answered `304` while unchanged) and, for a conflict, of its base tip: `merged` or `closed` when
    it ended,
-   `conflict` when GitHub reports that it no longer merges (`mergeable` false or `mergeable_state` `dirty`),
-   `checking` while GitHub has not computed it, else `clean`. The conflict's opaque key binds the base tip and the
+   `conflict` when GitHub reports that it no longer merges (`mergeable` false), `checking` while GitHub has not
+   computed it - also for `mergeable` null with the `mergeable_state` `dirty` of an earlier computation -, else
+   `clean`. GitHub keeps `mergeable` of an older base tip until it recomputed (and its `base.sha` is the base of the
+   head's last push, which says nothing about that), so a conflict is only told once the merge of the current base tip
+   into the head confirms it (step 3, `_paths`) - for a pull request from
+   a fork too, whose head commit the repository holds (c92f3ca0: such answers told conflicts git and GitHub did not
+   find on the current base); until then the link is `checking`. The conflict's opaque key binds the base tip and the
    head (`crypto.prnotice.conflict_key`).
 3. **A new conflict** gets its keeper row (`runner.branch_keeper`, outcome `conflict`, per session, pull request and
-   base tip) with the conflicting files the keeper's merge computes (none for a pull request from a fork): a base tip
+   base tip) with the conflicting files the keeper's merge computes (also for a pull request from a fork, c92f3ca0; a
+   fork's row written before holds none): a base tip
    without a row, or a row of this tip whose head moved and whose conflicting files changed - then the row is renewed
    (new head, files and time, so a new notice ID; `findings` stays) and the keeper's memory of the candidate is
    dropped. The same files on a new head are the same conflict: only the row's head moves and it is not told again -
@@ -49,9 +55,9 @@ differently on the same tip was never told.
    notice the keeper has not handed over yet while the keeper's round will hand it (it goes first; the round reports
    `checking`); for a session the keeper does not tell, the conflict replaces such a row. A merge that needs more
    file contents than the keeper reads (`too_many_blobs`), a tree GitHub lists only truncated (`size_exceeded`), and
-   a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a
-   rename on both sides, which that merge does not detect; one round of disagreement is GitHub's older base and is
-   reported `checking`) are told without their file list (`UNNAMED`).
+   a conflict GitHub reports in two rounds of the watch on the same base tip and head although the keeper's merge finds
+   none (a rename on both sides, which that merge does not detect; one round of disagreement is GitHub's older base and
+   is reported `checking`; the keeper's round counts none, c92f3ca0) are told without their file list (`UNNAMED`).
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
@@ -121,7 +127,7 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
-from agent_runner.github import keeper, merge_base, ops, pulls, quota, snapshot
+from agent_runner.github import keeper, merge_base, ops, pullbatch, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
@@ -463,7 +469,10 @@ async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, acto
 
 
 def _mergeable(found: dict[str, Any]) -> str:
-    if found.get("mergeable") is False or found.get("mergeable_state") == "dirty":
+    """GitHub's answer as a state (step 2): `mergeable` false a conflict (which `_paths` confirms on the current base
+    tip), null `checking` - also with the `mergeable_state` `dirty` of an earlier computation, which is no conflict on
+    the current base (c92f3ca0) -, else `clean`."""
+    if found.get("mergeable") is False:
         return CONFLICT
     return CHECKING if found.get("mergeable") is None else CLEAN
 
@@ -481,16 +490,24 @@ def _unconfirmed(context: Any) -> dict[tuple[str, str, int], tuple[str, str]]:
     return found
 
 
-async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) -> list[str] | None:
-    """The conflicting files of the keeper's merge of a pull request of the repository itself. None when the merge
-    finds none for the first time on this base tip and head: GitHub's state and the merge disagree, which they do for
-    a round when GitHub computed `mergeable` against an older base - nothing is told yet. `[UNNAMED]` when the merge
+async def _paths(
+    env: SessionEnv, client: GitHubClient, item: keeper.Candidate, read: keeper.Pull | None = None
+) -> list[str] | None:
+    """The conflicting files of the keeper's merge of the current base tip into the pull request's head - also of a
+    head in a fork, read in the repository (`keeper.read` with `forks`, c92f3ca0). `read`: the pull request the
+    keeper's watch of a fork read already (`keeper.watch`); that round only tells what the merge finds - a disagreement
+    with GitHub is neither recorded nor counted there, so a stale answer GitHub gives the watch and then the keeper in
+    one tick is never taken for its second report (review 1 of c92f3ca0). None when the head contains the
+    current base tip, or when the merge finds none for the first time on this base tip and head: GitHub's state and
+    the merge disagree, which they do for a round when GitHub computed `mergeable` against an older base - nothing is
+    told yet. `[UNNAMED]` when the merge
     cannot name the files here: it needs more file contents than the keeper reads (`too_many_blobs`), GitHub truncates
     a tree listing (`size_exceeded` of `merge_base.tree_files`), or GitHub still reports the conflict on the same base
-    tip and head in the next round although the merge finds none (a conflict the keeper's merge does not see, such as
+    tip and head in the watch's next round although the merge finds none (a conflict the keeper's merge does not see,
+    such as
     a rename on both sides, which it has no detection of) - the conflict GitHub reports is told, `github.merge_base`
     names the files."""
-    pull = await keeper.read(client, item.repo, item.number)
+    pull = read if read is not None else await keeper.read(client, item.repo, item.number, forks=True)
     if pull is None or pull.merge_base_sha == pull.base_sha:
         return None
     # one scratch per session and pull request: links of one session to two repositories run at the same time
@@ -514,14 +531,16 @@ async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) 
     if found.conflicts:
         unconfirmed.pop(item.key(), None)
         return sorted(found.conflicts)
+    # the keeper's round (`read`) neither records nor counts a disagreement: only the watch counts GitHub's reports
     state = (pull.base_sha, pull.head_sha)
-    if unconfirmed.get(item.key()) == state:
+    if read is None and unconfirmed.get(item.key()) == state:
         return [UNNAMED]  # GitHub reported the conflict a second time on this tip and head: it is one
-    unconfirmed[item.key()] = state
+    if read is None:
+        unconfirmed[item.key()] = state
     return None
 
 
-UNNAMED = "(not computed here; github.merge_base names them)"
+UNNAMED = keeper.UNNAMED
 """The file list of a conflict whose files the keeper's merge cannot name here (`_paths`)."""
 
 
@@ -581,7 +600,7 @@ async def _conflict_row(
         # not tell (working, ended, or a pull request it only continues) would never get it: the conflict replaces it,
         # and `github.merge_base` then rebuilds what that notice was about.
         return None
-    paths: list[str] | None = [] if item.fork else await _paths(env, client, item)
+    paths = await _paths(env, client, item)
     if paths is None:
         return None
     held = (
@@ -1002,10 +1021,16 @@ async def _link_round(
                 fork = kept.own_forks.get(link.candidate_key, fork)
             kept.forks[link.candidate_key] = fork
             found = Found(_mergeable(pull), fork=fork)
+            item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
+            if (
+                found.state == CONFLICT
+                and fork
+                and await keeper.moved(env, item, pulls.ref_of(pull.get("head"))["sha"])
+            ):
+                found.state = CHECKING  # the task moved it into the repository (`keeper.moved`): nothing to tell
             if found.state == CLEAN:
                 kept.clean_at[link.candidate_key] = datetime.now(UTC)
             if found.state == CONFLICT:
-                item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
                 await _deliver(
                     deliverer,
                     client=client,
@@ -1201,7 +1226,11 @@ async def run_once(deliverer: Any) -> int:
                 deliverer, link, None if link.local_only else relayable.get((link.wg_id, link.epoch, link.tag))
             )
 
-    items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
+    batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
+    for link in links:
+        batch.want(link.repo, link.number)
+    with pullbatch.running(batch):
+        items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
     items += [item for item in map(_unread, unopened) if item is not None]
     if items:
         await report(deliverer, items)

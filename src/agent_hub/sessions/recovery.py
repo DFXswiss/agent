@@ -98,7 +98,9 @@ CAUSES = frozenset(
 )
 """Session failure reasons the platform is responsible for (`contracts/enums/session-failure-reasons.json`). Not
 here: what a person or the organization decides or must change (`prompt_refused`, `runtime_exceeded`,
-`budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`), what has its own next attempt
+`budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`, `skills_unavailable` - an admin must fix
+the organization's skill source, ADR-433 section 5; `model_not_allowed`: a new session is needed for another model,
+ADR-791), what has its own next attempt
 (`capacity_exhausted`, `device_failed`) and `oom` (the work of the session itself)."""
 CUT_REASONS = frozenset({"device_restart", "vm_lost"})
 """Reasons with which the runner ends a running turn because the session's VM stopped or vanished under it
@@ -288,7 +290,9 @@ def start(
         pinned = contexts.newest(connection, str(task.id))
         marks: failover.Marks = (failed, None if pinned is None else pinned["object_id"])
     else:
-        marks = plan.carried  # a chain of attempts: the instruction is still the earlier session's (module docstring)
+        # a chain of attempts: the instruction is still the earlier session's (module docstring); `failover_of` carries
+        # the cut of ADR-631 along (`derive.failover_cut_sql` reads it from the session it names)
+        marks = plan.carried
     connection.execute(
         "UPDATE hub.session SET not_before = %s, recovery_of = %s, recovery_cause = %s, recovery_attempt = %s,"
         " failover_of = %s, restore_object = %s WHERE id = %s",

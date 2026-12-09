@@ -57,10 +57,9 @@ async def check_once(context: Any) -> str:
         context.log.write(f"runner.store restart_failed code={error.code}\n")
         return "restart_failed"
     context.log.write("runner.store restarted\n")
-    check = getattr(context.pool, "check", None)
-    if check is not None:
-        with contextlib.suppress(Exception):  # the pool replaces what it cannot use on its own as well
-            await check()
+    # the daemon's pool is a `StorePool` (`AsyncConnectionPool.check`); it replaces what it cannot use on its own too
+    with contextlib.suppress(Exception):
+        await context.pool.check()
     return "restarted"
 
 

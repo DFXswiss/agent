@@ -14,8 +14,11 @@ interrupt cloud sessions but must not prevent resuming the synchronised context)
 [E-02](../KONZEPT.md#e-02) (say clearly instead of failing), [E-04](../KONZEPT.md#e-04) (everything through the
 interfaces and `agent-platform`), [E-05](../KONZEPT.md#e-05) (what is missing is pushed, not explained),
 [E-11](../KONZEPT.md#e-11) and [E-19](../KONZEPT.md#e-19) (exclude the class of error: a lost device never holds a
-task). Builds on ADR-072 (context checkpoints and restore on any VM and device), ADR-075 (resource choice),
-ADR-080 (test runs), ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refusal).
+task). Builds on ADR-072 (context checkpoints and restore on any VM and device; a checkpoint above
+`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
+device; on another device the session then continues from the newest checkpoint the hub holds, an earlier one, so the
+work after it is lost, or, without one, by the reported emergency path), ADR-075 (resource choice), ADR-080 (test runs),
+ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refusal).
 
 ## Context
 - A device is **online** while its heartbeats arrive (`AGENT_HUB_DEVICE_ONLINE_SECONDS`, 30 s); the job
@@ -168,11 +171,15 @@ For every task whose newest main session is live on a failed device (interrupted
   running task, with one notification per owner and workgroup; nothing moves. When it is back without a restart the
   sessions go on; after a restart (or a host reboot) every interrupted task continues on it from its last synchronised
   checkpoint with the interrupted instruction repeated, instead of failing.
-- **With a second device:** running tasks continue there after the deadline, from the last synchronised checkpoint.
+- **With a second device:** running tasks continue there after the deadline, from the last synchronised checkpoint (a
+  checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08,
+  stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the
+  work after it is lost, or, without one, by the reported emergency path).
 - **Interruption time** (measured value: from the device's last heartbeat to the successor's first `working`) =
   online window (30 s) + expiry (≤ 5 s) + deadline (300 s) + sweep (≤ 15 s) + start and restore on the new device.
-- Work since the last checkpoint (at most 10 min of a working session) is lost; the interrupted instruction is
-  repeated; the session is told.
+- Work since the last checkpoint (at most 10 min of a working session while its checkpoints are within
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`; more on another device after a larger one, previous point) is lost; the
+  interrupted instruction is repeated; the session is told.
 - **Known limits:** liveness is the device WebSocket (03-api.md §6.2) - a device whose socket stays broken for the
   deadline while its HTTPS works is moved (its runner then stops the session). VMs of a failed device still count in
   `AGENT_HUB_VMS_PER_WG` until it is back. Runtime and tokens a cut-off device consumed are billed (they were used).
@@ -204,7 +211,10 @@ room while another device has room) adds a second reason to move, with the same 
   is over its bound and a work start of its VM queue waits longer than 60 s; the other device is a candidate of §3.1
   with room for the task's work VMs). Unlike §3 the device works and decides itself: the hub asks it to release the
   task's main session (`release`, ADR-631 §3), and the device ends the session `stopped` with the reason `device_short`
-  - not `device_failed` - and uploads its final checkpoint, so nothing running is lost and no operation ends
+  - not `device_failed` - and uploads its final checkpoint, so nothing running is lost when that checkpoint is within
+  the limit (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111
+  addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds,
+  an earlier one, so the work after it is lost, or, without one, by the reported emergency path), and no operation ends
   `device_failed`. The hub's next session is created by the carry-over of KOR-11, extended (03-api.md §4.6.3), on the
   device with room; audit `task.moved`. The candidates are those of §3.1 (an own device only within its organization,
   the pin, the keys, the credit).
@@ -221,4 +231,5 @@ room while another device has room) adds a second reason to move, with the same 
   repeats a cut turn as well (03-api.md §4.6.5).
 
 All of it only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, which stays off until implementation step 5 of
-ADR-631 (test runs and CI checks on a device with room) is merged; until then this ADR is unchanged in effect.
+ADR-631 (test runs and CI checks on a device with room) is merged; until then this ADR is unchanged in effect. A
+session released before the gate went off still ends with the carry-over of its move, also by a device failure.

@@ -106,6 +106,29 @@ NEXT: dict[str, str] = {
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
         "session's relay and cannot pair, register, recover or log in here. Use the other commands."
     ),
+    "not_orchestrator": (
+        "The hub does not name this session as the running hosted orchestrator of this task (another session or "
+        "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
+        "text sent while the orchestrator is starting or waiting is kept (`orchestrator_starting`), not refused: by "
+        "the device that serves its session for about five minutes, then the chat is told it was not delivered; while "
+        "no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
+    ),
+    "orchestrator_starting": (
+        "The hub names this session as the hosted orchestrator of this task, but its main session is still starting "
+        "(or continued after a device failure): nothing was sent; the device that serves the session hands the "
+        "message over again every few seconds for about five minutes, then the chat is told it was not delivered."
+    ),
+    "prompt_taken": (
+        "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by this "
+        "device after a lost answer, or by another device that served the bot), so nothing was sent again."
+    ),
+    "bot_in_use": (
+        "This Telegram bot is connected to another account of the platform, and a bot serves one account only: your "
+        "user creates a bot of their own with @BotFather (`/newbot`) and connects its token in the web (settings "
+        '"Telegram") or with `agent-platform telegram connect` in their own terminal (never in the chat). Only for an '
+        "account that is only an agent do you run it yourself, on its own command line with the token on stdin, never "
+        "in a conversation."
+    ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),
     "internal": "An unexpected error happened; run the command again.",
@@ -306,6 +329,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
         "list`) and run the command again."
     ),
+    ("no_device", "login_cli_missing"): (
+        "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "
+        "the device that would take it, and such a device takes neither a subscription login nor the mailbox check of "
+        "a subscription; an operator installs it there (runner-installation.md §1, or the next release of the device "
+        "does it), then run the command again."
+    ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
@@ -425,6 +454,45 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("device_request_failed", "upstream_unreachable"): (
         "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
+    ),
+    # not `session_not_running`, which names a session `task prompt` starts again: the hosted orchestrator is started
+    # only from the person's browser (ADR-082 §6.4, ADR-706 §10)
+    ("no_device", "no_orchestrator"): (
+        "Linking a Telegram account needs the hosted orchestrator, running, connecting or paused, on an execution "
+        "device: start it on the page Orchestrator (`agent-platform api GET /v1/me/orchestrator` shows its status), "
+        "then link again."
+    ),
+    ("invalid_argument", "invalid_token"): (
+        "This is not a Telegram bot token: a token is the bot's number, a colon and 30 to 64 letters, digits, dashes "
+        "or underscores, as @BotFather gives it. Your user copies it again and passes it on stdin to `agent-platform "
+        'telegram connect` in their own terminal (never in the chat), or enters it in the web (settings "Telegram"). '
+        "Only for an account that is only an agent do you run it yourself, on its own command line with the token on "
+        "stdin, never in a conversation."
+    ),
+    ("invalid_argument", "users_own_command"): (
+        "This command is your user's own step and never runs through the connector: connecting a Telegram bot takes "
+        'its token, which never enters the chat. Your user connects the bot in the web (settings "Telegram") or runs '
+        "`agent-platform telegram connect` in their own terminal (token on stdin). Only for an account that is only an "
+        "agent do you run it yourself, on its own command line with the token on stdin, never in a conversation."
+    ),
+    ("invalid_argument", "accounts_full"): (
+        "The bot has the most linked Telegram accounts a bot may have: remove one with `agent-platform telegram "
+        'unlink <telegram_user_id>` (or in the web, settings "Telegram"), then link again.'
+    ),
+    ("invalid_argument", "wait_needs_request"): (
+        "`telegram link` answers the code at once, so the user can send it to the bot; nothing was sent. Run "
+        "`agent-platform telegram link` without `--wait`, give the user the code, then follow the request with "
+        "`agent-platform telegram link --request <request_id> --wait 60`."
+    ),
+    ("not_found", "no_telegram_bot"): (
+        "No Telegram bot is connected, or the stored one cannot be opened: your user connects one in the web "
+        '(settings "Telegram") or runs `agent-platform telegram connect` in their own terminal (token on stdin, never '
+        "in the chat). Only for an account that is only an agent do you run it yourself, on its own command line with "
+        "the token on stdin, never in a conversation."
+    ),
+    ("not_found", "account_not_linked"): (
+        "This Telegram account is not linked to the bot: list the linked accounts with their Telegram IDs with "
+        "`agent-platform telegram status`."
     ),
 }
 

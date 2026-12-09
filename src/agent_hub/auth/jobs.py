@@ -2,7 +2,8 @@
 
 - `auth.orphan_registrations` (03-api.md section 4.1, ADR-026): a registration through an invitation that is not
   followed within 24 h by `accept` (org invitation) or a private genesis (platform invitation) - both mark the
-  invitation used - is deleted with everything the user stored, and the invitation's `registered_user` is reset, so
+  invitation used - is deleted with everything the user stored (the plaintext mirror row of a `telegram_bot` record
+  stays, marked removed, `telegram.store.remove_owner`), and the invitation's `registered_user` is reset, so
   the invitation becomes usable again until it expires. A user who meanwhile became an org member (an existing user
   who accepted another invitation, 04-crypto.md section 5.2a), holds a platform role or owns a task is kept.
   Audit: `invite.release` (actor `hub`). `abandon_registration` releases the same way at once, on request of the
@@ -21,6 +22,7 @@ from agent_hub.auth.ceremonies import purge_ceremonies
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
+from agent_hub.telegram import store as telegram_store
 
 ORPHAN_SECONDS = 24 * 3600
 ORPHAN_INTERVAL_SECONDS = 300.0
@@ -78,7 +80,10 @@ OWN = (
 
 
 def _release(connection: Any, invite_id: str, user_id: Any, kind: str, audit: AuditRow) -> None:
-    """Delete the user's rows, free the invitation and append the audit row (inside the caller's transaction)."""
+    """Delete the user's rows, free the invitation and append the audit row (inside the caller's transaction). The
+    plaintext mirror of a `telegram_bot` record is not deleted: its row is marked removed and unclaimed, as when the
+    record is deleted (`telegram.store.remove_owner`, E-66)."""
+    telegram_store.remove_owner(connection, user_id, audit.at)
     for statement in USER_ROWS:
         connection.execute(statement, {"user": user_id})
     connection.execute("UPDATE hub.invite SET registered_user = NULL, registered_at = NULL WHERE id = %s", (invite_id,))
@@ -86,8 +91,9 @@ def _release(connection: Any, invite_id: str, user_id: Any, kind: str, audit: Au
 
 
 def abandon_registration(context: Any, user_id: Any) -> dict[str, Any]:
-    """Withdraw the signed-in user's unfinished registration: everything the user stored is deleted and the invitation
-    is usable again. `403 forbidden` when there is none (a finished account, or a user without an invitation)."""
+    """Withdraw the signed-in user's unfinished registration: everything the user stored is deleted (the plaintext
+    mirror row of a `telegram_bot` record stays, marked removed, `telegram.store.remove_owner`) and the invitation is
+    usable again. `403 forbidden` when there is none (a finished account, or a user without an invitation)."""
     now = context.clock()
     with transaction(context.pool) as connection:
         found = connection.execute(OWN, {"user": user_id}).fetchone()

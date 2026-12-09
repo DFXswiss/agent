@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/telegram.link.request.json",
+  "title": "device request body telegram.link",
+  "description": "Plaintext body of the device request kind telegram.link inside the HPKE ciphertext (04-crypto.md section 4.5, 05-runner.md section 11, ADR-706): the owner's browser or the owner's own agent (never the hosted orchestrator's agent) asks the device of the owner's hosted orchestrator's newest main session to link the Telegram account that sends /start <code> to the owner's bot in a private chat. The root body names only the hash of the code: code_hash = b64u(SHA-256(\"telegram-link\\0\" || code)), code the 8 Crockford base-32 characters the browser shows (the alphabet and form of the agent pairing code). One request per owner (its slot), ten minutes long. Its only follow-up is {cancel: true} (the user closed the link flow): the device ends the request with failed timeout and drops the code, so a later /start with it links nothing.",
+  "oneOf": [
+    {
+      "type": "object",
+      "description": "the root request",
+      "properties": {
+        "code_hash": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        }
+      },
+      "required": [
+        "code_hash"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "the follow-up that ends the open request (sent with follows = the root request)",
+      "properties": {
+        "cancel": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "cancel"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

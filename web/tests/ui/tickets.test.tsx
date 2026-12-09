@@ -517,7 +517,8 @@ describe('suggestions and people', () => {
         },
       ),
     ]);
-    t.client.on(`GET /v1/scopes/${research}/events`, () => {
+    // the read of the chosen workgroup's settings fails: the stored list stays
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
       throw new HubError('unavailable', 503);
     });
     t.client.on('GET /v1/me/github-identities', () => {
@@ -535,10 +536,16 @@ describe('suggestions and people', () => {
     const repo = screen.getByTestId('tickets.capture.github-repo');
     const values = (input: HTMLElement) =>
       [...document.getElementById(input.getAttribute('list')!)!.querySelectorAll('option')].map((node) => node.value);
-    // the workgroups' lists (the second one's read failed), sorted
+    // the chosen workgroup's stored list (its read failed), sorted
     await waitFor(() => expect(values(repo)).toEqual(['acme/web', 'dfxswiss/agent']));
     // the verified account and the repositories' owners
     expect(values(org)).toEqual(['acme', 'dfxswiss', 'Zed']);
+    // the failed read is swallowed (an unhandled rejection would fail the run)
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).length).toBeGreaterThan(0));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(values(repo)).toEqual(['acme/web', 'dfxswiss/agent']);
   });
 
   it('offers no person before the log is verified and no repository without a workgroup', async () => {

@@ -9,6 +9,9 @@ import { addAuthenticator, type VirtualAuthenticator } from './helpers/authentic
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 
+/** The notice that ends an addition: this browser now continues with the session of the new passkey. */
+const ADDED = 'The passkey was added. It signs you in and opens your data.';
+
 async function remove(authenticator: VirtualAuthenticator): Promise<void> {
   await authenticator.cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: authenticator.id });
 }
@@ -19,18 +22,25 @@ test('a second passkey on another device unlocks the same identity, the first is
 }) => {
   const platform = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
-  const usb = await addAuthenticator(page, { transport: 'usb' });
   await page.getByTestId('shell.settings').click();
   await expect(page.getByTestId('passkeys.item')).toHaveCount(1);
   await expect(page.getByTestId('passkeys.last')).toBeVisible();
+  // The platform passkey (the account's only one) confirms the addition; the roaming authenticator is plugged in once
+  // that is done, so the new passkey lands there. A virtual roaming authenticator without a passkey of the account ends
+  // the confirmation's get() in Chromium instead of leaving the choice to the person, as a browser's own dialog does.
+  const roaming: { authenticator?: VirtualAuthenticator } = {};
+  await page.route('**/v1/passkeys/register/begin', async (route) => {
+    roaming.authenticator = await addAuthenticator(page, { transport: 'usb' });
+    await route.continue();
+  });
   await page.getByTestId('passkeys.add.other-device').click();
   await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm');
+  await page.unroute('**/v1/passkeys/register/begin');
+  const usb = roaming.authenticator!;
   expect(await usb.credentials()).toHaveLength(1);
   expect(await platform.credentials()).toHaveLength(1);
   await page.getByTestId('passkeys.add.confirm').click();
-  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(
-    'The passkey was added. It signs you in and opens your data.',
-  );
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(ADDED);
   const items = page.getByTestId('passkeys.item');
   await expect(items).toHaveCount(2);
   await expect(items.and(page.locator('[data-prf="true"]'))).toHaveCount(2);
@@ -64,10 +74,19 @@ test('the hub refuses the last passkey when the list is stale, and removing this
 }) => {
   const platform = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
-  const usb = await addAuthenticator(page, { transport: 'usb' });
   await page.getByTestId('shell.settings').click();
+  // the roaming authenticator is plugged in once the platform passkey has confirmed the addition (first test)
+  const roaming: { authenticator?: VirtualAuthenticator } = {};
+  await page.route('**/v1/passkeys/register/begin', async (route) => {
+    roaming.authenticator = await addAuthenticator(page, { transport: 'usb' });
+    await route.continue();
+  });
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  // the list shows the new passkey before this browser has switched to its session: wait for the end of the addition
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(ADDED);
+  await page.unroute('**/v1/passkeys/register/begin');
+  const usb = roaming.authenticator!;
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   // the roaming authenticator already holds a passkey of the account
   await page.getByTestId('passkeys.add.other-device').click();
@@ -96,6 +115,8 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   });
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  // only once the addition ended is the new passkey the one of this session (the one marked current)
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(ADDED);
   await page.unroute('**/v1/passkeys/register/begin');
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   expect(await spare.authenticator!.credentials()).toHaveLength(1);
@@ -109,12 +130,21 @@ test('the hub refuses the last passkey when the list is stale, and removing this
 test('adding a passkey reports a refused user verification', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL! });
-  // last: Chromium keeps a refused user verification for later ceremonies of the page (Spike D)
-  const refusing = await addAuthenticator(page, { transport: 'usb', isUserVerified: false });
   await page.getByTestId('shell.settings').click();
+  // the platform passkey confirms the addition; the refusing authenticator is plugged in once that is done (first
+  // test), so it is the one asked to create the new passkey. Last: Chromium keeps a refused user verification for later
+  // ceremonies of the page (Spike D)
+  const refusing: { authenticator?: VirtualAuthenticator } = {};
+  await page.route('**/v1/passkeys/register/begin', async (route) => {
+    refusing.authenticator = await addAuthenticator(page, { transport: 'usb', isUserVerified: false });
+    await route.continue();
+  });
   await page.getByTestId('passkeys.add.other-device').click();
   await expect(page.getByTestId('passkeys.add.notice')).toHaveText('The passkey ceremony was cancelled – try again.');
+  await page.unroute('**/v1/passkeys/register/begin');
+  // the confirmation went through: the creation was asked for, and refused
+  expect(refusing.authenticator).toBeDefined();
   await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'idle');
-  expect(await refusing.credentials()).toHaveLength(0);
+  expect(await refusing.authenticator!.credentials()).toHaveLength(0);
   await expect(page.getByTestId('passkeys.item')).toHaveCount(1);
 });

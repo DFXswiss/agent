@@ -27,7 +27,7 @@ Unit/integration suites are referenced as `U-<COMP>-<area>`: U-HUB-{auth, passke
 events, tasks, scheduler, operations, credentials, requests, whiteboards, notifications, stream, device-api,
 monitoring, audit, migrate, schema, rights, config, hygiene, legacy-untouched}; U-RUN-{config, identity,
 crypto, store, outbox, inbox, ws, vm, pool, golden, guestlink, sessions, prompts, operations, github,
-credentials, model, quota, login, metrics, service, hygiene, legacy-untouched}; U-GST-{mcp, hooks, policy,
+credentials, model, quota, login, metrics, service, skills, hygiene, legacy-untouched}; U-GST-{mcp, hooks, policy,
 gateway, journal, control, sessions, recorder, transcript, pings, sandbox}; U-DBL-{model, github, mail,
 login}; U-WEB-{crypto, log, sync, stream, ui-*}.
 
@@ -65,7 +65,7 @@ and the agent tool.
 | E2E-14 | Offline and reconnect | both | Cut runner ↔ hub during a running turn (proxy kill); continue output; restore; also cut browser SSE | Runner outbox grows gapless; after reconnect all items acked in order, none duplicated; browser fills gaps; no `origin_seq_conflict` |
 | E2E-15 | Audit and read log | both | Run a task with operations, denied hook, whiteboard read; admin opens audit | Rows with actor, time, task, session, wg, device, target, result; `read.*` rows for API and session reads; `audit/verify` ok; tampering a row in a copy is detected Each change row's `event_id` references the encrypted change event (decryptable by an authorised reader). |
 | E2E-16 | Usage, cost, context, quotas | T1 | OpenRouter-shaped double with `usage.cost`; API-key session (list price); subscription quota double | Counters, cost basis, context % shown in task view; quota bars shown for the owner |
-| E2E-17 | Monitoring device → VM → session | T1 | Run sessions; open monitoring page; scrape textfile with a local Prometheus (same version as the infrastructure stack); lower capacity | Web shows all three levels with CPU/RAM/disk/net/uptime/reachability/state/free capacity and history; Prometheus has series with the documented labels; `capacity_low` badge and alert rule fires in `promtool test rules` |
+| E2E-17 | Monitoring device → VM → session | T1 | Run sessions; open the device card on the page Devices and the monitoring page (ADR-760); scrape textfile with a local Prometheus (same version as the infrastructure stack); lower capacity | Web shows the device card (the hub's CPU and memory bars, disk/net/uptime/reachability/prepared VMs, history) and below it VM and session with CPU/RAM/disk/net/uptime/reachability/state and history; Prometheus has series with the documented labels; `capacity_low` badge and alert rule fires in `promtool test rules` |
 | E2E-18 | Rights in backend and UI | both | Member (read) and admin; wg read vs write; direct API calls with the member's session for forbidden writes | UI hides/disables controls; API returns `403 forbidden`; reader browsers flag forged author events `author_not_writer` Step: admin `grant`s an existing member read access on a further workgroup (person added at workgroup level); `wg_create` gives the creating admin write; every other admin reads the workgroup by inheritance (ADR-058) but cannot write it without a `grant`. |
 | E2E-19 | Session platform reads | T1 | Model double scenario calls every MCP read tool, then reads a task of another workgroup the owner (an admin) may read | Results match web state; the other workgroup's task, prompt and whiteboard answered (ADR-089; `not_found` for a workgroup without right: E2E-68); reads audited with `read_wg_id`/`triggered_by` and `platform.read` events written |
 | E2E-20 | GitHub connect/disconnect | both | Connect via device flow (GitHub double), disconnect | Device code shown; credential stored CK-encrypted; disconnect deletes record at hub and caches on devices and revokes a token the device minted (journal of the double keeps its length only); later operation held for a new connection (ADR-066: waiting card, no GitHub call), `github_not_connected` after the hold |
@@ -216,7 +216,8 @@ only. The rows below name the former repositories; the E2E orchestrator and web 
 | `agent-core` / E2E orchestrator `orchestrator`, `perf`, `checks` | `e2e/platform/.coveragerc`: `source_pkgs = orchestrator, perf, checks`, `branch`, `parallel`, `patch = subprocess`, `fail_under = 100` | `make platform-e2e` (lint, types and the orchestrator's own pytest suite) |
 | `agent` / `agent_runner`, `agent_guest`, `agent_doubles` | separate rc file `.coveragerc-platform`: `source = agent_hub, agent_runner, agent_guest, agent_doubles, agent_platform, scripts/probes/probelib, scripts/release, deploy/monitoring/agent_monitoring`, `branch = true`, `parallel = true`, `patch = subprocess`, `fail_under = 100`, `[paths]` mapping `src/` = `/opt/agent-guest/src/`, `*/agent/src/` (Linux runner and VM paths). The legacy `[tool.coverage]` (`fail_under = 87.7`, `source = agent_cli`) stays untouched. | `make platform-test`: `coverage run --rcfile=.coveragerc-platform -m pytest -n <workers> tests/platform` on macOS + `make platform-ci-linux` (guest-ci VM) producing `.coverage.linux.*`; `coverage combine --rcfile=.coveragerc-platform` then `coverage report --rcfile=.coveragerc-platform` |
 | `agent-core` / `web/src/core/**` | Vitest v8, `coverage.all: true`, thresholds `{lines:100, branches:100, functions:100, statements:100}` | Vitest alone must reach 100 % for the core |
-| `agent-core` / `web/src/**` | monocart merges Vitest V8 data and Playwright V8 data (component/E2E specs of `web/`) via source maps onto TS sources | merged lines 100 %, branches 100 %; global teardown exits non-zero below 100 (Spike D gate) |
+| `agent-core` / `web/src/ui/**` | Vitest v8 (jsdom), the same thresholds `{lines:100, branches:100, functions:100, statements:100}` | Vitest alone must reach 100 % for the screens too; in the merged gate below its branches count from these Vitest data alone (decision WEB-03 18d) |
+| `agent-core` / `web/src/**` | monocart merges Vitest V8 data and Playwright V8 data (component/E2E specs of `web/`) via source maps onto TS sources | merged lines 100 %, branches 100 % (the branches of `src/ui/**` from Vitest alone, decision WEB-03 18d); global teardown exits non-zero below 100 (Spike D gate) |
 | `agent` / `web/local/**` (`npm run local`, the web client of a working copy against the production hub; never delivered) | Vitest v8 over `web/tests/scripts/local-*.test.ts`, `coverage.include = local/**`, thresholds 100 % lines, branches, functions and statements (`npm run test:local`) | part of `npm run test:coverage`, so of `make platform-web` and the platform web workflow |
 
 Rules:
@@ -424,70 +425,61 @@ tests of every test file on one shard, the files dealt out by their measured sec
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
 at most 7)
-and the job after them at most 2 (the `scope` jobs before them at most 3), and a newer head of a pull request cancels
-the run of the older one in the same workflow; in every workflow (`test`, `platform-static`, `platform-runner` and
-`platform-web`) a newer push to the same branch, also to `develop`, `staging` and `main` (the branches of the three environments,
-ADR-758; every one of these workflows runs there), cancels the older run, because only the newest state counts. The guard keeps at most one
-waiting run per pull request (`docs/a38-guard.md`). On a pull request the tests start only once the defect-free
-Review 1 comment of exactly that head exists ([ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md)):
-until then the job or step `review 1` (`scripts/review_hold.py gate`, run from a checkout of the default branch)
-fails, the jobs behind it that the change needs are skipped or fail at their first step, the required checks
-(`pytest`, `combine`) fail, and `platform-review-hold.yml` re-runs the held runs once the comment exists. Pushes, the
-release pull requests `develop` -> `staging` and `staging` -> `main`
-([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) and every run while `platform-review-hold.yml`
-is not active are not held.
+and the job after them at most 2, and a newer run of the same pull request (a newer head, or the label `CI`) or of the
+same branch cancels the older run in the same workflow, because only the newest state counts. The guard keeps at most
+one waiting run per pull request (`docs/a38-guard.md`).
+
+A pull request runs only fast checks, and each of their jobs takes at most nine minutes
+([ADR-854](../adr/854-only-lean-checks-run-automatically.md),
+[ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)): `platform-static` (lint, format, types) and
+`platform-web` (lint, types, Vitest, build) on every push of a pull request that changes their paths and on every push
+of `develop`, `staging` and `main`, and the required check `platform-pr-check` on every push of every pull request. A
+pull request becomes ready on them alone. The label `CI` (any case) starts `platform-static` and `platform-web` of the
+current head again (their `labeled` trigger; the job runs on a `labeled` event only for the label `CI`, so any other
+label starts a run whose job is skipped and whose own concurrency group cancels nothing). The heavy suites (`test`,
+`platform-runner` with `platform-guest-linux`, `platform-web-e2e`) run only on an explicit manual start:
+`gh workflow run <workflow>.yml --ref <branch>` (Actions -> the workflow -> Run workflow). They have no `pull_request`
+trigger: no pull request event, no label (the label `CI` included), no ready for review, no Review 1 comment, no push
+and no schedule starts them or a gate job of them (amending
+[ADR-823](../adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md),
+[ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md) and
+[ADR-817](../adr/817-ci-never-queues-for-hours.md)). Nothing is held, so nothing is released: the release workflow
+`platform-review-hold.yml` and its signal are gone, and `scripts/review_hold.py` only answers `released=false` to a
+workflow file from before ADR-863 that still runs its gate. The release pull requests `develop` -> `staging` and
+`staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) follow the same rule.
+
+The pull-request lifecycle (`.github/pr-guard.json`) requires `platform-pr-check` alone: it reports a required
+workflow without a run for the head as missing, and `platform-static` and `platform-web` run only for their paths, so
+neither of them can be the required one. The fast checks that do run for a head block Ready while they are not green;
+a run skipped for a label other than `CI` decides nothing, the older run of the same workflow and head does
+(`ci_state` of `src/agent_cli/pr_lifecycle.py`). The guard approves the three fast workflows for a fork's pull request
+(`workflow_approval`) only after its review gate.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static` and `platform-web` only for changes of their
 paths (those of `platform-web` are what the web client's checks read: `web/`, `contracts/`, `tests/vectors/`, the
-agent guide `src/agent_platform/guide.md` and the workflow); `platform-runner` for every pull request into `develop`, drafts included, because its `combine` is a required
-check of the pull-request lifecycle for that target branch (`.github/pr-guard.json`: `conditional_workflows` with
-`base_branches` `develop`, since the workflow runs for no other target) and the guard marks no such pull request ready
-without it (the ready event
-the guard causes with the job token would start no run), but for a change of Markdown files alone only one job with
-the top-level tests of `tests/platform` and the test files (`test_*.py`) of `tests/platform` that name a changed file
-(on 4 December this held for 388 of the 463 Markdown files under `docs/platform`) instead of the platform shards
-and the guest tests; when a product module (`src/`, `scripts/`, `deploy/monitoring/`), a test helper or a
-`conftest.py` of `tests/platform` names a changed file (the tests that reach it through them need not name it, for
-example `deploy/monitoring/agent_monitoring/patch.py` and `deploy/monitoring/textfile-dir.md`,
-`runner/github/comment_texts.py` and `examples/a38-review-comments.md`, or `guest/sessions/conftest.py` and
-`images/harness/RULES.md`), more
-than 15 test files name the changed files (a document many tests cite, such as a `README.md` or `03-api.md`), or any
-other file changed, also a JSON file under `docs/`, the code path runs;
-and the legacy suite of `test` only when a file outside the platform areas of ADR-001, `scripts/pytest_shard.py`, a
-file of the platform areas the legacy run loads (`tests/platform/conftest.py` and its imports
-`tests/platform/threadcheck.py`, `src/agent_runner/__init__.py` and `src/agent_runner/bulkio.py`) or a workflow file
-changed (`tests/test_a38_policy_manifest.py` compares every workflow's jobs with `.github/a38.json`; its required check
-`pytest` passes without the suite otherwise, and a cancelled run starts no `pytest` job). Both workflows read the pull request's file list, old
-names of renamed files included, and run the legacy suite (`test`) or take the code path (`platform-runner`) when the
-list cannot be read, is empty or is shorter than the pull request's count of changed files (GitHub lists at most 3000). `develop` runs everything on
-every push. A fork's pull request runs `test` and `platform-runner` on GitHub-hosted runners with a read-only token
-and no secret; a run GitHub holds for approval (the repository's setting for outside contributors) is approved by the
-guard only after its review gate.
+agent guide `src/agent_platform/guide.md` and the workflow), and `platform-pr-check`, one job of seconds.
 
-On the code path a pull request runs only the platform tests its change touches (job `plan` of `platform-runner.yml`,
-`scripts/ci_plan.py` over `plan` of `scripts/affected_tests.py`, #621): the tests of the changed packages, every test
-that uses a changed module directly or through other modules (read from the `import` statements), the top-level tests
-always, in as few shards as they need (the fewest that keep each within `SHARD_SECONDS`, 675 measured worker-seconds
-of `tests/platform/shard_seconds.json`, about 324 s of tests on GitHub's runners); the 100 % gate covers the platform modules it changed and those its changed
-tests import, and each of them must be in the coverage data of the run (`scripts/ci_plan.py measured`), so a changed
-module is never left out of the gate (coverage a test change lowers elsewhere shows on the push to `develop`, owner's
-decision of 2026-12-04); the Linux guest tests run when the guest, the images or what uses them changed and are
-skipped otherwise, held or not. Anything the selection does not know (build files, configuration, workflows), and a
-change of the scripts that decide the run (the shard plugin and the selection itself), runs all nineteen shards, the
-guest tests and the whole gate. `plan` reads only the change and tests nothing, so like `scope` it
-passes in a held run. A push to `develop` runs every suite in full.
+A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
+`scripts/affected_tests.py`, #621) selects all twenty-eight shards, the guest tests and the whole gate for an event that
+is no pull request; the shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured
+worker-seconds of `tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen,
+0.745 s per worker-second, within the 390 s a 9-minute job leaves after its setup), and `combine` checks that every
+module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces 100 %. A manual run of `test`
+runs the four legacy shards, `timing` and `pytest` with `fail_under`. The selection of `plan` for a pull request (the
+tests of the changed packages and every test that uses a changed module) is still what the platform CI runs for a
+pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-for-hours.md)).
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `platform-static.yml` | PR to `develop`, `staging` or `main` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow; push to `develop`, `staging` or `main` | `static`: ubuntu-latest, on a PR first the step `review 1`, then Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
-| `platform-review-hold.yml` | every comment created or edited on an issue or PR (the job runs only for a review comment on a PR), twice an hour, manual (no `workflow_run`: every run leaves a check run on the head of the release PR) | `release`: checks out the default branch only and runs `scripts/review_hold.py release`, which re-runs the held runs of a head once its defect-free Review 1 comment exists (ADR-692); no concurrency group, and a pull request that fails to release is a warning, not a failure |
-| `platform-runner.yml` | every PR to `develop`, `staging` or `main`, drafts included; push to `develop`, `staging` or `main` | `review-1`: the step `review 1` on a PR; `scope`: reads the file list of the pull request, finds the test files that name a changed Markdown file and decides between `docs` and the code path (`plan`, the shards and the guest tests); `docs` (Markdown files alone, at most 15 such test files): the top-level tests of `tests/platform` and those test files, with the hub's `postgres:16`, without coverage, 9 minutes; `plan` (the code path, not held, 4 minutes): what the run tests (`scripts/ci_plan.py platform`: on a PR the selection above, else everything); `runner`: on a push nineteen shards of `tests/platform`, on a PR the targets of `plan` in its shard count (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`; skipped for a code change `plan` leaves it out of); `combine` (the required check): runs unless cancelled and fails while the run is held or a job it needs did not pass (a `guest-linux` that `plan` left out may be skipped); for Markdown files alone passes when `docs` passed, otherwise downloads all coverage artefacts, combines with path mapping, checks that every changed module is in the data (`scripts/ci_plan.py measured`) and enforces 100 % (on a PR over the modules `plan` names in `cover`, on a push and for a change the selection cannot narrow over everything). macOS is not needed: the macOS code paths run on Linux with injected tools |
-| `platform-guest-linux.yml` | `workflow_call` from `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, fails at once with the input `held` (ADR-692), root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
+| `platform-pr-check.yml` | every PR, into every branch, drafts included | `check`: the required check of the pull-request lifecycle (ADR-863), 2 minutes at most, seconds in practice: checks out the head without credentials and checks that the JSON files under `.github/` and `.agent/` parse |
+| `platform-static.yml` | PR to `develop`, `staging` or `main` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow (opened, new head, reopened, and `labeled` for the label `CI`); push to `develop`, `staging` or `main` | `static`: ubuntu-latest, a fast check that runs on every push of a PR, drafts included, and again on the label `CI` (ADR-863), Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
+| `platform-runner.yml` | manual on any branch only (ADR-863) | `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: twenty-eight shards of `tests/platform` (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads all coverage artefacts, combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed: the macOS code paths run on Linux with injected tools |
+| `platform-guest-linux.yml` | `workflow_call` from the manual run of `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
 | `platform-release-source.yml` | every PR to `staging` or `main` (opened, reopened, new head, edited, ready) | `source`: no checkout; fails unless the pull request is a release pull request of ADR-758 - into `staging` from `develop` of this repository, into `main` from `staging` of this repository, opened by the release automation (`github-actions[bot]`, `auto-release-pr.yaml`) |
-| `platform-web.yml` | PR to `develop`, `staging` or `main` that changes `web/`, `contracts/`, `tests/vectors/`, `src/agent_platform/guide.md` or the workflow; push to `develop`, `staging` or `main` | `web`: on a PR first the step `review 1`, then Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
-| `platform-web-e2e.yml` | nightly on `develop`, manual on any branch | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request or a push |
-| `test.yml` | every PR, push to `develop`, `staging` and `main` | `review-1`: the step `review 1` on a PR; `scope`: reads the file list of the pull request and decides whether the legacy suite runs; `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes; fails at once while the run is held); `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires; fails while the run is held) |
+| `platform-web.yml` | PR to `develop`, `staging` or `main` that changes `web/`, `contracts/`, `tests/vectors/`, `src/agent_platform/guide.md` or the workflow (opened, new head, reopened, and `labeled` for the label `CI`); push to `develop`, `staging` or `main` | `web`: a fast check that runs on every push of a PR, drafts included, and again on the label `CI` (ADR-854, ADR-863; 4 to 6 minutes measured, 9 at most): Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
+| `platform-web-e2e.yml` | manual on any branch only (ADR-854, ADR-863) | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request, a label, a push or a schedule |
+| `test.yml` | manual on any branch only (ADR-863) | `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under` |
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.

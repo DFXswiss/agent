@@ -4,7 +4,7 @@
 // fallback when the chosen workgroup is no longer readable. The Playwright spec runs the same screen against the hub.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -105,7 +105,275 @@ async function world() {
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
 const listed = (t: TaskWorld) => new Set(t.client.calls.map((call) => call.target.split('?')[0]!));
 
+afterEach(() => vi.unstubAllGlobals());
+
+async function boardWorld() {
+  const t = await taskWorld();
+  const cases = [
+    ['wait', 'Waiting task', attention('wait', { overview: 'waiting', situation: 'answer' })],
+    ['work', 'Working task', attention('work', { overview: 'working', situation: 'working' })],
+    ['idle', 'No agent task', attention('idle', { overview: 'no_agent', situation: 'todo' })],
+    [
+      'closed',
+      'Closed task',
+      attention('closed', { category: 'done', reason: 'closed', overview: null, situation: null }),
+    ],
+  ] as const;
+  putEvents(
+    t.store,
+    t.wg,
+    [...cases, ['missing', 'Missing record', null] as const]
+      .filter(([task]) => task !== 'idle')
+      .map(([task, title], index) =>
+        event(t, t.wg, index + 1, { kind: 'task.meta', task, author: t.me.id }, { title }),
+      ),
+  );
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
+    tasks: [
+      ...cases.map(([task, _title, rowAttention], index) => ({
+        ...taskRow(t, { task_id: task, last_activity_at: at(9 - index) }),
+        attention: rowAttention,
+      })),
+      taskRow(t, { task_id: 'missing', last_activity_at: at(1) }),
+    ],
+    next_before: null,
+  }));
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
+    by_status: { todo: 3, inProgress: 1, completed: 1 },
+    by_urgency: { low: 0, normal: 5, high: 0, urgent: 0 },
+    by_situation: { answer: 1, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 1, working: 1 },
+    total: 5,
+  }));
+  for (const scope of [t.org, t.wg]) {
+    t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  }
+  return t;
+}
+
 describe('task overview', () => {
+  it('switches the same loaded rows between the list and the four hub-owned board columns', async () => {
+    const t = await boardWorld();
+    mount(t);
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(4));
+    expect(
+      screen
+        .getAllByTestId('tasks.board.card')
+        .map((card) => card.getAttribute('data-task'))
+        .sort(),
+    ).toEqual(['closed', 'idle', 'wait', 'work']);
+    expect(screen.getAllByTestId('tasks.board.card')[0]).toHaveClass('rounded-lg');
+    expect(screen.getAllByTestId('tasks.board.card')[0]).not.toHaveClass('rounded');
+    expect(screen.getAllByTestId('tasks.board.card')[0]).toHaveClass('min-w-0');
+    expect(within(screen.getAllByTestId('tasks.board.card')[0]!).getByTestId('tasks.row.title')).toHaveClass(
+      'min-w-0',
+      '[overflow-wrap:anywhere]',
+    );
+    expect(screen.getAllByTestId('tasks.board.card')[0]!.querySelector('time')?.parentElement).toHaveClass(
+      'flex-wrap',
+      'min-w-0',
+    );
+    expect(screen.getAllByTestId('tasks.board.card')[0]!.getAttribute('href')).toContain('?tab=details');
+    fireEvent.focus(screen.getAllByTestId('tasks.board.card')[0]!);
+    fireEvent.focus(screen.getByRole('group', { name: 'Board column' }).getElementsByTagName('button')[0]!);
+    for (const column of ['waiting', 'working', 'no_agent', 'closed']) {
+      expect(
+        within(screen.getByTestId(`tasks.board.column.${column}`)).getAllByTestId('tasks.board.card'),
+      ).toHaveLength(1);
+    }
+    expect(screen.queryByText('Missing record')).toBeNull();
+    expect(screen.queryByTestId('tasks.list')).toBeNull();
+    expect(screen.queryByTestId('tickets.filter.overview')).toBeNull();
+    expect(screen.getByRole('group', { name: 'View' })).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.mode.board')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    expect(screen.getByTestId('tasks.list')).toBeInTheDocument();
+    expect(screen.getAllByTestId('tasks.row')).toHaveLength(5);
+    const first = screen.getAllByTestId('tasks.row')[0]!;
+    expect(within(first).getByLabelText(/^Workgroup:/)).toBeInTheDocument();
+    expect(within(first).getByLabelText(/^Status:/)).toBeInTheDocument();
+    expect(within(first).getByLabelText(/^Owner:/)).toBeInTheDocument();
+    expect(within(first).getByLabelText(/^Last activity:/)).toBeInTheDocument();
+    for (const heading of ['Title', 'Workgroup', 'Status', 'Owner', 'Last activity']) {
+      expect(screen.getAllByText(heading).length).toBeGreaterThan(0);
+    }
+    const status = screen.getByTestId('tickets.filter.overview');
+    expect(screen.getAllByTestId('tickets.filter.overview')).toHaveLength(1);
+    await waitFor(() => expect(within(status).getByRole('option', { name: 'Running (1)' })).toBeInTheDocument());
+    expect(within(status).getByRole('option', { name: 'Waiting for an answer (1)' })).toBeInTheDocument();
+  });
+
+  it('keeps a list situation choice while the board requests and shows every overview column', async () => {
+    const t = await boardWorld();
+    mount(t);
+    await screen.findByTestId('tasks.list');
+    fireEvent.change(screen.getByTestId('tickets.filter.overview'), { target: { value: 'answer' } });
+    await waitFor(() =>
+      expect(
+        t.client.calls.some(
+          (call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) && call.target.includes('situation=answer'),
+        ),
+      ).toBe(true),
+    );
+    const beforeBoard = t.client.calls.length;
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(4));
+    expect(
+      t.client.calls
+        .slice(beforeBoard)
+        .some((call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks`) && !call.target.includes('situation=')),
+    ).toBe(true);
+    expect(
+      t.client.calls
+        .slice(beforeBoard)
+        .some(
+          (call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks/counts`) && !call.target.includes('situation='),
+        ),
+    ).toBe(true);
+    expect(screen.getByTestId('dashboard.count.overview.answer')).toBeDisabled();
+    expect(screen.getByTestId('dashboard.count.overview.answer')).toHaveAttribute('aria-pressed', 'false');
+    const beforeList = t.client.calls.length;
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    await waitFor(() =>
+      expect(
+        t.client.calls
+          .slice(beforeList)
+          .some(
+            (call) =>
+              call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) && call.target.includes('situation=answer'),
+          ),
+      ).toBe(true),
+    );
+    expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('answer');
+    expect(screen.getByTestId('dashboard.count.overview.answer')).not.toBeDisabled();
+    expect(screen.getByTestId('dashboard.count.overview.answer')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows one chosen board column below md and keeps all four column counts in the chooser', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    const t = await boardWorld();
+    mount(t);
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
+    await screen.findByTestId('tasks.board.column.waiting');
+    expect(screen.getByRole('group', { name: 'Board column' })).toHaveClass('auto-cols-fr', 'grid-flow-col');
+    expect(screen.queryByTestId('tasks.board.column.working')).toBeNull();
+    const noAgent = screen.getByRole('button', { name: 'No agent (1)' });
+    expect(noAgent).toHaveAttribute('aria-pressed', 'false');
+    expect(noAgent).toHaveClass('bg-white', 'px-1', 'text-xs');
+    fireEvent.click(noAgent);
+    expect(noAgent).toHaveAttribute('aria-pressed', 'true');
+    expect(noAgent).toHaveClass('bg-blue-700');
+    expect(screen.getByTestId('tasks.board.column.no_agent')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.board.column.waiting')).toBeNull();
+  });
+
+  it('keeps list paging below the board', async () => {
+    const t = await boardWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) =>
+      target.includes('before=')
+        ? {
+            tasks: [
+              {
+                ...taskRow(t, { task_id: 'work', last_activity_at: at(8) }),
+                attention: attention('work', { overview: 'working', situation: 'working' }),
+              },
+            ],
+            next_before: null,
+          }
+        : {
+            tasks: [
+              {
+                ...taskRow(t, { task_id: 'wait', last_activity_at: at(9) }),
+                attention: attention('wait', { overview: 'waiting', situation: 'answer' }),
+              },
+            ],
+            next_before: 'older',
+          },
+    );
+    mount(t);
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
+    await screen.findByTestId('tasks.more');
+    expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(1);
+    expect(screen.getByTestId('tasks.board.empty.working')).toHaveTextContent('No tasks in this column');
+    fireEvent.click(screen.getByTestId('tasks.more'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(2));
+    expect(screen.queryByTestId('tasks.more')).toBeNull();
+  });
+
+  it('keeps one overview list row within its element budget', async () => {
+    const t = await boardWorld();
+    mount(t);
+    const rows = await screen.findAllByTestId('tasks.row');
+    expect(rows[0]!.getElementsByTagName('*').length).toBeLessThanOrEqual(24);
+  });
+
+  it('estimates an overview phone card at its rendered height while keeping the desktop row estimate', async () => {
+    const t = await boardWorld();
+    mount(t);
+    const rows = await screen.findAllByTestId('tasks.row');
+    expect(rows[0]!.className).toContain('[contain-intrinsic-size:auto_21rem]');
+    expect(rows[0]!.className).toContain('md:[contain-intrinsic-size:auto_4rem]');
+  });
+
+  it('toggles capture in the page head and keeps every filter in one collapsible place', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+    t.client.on('POST /v1/tasks', (body) => ({
+      task: taskRow(t, { task_id: (body as { task_id: string }).task_id }),
+      session: null,
+      events: [],
+    }));
+    mount(t);
+    await screen.findByTestId('tasks.empty');
+    const capture = screen.getByTestId('tickets.capture.open');
+    expect(capture).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('tickets.capture')).toBeNull();
+    fireEvent.click(capture);
+    const openedForm = screen.getByTestId('tickets.capture');
+    expect(capture).toHaveAttribute('aria-expanded', 'true');
+    expect(openedForm).toHaveAttribute('id', capture.getAttribute('aria-controls'));
+    expect(openedForm).toBeVisible();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Captured task' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
+    expect(capture).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('tickets.capture')).toBeNull();
+    fireEvent.click(capture);
+    const reopenedForm = screen.getByTestId('tickets.capture');
+    await waitFor(() => expect(screen.queryByTestId('tickets.capture.done')).toBeNull());
+    expect(capture).toHaveAttribute('aria-expanded', 'true');
+    expect(reopenedForm).toBeVisible();
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(capture).toHaveAttribute('aria-expanded', 'false');
+    const more = screen.getByTestId('tasks.filters.more');
+    expect(more).not.toHaveAttribute('open');
+    fireEvent.click(within(more).getByText('More filters and figures'));
+    expect(more).toHaveAttribute('open');
+    for (const id of [
+      'tasks.search',
+      'tasks.filter.wg',
+      'tasks.filter.mine',
+      'tasks.filter.situation',
+      'tasks.filter',
+      'tasks.order',
+      'tickets.filter.overview',
+      'tickets.filter.status',
+      'tickets.filter.urgency',
+      'tickets.filter.assignee',
+      'tickets.filter.topic',
+      'tickets.filter.github-org',
+      'tickets.filter.github-repo',
+    ])
+      expect(screen.getAllByTestId(id)).toHaveLength(1);
+  });
+
   it('merges the readable workgroups newest activity first and never requests the others', async () => {
     const { t, research, secret, old } = await world();
     mount(t);
@@ -117,6 +385,27 @@ describe('task overview', () => {
       'Default',
     ]);
     expect(screen.getAllByTestId('tasks.row.owner').map((node) => node.textContent)).toEqual(['Bob', 'Ada', 'Ada']);
+    const listFrame = screen.getByTestId('tasks.table').firstElementChild!;
+    expect(listFrame).toHaveClass(
+      'md:overflow-hidden',
+      'md:rounded-lg',
+      'md:border',
+      'md:border-gray-200',
+      'md:bg-white',
+    );
+    expect(listFrame).not.toHaveClass('overflow-hidden', 'rounded-lg', 'border', 'border-gray-200', 'bg-white');
+    expect(screen.getByTestId('tasks.list')).toHaveClass('flex', 'flex-col', 'gap-2', 'md:block');
+    const firstRow = screen.getAllByTestId('tasks.row')[0]!;
+    expect(firstRow).toHaveClass('md:border-b', 'md:border-gray-100');
+    expect(firstRow).not.toHaveClass('border-b', 'border-gray-100');
+    expect(within(firstRow).getByRole('link')).toHaveClass(
+      'rounded-lg',
+      'border',
+      'border-gray-200',
+      'bg-white',
+      'md:rounded-none',
+      'md:border-0',
+    );
     const requested = listed(t);
     for (const wg of [t.wg, research, old]) expect(requested).toContain(`/v1/workgroups/${wg}/tasks`);
     expect([...requested].some((target) => target.includes(secret))).toBe(false);
@@ -168,9 +457,11 @@ describe('task overview', () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
     const router = mount(t, 'de');
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
     const empty = await screen.findByTestId('tasks.empty');
     expect(empty).toHaveTextContent('Es gibt noch keine Tasks.');
     expect(empty).toHaveTextContent('Öffne „Start“');
+    expect(screen.queryByTestId('tasks.board')).toBeNull();
     expect(screen.getAllByTestId('tasks.filter.wg')[0]!.querySelectorAll('option')[1]).toHaveTextContent(
       'Arbeitsgruppe',
     );
@@ -264,6 +555,7 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.filter.situation')).toHaveValue('mine');
     expect(screen.queryByTestId('tasks.search')).toBeNull();
     expect(screen.queryByTestId('tasks.table')).toBeNull();
+    expect(screen.queryByTestId('tasks.mode')).toBeNull();
     // "Finished today": the tasks closed since local midnight (HOT-53), with its own empty text
     fireEvent.change(screen.getByTestId('tasks.filter.situation'), { target: { value: 'done' } });
     expect(await screen.findByTestId('attention.empty')).toHaveTextContent('Nothing finished today.');

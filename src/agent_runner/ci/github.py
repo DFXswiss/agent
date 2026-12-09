@@ -10,8 +10,9 @@ written anywhere and never leave the controller.
 - `app`: `GET /app` with the app JWT -> the app's slug (`app_slug`), which the controller names to the runner for
   the merge gate;
 - `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft, created_at, head_ref,
-  same_repository)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a release rule
-  serves no fork, `repos.Repository.release`);
+  same_repository, title, labels)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a
+  release rule serves no fork, `repos.Repository.release`); `title` and the label names only order the checks that
+  wait for room (`controller.priority_of`, ADR-817);
 - `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<ref>` -> the file's bytes, None when it is missing
   (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
@@ -99,6 +100,18 @@ class Pull:
     """The head branch, None when GitHub's answer has no readable one."""
     same_repository: bool = False
     """GitHub's repository ID of the head equals that of the base (no fork; a deleted fork's head has none)."""
+    title: str = ""
+    """The pull request's title ("" when GitHub's answer has none); it only orders waiting checks (ADR-817)."""
+    labels: tuple[str, ...] = ()
+    """The names of the pull request's labels; they only order waiting checks (ADR-817)."""
+
+
+def _labels(value: object) -> tuple[str, ...]:
+    """The names of GitHub's `labels` list; an entry without a name is left out."""
+    if not isinstance(value, list):
+        return ()
+    names = (item.get("name") if isinstance(item, dict) else None for item in value)
+    return tuple(name for name in names if isinstance(name, str))
 
 
 def _user_id(value: object) -> int | None:
@@ -158,6 +171,7 @@ def _pull(item: object) -> Pull | None:
     ):
         return None
     head_ref = head.get("ref") if isinstance(head, dict) else None
+    title = item.get("title")
     return Pull(
         number,
         sha,
@@ -166,6 +180,8 @@ def _pull(item: object) -> Pull | None:
         _time(item.get("created_at")),
         head_ref if isinstance(head_ref, str) and REF.fullmatch(head_ref) else None,
         _same_repository(head, base),
+        title if isinstance(title, str) else "",
+        _labels(item.get("labels")),
     )
 
 
