@@ -1,4 +1,4 @@
--- 0101_child_prompts: instructions and running jobs of children on another device than their parent
+-- 0102_child_prompts: instructions and running jobs of children on another device than their parent
 -- Instructions of a child that runs on another device than its parent (ADR-631 section 7, implementation step 4;
 -- `agent_hub.operations.remote`): one row per `subagent.request` (written with the child), `subagent.instruct` or
 -- `subagent.stop` the parent's device routed through the hub (outbox item `child_prompt`, step `routed`), with the time
