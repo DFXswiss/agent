@@ -64,9 +64,13 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"
 # when a legacy file changed and to cancel the run of an older head or push (`test.yml`, with the coverage floor of
 # `CONTRIBUTING.md` that names when it measures), and the platform suite became a required check of the lifecycle for
 # pull requests into develop whose held fork runs the guard approves (`.github/pr-guard.json`, with its job
-# classification in `.github/a38.json`). These files may change; the rest of the legacy side stays untouched.
+# classification in `.github/a38.json`). When the owner's correction of 9 December made the heavy suites manual-only
+# and let the label `CI` start only the fast checks (ADR-863), the lifecycle stopped letting a run skipped for another
+# label hide an older run of the same workflow (`src/agent_cli/pr_lifecycle.py`, with its tests in
+# `tests/test_pr_lifecycle.py`). These files may change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
+        "tests/test_pr_lifecycle.py",
         ".github/a38.json",
         ".github/pr-guard.json",
         ".github/workflows/a38-guard.yml",
