@@ -185,7 +185,7 @@ Docker Hub under the full commit SHA and a channel tag that the DEV or STG host 
 is never built this way: a rule on `main` or `master` is refused (`build_branch_production`).
 
 **Legacy path until ADR-538 P4**, like the App key: the registry token lies on the pool device, in the controller's
-own account, under the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 6 (rule
+own account, under the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
 E-62). Do not put it on a further device.
 
 1. **Create the token at Docker Hub** (a person with the right to do so; the platform never creates or sees it):

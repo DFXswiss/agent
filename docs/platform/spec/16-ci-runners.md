@@ -2021,7 +2021,7 @@ their own, outside this repository.
    under the repository's fixed task. Log lines and metrics name the rule's index and closed codes, never the image,
    the tag or the token. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
    `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.
-7. **The registry token** (the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 6,
+7. **The registry token** (the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller",
    until P4): `agent-ci --config <file> registry set
    --host registry-1.docker.io --username <name>` as root reads the token from standard input, checks it once at the
    token service for every image of the build rules at that registry, and writes `<base>/registry/<host>.json`
