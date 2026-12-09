@@ -4,9 +4,10 @@ Status: Accepted (2026-12-09); amends [ADR-823](823-heavy-ci-only-with-the-label
 [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md),
 [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md),
 [ADR-758](758-three-environments-each-follows-its-branch.md) and [ADR-817](817-ci-never-queues-for-hours.md); amended
-by [ADR-863](863-heavy-suites-only-on-the-label-ci.md) (2026-12-09): on a pull request only the label `CI` starts the
-heavy suites - ready for review and the Review 1 comment no longer do, and the release workflow never sets the label
-(decision 2 below describes the state before) - and the guard no longer starts on the completion of CI workflows
+by [ADR-863](863-heavy-suites-only-by-manual-start.md) (2026-12-09): the heavy suites run only on an explicit manual
+start - no pull request event, label, ready for review or Review 1 comment starts them, the label `CI` only starts the
+fast checks again, and nothing is held or released any more (decision 2 below describes the state before) - and the
+guard no longer starts on the completion of CI workflows
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
