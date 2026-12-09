@@ -161,7 +161,7 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 | Symptom | Meaning | Action |
 |---|---|---|
 | Sessions answer "not switched on … on this execution device" | not installed (no first slot account) | §3 |
-| Requests wait ("capacity queue") | RAM, CPU or disk short, or a request of a kind with fewer active instances waits (`agent-runner status`: `runner.status.workvm memory_free_mib cpu_load_pct disk_used_gib`, `runner.status.admission`) | by design; fewest active first. With `AGENT_HUB_CAPACITY_MOVE=1` the hub moves the waiting tasks to a device with room (§4); a wait while another device has room names its reason in 03-api.md §4.6.3/§4.6.5 |
+| Requests wait ("capacity queue") | RAM, CPU or disk short, or a request of a kind with fewer active instances waits (`agent-runner status`: `runner.status.workvm memory_free_mib load_pct disk_used_gib`, `runner.status.admission`) | by design; fewest active first. With `AGENT_HUB_CAPACITY_MOVE=1` the hub moves the waiting tasks to a device with room (§4); a wait while another device has room names its reason in 03-api.md §4.6.3/§4.6.5 |
 | Sessions answer "not ready right now" | no ready image, or the boundary check fails | `workvm status`; `workvm image list` |
 | `not_hooked` / state `unhooked` | something replaced the running main ruleset without Apple's `anchor "com.apple/*"` first | The watcher keeps the slot accounts stopped. Find what reloaded pf (the client's update, an admin), restore Apple's main ruleset, never with a hand-made rule. The watcher then opens by itself. |
 | `not_first` / state `unordered` | another child of `com.apple` sorts before ours | rename or remove that child; report it |

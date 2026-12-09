@@ -1,7 +1,8 @@
 # ADR-819: One load score per device, measured every 15 seconds; the least loaded device takes the session
 
-Status: Accepted (2026-12-08, the owner's rule E-69). Not built yet: until the implementation of this pull request
-lands, the built state is the order of ADR-626 ([KONZEPT part D](../KONZEPT.md#d-offen)). Supersedes
+Status: Accepted (2026-12-08, the owner's rule E-69). Built with this pull request (roll-out step 1 of section 9;
+step 2, the removal of the two old heartbeat counters from the contract, is the one open follow-up,
+[KONZEPT part D](../KONZEPT.md#d-offen)). Supersedes
 [ADR-626](626-placement-follows-cpu-load.md) (the order, the placement log, the note and the addendum of 2026-12-07).
 Replaces the order of the devices in [ADR-471](471-platform-devices-serve-every-organization.md) §4 with its addendum
 of 2026-12-07 and in [ADR-075](075-resource-choice.md) §3. Amends [ADR-631](631-a-task-moves-off-a-device-short-of-room.md)

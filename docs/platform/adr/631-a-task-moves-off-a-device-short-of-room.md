@@ -17,7 +17,8 @@ Observed on 2026-12-04 at 16:30 UTC: one platform device had a load of 48.6 on 3
 hour before, twelve work VM starts that ended with "No capacity for a work VM became free in time" after waiting in its
 queue; another platform device at the same time had a load of 16 and 52 free slots.
 
-What the code does today:
+What the code did on 2026-12-04 (since [ADR-819](819-one-load-score-per-device.md), 2026-12-08, new placements follow the device's load score and no
+longer the capacity warning or the free RAM; see the note in section 1):
 
 1. **New placements follow the room.** The scheduler (`agent_hub/scheduler/core.py`, ADR-471 rule E-50) orders the
    devices by the capacity warning `Capacity.low` (CPU load over the admission's bound, or less than 10 % of the RAM
@@ -94,6 +95,14 @@ The terms short and room are those of ADR-626 (#626). Until #626 is merged the i
 function from today's terms, which #626's terms then replace (section "Implementation").
 
 ### 1. Short and room
+
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-69).** "Short" and "room" no longer use the terms of the former order
+> of the devices (the CPU over its bound, the headroom step, the free RAM of the host as a rank). A device is
+> **short** while a work start waits longer than `SLOW_QUEUE_SECONDS` in its fresh VM start queue. A device **has
+> room for a task** when it is eligible for it by the scheduler (ADR-819 section 5: online, assigned, keys, paid,
+> a fresh load score, room for the session, not refused since its last report) and its free RAM covers the
+> task's work VMs; among several such devices the one with the lowest load score is the target. The open pull
+> requests that build this decision take these terms.
 
 Both are derived from the current inputs of the hub only (no history; every hub process judges alike):
 
