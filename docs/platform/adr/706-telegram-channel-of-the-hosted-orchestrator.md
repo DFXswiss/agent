@@ -98,7 +98,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 ### 3. Linking a Telegram account: an explicit one-time code
 - The person's authorization is the explicit link of one numeric Telegram account. In the web the user asks for a link
   code; the browser draws a code of 8 Crockford base-32 characters (the helpers of the agent pairing) and sends the
-  device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes, one open request per user; the
+  device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes - not the 15 minutes of every other
+  device request (`TTL`, `device_request_seconds`), which is how long a device may take to answer: this request's
+  lifetime is also the validity of a bearer code that travels in clear in a deep link and through Telegram, so it is
+  kept as short as a person needs to open the link (`TTL_BY_KIND`, the runner's `EXPIRY_BY_KIND`) -, one open request per user; the
   user's own agent sends the same request with `agent-platform telegram link`, §7, while the hosted orchestrator's
   agent never reaches the route: `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
   the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10), sealed to that device (`04-crypto.md` §4.5) with
@@ -175,7 +178,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   start at 0 as well, as the hub's row of that bot does.
 - For such a text the runner resumes a paused orchestrator session (by the existing resume path, under the delivery's
   lock with the session read again there, so a session a delivery or a wake resumed meanwhile is not resumed twice;
-  the update waits meanwhile) and then hands the text to the guest. It never resumes while `billing.pause.deferred`
+  the update waits meanwhile) and then hands the text to the guest. A resume that answers `retry` (the guest not
+  reachable now) leaves the session `resuming`; the runner backs off as a prompt delivery does and resumes it again
+  at a later pass. It never resumes while `billing.pause.deferred`
   holds the session (the organization's credit is used up, or a model pause holds it), as a prompt delivery and a wake
   do not: the session stays paused, the update is held, and after `MAX_HOLDS` passes the chat gets the fixed "not
   delivered" text. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
@@ -299,15 +304,18 @@ link code with its deep link, the linked accounts with removal and the status of
 over Telegram "via Telegram" - only when the reader verified an agent as the prompt's author and its body names the
 channel `telegram`; the `channel` field alone marks nothing, so a person cannot make a prompt of their own look as if
 it came through Telegram. Runner and web apply the same rule: the runner names Telegram only for a prompt the hub
-reports as `via_agent`, the web only for a prompt whose verified author kind is `agent`. The user's agent (not the hosted orchestrator) has the same steps as the commands
-`agent-platform telegram status|connect|link|unlink|disconnect` (parity, `11-agent-access.md` §8.4).
+reports as `via_agent`, the web only for a prompt whose verified author kind is `agent`. The agent tool has the same steps as the commands
+`agent-platform telegram status|connect|link|unlink|disconnect` (parity, `11-agent-access.md` §8.4); the user's agent (not the hosted orchestrator) runs
+`status`, `link`, `unlink` and `disconnect`, while `connect` takes the token and is the user's own command, in the web or in their own terminal (the
+guide: the agent never asks for the token in the chat).
 
 ### 8. No added working permission
 The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
 guest withholds and `relay.SESSION_ALLOWED` are unchanged. `telegram-prompt --session` is a command line of the guest
 like `pair --session`, never a command the model can run through the MCP server. The orchestrator has no tool to send
-to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot and linking an account are
-the user's steps in the web (or with the user's own agent, §7); the orchestrator cannot do them.
+to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot is the user's step in the
+web or in their own terminal, linking an account the user's step in the web or with the user's own agent (§7); the
+orchestrator cannot do them.
 
 ### 9. Retention
 Telegram messages become ordinary task events with the task's retention; the runner tables hold IDs, offsets and
@@ -359,6 +367,9 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   (below).
 - [ADR-320](320-hosted-orchestrator.md) §3: the orchestrator asks the user in its own chat; that chat is now also
   mirrored to the user's linked Telegram chats. Its profile, operations, tools and routes are unchanged.
+- [ADR-082](082-agent-own-identity.md) §9.14: the agent tool's `credentials.read_record` admits, for the kind
+  `telegram_bot` only, a device entitled to the user's `CK` as author (the device that links a Telegram account
+  writes that record's next version, §3); every other kind keeps the rule of §9.14 (its addendum names this).
 - [ADR-538](538-a-runner-is-only-hardware.md): not amended; see "Deviation from E-62 / ADR-538 (open owner
   decision)".
 - [E-57](../KONZEPT.md#e-57): E-57 not amended; it calls the business agent's daily mail the only written exception

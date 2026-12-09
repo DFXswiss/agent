@@ -82,8 +82,10 @@ TTL = timedelta(seconds=LIMITS["device_request_seconds"])
 TELEGRAM_LINK = "telegram.link"
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(minutes=10)}
 """A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
-ADR-544); the code of a Telegram link is valid for 10 minutes. The runner keeps the same times
-(`agent_runner.requests.service.EXPIRY_BY_KIND`)."""
+ADR-544); a Telegram link lives 10 minutes, not `TTL`'s 15: `TTL` is how long a device may take to answer a request,
+while the request of `telegram.link` is also the validity of a bearer code that travels in clear in a deep link and
+through Telegram (whoever sends `/start <code>` first links an account, ADR-706 section 3), kept as short as a person
+needs to open the link. The runner keeps the same times (`agent_runner.requests.service.EXPIRY_BY_KIND`)."""
 FOLLOWS_POINTER = "/envelope/header/follows"
 REQUEST_KINDS = frozenset(
     {

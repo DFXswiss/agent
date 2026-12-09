@@ -92,7 +92,8 @@ EXPIRY_S = 15 * 60
 EXPIRY_BY_KIND = {"terminal.attach": 12 * 3600, LINK_KIND: 10 * 60}
 """A kind whose request lives another time than `EXPIRY_S`, as the hub keeps it
 (`agent_hub.requests.store.TTL_BY_KIND`): the person's terminal of a window (KONZEPT E-56, ADR-544) stays open for
-hours, not 15 minutes; the code of a Telegram link (`telegram.linking`) is good for 10 minutes only."""
+hours, not 15 minutes; the code of a Telegram link (`telegram.linking`) is good for 10 minutes only: the request's
+lifetime is also the validity of a bearer code in a deep link (the hub's `TTL_BY_KIND` names why)."""
 FUTURE_SKEW_S = 120
 RESPOND_DELAYS = (1.0, 2.0, 4.0)
 MISSING_LIMIT = 2

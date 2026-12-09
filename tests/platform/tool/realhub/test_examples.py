@@ -49,12 +49,6 @@ EXCEPTIONS = {
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
     "telegram-prompt": "the guest's own command in the hosted orchestrator's session VM, its input from the guest and "
     "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
-    "telegram connect": "its `$TOKEN` becomes a UUID here, which is no bot token of the form `<bot id>:<secret>`, so "
-    "the tool refuses it before any request (test_telegram_bot: a fake token of the form against the hub double)",
-    "telegram link": "needs the hosted orchestrator on a device and a Telegram account that sends the code "
-    "(test_telegram_bot)",
-    "telegram unlink": "its `<telegram_user_id>` becomes a UUID here, which is no Telegram user ID, so the tool "
-    "refuses its argument (test_telegram_bot: a linked and a not linked account)",
 }
 # Commands that change the account for the ones after them: run in this order at the end.
 LAST = ("task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
@@ -185,6 +179,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",
+        "$TOKEN": "123456789:" + "A" * 35,  # a bot token of the form (`forms.TOKEN_PATTERN`), obviously fake
+        "<telegram_user_id>": "42",  # a Telegram account the bot does not name: refused on the merits
         "…": "Also the logout",
         "<author>": bob_id,
         "recovery_code": str(moved["recovery_code"]),
