@@ -14,7 +14,7 @@ from agent_runner.operations import register
 from agent_runner.subagents import controller
 
 from ..reconcile.rig import Env, Rig
-from ..sessions.kit import desired, session_id
+from ..sessions.kit import session_id
 from .kit import ok, run, setup
 
 SUBAGENT = {"purpose": "Review", "prompt": "Review PR 7."}
@@ -63,6 +63,7 @@ def test_the_registration_names_the_model_and_keeps_the_order(rig: Rig) -> None:
 
         accepted = {"state": "accepted", "child_session_id": CHILD}
         # a hub that does not decide the access: no model in the registration, no order kept
+        session_env.desired = {"subscriptions": {"api": 5, "shared": [], "duplicates": []}}
         sent = await request({**SUBAGENT, "model_id": "claude-opus-5-5"}, accepted)
         assert "child_model" not in sent
         assert orders.remembered(context, CHILD) is None
@@ -83,8 +84,9 @@ def test_the_registration_names_the_model_and_keeps_the_order(rig: Rig) -> None:
         # the order reaches the child's start as its access
         orders.remember(context, CHILD, orders.parse(ORDER))
         parent = await kit_.kit.stored(sid)
-        wanted = controller.child_desired(session_env.desired, parent, CHILD, None, orders.remembered(context, CHILD))
+        wanted = controller.child_desired(parent, CHILD, None, orders.remembered(context, CHILD))
         assert (wanted.access, wanted.depth, wanted.parent_session_id) == (orders.parse(ORDER), 1, sid)
-        assert desired(1).access is None
+        # no order, no access: nothing of the parent stands in for a decision (ADR-818 section 10)
+        assert controller.child_desired(parent, session_id(43)).access is None
 
     run(rig, body)

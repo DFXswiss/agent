@@ -31,7 +31,7 @@ from agent_runner.vm.room import Room
 
 from ..operations.kit import OpGuest
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER
+from ..sessions.kit import OWNER, deciding
 from ..settle import until
 from .kit import TASK, SKit, run
 from .kit import setup as kit_setup
@@ -149,15 +149,17 @@ async def rows(found: SKit, child: str) -> list[Instruction]:
 
 def limited(found: SKit, running: int) -> None:
     found.env.context.session_service = found.service
-    found.service.env.desired = {
-        "limits": {
-            "api": 1,
-            "subagent_max_depth": 5,
-            "subagent_max_running": running,
-            "subagent_max_total": 0,
-            "subagent_max_runtime_seconds": 0,
+    found.service.env.desired = deciding(
+        {
+            "limits": {
+                "api": 1,
+                "subagent_max_depth": 5,
+                "subagent_max_running": running,
+                "subagent_max_total": 0,
+                "subagent_max_runtime_seconds": 0,
+            }
         }
-    }
+    )
 
 
 def vm_full(found: SKit) -> None:
