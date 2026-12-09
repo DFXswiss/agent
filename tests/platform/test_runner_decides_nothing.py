@@ -11,7 +11,9 @@ one - and the runner carries the order out. This suite turns red as soon as a ch
 - **a removed module**: `model/exhaustion.py` exists again;
 - **a ranking**: a function of the areas that touch the model access (`RANKED_AREAS`) orders or picks among
   subscriptions, pool entries, quota readings or access kinds - it calls `min`, `max`, `sorted`, `.sort()` or a
-  `heapq` selection and speaks of them (`VOCABULARY`) -, or carries a name of choosing (`CHOOSING`).
+  `heapq` selection and speaks of them (`VOCABULARY`) -, or carries a name of choosing (`CHOOSING`);
+- **the former marks**: a module reads or writes the table `runner.access_limit` (`MARKS_SQL`), where the runner kept
+  the accesses it had found used up, blocked or deferred - the hub keeps the limits (`hub.access_limit`).
 
 What only measures or reports may sort: each such function is listed in `ALLOWED` with the reason, and every entry
 must still be needed (a stale entry fails as well). `test_the_scan_catches_a_planted_choice` proves the scan itself
@@ -254,14 +256,33 @@ def rankings(name: str, tree: ast.Module) -> set[str]:
     }
 
 
+MARKS_SQL = re.compile(
+    r"\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|FROM|JOIN|TRUNCATE(\s+TABLE)?)\s+(ONLY\s+)?runner\.access_limit\b",
+    re.IGNORECASE,
+)
+"""A statement on the table of the runner's former marks (`runner.access_limit`, ADR-818 section 10): the runner
+neither reads nor writes it any more. Its migration files are SQL, not modules, and stay as they are."""
+
+
+def marks(tree: ast.Module) -> bool:
+    """A string of the module is a statement that reads or writes `runner.access_limit`."""
+    return any(
+        isinstance(node, ast.Constant) and isinstance(node.value, str) and MARKS_SQL.search(node.value)
+        for node in ast.walk(tree)
+    )
+
+
 def scan(sources: dict[str, str]) -> dict[str, set[str]]:
     """Every finding of the runner's sources: `defined` (a removed name is defined again), `used` (a removed name is
-    referred to), `module` (a removed module exists) and `ranking` (a function ranks or chooses)."""
-    found: dict[str, set[str]] = {"defined": set(), "used": set(), "module": set(), "ranking": set()}
+    referred to), `module` (a removed module exists), `ranking` (a function ranks or chooses) and `marks` (a module
+    reads or writes the table of the former marks)."""
+    found: dict[str, set[str]] = {"defined": set(), "used": set(), "module": set(), "ranking": set(), "marks": set()}
     for name, text in sources.items():
         tree = ast.parse(text, filename=name)
         if name in REMOVED_MODULES:
             found["module"].add(name)
+        if marks(tree):
+            found["marks"].add(name)
         found["defined"].update(f"{name}::{item}" for item in defined(tree) & set(REMOVED.get(name, ())))
         found["used"].update(f"{name} -> {hit}" for hit in uses(name, tree))
         found["ranking"].update(rankings(name, tree))
@@ -276,6 +297,7 @@ def test_no_removed_name_and_no_ranking_is_in_the_runner() -> None:
     assert found["module"] == set()
     assert found["defined"] == set()
     assert found["used"] == set()
+    assert found["marks"] == set()
     assert found["ranking"] - set(ALLOWED) == set()
     assert set(ALLOWED) - found["ranking"] == set(), "an ALLOWED entry no longer needed: remove it"
     assert all(reason for reason in ALLOWED.values())
@@ -316,6 +338,17 @@ def freest_subscription(readings):
 def best(kinds):
     return kinds[0]
 """
+PLANTED_MARKS = '''
+"""A docstring may name the table `runner.access_limit`: it is no statement."""
+
+LOAD = "SELECT access_key, until FROM runner.access_limit WHERE until > now()"
+
+
+async def keep(conn, key, until):
+    await conn.execute(
+        "INSERT INTO runner.access_limit (access_key, kind, until) VALUES (%s, 'exhausted', %s)", (key, until)
+    )
+'''
 
 
 def test_the_scan_catches_a_planted_choice() -> None:
@@ -327,9 +360,13 @@ def test_the_scan_catches_a_planted_choice() -> None:
             "model/exhaustion.py": "LIMITED = 429\n",
             "sessions/start.py": PLANTED_CALLER,
             "quota/further.py": PLANTED_CALLER,
+            "model/limits.py": PLANTED_MARKS,
+            "model/pauses.py": '"""The table `runner.access_limit` is neither read nor written."""\n',
         }
     )
     assert found["module"] == {"model/exhaustion.py"}
+    # a statement on the table of the former marks is found; a text that only names the table is none
+    assert found["marks"] == {"model/limits.py"}
     assert found["defined"] == {
         "model/operator.py::START_SHARE",
         "model/operator.py::Pool.choose",

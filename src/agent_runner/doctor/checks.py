@@ -213,7 +213,8 @@ CREDENTIAL_TABLES = (
     "orchestrator_state",
 )
 """Store tables that hold credentials or the state of a credential function (tokens, records, bindings and origins of
-the operator pool, the operator's GitHub users, the seen mailbox records, used-up and blocked accesses, DFX keys, the
+the operator pool, the operator's GitHub users, the seen mailbox records, the used-up and blocked accesses a release
+before ADR-818 kept on the device (`access_limit`: no longer read or written, the hub keeps the limits), DFX keys, the
 state of a hosted orchestrator with its agent key sealed under the owner's `CK`); with them the `scope_key` rows of
 the scopes `cred` and `platform` (ADR-538 section 6)."""
 _MS_TIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z")
