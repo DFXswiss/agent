@@ -7,9 +7,9 @@ the requesting session has the mode `coordinator` on (`modes.state.active`) - th
 1. the task's pull requests in the request's repository (case folded): `results.task_pulls` of this device, and when
    it names none there, with the hub's registration of another device (a session that moved devices);
 2. none: the request goes through (the task's first pull request);
-3. each of them is read on GitHub (`GET /repos/{repo}/pulls/{number}`); one with the request's head branch and base
-   lets the request through - GitHub answers with that pull request (`existing`), also when a session on a new device
-   announces it again;
+3. each of them is read on GitHub (`GET /repos/{repo}/pulls/{number}`); an open one with the request's head branch and
+   base lets the request through - GitHub answers with that pull request (`existing`), also when a session on a new
+   device announces it again; once it is closed, a new pull request with the same head is a replacement too;
 4. otherwise `rights_denied` with `REFUSED`, naming the newest of them: registered `rejected`, never executed.
 
 Without the mode nothing is read. A GitHub error while reading fails the check (`upstream_error` and the refusals of
@@ -80,4 +80,5 @@ async def _same(github: GitHubClient, repo: str, number: int, head: str, base: s
             raise refused from None
         raise CheckFailed("upstream_error", message=ACCESS_FAILED) from None
     data: dict[str, Any] = ops.obj(answer.data)
-    return ops.obj(data.get("head")).get("ref") == head and ops.obj(data.get("base")).get("ref") == base
+    head_ref, base_ref = ops.obj(data.get("head")).get("ref"), ops.obj(data.get("base")).get("ref")
+    return data.get("state") == "open" and head_ref == head and base_ref == base

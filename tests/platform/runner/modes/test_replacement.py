@@ -38,8 +38,9 @@ class GitHub:
         found = self.pulls[int(path.rsplit("/", 1)[1])]
         if isinstance(found, GitHubError):
             raise found
-        head, base = found
-        return SimpleNamespace(data={"number": 1, "head": {"ref": head}, "base": {"ref": base}})
+        head, base, *closed = found
+        state = "closed" if closed else "open"
+        return SimpleNamespace(data={"number": 1, "state": state, "head": {"ref": head}, "base": {"ref": base}})
 
 
 @pytest.fixture
@@ -129,6 +130,15 @@ def test_another_head_or_base_is_refused_naming_the_newest_pull_request(
     assert refused.value.code == "rights_denied"
     assert refused.value.message == replacement.REFUSED.format(repo=REPO, number=9)
     assert "never replaced" in str(refused.value.message)
+
+
+def test_the_same_head_and_base_of_a_closed_pull_request_are_a_replacement(store_dsn: str, rig: Any) -> None:
+    """GitHub answers with the existing pull request only while it is open; after it, the same head opens a new one."""
+    rig["local"].add((REPO, 7))
+    rig["github"] = GitHub({7: ("feature", "develop", "closed")})
+    with pytest.raises(CheckFailed) as refused:
+        _check(store_dsn, pull())
+    assert refused.value.message == replacement.REFUSED.format(repo=REPO, number=7)
 
 
 def test_a_github_error_fails_the_check_and_never_refuses_as_a_replacement(
