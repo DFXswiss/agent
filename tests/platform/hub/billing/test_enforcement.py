@@ -4,6 +4,7 @@ its own devices, waits with `credit_exhausted` and places the task once credit i
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -12,7 +13,7 @@ import pytest
 from agent_hub import signals
 from agent_hub.billing import credit
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.scheduler.core import Candidate, Capacity, NoPlacement, choose
+from agent_hub.scheduler.core import Candidate, Capacity, Load, NoPlacement, choose
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.usage.support import SUBAGENT
 
@@ -20,14 +21,16 @@ FREE = Capacity(vm_memory_budget_mib=8192, vm_slots_total=2, vm_slots_free=2)
 
 
 def test_choose_skips_unpaid_devices() -> None:
-    paid = Candidate("b", online=True, capacity=FREE)
-    unpaid = Candidate("a", online=True, capacity=FREE, unpaid=True)
-    assert choose([unpaid, paid]).device_id == "b"  # type: ignore[union-attr]
-    assert choose([unpaid]) == NoPlacement("credit_exhausted")
+    now = datetime(2026, 12, 8, 12, tzinfo=UTC)
+    load = Load(score=25, measured_at=now)
+    paid = Candidate("b", online=True, capacity=FREE, load=load)
+    unpaid = Candidate("a", online=True, capacity=FREE, unpaid=True, load=load)
+    assert choose([unpaid, paid], now=now).device_id == "b"  # type: ignore[union-attr]
+    assert choose([unpaid], now=now) == NoPlacement("credit_exhausted")
     # an offline unpaid device does not make the reason credit
-    full = Candidate("c", online=True, capacity=Capacity(vm_slots_total=2))
-    offline = Candidate("d", online=False, capacity=FREE, unpaid=True)
-    assert choose([full, offline]) == NoPlacement("capacity_exhausted")
+    full = Candidate("c", online=True, capacity=Capacity(vm_slots_total=2), load=load)
+    offline = Candidate("d", online=False, capacity=FREE, unpaid=True, load=load)
+    assert choose([full, offline], now=now) == NoPlacement("capacity_exhausted")
 
 
 def _exhaust(bill: Bill) -> None:

@@ -237,6 +237,8 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     reader = admin(watch)
     ids = scene(watch)
     watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
+    measured = fixture["devices"][0]["load"]
+    watch.desk.measure(watch.own, measured["cpu_pct"], measured["memory_pct"])
     watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0)
     shown = fixture["vms"][0]
     values = {key: shown["latest"][key] for key in ("mem_used_bytes", "mem_limit_bytes", "disk_used_bytes")}
@@ -250,7 +252,11 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert agent["memory_share"] == shown["memory_share"] == 0.5
     figures = ("mem_share", "disk_share", "guest_mem_available_share")
     assert [agent["latest"][key] for key in figures] == [shown["latest"][key] for key in figures] == [0.5, 0.25, 0.125]
-    for key in ("capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit"):
+    # the device's load (ADR-819): the score and its two figures as the hub stored the measurement, fresh at its clock
+    for key in ("score_pct", "cpu_pct", "memory_pct", "fresh"):
+        assert own["load"][key] == fixture["devices"][0]["load"][key], key
+    assert "cpu_use" not in own
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "session_limit"):
         assert own[key] == fixture["devices"][0][key], key
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}
