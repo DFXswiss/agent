@@ -1,11 +1,11 @@
-# ADR-840: Working mode `coordinator`, first slice – a driver sequences one pull-request task, wakes the model only for bounded work and never replaces the pull request
+# ADR-840: Working mode `coordinator`, first slice – a driver sequences one pull-request task, wakes the model only for bounded work
 
-Status: Proposed (2026-12-09); amends [ADR-098](098-working-modes.md) §1 (one refusal of a mode, section 5), §5 (the
-row `coordinator`, section 4) and §9 (the first slice of step 4 needs step 1 only, section 7)
+Status: Proposed (2026-12-09); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`, section 4) and §9
+(the first slice of step 4 needs step 1 only, section 6)
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no
-- Summary: The working mode `coordinator` of ADR-098 gets its first slice: a person switches it on for one pull-request task, and a runner driver then owns the sequence of that task's pull request - review run 1, review run 2, checks, conflicts, round limit - with platform operations only. It starts the review runs as children, reads verdicts, checks and mergeability itself and wakes the task's session only for bounded work: fix findings, fix red checks, resolve a conflict, write the closing comment. While the mode is on, the task's pull request is updated and never replaced: another `github.create_pull_request` of the task in the same repository is refused. Pickup of issues, mentions and orders, preconditions, the duplicate check across tasks and conflict mandates stay open.
+- Summary: The working mode `coordinator` of ADR-098 gets its first slice: a person switches it on for one pull-request task, and a runner driver then owns the sequence of that task's pull request - review run 1, review run 2, checks, conflicts, round limit - with platform operations only. It starts the review runs as children, reads verdicts, checks and mergeability itself and wakes the task's session only for bounded work: fix findings, fix red checks, resolve a conflict, write the closing comment. Pickup of issues, mentions and orders, preconditions, the duplicate check across tasks and conflict mandates stay open.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -37,7 +37,7 @@ row `coordinator`, section 4) and §9 (the first slice of step 4 needs step 1 on
   switches the mode on in the web, with the agent tool or with a sentence of the instruction (`task.mode` with the
   quote, ADR-098 §3). **Nothing switches it on by itself** (ADR-098 §2). Without the mode a task works as before.
 - Catalogue entry `coordinator`, version 1, `test: false`, drivers `["coordinator"]`, settings the empty closed object,
-  needs none, accesses none (section 6), `passes_on: false`. `operations` lists every type the mode uses: the ones
+  needs none, accesses none (section 5), `passes_on: false`. `operations` lists every type the mode uses: the ones
   its driver requests (`github.get_pull_request`, `github.list_reviews`, `github.merge_base`, `subagent.request`,
   `subagent.stop`, `human.question`) and the ones its brief asks of the session (`github.commit`, `github.push`,
   `github.rebase`, `github.get_job_logs`, `github.comment`).
@@ -124,7 +124,7 @@ the section of the mode in your rules says."). The brief maps the operation of a
 **Steering turns that no longer need a model**: waiting for and reading checks, verdicts and mergeability; deciding
 the next step after every push, verdict, check result and conflict; starting both review runs with their prompts,
 stopping their children and starting a run again that gave no verdict; counting rounds and asking the person at the
-limit or when nothing moves; and the rule "update, do not replace" (section 5). The model keeps the work.
+limit or when nothing moves. The model keeps the work.
 
 **Conflicts.** `mergeable` false on GitHub is the only conflict signal (a moved base alone is none). The driver
 requests `github.merge_base` for the task's pull request and wakes the session with it: the session resolves the
@@ -135,29 +135,13 @@ refusal. This amends the row `coordinator` of ADR-098 §5 ("a rebase stays unbui
 branch with a lease, which the platform already has, is the way while the merge commit is refused for a fork head;
 when `github.merge_base` supports fork heads (open work outside this ADR), the merge commit covers them.
 
-### 5. The pull request is never replaced
-
-While the mode `coordinator` is on for a task, `github.create_pull_request` of that task is refused when the task
-already has a pull request in the same repository (case folded; `results.task_pulls`, this device's records and,
-when they name none there, the hub's registration of another device) and none of them is open on GitHub with the same
-head branch and base (that one goes through: GitHub answers with the existing pull request, also when a session on a
-new device announces it again; once the task's pull request is closed, a new one with the same head is a replacement
-too). The refusal is part of the type's pre-check, after its text and repository
-checks, registered `rejected` and never executed, with the existing error code `rights_denied` and a sentence naming
-the existing pull request and saying that a person may switch the mode off for a new one. A second pull request of
-the task to another base needs the mode off as well.
-
-This amends ADR-098 §1 ("modes … never narrow what the task's own sessions may do") for this one refusal: the
-measured replacements happened under rules that already said "update the existing pull request", and only a refusal
-the session cannot pass over ends them. It narrows nothing else and only while a person keeps the mode on.
-
-### 6. Owner decisions this slice needs
+### 5. Owner decisions this slice needs
 
 None of ADR-098 §7. The review children run on the subscriptions the task's sessions use (no helper on a further
 subscription: D6 not needed), and every GitHub step acts with the task's own GitHub identities (no worker login: D7 not
-needed). The owner decides this ADR itself, with its three amendments of ADR-098 (§1, §5, §9).
+needed). The owner decides this ADR itself, with its two amendments of ADR-098 (§5, §9).
 
-### 7. What of ADR-098 steps 2 and 3 the slice needs
+### 6. What of ADR-098 steps 2 and 3 the slice needs
 
 ADR-098 §9 lets step 4 follow steps 1 and 3. This slice needs step 1 only:
 
@@ -173,7 +157,6 @@ ADR-098 §9 lets step 4 follow steps 1 and 3. This slice needs step 1 only:
 
 - A person switches the mode on for a pull-request task; from then on the driver keeps the sequence, and the model
   works only when there is work. A task without the mode is unchanged.
-- The task's pull request is never replaced while the mode is on.
 - The driver is a deterministic function of the records its device holds, so it moves with the runner's decisions
   if they move to another component.
 - Plaintext at the hub: the mode's name and its driver state (step names, counters, times), as ADR-098 §3 allows.
@@ -197,10 +180,6 @@ ADR-098 §9 lets step 4 follow steps 1 and 3. This slice needs step 1 only:
 
 ## Alternatives considered
 
-- **A stricter brief only**: the measured replacements happened under rules that already said "update"; a pre-check
-  cannot be forgotten.
-- **A new error code `replacement_refused`**: it would extend the closed list in the contracts, the hub, the guest and
-  the web for one refusal whose meaning - this task may not do this - `rights_denied` already carries.
 - **The driver writes the merge commit itself**: GitHub reports `mergeable` false only for real conflicts, which need
   the model; a clean update is never needed (a moved base is no reason).
 - **Wait for `a38` first**: the review runs are the smallest part of step 3; building them here and handing them over
