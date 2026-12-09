@@ -150,13 +150,14 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
 
 
 def busy(connection: Connection, task_id: UUID | str) -> str | None:
-    """`remote_child` while a child of the task on another device works, holds an instruction its device has neither
-    accepted nor refused and whose operation is live (`accepted` or `executing`: one the parent's device already
-    completed or that failed keeps nothing), or - also when it is idle or suspended - has a job running in one of its
-    work VMs (`jobs`; ADR-631 section 5: a move would end it), None otherwise: the task may move as far as its remote
-    children go. It answers `remote_child_reported_busy` of `agent_hub.capacity.marks` (ADR-631 step 3, #672) once
-    both are in one branch: that hook returns `remote.busy(connection, task_id) is not None`, tested through
-    `marks.busy` and `marks.cut_prompt` (module docstring, also for the jobs of a grandchild on its parent's device)."""
+    """`remote_child` while a child of the task on another device works, or a child that has not ended holds an
+    instruction its device has neither accepted nor refused and whose operation is live (`accepted` or `executing`:
+    one the parent's device already completed or that failed keeps nothing) or - also when it is idle or suspended -
+    has a job running in one of its work VMs (`jobs`; ADR-631 section 5: a move would end it), None otherwise: the
+    task may move as far as its remote children go. It answers `remote_child_reported_busy` of
+    `agent_hub.capacity.marks` (ADR-631 step 3, #672) once both are in one branch: that hook returns
+    `remote.busy(connection, task_id) is not None`, tested through `marks.busy` and `marks.cut_prompt` (module
+    docstring, also for the jobs of a grandchild on its parent's device)."""
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE c.task_id = %s AND {ELSEWHERE} AND (c.state <> ALL(%s) OR (c.state NOT IN ('stopped', 'failed')"

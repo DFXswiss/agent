@@ -2007,8 +2007,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `failovers` entry carries `cut: true` and the restore waits for that checkpoint and repeats the cut prompt (§6.6).
 - **A child on another device** (ADR-631 §7): §13. The parent's device cannot see its turn, so the hub keeps the
   parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
-  final, has a routed instruction its device has neither accepted nor refused while its operation is `accepted` or
-  `executing`, or runs a job: the child's device reports `jobs`
+  final, or has not ended and has a routed instruction its device has neither accepted nor refused while its
+  operation is `accepted` or `executing` or runs a job: the child's device reports `jobs`
   with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
@@ -3399,7 +3399,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   with step `refused` and that code (the first answer counts) and goes on with the next one; a retryable failure is
   tried again at the next reconcile. A kept `operation.params` event is dropped a day after it arrived (the window of a
   received prompt event, §2.3), never while the hub lists its instruction; the parent's device drops the kept events of
-  a remote child an hour after the child ended (the window of a local child's final text, §2.3) and keeps its row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
+  a remote child an hour after the child ended (as long as the window of a local child's final text, §2.3, which counts from the outbox items of its turn instead; until then the text stays readable, also while the child lives) and keeps its row, so `get_subagent_result` answers its final state for good (then with an empty `final_text`). From its
   start on it is a child like any other there. It ends with its parent: the hub lists it `stopping` when the parent
   ends. All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),

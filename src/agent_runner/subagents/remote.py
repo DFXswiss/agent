@@ -60,7 +60,7 @@ exactly that child.
   (`_late`). A kept params event the hub still lists is never dropped (`KEEP_PARAMS`).
 - `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs (`jobs` of a
   `session_transition` of its current state; ADR-631 section 5: such a job runs on after the turn, and the hub counts
-  the child as keeping its parent's task, also while it is idle).
+  the child as keeping its parent's task until it ends, also while it is idle).
 - Everything else - turns, the suspension of an idle child, its runtime, its end when the hub lists it `stopping` - is
   the local machinery of a child (`controller.py`, `turns.py`). A child's turn that waits for a work VM is never cut
   (ADR-631 section 5): a release request names main sessions only.
@@ -137,10 +137,11 @@ are no longer needed: an instruction is a prompt routed to a child."""
 MAX_ENDED_AGE = timedelta(seconds=outbox.RETAIN_S)
 """On the parent's device the kept events (`runner.remote_child_event`) of a remote child that ended longer ago than
 this are dropped (`reconcile`); its `runner.remote_child` row stays, one small row per child like `runner.session`, so
-`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. The window in which the
-final text of a local child is read from the outbox's event items (`sync.outbox.RETAIN_S`, an hour, ADR-038), as long
-as the hub lists an ended child (`agent_hub.operations.remote.RECENT`): its final text stays readable here for an hour
-after its end, then it is empty, as a local child's."""
+`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. As long as the window in
+which the final text of a local child is read from the outbox's event items (`sync.outbox.RETAIN_S`, an hour, ADR-038)
+and as long as the hub lists an ended child (`agent_hub.operations.remote.RECENT`), but counted from another moment: a
+local child's text is empty an hour after the outbox items of its turn, a remote child's stays readable here while
+the child lives and is empty an hour after the child ended."""
 MISSING_CODE = "timeout"
 """The code of step `refused` for a listed instruction whose `operation.params` this device does not hold within the
 bounds of a missing request (`PARAMS_WAIT_S` after a drained pull, `PARAMS_CEILING_S`): it never arrived, or it was
