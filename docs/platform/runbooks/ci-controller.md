@@ -402,27 +402,21 @@ Then switch a repository to `aggregate` in this order:
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` only; statuses
    already on a commit stay there.
 
-## 10. A public repository whose GitHub workflows delegate to the platform CI (ADR-817)
+## 10. A public repository whose suites run on the platform CI (ADR-817, ADR-863)
 
-`DFXswiss/agent` can hand the suites of its pull requests to the platform CI instead of GitHub's runners: its
-`.agent/ci.json` runs `scripts/agent_ci_check.py`, and the gate step `review 1` of its workflows holds a head of the
-repository's own branches while the app's `agent/ci` of it is not `success` and passes it as `delegated` once it is
-(never a release pull request, which runs its suites on GitHub on request - the label `CI`, ADR-854 -, nor anything
-while `platform-review-hold.yml`
-is not active). It is built switched off; switching it on narrows KONZEPT E-54 for the
-repository and is the owner's decision (ADR-817 section 6). After that decision, in this order:
+`DFXswiss/agent` can let the platform CI check the heads of its pull requests: its `.agent/ci.json` runs
+`scripts/agent_ci_check.py`. Its GitHub workflows no longer hand anything over: since ADR-863 their heavy suites have
+no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
+release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
+exists). It is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
+leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
+section 6). After that decision:
 
-1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (`checks`
-   alone posts no `agent/ci`, and nothing would be delegated; `both` works too but starts more runs of the release
-   workflow, one per commit status, ADR-817 section 2) and the release rules of the repository:
+1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
+   `checks`) and the release rules of the repository:
    `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`.
 2. Verify on one pull request a session opened: `agent/ci` appears within a poll (`pending`, "waiting for the
    defect-free Review 1 comment of this head"), and after its Review 1 comment the four checks run and the page of the
-   head shows their logs.
-3. Then name the app's bot account in `CONFIG.platform_ci` of `scripts/review_hold.py` in a reviewed change
-   (`("<slug>[bot]",)`, the slug from `GET /app` or the configuration's `app.slug`). From its merge on, the GitHub
-   workflows of a head with that `agent/ci` (not of a release pull request) are held until it is `success` and then run only their gate and deciding
-   jobs; `platform-review-hold.yml` re-runs them on that status.
+   head shows their logs. A commit status that is not `success` keeps the pull request from becoming ready.
 
-To switch off, empty `CONFIG.platform_ci` (GitHub tests every new run again), or remove the repository's entry (no new
-`agent/ci`; a head that already shows `pending` needs a new push to be tested on GitHub).
+To switch off, remove the repository's entry (no new `agent/ci`; a head that already shows `pending` needs a new push).
