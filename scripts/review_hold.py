@@ -156,6 +156,10 @@ class HoldConfig:
     platform_ci: tuple[str, ...] = ()
     event_workflow: str = ""
     """The pull request event signal of the guard (`a38-pr-event.yml`): the sweep cancels its stale runs too."""
+    former_workflows: tuple[str, ...] = ()
+    """Workflows that were held and no longer are (ADR-854: `platform-web.yml`): a head pushed before still has a held
+    run of them, which the release and the sweep re-run like the runs of `workflows` once the trigger is met. They are
+    never started by hand. Remove an entry once no open pull request has such a head."""
 
 
 CONFIG = HoldConfig(
@@ -171,6 +175,8 @@ CONFIG = HoldConfig(
     # are never delegated and start their suites only with the label CI or ready for review (ADR-854)
     release_pairs=(("staging", "develop"), ("main", "staging")),
     event_workflow=".github/workflows/a38-pr-event.yml",
+    # held until ADR-854: the held runs of heads pushed before it are still re-run
+    former_workflows=(".github/workflows/platform-web.yml",),
 )
 
 
@@ -462,7 +468,7 @@ def _held_runs(api: Any, config: HoldConfig, *, repo: str, sha: str, head_repo: 
         and _object(run.get("head_repository"), "run head repository").get("full_name") == head_repo
     ]
     held: list[tuple[int, int]] = []
-    for path in config.workflows:
+    for path in (*config.workflows, *config.former_workflows):
         mine = [run for run in runs if run.get("path") == path]
         if not mine:
             continue
@@ -698,7 +704,7 @@ def _completed_runs(api: Any, repo: str, path: str) -> list[Mapping[str, Any]]:
 def _newest_runs(api: Any, config: HoldConfig, repo: str, heads: Mapping[str, object]) -> dict[str, list[Any]]:
     """Head SHA -> the newest completed run of each held workflow for that head, newest first."""
     newest: dict[tuple[str, str], Mapping[str, Any]] = {}
-    for path in config.workflows:
+    for path in (*config.workflows, *config.former_workflows):
         for run in _completed_runs(api, repo, path):
             sha = run.get("head_sha")
             if isinstance(sha, str) and sha in heads:
@@ -753,7 +759,8 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
     Pull requests with the newest runs come first; the reads are bounded by `SWEEP_READS` and the names by
     `SWEEP_PULLS`, so a pull request whose runs are all released never takes a place: every read shares the
     repository's hourly token quota with the guard. A read that fails names the pull request, so its release names the
-    error."""
+    error. A release pull request with the label `CI` or ready for review of which a held workflow never ran on the head
+    is named as well (`_unstarted_releases`, ADR-854), so a start by hand that failed is tried again."""
     heads = {pull.sha: pull for pull in _open_pulls(api, repo, release_pairs=config.release_pairs)}
     by_head = _newest_runs(api, config, repo, heads)
     budget = _Budget(SWEEP_READS)
@@ -789,7 +796,36 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
             continue
         if any(_candidate(item, sha, pull.author) for item in comments):
             numbers.append(pull.number)
-    return sorted(numbers)
+    numbers += _unstarted_releases(
+        api, config, repo, list(heads.values()), budget=budget, room=SWEEP_PULLS - len(numbers)
+    )
+    return sorted(set(numbers))
+
+
+def _unstarted_releases(
+    api: Any, config: HoldConfig, repo: str, pulls: Sequence[OpenPull], *, budget: _Budget, room: int
+) -> list[int]:
+    """Release pull requests with the label `CI` or ready for review of which a held workflow has no run at all for
+    the head (ADR-854): its start by hand failed, or its signal was lost; their release starts them again. One count
+    read per workflow from the sweep's budget; a count it cannot read names the pull request, so its release names
+    the error."""
+    found: list[int] = []
+    for pull in pulls:
+        if len(found) >= room:
+            break
+        if not (pull.release and pull.triggered):
+            continue
+        for path in config.workflows:
+            if not budget.take():
+                return found
+            try:
+                started = _has_run(api, repo, path, pull.sha)
+            except (HoldError, GuardError):
+                started = False
+            if not started:
+                found.append(pull.number)
+                break
+    return found
 
 
 def _comment_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:

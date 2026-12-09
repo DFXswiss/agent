@@ -1,6 +1,9 @@
 # ADR-854: Only lean checks run automatically; the heavy suites run only on request
 
-Status: Accepted (2026-12-09); amends [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md)
+Status: Accepted (2026-12-09); amends [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md),
+[ADR-552](552-tests-of-public-repositories-run-on-github-actions.md),
+[ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md),
+[ADR-758](758-three-environments-each-follows-its-branch.md) and [ADR-817](817-ci-never-queues-for-hours.md)
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -51,8 +54,16 @@ the shared runners adds more the more jobs every merge starts.
    and until now the push to their head branch ran the suites on their head. So when the label or ready is set,
    `platform-review-hold.yml` re-runs their held runs and starts every held workflow that has no run at all for the
    head by hand on the head branch (`workflow_dispatch`, with its `actions: write`), but only while that branch's tip
-   is still the head; the check runs of such a manual run land on the head.
-4. **Unchanged:** the required checks of the guard (`pytest` of `test`, `combine` of `platform-runner` for `develop`,
+   is still the head; the check runs of such a manual run land on the head. Whether a workflow ran is GitHub's count of
+   that workflow's runs for the head, never one page of all runs (the default branch's tip carries every comment,
+   schedule and status run). The sweep names a triggered release pull request of which a held workflow never ran on
+   the head, so a start that failed is tried again. Two releases that start the same suite at once start it twice;
+   the concurrency group of the branch cancels the older run.
+4. **Transition:** a head pushed before this change still has a `platform-web` run whose job `web` the gate skipped.
+   `CONFIG.former_workflows` names `platform-web.yml`, so the release and the sweep re-run such a held run like the
+   others once the trigger is met; it is never started by hand. The entry goes once no open pull request has such a
+   head.
+5. **Unchanged:** the required checks of the guard (`pytest` of `test`, `combine` of `platform-runner` for `develop`,
    `.github/pr-guard.json`), the merge rule (every check of the head green) and the guard and its pinned action. A pull
    request into `develop` still needs both checks green; it gets them on request, as since ADR-823. The release
    workflows (`auto-release-pr.yaml`, `agent-core-dev.yaml`, `agent-core-prd.yaml`) are no tests and keep their
