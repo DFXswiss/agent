@@ -188,8 +188,10 @@ key in step 4 makes every copy of it - the removed file, its blocks in free spac
   pull-request watch (`op-<id>`, `op-keeper-*`, `op-watch-*`). What a host tool reads is streamed from the runner's own
   process (`limactl shell` gets its stdin from the runner, the guest gets imports as a stream), so no plaintext copy is
   written for a tool. Directories of no task stay plain: the image builds, the login relay (`login-<id>`, a sign-in of
-  the owner, not task data) and the links of the kept GitHub archives in `op-<id>/repository/` (repository content as
-  GitHub serves it, shared by the tasks that read the same commit; §4).
+  the owner, not task data), the links of the kept GitHub archives in `op-<id>/repository/` (repository content as
+  GitHub serves it, shared by the tasks that read the same commit; §4) and the payload of a CI check handed to or from
+  another device (`handover.ci`, `handover-<id>.tar`: the pull request's head archive as GitHub serves it and the
+  check's specification, repository content as well).
 - **`<home>/contexts`, the checkpoint cache** (`contexts.cache`): each chunk, already sealed with the workgroup's epoch
   key (ADR-072), is stored sealed once more with the task key (context `context_chunk:<object>:<index>`, marked by a
   prefix). Once the key is gone a cached chunk reads as missing. A chunk cached before this change has no prefix and is
