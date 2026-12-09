@@ -24,6 +24,16 @@ local_error?}`` (pending call of kind
 Tool arguments that do not match ``mcp/tools/request_operation.input.json`` are refused by the MCP server
 (``params_invalid``) before this handler runs: without a valid ``type`` and ``params`` object there is no
 ``operation.request`` body to record (decisions GST-07).
+
+``params_json`` (task #813): the parameters may also come as the text of one JSON object. A tool input that is an
+object of free keys (``params`` has no properties) arrives empty on a model path that cannot produce such an object
+(the platform model behind OpenRouter: every call arrived as ``{"params": {}}`` and was refused ``params_invalid``),
+while a string field arrives as it was written. ``object_argument`` decodes it before anything else, so the local check,
+the journal and the runner see the same ``params`` object as with the object form; an absent or empty ``params`` next
+to it is ignored (such a path sends the empty object as well). Both forms with content, neither form, or a text that
+is not one JSON object are refused like arguments that break the input schema (``ToolRefused``, ``params_invalid``,
+journaled ``platform.refused``): nothing is forwarded. ``dfx_debug`` takes its ``where`` the same way
+(``where_json``).
 """
 
 from __future__ import annotations
@@ -35,7 +45,7 @@ import time
 from typing import Any
 
 from agent_guest.clock import Clock, SystemClock, iso_ms, uuid7
-from agent_guest.mcp import Tool, ToolCall
+from agent_guest.mcp import Tool, ToolCall, ToolRefused
 from agent_guest.mcp_tools import _forward
 from agent_guest.schema import SchemaSet, pointers
 
@@ -96,13 +106,35 @@ def ask(call: ToolCall, body: dict[str, Any]) -> dict[str, Any] | None:
             return answer
 
 
+def object_argument(arguments: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """The object argument ``name``, given as an object or as JSON text in ``<name>_json`` (module docstring): the
+    text wins over an absent or empty object; ``ToolRefused`` (``params_invalid``) when both carry something or the
+    text is not one JSON object; None when neither is given."""
+    encoded = f"{name}_json"
+    given = arguments.get(name)
+    if encoded not in arguments:
+        return given
+    if given:
+        raise ToolRefused(message=f"Give {name} or {encoded}, not both.")
+    try:
+        value = json.loads(arguments[encoded])
+    except (ValueError, RecursionError):
+        value = None
+    if not isinstance(value, dict):
+        raise ToolRefused(message=f"{encoded} is not the text of one JSON object (/{encoded}).")
+    return value
+
+
 def request_operation(call: ToolCall) -> Any:
+    params = object_argument(call.arguments, "params")
+    if params is None:
+        raise ToolRefused(message="The arguments need params (an object) or params_json (that object as JSON text).")
     now = clock.now()
     operation_id = uuid7(now)
     body: dict[str, Any] = {
         "operation_id": operation_id,
         "type": call.arguments["type"],
-        "params": call.arguments["params"],
+        "params": params,
         "requested_at": iso_ms(now),
     }
     if "idempotency_key" in call.arguments:
@@ -162,6 +194,8 @@ TOOL = Tool(
     "subagent.request, human.question, mail.find) with its parameters; returns the result, or status pending after "
     "20 s (then use get_operation); mail.find waits for its wait_seconds on the platform. GitHub writes to a "
     "repository the account may only read go through the account's fork by themselves (the result names it as fork); "
-    "always name the original repository.",
+    "always name the original repository. Give the parameters as the object params, or as params_json, the same "
+    'object as JSON text (e.g. "{\\"repo\\":\\"example-org/example-repo\\",\\"number\\":42}"), when your params '
+    "object arrives empty (params_invalid with an empty params).",
     handler=request_operation,
 )

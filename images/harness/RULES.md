@@ -156,7 +156,10 @@ every action is recorded with a picture of the page and the user can watch it li
 ## Every other action is an operation
 
 Request every other action with `mcp__platform__request_operation` (arguments `type`, `params` and an optional
-`idempotency_key`). The platform checks each request formally and against the rights of the task owner, recognises
+`idempotency_key`). When a request is refused `params_invalid` although you gave parameters (your `params` object
+arrived empty), send the same parameters as JSON text in `params_json` instead of `params`, for example
+`{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
+`dfx_debug` takes its `where` the same way as `where_json`. The platform checks each request formally and against the rights of the task owner, recognises
 duplicates, executes it with its own components and returns a result. The answer has a `status`: `succeeded`,
 `failed`, `rejected`, `duplicate`, `denied` or `pending`. If it is `pending`, ask again later with
 `mcp__platform__get_operation`. An answer `pending` for a GitHub operation means the platform is waiting for the
