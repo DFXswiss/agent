@@ -72,7 +72,9 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    (`agent_guest.hook_addons.notice`). The audit `session.context_restored {object_id, workspace, stale, moved?}`
    (`workspace` = `full`, `partial`, `omitted` or `empty`; `moved: "golden"` after a switch of the session's VM to a
    newer golden, ADR-093 section 4) is only recorded here and sent by the state observer once the guest reports
-   `agent_starting` (review no. 16). A fetched checkpoint stays in the cache (`fetched`).
+   `agent_starting` (review no. 16). A fetched checkpoint stays in the cache (`fetched`). The model of the restored
+   conversation (`archive.Context.last_model`) is noted for `model.carry`, which names an allowed model explicitly
+   when the chosen access does not allow it (ADR-081 section 4 point 10).
 
 Any failure takes the emergency path (`fallback`): the earlier `RESTART_LINE` (read the task's messages) and the audit
 row `session.context_fallback {reason}` - `context_missing`, `context_invalid`, `context_unavailable` (hub or cache
@@ -99,6 +101,7 @@ from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import SALT_BYTES
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.model import carry
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESTART_LINE, listed, restarted
 from agent_runner.reconcile import wire
@@ -409,6 +412,8 @@ class Restorer:
             "object_id": object_id,
             "note": fit_note(restored_line(restored, where=where, stale=stale, failover=failover), restored),
         }
+        # the restored transcript's model decides whether the start names a model explicitly (`model.carry`)
+        carry.note(env.sessions.context, session.id, restored.context.last_model)
         detail: dict[str, Any] = {"object_id": object_id, "workspace": restored.workspace_state, "stale": stale}
         if where == "golden" and failover is None and "vm_switch" in (env.sessions.desired or {}):
             detail["moved"] = "golden"  # only to a hub that knows the field (it names `vm_switch`, ADR-093 section 4)

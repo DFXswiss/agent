@@ -2164,7 +2164,12 @@ hub continues the task by itself once the owner stored a model credential (ADR-0
 of the session's entry (the task's model, else the owner's `model_id`) if allowed for the access kind in the catalog,
 else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
 no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
-default: only the kinds whose catalog allows it are tried. Chosen kind and model are reported in `session_transition`. Exhausted
+default: only the kinds whose catalog allows it are tried. A start or resume that continues a conversation (`--resume`
+or a restored checkpoint) whose last model the chosen kind does not allow (the restored transcript's model, else the
+session's recorded `model_id`) gets an explicit model of that kind instead of `null`, because Claude Code would go on
+with the transcript's model: the `model_id_pref` when allowed, else the session's model on that kind before its model
+pause (`runner.model_pause.from_model`), else the kind's first allowed model (ADR-081 §4 point 10, `model.carry`).
+Chosen kind and model are reported in `session_transition`. Exhausted
 subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
 settings and the task's consent (§10.7, ADR-081).
 
@@ -2241,6 +2246,9 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 ### 10.5 Model catalog (`model-catalog.json`, schema `contracts/model-catalog.json`)
 
 `{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
+
+The first entry of `allowed` of a kind whose `default` is `null` is the model Claude Code takes by default for it: a
+continued conversation whose model the kind does not allow runs on it explicitly (§10.1, ADR-081 §4 point 10).
 
 ### 10.6 Quotas
 

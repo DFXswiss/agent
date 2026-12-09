@@ -21,7 +21,9 @@ the host):
   restore takes the reported emergency path (`context_invalid`) instead. `Context.turn_ended` tells whether the last
   record of that file (`user` or `assistant`, side chains left out) is a final answer of the agent - an `assistant`
   record without a `tool_use` block: the agent waits for input (`checkpoint`, a missed end of a turn), and
-  `Context.conversation_sha256` hashes that file alone.
+  `Context.conversation_sha256` hashes that file alone. `Context.last_model` is the model of that file's last
+  assistant record that names a model ID (Claude Code's synthetic error records name none): the model the restored
+  conversation runs on without `--model` (`model.carry`).
   `Context.content_sha256` is the
   SHA-256 over the transcript and workspace members only (path, kind, executable bit, link target, content) - not
   over `context.json`, whose `created_at` differs in every export - so an unchanged conversation is recognised
@@ -90,6 +92,8 @@ _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 _KEY_RE = re.compile(r"[^A-Za-z0-9]")
 _VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}")
 _TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
+_MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
+"""A model ID (`model.catalog`); Claude Code's `<synthetic>` of its own error records is none."""
 
 
 class ArchiveInvalid(Exception):
@@ -127,6 +131,9 @@ class Context:
     conversation_sha256: str = ""
     """SHA-256 of the conversation file's content alone (`inspect`): unchanged while the agent writes nothing, whatever
     happens in the workspace."""
+    last_model: str | None = None
+    """The model of the conversation's last assistant record that names one (`inspect`; side chains and Claude Code's
+    synthetic error records left out): the model a restored conversation runs on without `--model` (`model.carry`)."""
 
     @property
     def workspace_state(self) -> str:
@@ -217,28 +224,37 @@ def cwd_key(path: str) -> str:
     return _KEY_RE.sub("-", path)
 
 
-def _line_facts(line: bytes) -> tuple[tuple[int, ...] | None, str | None, bool | None]:
+def _line_facts(line: bytes) -> tuple[tuple[int, ...] | None, str | None, bool | None, str | None]:
     """The `version`, the record `type` of one transcript line and, for a record of the conversation itself (`user`
     or `assistant`, side chains left out), whether it ends a turn: an `assistant` record without a `tool_use` block
-    (the rule of `agent_guest.contexts.turn_ended`); `(None, None, None)` for a line that does not parse (see the
-    module docstring)."""
+    (the rule of `agent_guest.contexts.turn_ended`) and the model of such an `assistant` record (`_model`);
+    `(None, None, None, None)` for a line that does not parse (see the module docstring)."""
     try:
         value: Any = json.loads(line)
     except (ValueError, RecursionError):
-        return None, None, None
+        return None, None, None, None
     if not isinstance(value, dict):
-        return None, None, None
+        return None, None, None, None
     kind = value.get("type")
     if not isinstance(kind, str):
         kind = None
     ended: bool | None = None
+    model: str | None = None
     if kind in TURN_KINDS and value.get("isSidechain") is not True:
         message = value.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         blocks = content if isinstance(content, list) else []
         calls = any(isinstance(block, dict) and block.get("type") == "tool_use" for block in blocks)
         ended = kind == "assistant" and not calls
-    return version_key(value.get("version")), kind, ended
+        model = _model(message) if kind == "assistant" else None
+    return version_key(value.get("version")), kind, ended, model
+
+
+def _model(message: object) -> str | None:
+    """The model of an assistant record's message, None for a synthetic record (an error the agent wrote itself, which
+    does not change the model a resumed conversation runs on) and for anything that is no model ID."""
+    model = message.get("model") if isinstance(message, dict) else None
+    return model if isinstance(model, str) and _MODEL_ID_RE.fullmatch(model) else None
 
 
 class _Lines:
@@ -265,22 +281,31 @@ class _Lines:
 
 
 def transcript_version(
-    reader: IO[bytes] | None, size: int, digest: Any, kinds: set[str] | None = None, ended: list[bool] | None = None
+    reader: IO[bytes] | None,
+    size: int,
+    digest: Any,
+    kinds: set[str] | None = None,
+    ended: list[bool] | None = None,
+    *,
+    models: list[str] | None = None,
 ) -> tuple[int, ...] | None:
     """The highest version the lines of one transcript file name (see the module docstring); the content goes into
-    `digest` as well, the turn record types found (`TURN_KINDS`) into `kinds`, and whether the last record of the
-    conversation ends a turn into `ended` (its one item)."""
+    `digest` as well, the turn record types found (`TURN_KINDS`) into `kinds`, whether the last record of the
+    conversation ends a turn into `ended` (its one item), and the model of its last assistant record that names one
+    into `models` (its one item)."""
     highest: tuple[int, ...] | None = None
 
     def take(line: bytes) -> None:
         nonlocal highest
-        found, kind, last = _line_facts(line)
+        found, kind, last, model = _line_facts(line)
         if found is not None and (highest is None or found > highest):
             highest = found
         if kinds is not None and kind in TURN_KINDS:
             kinds.add(kind)
         if ended is not None and last is not None:
             ended[:] = [last]
+        if models is not None and model is not None:
+            models[:] = [model]
 
     lines = _Lines(take)
 
@@ -341,6 +366,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     conversation = ""
     kinds: set[str] = set()
     ended: list[bool] = []
+    models: list[str] = []
     git = False
     try:
         for index, entry in enumerate(tarsafe.entries(source, limits=limits, links="symlinks")):
@@ -366,6 +392,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
                     _Tee(digest, spoken) if own else digest,
                     kinds if own else None,
                     ended if own else None,
+                    models=models if own else None,
                 )
                 if version is not None and (highest is None or version > highest):
                     highest = version
@@ -383,6 +410,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         git=git,
         turn_ended=bool(ended and ended[0]),
         conversation_sha256=spoken.hexdigest(),
+        last_model=models[0] if models else None,
     )
 
 

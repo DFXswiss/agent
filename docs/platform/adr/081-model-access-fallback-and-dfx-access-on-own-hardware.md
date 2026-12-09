@@ -175,6 +175,20 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    like point 2 (a `switch` pause without `until`), and an interrupted turn gets the removal sentence (§5); the audit
    `session.model_switched` names the cause `unusable`. Without another access, for a subagent and for a session that
    is still starting it fails as before.
+10. **The model of a continued conversation** (added 2026-12-09, task #813): Claude Code continues a conversation
+   (`--resume`, or a transcript restored from a context checkpoint) on the model of its last assistant record when it
+   gets neither `--model` nor model environment; the model lives in the transcript, not in the session's home, and an
+   error record of its own does not change it (observed with the pinned Claude Code 2.1.330 against a stub that
+   records the requested model). A subscription and an API key run on the catalog default `null` (no `--model`), so
+   a session that ran on `platform` and was moved back (point 5, cause `released`) kept requesting the platform model,
+   and the gateway refused every request with `400 The model is not allowed for this session`. Every start and resume
+   that continues a conversation therefore names a model explicitly when its access names none and the model the
+   conversation last ran (the restored transcript's, else the session's recorded model) is not allowed for that
+   access: the owner's or task's model when allowed, else the model the session ran on that access kind before its
+   pause (`runner.model_pause`), else the first model the catalog allows for the kind (the catalog lists Claude Code's
+   default model of the kind first, 05 §10.5). The model is recorded on the session and reported, so the hub shows it.
+   A conversation that never ran a model outside its access keeps `null`. Whether a session may cross model families
+   at all is a separate rule; this point only ensures that no session sends a model its access refuses.
 
 ### 5. The human and the session are told
 - **Session**: one sentence as the continuation prompt, `"The platform switched this session's model access from

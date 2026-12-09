@@ -23,7 +23,8 @@
    session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; the task's
    model as a required model when the entry carries one, `model.policy.task_model`, ADR-641 section 2 - so a resume
    runs a changed task model with `--model`; a child that asked for a model at its start keeps it as a required model,
-   `Desired.model_required`);
+   `Desired.model_required`); a continued conversation whose model the chosen access does not allow gets an allowed
+   model explicitly (`model.carry`, ADR-081 section 4 point 10);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
@@ -69,7 +70,7 @@ from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
-from agent_runner.model import policy
+from agent_runner.model import carry, policy
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
@@ -339,6 +340,7 @@ class Resumer:
                     await amender.amend(env.context, session, request)
             if not moved and session.claude_session_id is not None:
                 request["resume_claude_session_id"] = session.claude_session_id
+            choice = await carry.fit(env, desired, choice, request)  # ADR-081 section 4 point 10
             made.append(row.id)
             await self._create(guest, session, request)
             if moved:

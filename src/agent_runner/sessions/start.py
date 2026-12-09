@@ -14,7 +14,9 @@ queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
    changed by the request amenders of `sessions.extensions`; an older guest that refuses the sender line with
    `400 request_invalid` gets the same request once more without it, logged and reported once per VM,
    `prompts.speaker.unsupported`, ADR-083), then
-   `PUT .../credential` (the transition follows both);
+   `PUT .../credential` (the transition follows both). A request that restores a conversation whose model the chosen
+   access does not allow names an allowed model explicitly, recorded on the session (`model.carry`, ADR-081 section 4
+   point 10);
 5. `agent_starting`: the guest registers the prompt hash and starts the agent once the credential is there.
 
 `tools_ready` (the agent listed the platform tools, journal `session.tools_ready`, HOT-09), `prompt_delivering` (the
@@ -65,7 +67,7 @@ from psycopg_pool import PoolTimeout
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
-from agent_runner.model import access, selection
+from agent_runner.model import access, carry, selection
 from agent_runner.prompts import speaker
 from agent_runner.sessions import failure, harness, profiles, records
 from agent_runner.sessions.desired import Desired, vm_choice
@@ -310,6 +312,9 @@ class Starter:
             await self._set(sid, model_access=choice.access, model_id=choice.model_id)
             self.observe(sid, "model")
             request = await self._request(desired, choice)
+            fitted = await carry.fit(env, desired, choice, request)
+            if fitted is not choice:
+                await self._set(sid, model_id=fitted.model_id)
             guest_made[0] = True
             await self._create(guest, request, row.id)
             await self._provision(guest, sid, credential)
@@ -349,8 +354,11 @@ class Starter:
                 await self._check_guest(guest, desired)
                 env.watch(row)
                 choice, credential = await self._model(desired)
-                await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
+                request = await self._request(desired, choice, vm_id=row.id)
+                fitted = await carry.fit(env, desired, choice, request)
+                await self._create(guest, request, row.id)
                 await self._provision(guest, sid, credential)
+                await self._set(sid, model_access=fitted.access, model_id=fitted.model_id)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason in FINAL_REASONS:
