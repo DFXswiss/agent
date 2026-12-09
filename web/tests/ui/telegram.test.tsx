@@ -588,6 +588,41 @@ describe('TelegramView', () => {
     }
   });
 
+  it('drops a read of the state that answers while a reload of the section reads', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { t, hub } = await page({
+        seed: async (h) => {
+          await h.seed(botBody({ accounts: [account(42), account(43)] }));
+          h.status = { telegram: { ...OK.telegram, state: 'unchecked', state_at: null } };
+        },
+      });
+      expect(await screen.findByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      // the first read (the 5 s tick) and the second (the reload after a removal) each wait for their gate
+      const gates: (() => void)[] = [];
+      const answers = [{ telegram: { ...OK.telegram, state: 'unreachable' } }, OK];
+      t.client.on('GET /v1/me/telegram', async () => {
+        const answer = answers.shift();
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return answer;
+      });
+      await act(async () => void vi.advanceTimersByTime(5_000));
+      // `vi.waitFor` polls on the real timers (the fake `setInterval` would stop `waitFor` while no DOM changes)
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      fireEvent.click(screen.getByTestId('telegram.account.42.remove'));
+      await vi.waitFor(() => expect(gates).toHaveLength(2));
+      // the tick's answer comes while the reload reads: dropped, the reload's own answer is shown
+      await act(async () => gates[0]!());
+      expect(screen.getByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      await act(async () => gates[1]!());
+      await waitFor(() => expect(screen.getByTestId('telegram.status')).toHaveAttribute('data-state', 'ok'));
+      expect(screen.queryByTestId('telegram.account.42')).toBeNull();
+      expect((await hub.opened()).accounts).toEqual([account(43)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ends the open request with its follow-up {cancel: true} when the flow is closed', async () => {
     const { t, d } = await page({
       seed: async (h, w) => {

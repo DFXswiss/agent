@@ -387,6 +387,11 @@ def test_a_passing_refusal_of_the_hub_keeps_the_row_served(store_dsn: str, monke
         assert await poll(rig, wait=wait) == 2.0
         assert (await row(rig)).served
         assert rig.bot.offsets == []  # nothing polled without the hub's word
+        # a `429` with `Retry-After` is not asked again before it ran out (the backoff alone would wait 4 s)
+        rig.hub.scripted = [(429, {"error": "rate_limited"}, {"retry-after": "9"})]
+        assert await poll(rig, wait=wait) == 9.0
+        assert (await row(rig)).served
+        assert bridge._hub_waits(rig.context) == {}  # taken once
         rig.hub.status_refusals = [(400, {"error": "request_invalid"})]
         assert await poll(rig, wait=wait) == bridge.IDLE_S
         assert not (await row(rig)).served

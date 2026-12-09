@@ -11,7 +11,7 @@
 //   of the same bot keeps the linked accounts (`connectTelegram`).
 // The record is opened and sealed in the browser under the user's `CK` (`core/credentials/telegram`); the token never
 // reaches this view from the record.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import '../../../../core/i18n/lazy/telegram-bot';
 import { MAX_ACCOUNTS } from '../../../../core/credentials/telegram-body';
 import { deleteCredential } from '../../../../core/credentials/records';
@@ -463,31 +463,39 @@ export function TelegramView() {
   // every `STATUS_POLL_MS` (only the state, not the record), until any other state or answer, or the section goes
   const unchecked =
     state.kind === 'ready' && state.status.kind === 'ready' && state.status.value?.state === 'unchecked';
+  // the section is on screen: an answer that comes after it went changes nothing
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // the state read last: a read of the status applies only to the state it was asked for
+  const latest = useRef<Ready | null>(null);
+  useEffect(() => {
+    latest.current = state.kind === 'ready' ? state : null;
+  }, [state]);
   useEffect(() => {
     if (!unchecked) return;
-    let live = true;
     let asking = false;
     const timer = setInterval(() => {
       if (asking) return; // one read at a time
       asking = true;
+      const asked = latest.current;
       loadTelegramStatus(app.tasks).then(
         (value) => {
           asking = false;
-          if (!live) return;
-          // a reload that started meanwhile reads the state itself
-          setState((current) =>
-            current.kind === 'ready' ? { ...current, status: { kind: 'ready', value } } : current,
-          );
+          if (!mounted.current) return;
+          // a reload that started (or ended) meanwhile reads the state itself: its answer wins, this one is dropped
+          setState((current) => (current === asked ? { ...current, status: { kind: 'ready', value } } : current));
         },
         () => {
           asking = false; // a failed read keeps the shown state; the next tick asks again
         },
       );
     }, STATUS_POLL_MS);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
+    return () => clearInterval(timer);
   }, [app, unchecked]);
   const shown = state.kind === 'ready' ? state : state.kind === 'loading' ? state.previous : null;
   const record: TelegramRecord | null = shown?.record ?? null;

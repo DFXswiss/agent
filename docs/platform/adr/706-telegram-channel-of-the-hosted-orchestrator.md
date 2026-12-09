@@ -82,8 +82,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `CK` rotation in the browser deletes, as for every record, a record whose current version a device wrote (the link)
   when that device was removed (`web/src/core/credentials/rotation.ts`, the existing rule): the bot is then gone, and
   the user connects it and links the accounts again. The state and counters of the row not removed follow each report
-  of the serving device (§6; a report that names another bot is stored as the state `mismatch` with the counters kept
-  and the claim released, audited `telegram.status` with result `rejected`, and answered `400 request_invalid`
+  of the serving device (§6; a report that names another bot is stored as the state `mismatch` with the counters and
+  the device that counted them kept and the claim released, audited `telegram.status` with result `rejected`, and answered `400 request_invalid`
   `/bot_id`; the same mismatch again writes nothing), every change of the state,
   the claim, the reporting device or the counters audited as `telegram.status`: every report that replaces the
   counters or the reporting device names the device and the counters the row held before (`previous_device_id`,
@@ -354,11 +354,13 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   `mismatch` (the hub shows `unchecked` until a device reports, and again after each new version of the record with
   the same bot written through `PUT /v1/me/credentials/telegram_bot` or the device write of a link, with `state_at` and
   audited, so a reconnect never shows the old `token_revoked`; a `CK` rotation (`records.rotate`) keeps the token and
-  the state, unless it deletes the record because a removed device wrote its version, §2); `ok` claims the bot when its `bot_id` is the stored one (another
+  the state, unless it deletes the record because a removed device wrote its version, §2); `ok` claims the bot when
+  its `bot_id` is the stored one and the newest main session has not ended (the device of an ended one still reports
+  and answers the chat "not running", but takes no new claim; a held claim stays) (another
   one is stored as the state `mismatch`, releases the claim and is refused: the owner's write named another bot than
   its token's; the same mismatch again changes and audits nothing; a stored mismatch keeps the row's counters together
-with the device that counted them, so the next report's `previous_*` audit fields name that device, never the
-device of the mismatch, E-66), `token_revoked` and
+  with the device that counted them, so the next report's `previous_*` audit fields name that device, never the
+  device of the mismatch, E-66), `token_revoked` and
   `mismatch` release the claim (§2). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
   refused, blocked}}` (read audit `read.me.telegram`).
 
@@ -445,7 +447,8 @@ naming a command an agent alone cannot carry out.
   confirmed or refused the token, two users may hold an unconfirmed row of one bot, and of two users who both hold a
   bot's real token the first confirmed claim wins (the other's report `ok` is `409 id_conflict` (`bot_in_use`)). A device that reports
   `ok` for a token it never checked is outside this rule: a device acts for its operator, as for every status it
-  reports. A claim is not released when the claimant's orchestrator stops running: only the claimant's disconnect
+  reports. A claim is not released when the claimant's orchestrator stops running (its device then takes no new
+  claim, but the held one stays): only the claimant's disconnect
   (the record deleted, also with a released orphaned registration), a record of another bot, or a failed check
   (`token_revoked`, `mismatch`) releases it. Another user who holds the same bot's real token resolves it at Telegram:
   a new token from @BotFather (`/revoke`) makes the claimant's token fail its next check, which releases the claim,
@@ -485,7 +488,8 @@ naming a command an agent alone cannot carry out.
 - Hub: credential kind `telegram_bot` (one per user, `bot_id` mirror), `hub.telegram_bot_use`, device request kind
   `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0099_telegram_bot`.
 - Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
-- Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds) and the bridge (a
+- Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` and `deleteWebhook` only - the last one only to
+  remove a webhook set elsewhere, §6 -, closed error kinds) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.

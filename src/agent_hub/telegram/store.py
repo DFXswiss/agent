@@ -211,7 +211,8 @@ def report(
 
     `ok` names the confirmed `bot_id` (`400 request_invalid` `/bot_id` without one, whoever calls this). `may_claim`
     False (the newest main session has ended: its device still answers the chat "not running", `routes.put_status`)
-    takes the state but claims no bot: a claim is taken or renewed only by the device of a running orchestrator."""
+    takes the state but no new claim (a claim the row holds stays): a claim is taken only by the device of a running
+    orchestrator."""
     from agent_hub.credentials import records  # noqa: PLC0415 - records imports this module (`mirror`)
 
     if found.state == "ok" and found.bot_id is None:

@@ -24,9 +24,9 @@ row's is stored as the state `mismatch` (the record's claim on its bot released,
 the device that counted them kept) and answered `400 request_invalid` `/bot_id` (the owner's write named another bot
 than its sealed token's). The report
 also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the
-bot); a claim is taken or renewed only while that newest main session has not ended (`stopped`, `failed`): the device
-of an ended one still reports, and answers the chat "not running", but claims no bot. Every change of the state, the
-claim, the reporting device or the counters is audited as `telegram.status`
+bot); a new claim is taken only while that newest main session has not ended (`stopped`, `failed`): the device of an
+ended one still reports, and answers the chat "not running", but takes no new claim (a held one stays). Every change
+of the state, the claim, the reporting device or the counters is audited as `telegram.status`
 (state, counters and the claim afterwards; a stored mismatch with result `rejected` and the counters it reported,
 `reported_*`, which the row does not take); one that replaces counters or the device carries the former device and the
 counters the row held (`previous_*`), so every value the counters had at the hub stays in the audit (E-66). The device
