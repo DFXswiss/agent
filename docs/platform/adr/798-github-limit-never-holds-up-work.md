@@ -325,7 +325,7 @@ of a delivery (or whose ciphertext does not open) applies nothing for it: the fa
 covers both, as for a delivery that never came - the owner is not live then (below). So an organization's
 repositories, commits and pull requests are known to the platform devices that already serve them, never to the hub's
 database or a copy of it. The deliveries `0100_github_webhooks` stored in the clear lose those fields in
-`0101_github_delivery_sealed`, which drops the columns and rewrites the table, so its files keep no dropped value; the
+`0103_github_delivery_sealed`, which drops the columns and rewrites the table, so its files keep no dropped value; the
 write-ahead log and the physical backups of before age out on their own. Removing those received values is a one-time
 data change of a migration against E-66 (the hub does not delete): the owner decided it on 2026-12-09 with option A
 ("the hub stores no repository, SHA, number or state in plaintext"), and

@@ -632,7 +632,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
     "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
-    # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0101_github_delivery_sealed): the
+    # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0103_github_delivery_sealed): the
     # hub's own secrets, the deliveries
     # with their routed fields only sealed for the platform key, and the daily counters
     "github_hook": [
@@ -651,7 +651,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("action", T),
         ("sent_at", TS),
         ("received_at", TS),
-        ("epoch", INT),  # migration 0101_github_delivery_sealed
+        ("epoch", INT),  # migration 0103_github_delivery_sealed
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
