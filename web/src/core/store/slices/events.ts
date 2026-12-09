@@ -46,6 +46,8 @@ export interface EventEntry {
   readonly header: Fields | null;
   /** The decrypted body (`verified` only). */
   readonly body: unknown;
+  /** The kind of the verified author at `lh` (`verified` only; `CheckedEvent.authorKind`). */
+  readonly authorKind?: string;
   /** Bytes of the decrypted body (set by the reader; counts towards `MAX_BYTES`). */
   readonly bodyBytes?: number;
 }

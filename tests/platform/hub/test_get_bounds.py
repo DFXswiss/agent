@@ -132,6 +132,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/push/key": ONE,
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
+    "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",

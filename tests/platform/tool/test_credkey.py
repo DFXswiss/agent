@@ -152,6 +152,33 @@ def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User) -
     assert hub.credentials[(account.id, "anthropic_api_key")]["record"]["header"]["epoch"] == 2
 
 
+TELEGRAM_BOT = {
+    "token": "123456789:FAKE-test-token-not-real-000000000000",
+    "bot_id": 123456789,
+    "bot_username": "my_orchestrator_bot",
+    "accounts": [{"user_id": 555, "chat_id": 555, "linked_at": "2026-12-07T12:00:00.000Z"}],
+    "notice_confirmed_at": "2026-12-07T12:00:00.000Z",
+}
+
+
+def test_a_telegram_bot_record_a_device_wrote_is_reencrypted(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-706 section 3: the device that links a Telegram account writes the `telegram_bot` record's next version.
+    A rotation of `CK` re-encrypts it as every record of an author the reader admits, with its body (the token and the
+    linked accounts) unchanged and the user as author; the token appears in no answer."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    device, _ = assign(tool, hub, wg)
+    seal(hub, account, "telegram_bot", TELEGRAM_BOT, author=device, signer=hub.platform_devices[device])
+    code, rotated = tool.run("credentials", "rotate", "--force")
+    assert code == 0, rotated
+    assert (rotated["records"], rotated["dropped"]) == (1, [])
+    row = hub.credentials[(account.id, "telegram_bot")]
+    assert (row["version"], row["record"]["header"]["epoch"], row["record"]["header"]["author"]) == (2, 2, account.id)
+    opened = open_credential(key_of(hub, account, 2), row["record"], account.identity.sig_public())
+    assert parse_json(opened) == TELEGRAM_BOT
+    assert "FAKE-test-token-not-real" not in json.dumps(rotated)
+
+
 def test_device_records_are_reencrypted_or_dropped(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg

@@ -400,6 +400,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
         ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
         ("github_wait_at", TS),
+        ("bound_family", T),  # ADR-791, migration 0099_session_model_binding: the session's provider family
+        ("bound_model_id", T),  # and its model, both fixed for its lifetime
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -772,6 +774,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the workgroup of a personal rules record as its owner's client tells it (migration
     # 0075_personal_rules_per_workgroup, ADR-478 section 3)
     "personal_rules_use": [("credential_id", U), ("owner_id", U), ("wg_id", U), ("set_at", TS)],
+    # the bot of a telegram_bot record as its owner's client names it, and the bot's state as the device of the owner's
+    # hosted orchestrator reports it (migration 0099_telegram_bot, ADR-706)
+    "telegram_bot_use": [
+        ("id", U),
+        ("credential_id", U),
+        ("owner_id", U),
+        ("bot_id", BI),
+        ("state", T),
+        ("refused", INT),
+        ("blocked", INT),
+        ("state_at", TS),
+        ("device_id", U),
+        ("claimed", BOOL),
+        ("removed_at", TS),
+    ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
     "push_subscription": [
@@ -1221,13 +1238,15 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
-    # presence rows, also against the previous hub code (migration 0095_device_presence_kept)
+    # presence rows, also against the previous hub code (migration 0095_device_presence_kept), and the guard of a
+    # session's model binding (ADR-791, migration 0099_session_model_binding)
     assert functions == [
         ("device_presence_kept",),
         ("prune_browser",),
         ("prune_terminal",),
         ("refuse_change",),
         ("session_agent_path",),
+        ("session_binding_fixed",),
         ("task_number",),
         ("task_status",),
     ]
@@ -1281,6 +1300,10 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
+        # one bot per user among the rows not removed (migration 0099_telegram_bot, ADR-706, E-66; one user per claimed
+        # bot: `test_partial_unique`)
+        ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
+        ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
     ],
@@ -1291,6 +1314,16 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         (f"hub.{table}",),
     ).fetchall()
     assert any(f"({columns})" in row[0] for row in rows), rows
+
+
+def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
+    """One user per claimed bot (migration 0099_telegram_bot, ADR-706 section 2): `bot_id` is unique among the claimed
+    rows not removed only (a removed row is never claimed: `telegram_bot_use_removed_unclaimed`)."""
+    rows = owner.execute(
+        "SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = 'hub.telegram_bot_use'::regclass"
+        " AND indisunique AND indexrelid = 'hub.telegram_bot_use_bot_id_key'::regclass"
+    ).fetchall()
+    assert [row[0].split(" USING btree ")[1] for row in rows] == ["(bot_id) WHERE (claimed AND (removed_at IS NULL))"]
 
 
 @pytest.mark.parametrize(
@@ -1405,6 +1438,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "context_unavailable",
                 "version_incompatible",
                 "restore_failed",
+                "model_family_changed",  # ADR-791
                 "workspace_partial",
                 "workspace_omitted",
                 "golden_switch",  # KOR-70 (ADR-093 section 4)
@@ -1465,12 +1499,13 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "mac.restore",
                 "process.profile",
                 "terminal.attach",
+                "telegram.link",  # migration 0099_telegram_bot (ADR-706)
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
-        # login (migration 0061) and the Cloudflare Pages token (ADR-524, migration
-        # `0090_cloudflare_pages_credential`) too
+        # login (migration `0061_kas_credential`), the Cloudflare Pages token (ADR-524, migration
+        # `0090_cloudflare_pages_credential`) and the Telegram bot (migration `0099_telegram_bot`, ADR-706) too
         (
             "credential_notice",
             "kind",
@@ -1483,7 +1518,13 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "personal_rules",
                 "kas",
                 "cloudflare_pages",
+                "telegram_bot",
             ],
+        ),
+        (
+            "telegram_bot_use",
+            "state",
+            ["unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch"],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
@@ -1533,6 +1574,11 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
         ("session", "agent_kind", "'claude-code'::text"),
         ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
         ("task", "urgency", "'normal'::text"),
+        # a bot no device has reported yet (migration 0099_telegram_bot, ADR-706)
+        ("telegram_bot_use", "state", "'unchecked'::text"),
+        ("telegram_bot_use", "refused", "0"),
+        ("telegram_bot_use", "blocked", "0"),
+        ("telegram_bot_use", "claimed", "false"),
     ],
 )
 def test_defaults(owner: psycopg.Connection[Any], table: str, column: str, default: str) -> None:
@@ -1563,9 +1609,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         granted = _privileges(owner, migrated_db.writer_role, table)
         if table == "schema_version":
             assert granted == {"SELECT"}
-        elif table in ("event_audit_cover", "task_counter", "event_pruned"):
-            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
-            # pruned terminal output (HOT-37): never removed
+        elif table in ("event_audit_cover", "task_counter", "event_pruned", "telegram_bot_use"):
+            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
+            # pruned terminal output (HOT-37) and the mirror of a Telegram bot, marked `removed_at` (E-66,
+            # 0099_telegram_bot): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
@@ -1608,6 +1655,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "prune_terminal",
         "prune_browser",
         "device_presence_kept",
+        "session_binding_fixed",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

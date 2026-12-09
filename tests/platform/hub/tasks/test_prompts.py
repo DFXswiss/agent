@@ -111,6 +111,58 @@ def test_a_prompt_reopens_a_closed_task(desk: Desk, task_signals: list[dict[str,
     assert [item["state"] for item in task_signals][-2:] == ["closed", "starting"]
 
 
+def _running_only(desk: Desk, task: str) -> tuple[Any, dict[str, Any]]:
+    event = desk.prompt_event(desk.scene.writer, task)
+    response = desk.scene.writer.browser.post(f"/v1/tasks/{task}/prompts", json={"event": event, "running_only": True})
+    return response, event
+
+
+@pytest.mark.parametrize("end", ["stopped", "failed", "stopping", "closed"])
+def test_a_running_only_prompt_never_starts_a_session_or_reopens_the_task(
+    desk: Desk, published: MemoryPublisher, end: str
+) -> None:
+    """A Telegram text (ADR-706): with `running_only` an ended main session or a closed task stores nothing and starts
+    nothing (`409 orchestrator_unavailable`, `not_running`), decided under the task's locks."""
+    task, session = desk.started()
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    if end == "closed":
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
+    else:
+        desk.transition(session, end, "agent_exited" if end == "failed" else None)
+    desk.hub.clock.advance(5)
+    state = desk.task(task)["state"]
+    published.clear()
+    response, event = _running_only(desk, task)
+    assert (response.status_code, response.json()) == (
+        409,
+        {"error": "orchestrator_unavailable", "detail": {"reason": "not_running"}},
+    )
+    assert desk.rows("SELECT count(*) FROM hub.event WHERE id = %s", event["header"]["id"]) == [(0,)]
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert desk.task(task)["state"] == state
+    assert hints(published) == []
+
+
+def test_a_running_only_prompt_goes_to_a_live_main_session(desk: Desk, published: MemoryPublisher) -> None:
+    task, session = desk.started()
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    published.clear()
+    response, _event = _running_only(desk, task)
+    assert response.status_code == 200, response.text
+    assert response.json()["session_id"] == session
+    assert [hint["session_id"] for hint in hints(published, desk.scene.device, "prompt")] == [session]
+
+
+def test_running_only_is_a_boolean(desk: Desk) -> None:
+    task, _session = desk.started()
+    event = desk.prompt_event(desk.scene.writer, task)
+    # the hub's own check, not only the contract's (`extensions` leave the test client's contract check out)
+    body = {"event": event, "running_only": "yes"}
+    response = desk.scene.writer.browser.post(f"/v1/tasks/{task}/prompts", json=body, extensions={"contract": False})
+    assert response.status_code == 400
+    assert desk.rows("SELECT count(*) FROM hub.event WHERE id = %s", event["header"]["id"]) == [(0,)]
+
+
 def test_a_repeated_prompt_is_replayed(desk: Desk, published: MemoryPublisher) -> None:
     task, session = desk.started()
     desk.walk(session, "prompt_delivering", "working", "idle")
