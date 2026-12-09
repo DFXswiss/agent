@@ -283,8 +283,9 @@ TEXTS = {
         " push. The platform writes no merge commit into a fork, so first move the pull request into {repo}:"
         " github.create_branch in {repo} with a new branch name (not {branch}, which the fork's pull request holds)"
         " from the head commit of pull request #{number} (github.get_pull_request with brief: true names it),"
-        " github.create_pull_request from that new branch as a draft whose text names #{number}, and a github.comment"
-        " on #{number} that it moved (a person closes it). If the result of github.create_branch names a fork, the"
+        " github.create_pull_request from that new branch as a draft whose text names #{number}, and in the same step"
+        " github.close_pull_request on #{number} with a comment that names the new pull request (one another account"
+        " opened stays open until a person closes it). If the result of github.create_branch names a fork, the"
         " GitHub account of this task may not write to {repo}: ask the person with human.question to give it write"
         " access, then create the branch again with another new name. Then"
         " github.merge_base on the new pull request, resolve, github.commit with merge: true, github.push. Then run the"
@@ -1250,9 +1251,10 @@ MOVED = (
 async def moved(env: SessionEnv, item: Candidate, head_sha: str) -> bool:
     """Whether the session's task moved the pull request from a fork into the repository as `FORKED` says: a succeeded
     `github.create_branch` of the task on this device in the repository itself (its result names no fork) at the pull
-    request's head commit. The old pull request stays open until a person closes it; its conflict is the new pull
-    request's then and is never told for it again, which would ask for the move once more on every new base tip
-    (review 2 of c92f3ca0). A head that moved on since is a pull request the task works on again."""
+    request's head commit. The session closes the old pull request (`github.close_pull_request`, ADR-841), or it stays
+    open until a person closes it; its conflict is the new pull request's then and is never told for it again, which
+    would ask for the move once more on every new base tip (review 2 of c92f3ca0). A head that moved on since is a
+    pull request the task works on again."""
     async with env.transaction() as conn:
         cur = await conn.execute(MOVED, (item.session_id, item.repo.lower(), head_sha))
         row = await cur.fetchone()

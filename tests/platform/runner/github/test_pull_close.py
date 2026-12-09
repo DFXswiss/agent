@@ -195,8 +195,12 @@ def test_another_accounts_pull_request_needs_the_persons_quote(
             world_pull(github).user = "other-user"
         without = await refusal(env, {})
         assert (without.code, without.message) == ("rights_denied", pull_close.NOT_OWN)
+        # a quote that does not name the pull request never reaches the instruction
+        for vague in ("close the old ones", "close #11", "close /pull/12"):
+            unnamed = await refusal(env, {"quote": vague})
+            assert (unnamed.code, unnamed.message) == ("rights_denied", pull_close.NOT_NAMED), vague
         # the real check: no instruction of the person in this turn quotes it
-        unquoted = await refusal(env, {"quote": "close pull request 1"})
+        unquoted = await refusal(env, {"quote": "close #1"})
         assert (unquoted.code, unquoted.message) == ("rights_denied", pull_close.NOT_INSTRUCTED)
         asked: list[tuple[Any, str | None, str]] = []
 
@@ -205,10 +209,11 @@ def test_another_accounts_pull_request_needs_the_persons_quote(
             return True
 
         monkeypatch.setattr(quote, "instructed", instructed)
-        request = precheck_request(env, OP, {"repo": REPO, "number": 1, "quote": "close pull request 1"})
+        wanted = f"close https://github.example/{REPO}/pull/1, it is superseded"
+        request = precheck_request(env, OP, {"repo": REPO, "number": 1, "quote": wanted})
         found = await PRECHECKS[OP](request)
         assert found.data == await own(env)
-        assert asked == [(request.session, request.operation.actor_id, "close pull request 1")]
+        assert asked == [(request.session, request.operation.actor_id, wanted)]
 
     with_env(store_dsn, github, body)
 
@@ -311,6 +316,23 @@ def test_answers_outside_the_contract(store_dsn: str) -> None:
                 answers.update(kept)
 
     asyncio.run(main())
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ("close #41", True),
+        ("close example-org/example-repo#41 now", True),
+        ("close https://github.com/example-org/example-repo/pull/41", True),
+        ("close #41.", True),
+        ("close #410", False),
+        ("close #4", False),
+        ("close 41", False),
+        ("close /pulls/41", False),
+    ],
+)
+def test_a_quote_names_the_pull_request_by_number_or_address(text: str, named: bool) -> None:
+    assert pull_close.names(text, 41) is named
 
 
 def test_the_account_of_a_company_app_is_its_bot_user() -> None:

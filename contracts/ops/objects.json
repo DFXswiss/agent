@@ -2244,7 +2244,7 @@
         },
         "quote": {
           "type": "string",
-          "description": "the words of the person's instruction of this turn that ask to close the pull request; needed only for a pull request another account opened",
+          "description": "the words of the person's instruction of this turn that ask to close the pull request and name it (#<number> or its address); needed only for a pull request another account opened",
           "minLength": 3,
           "maxLength": 1000
         },

@@ -327,7 +327,9 @@ MANDATORY = [
     "a new head cancels the runs of the old one.",
     # ADR-841: whoever opens a successor closes the replaced pull request in the same step, never for a conflict
     "Whoever opens a pull request that replaces another one closes the replaced one in the same step",
-    "A conflict is never a reason for a replacement: it is resolved on the existing branch with a signed merge commit",
+    "A conflict alone is no reason for a replacement: it is resolved on the existing branch with a signed merge commit",
+    "only a pull request from a fork, for which `github.merge_base` answers `merge_unsupported`, moves into the"
+    " repository",
     "close the old one in the same step (`github.close_pull_request` with a `comment` that names the new one)",
     "It never reopens a pull request and never deletes a branch",
 ]

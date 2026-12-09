@@ -33,9 +33,11 @@ change because a README named a replaced pull request that was still open.
    otherwise: the type never reopens a pull request, so also none that was closed for public-repository hygiene) and
    was opened by the acting GitHub account: its `user.id` is the account's - the bot user of a company account's App
    (ADR-681 §5) or `GET /user`. A pull request another account opened passes only with `quote`, the words of the
-   person's verified instruction of this turn that ask to close it, checked exactly as `task.mode` checks its quote
-   (ADR-098 §3, `modes.quote.instructed`: a main session, the acting person's newest accepted prompt, white space and
-   case folded). A subagent has no instruction of a person, so it closes only its own account's pull requests.
+   person's verified instruction of this turn that ask to close it. The quote must name the pull request - `#<number>`
+   or its address with `/pull/<number>` - so a fragment such as "the" proves nothing, and it is checked exactly as
+   `task.mode` checks its quote (ADR-098 §3, `modes.quote.instructed`: a main session, the acting person's newest
+   accepted prompt, white space and case folded). A subagent has no instruction of a person, so it closes only its own
+   account's pull requests.
    `rights_denied` with the sentence of the bound otherwise. No new error code.
 4. **Executor.** It reads the pull request again: a merged one is `rights_denied`; one closed after the pre-check (an
    earlier attempt or a person) is left as it is and gets no comment. Otherwise the comment first - not again when a
@@ -50,9 +52,10 @@ change because a README named a replaced pull request that was still open.
    `updated`, as `github.update_pull_request` does.
 6. **Session rules.** `images/harness/RULES.md` names the type with an example and asks whoever opens a pull request
    that replaces another one to close the replaced one in the same step, with a comment naming the successor. A
-   conflict is no reason for a replacement: it stays resolved on the existing branch with a signed merge commit
-   (`github.merge_base`), as the conflict texts of #816 say; the move of a pull request from a fork into the
-   repository, which #816 describes, closes the old one the same way.
+   conflict alone is no reason for a replacement: it stays resolved on the existing branch with a signed merge commit
+   (`github.merge_base`), as the conflict texts of #816 say; the one replacement #816 describes - a pull request from
+   a fork, for which `github.merge_base` answers `merge_unsupported`, moves into the repository - closes the old one
+   the same way.
 7. **Guest.** The guest validates operation types against its bundled contracts: the change file
    `contract_changes/ADR-841.json` gives it a new version, and an older guest refuses the type locally as
    `unknown_type`.

@@ -749,8 +749,8 @@ def test_a_fork_pull_request_the_task_moved_into_the_repository_is_not_told_agai
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """Review 2 of c92f3ca0: once the task moved the pull request into the repository as the notice says (a branch there
-    at the fork's head commit), the old pull request stays open until a person closes it; a new base tip that still
-    conflicts with it asks for nothing again."""
+    at the fork's head commit), the session closes the old pull request (ADR-841) or it stays open until a person closes
+    it; a new base tip that still conflicts with it asks for nothing again."""
     github = start_github(world=reader_world())
     files = guest(tmp_path)
 

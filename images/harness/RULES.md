@@ -244,7 +244,8 @@ Operation types and parameter examples:
   `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
 - `github.close_pull_request` – close a pull request that another one replaced (section "A task that changes a
   repository"): only an open one that is not merged and that the acting GitHub account opened; one another account
-  opened only with `quote`, the words of the person's instruction of this turn that ask to close it. `comment`
+  opened only with `quote`, the words of the person's instruction of this turn that ask to close it and name it
+  (`#41` or its address). `comment`
   (optional, one line under the comment rules) names the successor and is posted before the close. It never
   reopens a pull request and never deletes a branch:
   `{"type": "github.close_pull_request", "params": {"repo": "example-org/example-repo", "number": 41, "comment": "Superseded by #42."}}`
@@ -501,9 +502,12 @@ base once more: it answers `duplicate` with that pull request. The repository's 
 Whoever opens a pull request that replaces another one closes the replaced one in the same step: the new pull
 request's text names the old one, and `github.close_pull_request` closes the old one with a `comment` that names the
 new one, for example `Superseded by #42.` A replaced pull request that stays open misleads every review that reads
-it. A conflict is never a reason for a replacement: it is resolved on the existing branch with a signed merge commit
-(`github.merge_base`). The operation closes only an open pull request that is not merged and that the acting GitHub
-account opened; one another account opened only when the person's instruction of this turn asks for it (`quote`).
+it. A conflict alone is no reason for a replacement: it is resolved on the existing branch with a signed merge commit
+(`github.merge_base`); only a pull request from a fork, for which `github.merge_base` answers `merge_unsupported`,
+moves into the repository as `github.create_branch` above describes, and the move closes the old one the same way.
+The operation closes only an open pull request
+that is not merged and that the acting GitHub account opened; one another account opened only when the person's
+instruction of this turn asks for it (`quote`).
 
 ## A moved target branch is never a reason to wait
 

@@ -105,8 +105,9 @@ NOT_OPEN = "The pull request is not open."
 FORK = (
     "The head branch of pull request #{number} is in the fork {fork}, where the platform writes no merge commit. Move"
     " the pull request into {repo}: github.create_branch in {repo} with a new branch name from its head commit {sha},"
-    " github.create_pull_request from that new branch as a draft that names #{number}, then github.merge_base on the"
-    " new pull request. If the result of github.create_branch names a fork, the GitHub account may not write to"
+    " github.create_pull_request from that new branch as a draft that names #{number}, github.close_pull_request on"
+    " #{number} with a comment that names the new pull request, then github.merge_base on the new pull request. If"
+    " the result of github.create_branch names a fork, the GitHub account may not write to"
     " {repo}: ask the person with human.question to give it write access, then create the branch again with another"
     " new name."
 )

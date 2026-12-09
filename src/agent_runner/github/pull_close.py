@@ -16,9 +16,11 @@ Pre-check `close_check` (after the identity resolution, `identity.resolved`):
    never reopens a pull request, so also not one closed for public-repository hygiene.
 4. The pull request was opened by the acting GitHub account: its `user.id` is the account's (`account_id`: the App's
    bot user of a company account, `client.bot_id`, else `GET /user`). Otherwise only `quote` lets it pass: the words of
-   the person's verified instruction of this turn that ask for it, checked like the quote of `task.mode` (ADR-098
-   section 3, `modes.quote.instructed`: a main session, the acting person's newest accepted prompt). Without a quote
-   `rights_denied` (`NOT_OWN`), with one that is not part of that instruction `rights_denied` (`NOT_INSTRUCTED`).
+   the person's verified instruction of this turn that ask for it and name the pull request (`#<number>` or its
+   address, `names`), checked like the quote of `task.mode` (ADR-098 section 3, `modes.quote.instructed`: a main
+   session, the acting person's newest accepted prompt). Without a quote `rights_denied` (`NOT_OWN`), with one that
+   does not name the pull request `rights_denied` (`NOT_NAMED`), with one that is not part of that instruction
+   `rights_denied` (`NOT_INSTRUCTED`).
 
 Executor `close_pull_request`: the pull request is read again. A merged one is `rights_denied` (`MERGED`). An open one
 gets the comment first, unless a comment of the acting account with exactly that text is already on it (an earlier
@@ -30,6 +32,7 @@ pre-check) is left as it is and gets no comment. Result `{number, url, state, co
 
 from __future__ import annotations
 
+import re
 from typing import Any, cast
 
 from agent_runner.github import access, ops, text_gate, text_rules
@@ -54,6 +57,10 @@ NOT_OPEN = (
 NOT_OWN = (
     "Another account opened the pull request: github.close_pull_request closes a pull request the acting GitHub account"
     " opened, or another one only with quote, the words of the person's instruction of this turn that ask to close it."
+)
+NOT_NAMED = (
+    "The quote does not name the pull request: quote the words of the person's instruction that name it as #<number>"
+    " or by its address."
 )
 NOT_INSTRUCTED = (
     "The quote is not part of the person's instruction of this turn; only a person's instruction lets a session close a"
@@ -82,6 +89,12 @@ def opener(pull: dict[str, Any]) -> int | None:
     user = pull.get("user")
     found = user.get("id") if isinstance(user, dict) else None
     return found if type(found) is int else None
+
+
+def names(text: str, number: int) -> bool:
+    """Whether `text` names pull request `number`: `#<number>` (also `owner/name#<number>`) or an address with
+    `/pull/<number>`, not followed by another digit."""
+    return re.search(rf"(?:#|/pull/){number}(?![0-9])", text) is not None
 
 
 async def instructed(request: PrecheckRequest) -> bool:
@@ -116,6 +129,8 @@ async def close_check(request: PrecheckRequest) -> PrecheckResult:
     if not own:
         if "quote" not in params:
             raise CheckFailed("rights_denied", message=NOT_OWN)
+        if not names(str(params["quote"]), number):
+            raise CheckFailed("rights_denied", message=NOT_NAMED)
         if not await instructed(request):
             raise CheckFailed("rights_denied", message=NOT_INSTRUCTED)
     return PrecheckResult()
