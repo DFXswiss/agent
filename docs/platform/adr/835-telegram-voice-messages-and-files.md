@@ -88,7 +88,9 @@ against ADR-538 §4a / P7). The options before the owner:
   tarball in the golden build, with the multilingual Whisper model `small` (MIT, `ggml-small.bin` of one pinned
   revision): both pinned by SHA-256 in `images/versions.json` and installed to `/opt/agent-transcribe` by
   `images/provision/install.sh` (built with `GGML_NATIVE=OFF`, for the architecture and not for the build VM's CPU, so
-  the golden runs on every device's CPU; the build packages `build-essential` and `cmake` are purged by name again, without `--autoremove`). `opusdec` decodes OGG/Opus to 16 kHz
+  the golden runs on every device's CPU; `install.sh` records the installed packages before and after it installs
+  `build-essential` and `cmake` and purges exactly that difference by name after the build - the compiler, `make`,
+  `cmake` and their dependencies, without `--autoremove` - and fails when one of them is left). `opusdec` decodes OGG/Opus to 16 kHz
   WAV: it comes from Ubuntu's package `opus-tools` (BSD), which `install.sh` installs with `apt-get` (to `/usr/bin`,
   as the image's other Ubuntu packages; not pinned in `images/versions.json`, not in `/opt`).
 - The guest (`agent_guest.transcribe`) runs `images/files/usr/local/lib/agent-transcribe/transcribe.sh` as a transient
@@ -103,7 +105,8 @@ against ADR-538 §4a / P7). The options before the owner:
   other process visible (`ProtectProc=invisible`), kernel tunables, modules and logs, the clock, the host name and the
   control groups protected, no namespaces (`RestrictNamespaces=yes`), no realtime scheduling, a locked personality,
   files for its own user only (`UMask=0077`), its own out-of-memory end without stopping anything else
-  (`OOMPolicy=continue`), at most 64 tasks, files of at most 40 MiB (`LimitFSIZE`: the WAV of a stereo voice message of
+  (`OOMPolicy=continue`), ended before the guest's own processes when the whole VM runs short of memory
+  (`OOMScoreAdjust=500`, `transcribe.OOM_SCORE_ADJUST`), at most 64 tasks, files of at most 40 MiB (`LimitFSIZE`: the WAV of a stereo voice message of
   10 minutes at 16 kHz is 38.4 MB, as `opusdec` keeps two channels), no core dump (`LimitCORE=0`: one would hold the
   audio), no swap (`MemorySwapMax=0`: with the work directory in RAM, whose pages count to the unit's memory, the
   audio and its WAV never reach a disk), 2 threads, `CPUQuota=200%` (`transcribe.CPU_MAX_PERCENT`), `MemoryMax` of 1536 MiB (`transcribe.MEMORY_MAX`, in bytes), ended after 420 s and stopped within 10 s
@@ -153,7 +156,8 @@ against ADR-538 §4a / P7). The options before the owner:
   transcribed again). The update's stored passes bound such repeats across restarts: 80 hand-overs (81 passes) - a
   voice message without a wait in memory whose stored passes reached 81 (`inbound.MAX_VOICE_HOLDS`) is settled with
   "not delivered" ("may not have arrived" after an unknown outcome) without a download (`inbound._voice_prompt`). A
-  stop of the owner's bridge drops the owner's waits and owed texts too (`inbound.forget`). The transcript is not kept
+  stop of the owner's bridge, and a retirement of the owner here (the hub names another session), drop the owner's
+  waits and owed texts too (`inbound.forget`). The transcript is not kept
   in the runner
   store: the runner tables hold IDs, offsets, states and counters only, never a text (ADR-706 §5, §9), and keeping
   transcripts at rest on the runner device would widen the E-62 deviation.
@@ -168,7 +172,9 @@ against ADR-538 §4a / P7). The options before the owner:
 - Model and cost, measured on the build's architecture (aarch64, 4 vCPU, 2 threads, synthetic German and English
   speech): `small` transcribes at about a third of real time (61 s of German in 20 s, 48 s of English in 19 s; so 10
   minutes in about 200 s) with about 800 MB of memory; `base` was three times faster but its German was not usable.
-  The image grows by the model (487.6 MB) and the engine (2.8 MB) plus `opus-tools` and `libgomp1`.
+  The image grows by 492.2 MB: the model (487.6 MB), the engine (2.8 MB), and `opus-tools` and `libgomp1` with their
+  libraries (1.8 MB); measured with the step of `install.sh` in a clean `ubuntu:24.04` on aarch64, after which no
+  compiler, `make` or `cmake` is left.
 - No transcript from this audio (the script's exit 65, or output that names only silence) is the guest's `400
   request_invalid` with the cause `untranscribable`, and the chat gets the fixed text that the voice message could not
   be transcribed; audio longer than 10 minutes is the cause `voice_too_long` with its fixed text. Nothing was sent in
@@ -180,10 +186,13 @@ against ADR-538 §4a / P7). The options before the owner:
   the script was killed (exit 75), the unit ended with any other status, or the guest's own wait of 450 s (the 420 s and the
   grace of 30 s) ran out - which only a hung `systemd-run` or bus, or a start so late that the unit still runs, can
   cause, since the unit itself ends after 420 s and its stop within 10 s more; the unit has a name of its own
-  (`transcribe.UNIT_PREFIX` and a random part), and the guest then stops it by that name (`systemctl stop`), so it
-  never outlives the call. Residual risk, stated: the stop reaches only a unit that exists - one that a hung
-  `systemd-run` or bus starts only after the stop runs on its own until its 420 s (`RuntimeMaxSec`) end it, beside the
-  next transcription. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
+  (`transcribe.UNIT_PREFIX` and a random part): a unit that already runs is stopped by its name (`systemctl stop`);
+  one that a hung `systemd-run` or bus starts only after that stop is stopped before the next transcription and once
+  at the control process's start, with every unit of that prefix left by a former transcription
+  (`transcribe.LinuxTranscriber.stop_leftovers`; the guest runs one transcription at a time and stops them under that
+  bound, so none belongs to a transcription that runs). Residual risk, stated: a unit whose start the bus delivers
+  later still, after the next transcription's stop of the leftovers, runs beside that transcription until its 420 s
+  (`RuntimeMaxSec`) end it. The guest answers `503 unavailable` with the cause `transcriber_unavailable` and keeps
   nothing; the runner holds a voice message for it without a new unknown outcome (nothing was sent) and hands it over
   again, as after another `unavailable`, until its 60 passes (`inbound.MAX_HOLDS`) end with "not delivered" - or with
   "may not have arrived" when an earlier hand-over of it had an unknown outcome. These passes are spaced by the voice

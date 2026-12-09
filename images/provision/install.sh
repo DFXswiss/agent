@@ -158,11 +158,24 @@ install -m 0700 -o root -g root "$CACHE/py-spy/py_spy-$py_spy_version.data/scrip
 
 # The transcription of Telegram voice messages (ADR-835 section 3, agent_guest/transcribe.py): whisper.cpp (MIT) built
 # from its pinned source, the multilingual model `small` (MIT) and opusdec (opus-tools) for the OGG/Opus audio; readable
-# by every account (the guest runs it with a dynamic user). The build packages are purged by name again.
+# by every account (the guest runs it with a dynamic user). Every package the build tools' install adds is purged by
+# name again after the build.
 whisper_version=$(version whisper_cpp)
 log "whisper.cpp $whisper_version"
-apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends opus-tools libgomp1 build-essential cmake
+apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends opus-tools libgomp1
 apt-mark manual opus-tools libgomp1 >/dev/null
+# The installed packages by name (`dpkg-query -W -f='${Package}\n'`, only those installed, not those that left only
+# their configuration), before and after the build tools' install: their difference is exactly what that install added.
+# It is kept in the cache until the purge, so a run cut short before the purge leaves it to the next run, whose own
+# difference is then empty.
+installed_packages() {
+  dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" { print $2 }' | LC_ALL=C sort -u
+}
+build_list=$CACHE/whisper-build-packages
+packages_before=$(installed_packages)
+apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends build-essential cmake
+LC_ALL=C comm -13 <(printf '%s\n' "$packages_before") <(installed_packages) >>"$build_list"
+build_packages=$(LC_ALL=C sort -u "$build_list")
 source_tarball=$(fetch "$(version whisper_cpp_tarball_url)" "$(version whisper_cpp_tarball_sha256)" "whisper.cpp.tar.gz")
 model=$(fetch "$(version whisper_model_url)" "$(version whisper_model_sha256)" "ggml-small.bin")
 rm -rf "$CACHE/whisper.cpp"
@@ -176,9 +189,16 @@ install -d -m 0755 -o root -g root /opt/agent-transcribe
 install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli
 install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin
 rm -rf "$CACHE/whisper.cpp"
-# a plain purge of the named build packages: `--autoremove` would also take packages another step of the image installed
-# as a dependency and no one marked manual
-apt-get -o DPkg::Lock::Timeout=300 purge -y -q build-essential cmake
+# the purge of exactly the packages the build tools' install added, by name: the compiler, `make`, `cmake` and their
+# dependencies leave the image, and no package another step installed is taken (no `--autoremove`, which would also take
+# a package another step installed as a dependency and no one marked manual)
+if [ -n "$build_packages" ]; then
+  # shellcheck disable=SC2086 # one word per package name
+  apt-get -o DPkg::Lock::Timeout=300 purge -y -q $build_packages
+fi
+left=$(LC_ALL=C comm -12 <(printf '%s\n' "$build_packages") <(installed_packages))
+[ -z "$left" ] || die "build packages left in the image: $left"
+rm -f "$build_list"
 /opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"
 command -v opusdec >/dev/null || die "opusdec is missing"
 

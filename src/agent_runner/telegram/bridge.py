@@ -23,7 +23,8 @@ before every `getUpdates`, and again before a batch of updates is handled, the p
 (`serving`; an unchanged status writes nothing at the hub) and goes on only when the hub took it, which also marks the
 row `served` (the mirror sends only then). A `403` (the hub means another session - one of another device, or another
 candidate here, such as an older main session of the orchestrator - or none, ADR-706 section 6) retires the owner and
-puts the next candidate into the row (`store.retire`); a retired owner is asked again every `IDLE_S` with that
+puts the next candidate into the row (`store.retire`), and this daemon forgets the owner's voice waits and albums
+answered (`inbound.forget`); a retired owner is asked again every `IDLE_S` with that
 candidate, without opening the record (unless the cached record is newer than the row's: then it is opened and checked
 first), and serves again once the hub takes it - so the channel comes back when the hub names this device's session
 again (ADR-706 section 10). A `404` (no `telegram_bot` record at the hub) and an unreachable hub skip the poll. So a
@@ -591,18 +592,13 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
             if refusal.retry_after is not None:
                 _hub_waits(context)[owner] = context.host.clock() + float(refusal.retry_after)
             return UNREACHABLE
-        async with session(context.pool) as conn:
-            if refusal.status not in RETIRING:  # the hub did not take it: the mirror stops until it takes one again
-                await store.unserve(conn, owner)
-            else:
-                found = await candidates(context, conn, owner)
-                retired = await store.retire(conn, poll, following(found, poll.session_id))
-        if refusal.status not in RETIRING:
-            if refusal.code == "version_conflict":
-                await _fetch_newer(context, poll)
+        if refusal.status in RETIRING:
+            await _retire(context, poll)
             return REFUSED
-        if not retired:  # the row moved on meanwhile: the `403` was for a session or record it no longer names
-            inbound.log_line(context, f"status_stale owner={owner}")
+        async with session(context.pool) as conn:  # the hub did not take it: the mirror stops until it takes one again
+            await store.unserve(conn, owner)
+        if refusal.code == "version_conflict":
+            await _fetch_newer(context, poll)
         return REFUSED
     except HubTransportError as error:
         inbound.log_line(context, f"status_unreachable owner={owner} reason={error.reason}")
@@ -615,6 +611,21 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     if (refused, blocked) != poll.reported[1:]:
         _counted(context)[owner] = context.host.clock()
     return SENT
+
+
+async def _retire(context: Any, poll: store.Poll) -> None:
+    """Retire the owner here after the hub's `403` (module docstring): the next candidate goes into the row
+    (`store.retire`), and this daemon forgets the owner's voice waits and albums answered (`inbound.forget`: the
+    owner's updates are not polled any more). A row that moved on meanwhile stays as it is: the `403` was for a session
+    or record it no longer names."""
+    owner = poll.owner_id
+    async with session(context.pool) as conn:
+        found = await candidates(context, conn, owner)
+        retired = await store.retire(conn, poll, following(found, poll.session_id))
+    if retired:
+        inbound.forget(context, owner)
+    else:
+        inbound.log_line(context, f"status_stale owner={owner}")
 
 
 def _refused_fetches(context: Any) -> dict[str, tuple[str | None, int | None]]:

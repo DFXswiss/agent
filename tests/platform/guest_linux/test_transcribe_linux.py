@@ -35,28 +35,62 @@ SOCKETS = textwrap.dedent(
     """
 )
 """Whether the unit may open a socket of each address family."""
-PROBE = f'd=$(mktemp -d); findmnt -no FSTYPE,SIZE -T "$d"; umask; id -u; /usr/bin/python3 -I -c {shlex.quote(SOCKETS)}'
-"""Reports from inside the unit: the file system of its work directory with its size, its umask, its user ID and the
-sockets (`SOCKETS`)."""
+PROBE = (
+    'd=$(mktemp -d); findmnt -no FSTYPE,SIZE -T "$d"; umask; id -u; cat /proc/self/oom_score_adj;'
+    f" /usr/bin/python3 -I -c {shlex.quote(SOCKETS)}"
+)
+"""Reports from inside the unit: the file system of its work directory with its size, its umask, its user ID, its
+`oom_score_adj` and the sockets (`SOCKETS`)."""
 
 
 def test_the_real_unit_starts_with_every_setting() -> None:
     """The work directory is a file system in RAM of `TMP_SIZE_MAX`, the umask 0077, the user a dynamic one (not
-    root), and no socket at all can be opened (`RestrictAddressFamilies=` with the empty list): not even `AF_UNIX`."""
+    root), the out-of-memory killer's score raised by `OOM_SCORE_ADJUST` (ended before the guest's processes), and no
+    socket at all can be opened (`RestrictAddressFamilies=` with the empty list): not even `AF_UNIX`."""
     argv = LinuxTranscriber(script="/bin/sh").argv(f"{transcribe.UNIT_PREFIX}probe")
     done = subprocess.run([*argv, "-c", PROBE], capture_output=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr
     lines = done.stdout.decode().splitlines()
-    fstype, umask, uid = lines[:3]
+    fstype, umask, uid, oom = lines[:4]
     assert fstype.split() == ["tmpfs", f"{TMP_SIZE_MAX // 2**20}M"]
     assert umask == "0077"
     assert uid != "0"
-    assert lines[3:] == ["AF_UNIX refused", "AF_INET refused", "AF_INET6 refused"]
+    assert int(oom) == transcribe.OOM_SCORE_ADJUST > 0
+    assert lines[4:] == ["AF_UNIX refused", "AF_INET refused", "AF_INET6 refused"]
+
+
+def _state(unit: str) -> str:
+    found = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True, check=False)
+    return found.stdout.strip()
+
+
+def test_a_leftover_unit_is_stopped_before_the_next_transcription() -> None:
+    """A unit of a former transcription that still runs - as one that a hung `systemd-run` or bus started only after
+    its call's stop, here a unit of that name that sleeps - is stopped before the next transcription's unit starts
+    (`stop_leftovers`), and that transcription runs; a unit of another name stays."""
+    TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
+    TEST_ROOT.chmod(0o755)
+    speaker = TEST_ROOT / "transcribe-speaks.sh"
+    speaker.write_text("#!/bin/sh\ncat >/dev/null\necho ' spoken words'\n")
+    speaker.chmod(0o755)
+    leftover, other = f"{transcribe.UNIT_PREFIX}leftover.service", "agent-test-not-a-transcription.service"
+    try:
+        for unit in (leftover, other):
+            started = subprocess.run(
+                ["systemd-run", "--quiet", "--collect", f"--unit={unit}", "sleep", "300"], timeout=60, check=False
+            )
+            assert started.returncode == 0
+            assert _state(unit) == "active"
+        assert LinuxTranscriber(script=str(speaker)).transcribe(b"OggS") == "spoken words"
+        assert _state(leftover) in ("inactive", "failed", "unknown")
+        assert _state(other) == "active"
+    finally:
+        subprocess.run(["systemctl", "stop", leftover, other], timeout=60, check=False)
 
 
 def test_a_call_whose_wait_runs_out_stops_its_unit() -> None:
     """The call's own wait runs out while the unit still runs (here a script that sleeps, with a wait of 2 s): the
-    call is `UNAVAILABLE`, and its unit, stopped by its name (`systemctl stop`), does not outlive it."""
+    call is `UNAVAILABLE`, and its unit, which already runs, is stopped by its name (`systemctl stop`)."""
     TEST_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
     TEST_ROOT.chmod(0o755)
     sleeper = TEST_ROOT / "transcribe-sleeps.sh"

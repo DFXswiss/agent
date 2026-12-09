@@ -87,6 +87,7 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=LockPersonality=yes",
         "--property=UMask=0077",
         "--property=OOMPolicy=continue",  # an engine ended for memory fails the script, never the unit
+        "--property=OOMScoreAdjust=500",  # in a VM short of memory the engine is ended before the guest's processes
         f"--property=TasksMax={transcribe.TASKS_MAX}",
         "--property=LimitFSIZE=41943040",
         "--property=LimitCORE=0",  # no core dump, which would hold the audio
@@ -151,6 +152,7 @@ PINNED_PROPERTIES = (
     "CPUQuota=200%",
     "MemoryMax=1610612736",
     "OOMPolicy=continue",
+    "OOMScoreAdjust=500",
     "RuntimeMaxSec=420",
     "TimeoutStopSec=10",
 )
@@ -201,14 +203,64 @@ def test_the_unit_s_settings_are_exactly_the_pinned_ones() -> None:
     ],
 )  # fmt: skip
 def test_the_audio_and_the_call_fail_apart(answer: tuple[int, bytes] | BaseException, code: str) -> None:
-    """Every outcome of the call; only a call whose own wait ran out stops its unit by name (`systemctl stop`), so a
-    unit that started late never outlives the call."""
+    """Every outcome of the call; only a call whose own wait ran out stops its unit by name (`systemctl stop`): a unit
+    that already runs is stopped by its name; one that a hung systemd-run or bus starts only after that stop is the
+    stated residual risk, stopped by the next transcription or start of the control process (`stop_leftovers`). The
+    script here is missing, so no leftover is stopped (the next test)."""
     runs, stops = Runs(answer), list[list[str]]()
-    assert failed(LinuxTranscriber(run_command=runs, stop_command=stops.append)) == code
+    transcriber = LinuxTranscriber(script="/nonexistent/transcribe.sh", run_command=runs, stop_command=stops.append)
+    assert failed(transcriber) == code
     ((argv, _kwargs),) = runs.calls
     unit = argv[5].removeprefix("--unit=")
     expected = [["systemctl", "stop", f"{unit}.service"]] if isinstance(answer, subprocess.TimeoutExpired) else []
     assert stops == expected
+
+
+LEFTOVERS_STOP = ["systemctl", "stop", "agent-transcribe-*.service"]
+"""The stop of every unit a former transcription left (`transcribe.LEFTOVERS`)."""
+
+
+@pytest.mark.parametrize("timeout", [False, True], ids=["ends", "timeout"])
+def test_every_leftover_unit_is_stopped_before_the_unit_starts(tmp_path: Path, timeout: bool) -> None:
+    """Before `systemd-run` starts the unit, every unit of a former transcription that still runs is stopped by the
+    pattern of their names (`stop_leftovers`): one a hung systemd-run or bus started only after its call's stop, or one
+    of a former control process. A call whose own wait runs out then stops its own unit by its name as well."""
+    script = tmp_path / "transcribe.sh"
+    script.write_text("#!/bin/sh\n")
+    order: list[str] = []
+    stops: list[list[str]] = []
+    answer: tuple[int, bytes] | BaseException = (0, b"hi")
+    if timeout:
+        answer = subprocess.TimeoutExpired(["systemd-run"], 450)
+
+    def stop(argv: list[str]) -> None:
+        order.append("stop")
+        stops.append(argv)
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        order.append("run")
+        return Runs(answer)(argv, **kwargs)
+
+    transcriber = LinuxTranscriber(script=str(script), run_command=run, stop_command=stop)
+    if timeout:
+        assert failed(transcriber) == transcribe.UNAVAILABLE
+    else:
+        assert transcriber.transcribe(AUDIO) == "hi"
+    assert f"{transcribe.UNIT_PREFIX}*.service" == transcribe.LEFTOVERS
+    assert stops[0] == LEFTOVERS_STOP
+    assert order == (["stop", "run", "stop"] if timeout else ["stop", "run"])
+    assert all(word != LEFTOVERS_STOP for word in stops[1:])  # its own unit by its name only
+
+
+def test_without_the_image_s_script_no_leftover_is_stopped(tmp_path: Path) -> None:
+    """No unit of the script can have run where it is missing: `stop_leftovers` runs no `systemctl` (also not on a
+    test machine); where it is, it stops the pattern once per call."""
+    stops: list[list[str]] = []
+    LinuxTranscriber(script=str(tmp_path / "missing.sh"), stop_command=stops.append).stop_leftovers()
+    assert stops == []
+    (tmp_path / "present.sh").write_text("#!/bin/sh\n")
+    LinuxTranscriber(script=str(tmp_path / "present.sh"), stop_command=stops.append).stop_leftovers()
+    assert stops == [LEFTOVERS_STOP]
 
 
 def test_stop_unit_runs_its_command_and_never_fails() -> None:

@@ -9,6 +9,7 @@ download) through the runner's own Telegram client, the store is a real PostgreS
 from __future__ import annotations
 
 import math
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -45,6 +46,14 @@ OVER = client.FILE_MAX_BYTES + 1
 """One byte over Telegram's download bound."""
 ENCODED = {"Content-Encoding": "gzip"}
 """The header of a download that is not the bytes as stored."""
+
+
+async def unnamed(size: int, part: int = 1024 * 1024) -> AsyncIterator[bytes]:
+    """A body of `size` bytes in parts of `part` and without a `Content-Length` (sent chunked): only the cap that counts
+    the bytes as they arrive can refuse it."""
+    while size > 0:
+        yield b"\0" * min(part, size)
+        size -= part
 
 
 def voice(update_id: int, file_id: str = "v1", *, duration: int = 12, size: int | None = None, **extra: Any) -> Any:
@@ -235,7 +244,8 @@ def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.
     ("scripted", "text"),
     [
         ({"getFile": [ok({"file_path": "voice/v1.oga", "file_size": OVER})]}, texts.FILE_TOO_LARGE),
-        ({"download": [httpx.Response(200, content=b"\0" * OVER)]}, texts.FILE_TOO_LARGE),
+        ({"download": [httpx.Response(200, content=b"\0" * OVER)]}, texts.FILE_TOO_LARGE),  # its `Content-Length`
+        ({"download": [httpx.Response(200, content=unnamed(OVER))]}, texts.FILE_TOO_LARGE),  # no length: the cap
         ({"getFile": [refusal(400, "Bad Request: file is too big")]}, texts.FILE_TOO_LARGE),
         ({"getFile": [refusal(400, "Bad Request: wrong file_id")]}, texts.NOT_FETCHED),
         ({"download": [refusal(400, "Bad Request")]}, texts.NOT_FETCHED),
@@ -244,16 +254,17 @@ def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.
         ({"download": [httpx.Response(200, stream=httpx.ByteStream(AUDIO), headers=ENCODED)]}, None),
     ],
     ids=[
-        "get_file_size", "download_cap", "too_big", "wrong_file", "download_refused", "download_gone", "file_gone",
-        "encoded",
+        "get_file_size", "download_length", "download_cap", "too_big", "wrong_file", "download_refused",
+        "download_gone", "file_gone", "encoded",
     ],
 )  # fmt: skip
 def test_a_voice_message_telegram_will_not_give_gets_its_text(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]], text: str | None
 ) -> None:
-    """Larger than Telegram's bound by `getFile`'s size, by the download's cap or by Telegram's own refusal: "too
-    large"; any other `400` and a `404` of `getFile` or the download: "could not be fetched" (`texts.NOT_FETCHED`:
-    Telegram will not give the file, so it can only be sent again - not "not delivered", which says the orchestrator
+    """Larger than Telegram's bound by `getFile`'s size, by the download's `Content-Length` (refused before its body),
+    by the cap that counts a body without a length as it arrives, or by Telegram's own refusal: "too large"; any other
+    `400` and a `404` of `getFile` or the download: "could not be fetched" (`texts.NOT_FETCHED`: Telegram will not
+    give the file, so it can only be sent again - not "not delivered", which says the orchestrator
     did not get it). Nothing was handed over. A download with a `Content-Encoding` other than identity is refused, not
     decoded (`invalid`): kept for a later pass, without a text."""
 
@@ -689,6 +700,36 @@ def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypa
     run(store_dsn, monkeypatch, body)
 
 
+def test_the_stored_passes_end_a_voice_hold_whose_budget_is_still_in_memory(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A voice message the guest still transcribes, with its wait and budget in memory, whose stored passes reach
+    `MAX_VOICE_HOLDS` (here set on its row, as earlier holds of other kinds leave them): the `voice_in_progress` of that
+    pass settles it with "may not have arrived" (`_voice_busy`), although its budget of `VOICE_HOLD_MAX_S` has not run
+    out."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        delivery.env.failures = [BUSY] * 5
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) == inbound.VOICE_HOLD_S
+        (wait,) = inbound._voice_waits(rig.context).values()
+        assert wait.budget
+        sql = "UPDATE runner.telegram_update SET attempts = %s WHERE update_id = 1 RETURNING 1"
+        await rig.rows(sql, inbound.MAX_VOICE_HOLDS - 1)
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == 0.0
+        assert rig.env.clock.now < wait.until  # the budget in memory would have kept it
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (2, 2)  # handed over, then settled
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert inbound._voice_waits(rig.context) == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_another_bots_update_with_the_same_id_has_no_wait_of_the_first(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -856,6 +897,28 @@ def test_a_stopped_bridge_forgets_the_owners_voice_waits_and_albums(
         albums[("bob", CHAT, "g1", texts.FILES_NOT_YET)] = None
         inbound._voice_waits(rig.context)[("bob", BOT_ID, 1)] = inbound._VoiceWait(until=0.0, next_at=0.0)
         await bridge.Bridge(rig.context).stop(ALICE)
+        assert list(inbound._voice_waits(rig.context)) == [("bob", BOT_ID, 1)]
+        assert list(albums) == [("bob", CHAT, "g1", texts.FILES_NOT_YET)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_owner_who_retires_here_has_the_voice_waits_and_albums_forgotten(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub names another session for the owner (`403`): the owner retires here and its updates are not polled any
+    more, so the owner's voice waits (also an owed text) and the albums answered go (`inbound.forget`), as when the
+    bridge stops; another owner's stay."""
+
+    async def body(rig: Rig) -> None:
+        await owe_a_text(rig, monkeypatch)
+        albums = inbound._albums(rig.context)
+        albums[(ALICE, CHAT, "g1", texts.FILES_NOT_YET)] = None
+        albums[("bob", CHAT, "g1", texts.FILES_NOT_YET)] = None
+        inbound._voice_waits(rig.context)[("bob", BOT_ID, 1)] = inbound._VoiceWait(until=0.0, next_at=0.0)
+        rig.hub.status_refusals = [(403, {"error": "device_not_assigned"})]
+        assert await bridge.report(rig.context, ALICE, force=True)
+        assert (await row(rig)).retired
         assert list(inbound._voice_waits(rig.context)) == [("bob", BOT_ID, 1)]
         assert list(albums) == [("bob", CHAT, "g1", texts.FILES_NOT_YET)]
 

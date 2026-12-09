@@ -149,7 +149,8 @@ def ended(context: ControlContext, session_id: str) -> None:
 
 
 def startup(context: ControlContext) -> None:
-    """Serve ``orch.sock`` and end an orchestrator whose session no longer runs."""
+    """Serve ``orch.sock``, end an orchestrator whose session no longer runs, and stop in the background every
+    transcription unit a former control process left (``Orchestrator.stop_transcriptions``)."""
     config = context.config
     server = bind_unix(config.orch_socket, config.orch_group, lambda path: ApiSockServer(path, OPS, context))
     thread = threading.Thread(target=lambda: server.serve_forever(POLL_SECONDS), name="agent-guest-orch", daemon=True)
@@ -163,7 +164,9 @@ def startup(context: ControlContext) -> None:
             os.unlink(config.orch_socket)  # bind_unix made it a socket; nobody else writes /run/agent-guest
 
     context.on_close(close)
-    orchestrator.orchestrator(context).check()
+    found = orchestrator.orchestrator(context)
+    found.check()
+    found.spawn(found.stop_transcriptions)
 
 
 OPS = {"relay": relay}

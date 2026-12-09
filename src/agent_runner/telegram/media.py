@@ -15,7 +15,8 @@ section 6).
 - `too_long_or_large(voice)`: the fixed text for a voice message that is longer than `VOICE_MAX_SECONDS` or larger than
   Telegram's download bound by the size Telegram names, else None - checked before anything is downloaded.
 - `fetch(client, voice)`: its bytes (`getFile`, then the download with the bound `client.FILE_MAX_BYTES`); a file that
-  is larger by `getFile`'s size or by the download's cap is `FileTooLarge`. Held in memory for the one hand-over only,
+  is larger by `getFile`'s size, by the download's `Content-Length` (refused before any of its body is read) or by the
+  download's cap that counts the bytes as they arrive is `FileTooLarge`. Held in memory for the one hand-over only,
   never written to a disk or a log.
 """
 
@@ -75,7 +76,8 @@ def too_long_or_large(voice: Voice) -> str | None:
 
 async def fetch(client: TelegramClient, voice: Voice) -> bytes:
     """The voice message's bytes (module docstring): `TelegramError` as the client raises it, `FileTooLarge` for a file
-    over `FILE_MAX_BYTES`."""
+    over `FILE_MAX_BYTES` - by `getFile`'s size, by a `Content-Length` of the download over it (refused before any of
+    its body is read, `client.download`) or by the cap that counts the download's bytes as they arrive."""
     found = await client.get_file(voice.file_id)
     if found.size is not None and found.size > FILE_MAX_BYTES:
         raise FileTooLarge

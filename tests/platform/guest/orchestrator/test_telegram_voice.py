@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import subprocess
+import threading
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -17,7 +18,8 @@ from pathlib import Path
 import pytest
 
 from agent_guest import orchestrator, transcribe
-from agent_guest.control import ControlContext
+from agent_guest.config import GuestConfig
+from agent_guest.control import ControlContext, ControlService
 from agent_guest.control_routes import orchestrator as routes
 from agent_guest.orchestrator import Orchestrator, Record
 from agent_guest.state import Session
@@ -70,6 +72,10 @@ class FakeTranscriber:
         self.fail = fail
         self.audio: list[bytes] = []
         self.during: list[Callable[[], None]] = []
+        self.leftover_stops = 0
+
+    def stop_leftovers(self) -> None:
+        self.leftover_stops += 1
 
     def transcribe(self, audio: bytes) -> str:
         self.audio.append(audio)
@@ -143,6 +149,34 @@ def test_the_default_engine_is_the_sandboxed_unit(
     assert ready.transcriber is None
     assert ready.telegram_voice(SESSION_ID, AUDIO, PROMPT_ID) == ANSWER
     assert [engine.audio for engine in made] == [[AUDIO]]
+    ready.stop_transcriptions()  # the leftovers too, by the same default engine
+    assert [engine.leftover_stops for engine in made] == [0, 1]
+
+
+def test_a_started_control_process_stops_the_leftover_transcriptions(guest_config: GuestConfig, tool: FakeTool) -> None:
+    """The start of the control process stops every transcription unit a former one left (`stop_transcriptions`): in
+    the background (`spawn`), not in the start itself, and under the bound of one transcription at a time - while a
+    transcription runs, the stop waits for it, so it never stops a transcription of this process."""
+    service = ControlService(guest_config, startup=[])
+    context = service.start()
+    try:
+        jobs: list[Callable[[], None]] = []
+        engine = FakeTranscriber()
+        created = orchestrator.install(context, Orchestrator(context, tool, spawn=jobs.append, transcriber=engine))
+        routes.startup(context)
+        assert engine.leftover_stops == 0
+        (job,) = jobs
+        assert created._transcribing.acquire(blocking=False)  # a transcription runs
+        stopper = threading.Thread(target=job, daemon=True)
+        stopper.start()
+        stopper.join(0.2)
+        assert stopper.is_alive()
+        assert engine.leftover_stops == 0
+        created._transcribing.release()
+        stopper.join(5)
+        assert engine.leftover_stops == 1
+    finally:
+        service.stop()
 
 
 @pytest.mark.parametrize(

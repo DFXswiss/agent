@@ -82,8 +82,9 @@ offers it again):
   have arrived", or "not delivered" when no hand-over of it had an unknown outcome (`_voice_busy`). Every fixed text
   of a voice message after its download or hand-over that is kept for the bot's pause is owed (`_voice_text`,
   `_VoiceWait.owed`): a later pass sends only that text, without a new download or hand-over, however long the pause
-  lasts; its wait goes when the update settles, whatever it reads as then, and at the owner's next update after a
-  record of another bot (`handle`). The waits live in the daemon's memory and start anew after a restart, which also
+  lasts; its wait goes when the update settles, whatever it reads as then, at the owner's next update after a record of
+  another bot (`handle`), and when the owner's bridge stops or the owner retires here (`forget`: the owner's updates
+  are not polled any more). The waits live in the daemon's memory and start anew after a restart, which also
   forgets an owed text: the next pass downloads and hands the voice message over again. The update's stored passes
   bound such repeats across restarts: a voice message without a wait whose stored passes reached `MAX_VOICE_HOLDS` is
   settled with "not delivered" ("may not have arrived" after an unknown outcome) without a download
@@ -269,7 +270,7 @@ class _VoiceWait:
     """The fixed text a voice message is owed after its download or hand-over, kept for the bot's pause
     (`_voice_text`): a later pass sends only that text, without a new download or hand-over (`_act`). Such a wait never
     expires by time; it is dropped when its update settles, at the owner's next update after a record of another bot
-    (`handle`), when the owner's bridge stops (`forget`) or with a restart."""
+    (`handle`), when the owner's bridge stops or the owner retires here (`forget`) or with a restart."""
 
 
 VoiceKey = tuple[str, int | None, int]
@@ -277,8 +278,9 @@ VoiceKey = tuple[str, int | None, int]
 
 
 def _voice_waits(context: Any) -> dict[VoiceKey, _VoiceWait]:
-    """The `_VoiceWait` of each update by owner, bot and update ID, in this daemon's memory (`VOICE_WAITS`). After a
-    restart they are gone: a voice message the guest still transcribes starts a new budget, bounded by its stored passes
+    """The `_VoiceWait` of each update by owner, bot and update ID, in this daemon's memory (`VOICE_WAITS`). The
+    owner's waits go when the owner's bridge stops or the owner retires here (`forget`). After a restart they are gone:
+    a voice message the guest still transcribes starts a new budget, bounded by its stored passes
     (`MAX_VOICE_HOLDS`)."""
     found = getattr(context, VOICE_WAITS, None)
     if not isinstance(found, dict):
@@ -297,9 +299,10 @@ def voice_wait(context: Any, owner: str, bot_id: int | None, update_id: int) -> 
     after `bridge.HOLD_S`. Only that update's own wait counts: no wait of another bot, of another update or of one
     settled meanwhile. A wait is dropped when its update settles, whatever its verdict then, and the waits of a former
     bot of the owner at the owner's next update (`handle`), and every wait of the owner when the owner's bridge stops
-    (`forget`: its updates are not polled any more); one left behind otherwise is dropped once its `until` lies
-    `VOICE_HOLD_MAX_S` behind - but not one that owes a text (`_VoiceWait.owed`), which waits for its update however
-    long the bot's pause lasts and goes with the update, the bridge's stop or a restart."""
+    or the owner retires here (`forget`: its updates are not polled any more); one left behind otherwise is dropped
+    once its `until` lies `VOICE_HOLD_MAX_S` behind - but not one that owes a text (`_VoiceWait.owed`), which waits
+    for its update however long the bot's pause lasts and goes with the update, the bridge's stop, the owner's
+    retirement here or a restart."""
     waits, now = _voice_waits(context), context.host.clock()
     for key in [key for key, wait in waits.items() if wait.owed is None and wait.until + VOICE_HOLD_MAX_S <= now]:
         del waits[key]
@@ -854,7 +857,8 @@ async def _once_per_album(item: _Item, text: str) -> bool:
 
 def forget(context: Any, owner: str) -> None:
     """Drop what this daemon keeps in memory for the owner: the voice waits (also an owed text) and the albums answered
-    - when the owner's bridge stops (`bridge.Bridge.stop`), whose updates are not polled any more."""
+    - when the owner's bridge stops (`bridge.Bridge.stop`) or the owner retires here (the hub names another session,
+    `bridge._send_status`): the owner's updates are not polled any more."""
     waits, albums = _voice_waits(context), _albums(context)
     for key in [key for key in waits if key[0] == owner]:
         del waits[key]

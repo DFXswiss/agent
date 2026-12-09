@@ -65,16 +65,20 @@ The hosted orchestrator's guest transcribes a voice message of a linked Telegram
 
 - `/opt/agent-transcribe/whisper-cli`: whisper.cpp (MIT) of `whisper_cpp` in `versions.json`, built by `install.sh` from
   its pinned source tarball (`GGML_NATIVE=OFF`; whisper and ggml linked into it with `BUILD_SHARED_LIBS=OFF`, while it
-  still links the system's C and C++ libraries and `libgomp1` dynamically; only the target `whisper-cli`; the build
-  tools are purged again);
+  still links the system's C and C++ libraries and `libgomp1` dynamically; only the target `whisper-cli`). The build
+  tools leave the image again: `install.sh` records the installed packages before and after it installs
+  `build-essential` and `cmake`, purges exactly that difference by name after the build (the compiler, `make`, `cmake`
+  and their dependencies; no `--autoremove`) and fails when one of them is left;
 - `/opt/agent-transcribe/ggml-small.bin`: the multilingual Whisper model `small` (MIT), pinned by URL and sha256;
 - `opusdec` of the Ubuntu package `opus-tools` (BSD), for the OGG/Opus audio;
 - `/usr/local/lib/agent-transcribe/transcribe.sh` (from `files/`, 0755): reads the length from the Ogg data with
   `/opt/agent-guest/agent_guest/ogg.py`, refuses more than 10 minutes (exit 3, its only use of that code), decodes to
   16 kHz WAV, checks the length again and prints the transcript.
 
-`install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. The model adds about
-488 MB to the image, the engine about 3 MB.
+`install.sh` fails the build when `whisper-cli --help` does not run or `opusdec` is missing. Measured with this step in a
+clean `ubuntu:24.04` on aarch64: the image grows by 492.2 MB - the model 487.6 MB, the engine 2.8 MB, `opus-tools` and
+`libgomp1` with their libraries 1.8 MB -, and no compiler, `make` or `cmake` is left (a purge of only the two named
+packages had left them, 822.1 MB in all).
 
 ## The agent tool of the main orchestrator
 

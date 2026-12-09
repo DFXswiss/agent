@@ -643,15 +643,25 @@ class Orchestrator:
         if not self._transcribing.acquire(blocking=False):
             raise OrchestratorError("state_conflict", TRANSCRIBER_BUSY)
         try:
-            transcriber = self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
             try:
-                transcript = transcriber.transcribe(audio)
+                transcript = self._transcriber().transcribe(audio)
             except transcribe.TranscribeFailed as failed:
                 error = "unavailable" if failed.code == transcribe.UNAVAILABLE else "request_invalid"
                 raise OrchestratorError(error, failed.code) from None
         finally:
             self._transcribing.release()
         return transcribe.prompt_text(transcript)
+
+    def _transcriber(self) -> transcribe.Transcriber:
+        return self.transcriber if self.transcriber is not None else transcribe.LinuxTranscriber()
+
+    def stop_transcriptions(self) -> None:
+        """Stop every transcription unit a former control process left (``transcribe.LinuxTranscriber.stop_leftovers``;
+        the control process's start runs it in the background): under the bound of one transcription at a time
+        (``_transcribing``), so it never stops a transcription of this process - a voice message meanwhile is
+        ``TRANSCRIBER_BUSY`` and handed over again."""
+        with self._transcribing:
+            self._transcriber().stop_leftovers()
 
     def _kept_transcript(self, prompt_id: str, digest: str) -> str | None:
         """The kept prompt's text of ``prompt_id`` for the same audio; every kept transcript older than

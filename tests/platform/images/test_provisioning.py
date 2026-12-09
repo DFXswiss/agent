@@ -173,13 +173,14 @@ def test_install_places_the_specified_artefacts() -> None:
         'find "$tool_dir.part/lib" -type f -exec chmod 0640 {} +',
         "runuser -u agent-orch -- /usr/bin/python3 -I -c",
         # the transcription of Telegram voice messages (ADR-835 section 3)
-        "install -y -q --no-install-recommends opus-tools libgomp1 build-essential cmake",
+        "install -y -q --no-install-recommends opus-tools libgomp1\n",
         "apt-mark manual opus-tools libgomp1",
+        "install -y -q --no-install-recommends build-essential cmake\n",
         "--target whisper-cli",
         "-DGGML_NATIVE=OFF",  # built for the architecture, not for the build VM's CPU
         'install -m 0755 -o root -g root "$CACHE/whisper.cpp/build/bin/whisper-cli" /opt/agent-transcribe/whisper-cli',
         'install -m 0644 -o root -g root "$model" /opt/agent-transcribe/ggml-small.bin',
-        "purge -y -q build-essential cmake\n",  # a plain purge of the named packages, never `--autoremove`
+        "purge -y -q $build_packages\n",  # exactly what the build tools' install added, never `--autoremove`
     ):
         assert fragment in text, fragment
 
@@ -198,9 +199,29 @@ def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:
     assert transcribe.OGG_READER == "/opt/agent-guest/agent_guest/ogg.py"
     assert 'cp -R "$BUNDLE/src/agent_guest" /opt/agent-guest/agent_guest' in text
     assert "find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +" in text
-    # the build tools are removed in the same step that installed them, by name (no `--autoremove`)
-    assert text.index("build-essential cmake\n") < text.index("purge -y -q build-essential cmake\n")
-    assert "purge -y -q --autoremove" not in text
+    # the build tools are removed in the same step that installed them, by name (no `--autoremove`): the installed
+    # packages before and after their install, and the purge of exactly that difference after the build
+    start = text.index("# The transcription of Telegram voice messages")
+    step = text[start : text.index("command -v opusdec >/dev/null")]
+    order = (
+        "install -y -q --no-install-recommends opus-tools libgomp1\n",
+        "packages_before=$(installed_packages)\n",
+        "install -y -q --no-install-recommends build-essential cmake\n",
+        'LC_ALL=C comm -13 <(printf \'%s\\n\' "$packages_before") <(installed_packages) >>"$build_list"\n',
+        'build_packages=$(LC_ALL=C sort -u "$build_list")\n',
+        '--build "$CACHE/whisper.cpp/build"',
+        "purge -y -q $build_packages\n",
+        "left=$(LC_ALL=C comm -12 <(printf '%s\\n' \"$build_packages\") <(installed_packages))\n",
+        '[ -z "$left" ] || die "build packages left in the image: $left"\n',
+        'rm -f "$build_list"\n',
+        '/opt/agent-transcribe/whisper-cli --help >/dev/null 2>&1 || die "whisper-cli does not run"\n',
+    )
+    found = [step.index(fragment) for fragment in order]
+    assert found == sorted(found)
+    # only installed packages count (`ii`), not those that left only their configuration
+    assert "dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' | awk '$1 == \"ii\" { print $2 }'" in step
+    assert "build-essential cmake\n" not in step[step.index("purge -y -q") :]  # no purge by the two names alone
+    assert "--autoremove" not in text.replace("`--autoremove`", "")
 
 
 def test_install_never_starts_the_guest_services() -> None:

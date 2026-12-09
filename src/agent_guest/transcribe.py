@@ -15,7 +15,8 @@ processes visible, no kernel tunables, modules, logs, clock, host name or contro
 realtime scheduling, a locked personality, files only for its own user (`UMask=0077`), at most `TASKS_MAX` tasks and
 files of at most `FILE_SIZE_MAX`, no core dump and no swap (either would put the audio on a disk; with the work
 directory in RAM the audio and its WAV never reach one), `CPU_MAX_PERCENT` and `MEMORY_MAX` (a child the kernel
-ends for memory fails the script, `EXIT_KILLED`, not the unit: `OOMPolicy=continue`), ended after
+ends for memory fails the script, `EXIT_KILLED`, not the unit: `OOMPolicy=continue`; in a VM short of memory the
+kernel ends the unit's processes before the guest's own, `OOM_SCORE_ADJUST`), ended after
 `TIMEOUT_SECONDS` (`RuntimeMaxSec`, killed `STOP_SECONDS` later at the latest; the call itself gives up after
 `GRACE_SECONDS` more). The audio goes in on stdin and the transcript comes back on stdout, of which at most
 `MAX_OUTPUT_BYTES` are kept (`run_capped`, the rest is read and dropped); neither is written to a log.
@@ -27,17 +28,24 @@ again) - is `TranscribeFailed(UNTRANSCRIBABLE)`, and audio longer than the bound
 the voice message is answered and settled. The call failed - `systemd-run` could not be run (`OSError`, another
 `SubprocessError`), the call's own wait of `TIMEOUT_SECONDS` + `GRACE_SECONDS` ran out (`subprocess.TimeoutExpired`:
 systemd-run or the bus hung, since the unit itself is ended after `TIMEOUT_SECONDS` and stopped within `STOP_SECONDS`;
-the unit, named `UNIT_PREFIX` and a random part, is then stopped by that name - `systemctl stop`, `stop_unit` - so one
-that started late never outlives the call), a child of the script was killed (`EXIT_KILLED`: the out-of-memory
-killer, also one of the whole VM), the unit did not start or ended with any other status (`systemd-run` exits 1
-itself when it cannot start the unit) - is `TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known, so the
-guest answers `unavailable` and the runner hands the voice message over again later. Residual risk, stated: whether
-the unit ran its whole time is measured over the whole call, from before `systemd-run` starts the unit (the unit's own
-start is not reported with `--quiet`), so a unit that failed for another reason after a start so slow that both
-together took `TIMEOUT_SECONDS` is taken as ran out - `UNTRANSCRIBABLE` (the person is asked to send it again or
-write) instead of a later hand-over. Residual risk, stated: `systemctl stop` stops the unit only once it exists - a
-unit that a hung `systemd-run` or bus starts only after that stop runs on its own, ended by its `RuntimeMaxSec`
-(`TIMEOUT_SECONDS`), alongside the next transcription for that time.
+a unit that already runs is stopped by its name - `UNIT_PREFIX` and a random part, `systemctl stop`, `stop_unit` -;
+one that a hung systemd-run or bus starts only after that stop is the stated residual risk below), a child of the
+script was killed (`EXIT_KILLED`: the out-of-memory killer, also one of the whole VM), the unit did not start or ended
+with any other status (`systemd-run` exits 1 itself when it cannot start the unit) - is
+`TranscribeFailed(UNAVAILABLE)`: nothing about the audio is known, so the guest answers `unavailable` and the runner
+hands the voice message over again later. Residual risk, stated: whether the unit ran its whole time is measured over
+the whole call, from before `systemd-run` starts the unit (the unit's own start is not reported with `--quiet`), so a
+unit that failed for another reason after a start so slow that both together took `TIMEOUT_SECONDS` is taken as ran
+out - `UNTRANSCRIBABLE` (the person is asked to send it again or write) instead of a later hand-over.
+
+Before each transcription, and once when the control process starts (`agent_guest.orchestrator`), every unit of a
+former transcription that still runs is stopped (`LinuxTranscriber.stop_leftovers`, `LEFTOVERS`): one that a hung
+systemd-run or bus started only after its call's stop, or one a former control process left. The guest runs one
+transcription at a time and stops them under that bound, so none of them belongs to a transcription that runs. So
+such a unit runs on its own at most until the next transcription or start of the control process, and never beside a
+transcription that started after it was there. Residual risk, stated: a unit whose start the bus delivers later still,
+after the next transcription's stop of the leftovers, runs beside that transcription until its `RuntimeMaxSec`
+(`TIMEOUT_SECONDS`) ends it.
 
 `prompt_text(transcript)` is the prompt's text: the fixed first line `LINE`, a blank line and the transcript, cut to the
 agent tool's `PROMPT_MAX` characters with the fixed note `CUT` at its end.
@@ -50,6 +58,7 @@ section 3): about a third of the audio's length (a minute in about 20 s, so the 
 from __future__ import annotations
 
 import contextlib
+import os
 import subprocess
 import threading
 import time
@@ -81,6 +90,10 @@ CPU_MAX_PERCENT = 200
 """The unit's CPU share (`CPUQuota`, percent of one CPU): the engine's `THREADS`."""
 MEMORY_MAX = 1536 * 1024 * 1024
 """The unit's memory (`MemoryMax`, bytes): twice the measured memory of the engine with the `small` model."""
+OOM_SCORE_ADJUST = 500
+"""The unit's `OOMScoreAdjust` (of -1000 to 1000): when the whole VM runs short of memory, the kernel's out-of-memory
+killer ends the engine before the guest's own processes (the control process, the orchestrator's agent), which keep
+the default of 0. The call then fails (`EXIT_KILLED`) and the voice message is handed over again."""
 NO_SOCKETS = "RestrictAddressFamilies="
 """No socket family at all: over systemd-run's bus an empty value is an empty allow list, so every `socket()` fails with
 `EAFNOSUPPORT` (measured on systemd 255 of the golden's Ubuntu 24.04 for `AF_INET` and `AF_UNIX`). A unit file writes
@@ -119,6 +132,9 @@ audio, so `UNAVAILABLE` (the runner hands the voice message over again)."""
 UNIT_PREFIX = "agent-transcribe-"
 """The name of a transcription's unit before its own random part (`systemd-run --unit`): a call whose own wait ran out
 stops its unit by that name (`stop_unit`)."""
+LEFTOVERS = f"{UNIT_PREFIX}*.service"
+"""Every transcription's unit (`systemctl stop` matches the pattern against the loaded units): stopped before each
+transcription and when the control process starts (`LinuxTranscriber.stop_leftovers`, module docstring)."""
 UNTRANSCRIBABLE, VOICE_TOO_LONG = "untranscribable", "voice_too_long"
 UNAVAILABLE = "transcriber_unavailable"
 """The call failed (module docstring): the guest answers `503 unavailable` with this cause and keeps nothing."""
@@ -141,6 +157,8 @@ class TranscribeFailed(Exception):
 
 class Transcriber(Protocol):
     def transcribe(self, audio: bytes) -> str: ...
+
+    def stop_leftovers(self) -> None: ...
 
 
 def clean(raw: bytes) -> str:
@@ -273,6 +291,7 @@ class LinuxTranscriber:
             f"CPUQuota={CPU_MAX_PERCENT}%",
             f"MemoryMax={MEMORY_MAX}",
             "OOMPolicy=continue",
+            f"OOMScoreAdjust={OOM_SCORE_ADJUST}",
             f"RuntimeMaxSec={int(TIMEOUT_SECONDS)}",
             f"TimeoutStopSec={int(STOP_SECONDS)}",
         )
@@ -296,10 +315,20 @@ class LinuxTranscriber:
             self.script,
         ]
 
+    def stop_leftovers(self) -> None:
+        """Stop every unit of a former transcription that still runs (`LEFTOVERS`, module docstring). The guest runs
+        one transcription at a time and calls this only under that bound, so none of them belongs to a transcription
+        that runs. Without the image's script no unit of it can have run: nothing to stop (and no `systemctl` outside
+        the image)."""
+        if os.path.exists(self.script):
+            self.stop_command(["systemctl", "stop", LEFTOVERS])
+
     def transcribe(self, audio: bytes) -> str:
-        """The transcript of `audio` (module docstring); `TranscribeFailed` without one."""
+        """The transcript of `audio` (module docstring); `TranscribeFailed` without one. Every unit a former
+        transcription left is stopped first (`stop_leftovers`)."""
         if not 1 <= len(audio) <= MAX_AUDIO_BYTES:
             raise TranscribeFailed(UNTRANSCRIBABLE)
+        self.stop_leftovers()
         unit = f"{UNIT_PREFIX}{uuid.uuid4().hex}"
         started = self.clock()
         try:
@@ -312,7 +341,8 @@ class LinuxTranscriber:
             )
         except subprocess.TimeoutExpired:
             # the call's own wait ran out (systemd-run or the bus hung, or the unit started so late that it still
-            # runs): the unit is stopped by its name, so it never outlives the call, and the call failed, not the audio
+            # runs): a unit that already runs is stopped by its name; one that a hung systemd-run or bus starts only
+            # after that stop is the stated residual risk (module docstring). The call failed, not the audio
             self.stop_command(["systemctl", "stop", f"{unit}.service"])
             raise TranscribeFailed(UNAVAILABLE) from None
         except (OSError, subprocess.SubprocessError):
