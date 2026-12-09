@@ -84,7 +84,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   report named (`reported_refused`, `reported_blocked`), so every value the counters had at the hub and every value it
   received stays in the audit (E-66). The
   bound is the device's: it sends higher counters alone at most once per `COUNTER_WINDOW_S` (300 s,
-  `agent_runner.telegram.forms`, the audit window of repeats of ADR-063) and holds them in between (§6), so a stranger
+  `agent_runner.telegram.forms`, as long as the hub's audit window of repeats of ADR-063 §3,
+  `agent_hub.http.readlog.READ_WINDOW_SECONDS`, which groups repeated audit rows; a test keeps the two equal) and holds
+  them in between (§6), so a stranger
   who writes to the bot (raising `refused` on every pass) adds at most one row per window. The credential row itself is still deleted by the existing credential path.
 - Connecting a new token (in the web while no record opens or the status is `token_revoked` or `mismatch`, or with
   `agent-platform telegram connect`) replaces the record: a token of the same bot (`bot_id`) keeps the linked accounts
@@ -171,9 +173,13 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
 - Telegram numbers updates per bot: a record with another bot starts the offset at 0 and drops the update rows of the
   former bot (with their stored event IDs: the second case above); the device's counters `refused` and `blocked`
   start at 0 as well, as the hub's row of that bot does.
-- For such a text the runner resumes a paused orchestrator session (by the existing resume path; the update waits
-  meanwhile) and then hands the text to the guest (`POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`,
-  only for the claimed, running orchestrator session). An ended orchestrator gets the fixed "not running" text instead:
+- For such a text the runner resumes a paused orchestrator session (by the existing resume path, under the delivery's
+  lock with the session read again there, so a session a delivery or a wake resumed meanwhile is not resumed twice;
+  the update waits meanwhile) and then hands the text to the guest. It never resumes while `billing.pause.deferred`
+  holds the session (the organization's credit is used up, or a model pause holds it), as a prompt delivery and a wake
+  do not: the session stays paused, the update is held, and after `MAX_HOLDS` passes the chat gets the fixed "not
+  delivered" text. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
+  claimed, running orchestrator session. An ended orchestrator gets the fixed "not running" text instead:
   the bridge never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as
   `agent-orch` with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it). The tool checks with
   `GET /v1/me/orchestrator` that the hub names this task as `orchestrator` (the user's hosted orchestrator, ADR-763,

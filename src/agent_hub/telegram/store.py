@@ -28,9 +28,9 @@ so a `bot_id` named without its token never keeps the bot from its owner:
   device and counters the row held before (`previous_*`), and every audited mismatch (the row keeps its counters) the
   counters it reported (`reported_*`), so every value the counters had at the hub and every counter a stored report
   sent stays in the audit (E-66: the hub discards no value it received). A stranger who writes to the bot raises
-  `refused` on every pass; the device sends higher counters alone at most once per
-  `agent_runner.telegram.forms.COUNTER_WINDOW_S` (300 s, the audit window of repeats, ADR-063; it holds them until
-  then, `agent_runner.telegram.bridge.outgoing`), so such a stranger adds at most one row per window. Every report
+  `refused` on every pass; the runner's `bridge.outgoing` holds higher counters alone and sends them at most once per
+  `agent_runner.telegram.forms.COUNTER_WINDOW_S` (300 s, as long as `agent_hub.http.readlog.READ_WINDOW_SECONDS`),
+  so such a stranger adds at most one row per window (ADR-063 groups repeated rows by that window). Every report
   names the record (`record_id`, `record_version`) its device checked: another record or another version than the
   stored one (`hub.credential.version` of the row's `credential_id`) is `409 version_conflict` (`record_outdated`), so
   a stale report never overwrites the state of a newer record (a device learns a version only from the hub, so it

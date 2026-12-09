@@ -37,11 +37,13 @@ TOKEN_PATTERN = r"([0-9]{5,15}):[A-Za-z0-9_-]{30,64}"
 below `MAX_BOT_ID`: the pattern alone bounds it), a colon, the secret part; unanchored (the users add `^...$` or use
 `fullmatch`)."""
 COUNTER_WINDOW_S = 300
-"""The window of the counters `refused` and `blocked` (ADR-706 section 6; the audit window of repeats, ADR-063): the
-bridge sends higher counters alone at most once per window to the hub and holds them in between
-(`agent_runner.telegram.bridge.outgoing`), so a stranger who writes to the bot adds at most one `telegram.status` row
-per window to the hub's audit, which records every counter change (`agent_hub.telegram.store.report`; the hub names
-this constant, `contracts/api/device-telegram-put.request.json` its value)."""
+"""The window of the counters `refused` and `blocked` (ADR-706 section 6): the bridge sends higher counters alone at
+most once per window to the hub and holds them in between (`agent_runner.telegram.bridge.outgoing`), so a stranger who
+writes to the bot adds at most one `telegram.status` row per window to the hub's audit, which records every counter
+change (`agent_hub.telegram.store.report`; the hub names this constant, `contracts/api/device-telegram-put.request.json`
+its value). Its length is that of the hub's audit window of repeats (`agent_hub.http.readlog.READ_WINDOW_SECONDS`,
+ADR-063 section 3), which has another job - the hub folds repeated audit rows of one key into one `audit.repeat` per
+window - and which the runner cannot import; `test_bot.py` keeps the two equal."""
 STATES = ("unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch")
 """The states of a bot (`contracts/api/me-telegram-get.response.json`); every one but `unchecked` is reported by the
 device (`PUT /v1/device/telegram/{owner}`)."""
