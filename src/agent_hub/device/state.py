@@ -72,6 +72,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "task_modes": lambda: OMIT,
     "restore_reports": lambda: OMIT,  # always provided by the sessions area (`agent_hub.contexts.start_failures`)
     "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
+    "capacity_move": lambda: OMIT,  # ADR-631: only behind the gate `AGENT_HUB_CAPACITY_MOVE` (`agent_hub.capacity`)
 }
 """The fields sections provide, with the value of a field no area provides."""
 

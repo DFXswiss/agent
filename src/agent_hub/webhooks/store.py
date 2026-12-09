@@ -1,4 +1,6 @@
-"""The webhooks and deliveries in the hub database (migration `0100_github_webhooks`, ADR-798 A1.2).
+"""The webhooks and deliveries in the hub database (ADR-798 A1.2, A1.3a).
+
+Migrations `0100_github_webhooks` and `0101_github_delivery_sealed`.
 
 - `create_hook`: a new hook of a GitHub owner with a fresh random secret (`SECRET_BYTES` from `secrets`); a rotation
   (an active hook of the same owner exists) keeps the older ones valid for `ROTATE_GRACE_S` and then retires them,
@@ -6,7 +8,8 @@
 - `retire_hook`: ends a hook now (its row stays, E-66).
 - `active_secrets`: the hooks a delivery may be signed with at `now`, newest first (bounded by `MAX_ACTIVE`).
 - `record`: stores a verified delivery once (`seq` one above the highest under `LOCK`, so commit order is `seq` order);
-  a known delivery ID is a replay (`False`).
+  a known delivery ID is a replay (`False`). Its routed fields are kept only sealed for the platform key
+  (`sealed_fields`); the hub stores no repository, commit or pull request in the clear (04-crypto.md section 7).
 - `count`: counts a received delivery per UTC day and event, a refused one per UTC day and reason.
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
 - `hooks`: the list for an operator (never the secret).
@@ -22,6 +25,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -93,29 +97,39 @@ def retire_hook(connection: Any, hook_id: UUID, now: datetime) -> bool:
     return found is not None
 
 
+def sealed_fields(connection: Any, seq: int, found: Delivery) -> tuple[int | None, str | None]:
+    """`(epoch, sealed)`: the routed fields of delivery `seq` sealed for the newest certified epoch of the platform key
+    (`platformkey.seal_github_delivery`); `(None, None)` without a certified epoch or when the delivery names nothing to
+    route by - the hub keeps no repository, commit or pull request in the clear."""
+    fields: dict[str, object] = {
+        "head_sha": found.head_sha,
+        "number": found.number,
+        "repo": found.repo,
+        "state": found.state,
+    }
+    if all(value is None for value in fields.values()):
+        return None, None
+    newest = connection.execute("SELECT epoch, kem FROM hub.platform_key ORDER BY epoch DESC LIMIT 1").fetchone()
+    if newest is None:
+        return None, None
+    epoch = int(newest[0])
+    return epoch, platformkey.seal_github_delivery(bytes(newest[1]), epoch=epoch, seq=seq, fields=fields)
+
+
 def record(connection: Any, delivery_id: str, hook: UUID, found: Delivery, now: datetime) -> int | None:
     """Store a verified delivery; its `seq`, None for a delivery ID that is stored already (a replay)."""
     connection.execute(LOCK)
     if connection.execute("SELECT 1 FROM hub.github_delivery WHERE delivery_id = %s", (delivery_id,)).fetchone():
         return None
-    row = connection.execute(
-        "INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, action, repo, head_sha, number, state,"
-        " sent_at, received_at) SELECT COALESCE(max(seq), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s"
-        " FROM hub.github_delivery RETURNING seq",
-        (
-            delivery_id,
-            hook,
-            found.event,
-            found.action,
-            found.repo,
-            found.head_sha,
-            found.number,
-            found.state,
-            found.sent_at,
-            now,
-        ),
-    ).fetchone()
-    return int(row[0])
+    top = connection.execute("SELECT COALESCE(max(seq), 0) FROM hub.github_delivery").fetchone()
+    seq = int(top[0]) + 1
+    epoch, sealed = sealed_fields(connection, seq, found)
+    connection.execute(
+        "INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, action, epoch, sealed, sent_at,"
+        " received_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (seq, delivery_id, hook, found.event, found.action, epoch, sealed, found.sent_at, now),
+    )
+    return seq
 
 
 def count(connection: Any, outcome: str, reason: str, now: datetime) -> None:
@@ -128,15 +142,9 @@ def count(connection: Any, outcome: str, reason: str, now: datetime) -> None:
 
 
 def _item(row: Sequence[Any]) -> dict[str, Any]:
-    seq, event, action, repo, head_sha, number, state, received = row
+    seq, event, action, epoch, sealed, received = row
     item: dict[str, Any] = {"seq": int(seq), "event": str(event), "received_at": format_time(received)}
-    for name, value in (
-        ("action", action),
-        ("repo", repo),
-        ("head_sha", head_sha),
-        ("number", number),
-        ("state", state),
-    ):
+    for name, value in (("action", action), ("epoch", epoch), ("sealed", sealed)):
         if value is not None:
             item[name] = value
     return item
@@ -152,14 +160,18 @@ of the feed never grows with the deliveries of the past (every device reads it a
 
 
 def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LIMIT) -> dict[str, Any]:
-    """`{events, next, hooks}`: the deliveries after `after` (oldest first, at most `limit`; without `after` none, only
-    `next`, the current end, so a device that starts reads from now on), `next` the `seq` to ask after, and the active
-    hooks' owners with the time of their last delivery."""
+    """`{events, next, more, epoch, hooks}`: the deliveries after `after` (oldest first, at most `limit`; without
+    `after` none, only `next`, the current end, so a device that starts reads from now on), `next` the `seq` to ask
+    after, `epoch` the platform key's epoch new deliveries are sealed for (`sealed_fields`; absent while none is
+    certified, so a device knows whether it can route what comes), and the active hooks' owners with the time of their
+    last delivery (`delivered_at`: a runner of before the sealing reads `last_delivery_at` and so never counts an owner
+    live against this hub, whose events it cannot route - the hub is updated first, ADR-758 section 6)."""
     top = connection.execute("SELECT COALESCE(max(seq), 0) FROM hub.github_delivery").fetchone()
+    newest = connection.execute("SELECT max(epoch) FROM hub.platform_key").fetchone()
     events: list[dict[str, Any]] = []
     if after is not None:
         rows = connection.execute(
-            "SELECT seq, event, action, repo, head_sha, number, state, received_at FROM hub.github_delivery"
+            "SELECT seq, event, action, epoch, sealed, received_at FROM hub.github_delivery"
             " WHERE seq > %s ORDER BY seq LIMIT %s",
             (after, limit),
         ).fetchall()
@@ -171,8 +183,9 @@ def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LI
         "events": events,
         "next": following,
         "more": len(events) == limit,
+        **({} if newest is None or newest[0] is None else {"epoch": int(newest[0])}),
         "hooks": [
-            {"owner": str(owner), **({} if last is None else {"last_delivery_at": format_time(last)})}
+            {"owner": str(owner), **({} if last is None else {"delivered_at": format_time(last)})}
             for owner, last in hooks
         ],
     }

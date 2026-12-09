@@ -311,6 +311,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("request_operation_id", U),  # ADR-351, migration 0054
         ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
         ("model_id", T),  # ADR-641, migration 0094_task_model: the model chosen for the task
+        ("moved_at", TS),  # ADR-631, migration 0102_task_move_marks: the cooldown of capacity.rebalance
+        ("move_after_turn", TS),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -402,6 +404,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("github_wait_at", TS),
         ("bound_family", T),  # ADR-791, migration 0101_session_model_binding: the session's provider family
         ("bound_model_id", T),  # and its model, both fixed for its lifetime
+        ("release_requested_at", TS),  # ADR-631, migration 0102_task_move_marks: the mark release_requested
+        ("release_closed_at", TS),
+        ("release_target", U),
+        ("release_cut", BOOL),
+        ("release_event_id", U),
+        ("release_outcome", T),
+        ("release_need_mib", INT),
+        ("moved_from", U),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -508,6 +518,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("at", TS),
         ("received_at", TS),
         ("reported_by", U),
+    ],
+    # ADR-631, migration 0102_task_move_marks: every release request and its answer, kept for good (E-66)
+    "session_release": [
+        ("session_id", U),
+        ("seq", INT),
+        ("kind", T),
+        ("at", TS),
+        ("requested_at", TS),
+        ("target", U),
+        ("cut", BOOL),
+        ("event_id", U),
+        ("need_mib", INT),
+        ("outcome", T),
+        ("closed_at", TS),
     ],
     "vm": [
         ("id", T),
@@ -617,6 +641,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
     "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
+    # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0101_github_delivery_sealed): the
+    # hub's own secrets, the deliveries
+    # with their routed fields only sealed for the platform key, and the daily counters
+    "github_hook": [
+        ("id", U),
+        ("owner", T),
+        ("secret", B),
+        ("created_at", TS),
+        ("created_by", U),
+        ("retired_at", TS),
+    ],
+    "github_delivery": [
+        ("seq", BI),
+        ("delivery_id", T),
+        ("hook_id", U),
+        ("event", T),
+        ("action", T),
+        ("sent_at", TS),
+        ("received_at", TS),
+        ("epoch", INT),  # migration 0101_github_delivery_sealed
+        ("sealed", T),
+    ],
+    "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -1110,6 +1157,7 @@ APPEND_ONLY = (
     "event",
     "task_transition",
     "session_transition",
+    "session_release",  # ADR-631, migration 0102_task_move_marks (E-66)
     "operation_transition",
     "audit",
     "audit_checkpoint",
@@ -1136,12 +1184,14 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "event": ("scope_id", "scope_seq"),
     "task_transition": ("task_id", "seq"),
     "session_transition": ("session_id", "seq"),
+    "session_release": ("session_id", "seq"),
     "operation_transition": ("operation_id", "seq"),
     "dedupe_slot": ("wg_id", "epoch", "tag"),
     "device_response": ("request_id", "seq"),
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
     "github_enablement": ("identity_id", "wg_id"),
+    "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
@@ -1188,6 +1238,9 @@ PLAINTEXT_ALLOWED = {
     ("operation_transition", "error_code"),
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
+    # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
+    # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
+    ("github_hook", "secret"),
 }
 
 
@@ -1310,6 +1363,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
         ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
+        ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0102_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
     ],
 )
@@ -1387,6 +1441,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
+        # 0102_task_move_marks (ADR-631): the open release marks per target, read for the bookings
+        ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1424,6 +1480,9 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("task", "status", ["todo", "inProgress", "completed"]),  # KOR-77, migration 0044 (ADR-107)
         ("task", "urgency", ["low", "normal", "high", "urgent"]),
         ("session", "model_access", ["subscription", "api_key", "platform"]),
+        ("session", "release_outcome", ["releasing", "cutting", "busy"]),  # ADR-631, migration 0102_task_move_marks
+        ("session_release", "kind", ["requested", "answered", "cut", "closed"]),  # ADR-631, 0102_task_move_marks
+        ("session_release", "outcome", ["releasing", "cutting", "busy"]),
         # the rule that ties the two columns names the reasons as well (test_context_reasons_equal_the_contract)
         (
             "session",
@@ -1624,6 +1683,12 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
             assert granted == {"SELECT", "INSERT"}, table
+        elif table == "github_delivery":
+            # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks)
+            assert granted == {"SELECT", "INSERT"}, table
+        elif table in ("github_hook", "github_delivery_count"):
+            # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "task_pin":
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table

@@ -284,9 +284,11 @@ per minute would refuse them). In this order, the first failure refused and coun
 
 Section 6 names the events: `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`,
 `pull_request_review`, `issue_comment`, `push`, and `ping` (GitHub's test of a new hook); any other is answered
-`ignored`. A delivery is stored with its routed fields only - event, action, repository, head commit, pull request
-number, state, the time the payload names - never the payload (`hub.github_delivery`, append-only, rule E-66), and
-every active platform device gets the content-free hint `github_events`. The route's audit is the generic row
+`ignored`. A delivery is stored with its event, action and the time the payload names, never the payload
+(`hub.github_delivery`, append-only, rule E-66), and every active platform device gets the content-free hint
+`github_events`. What the platform routes by - repository, head commit, pull request number, state - the hub keeps
+only sealed for the platform key (A1.3a): it stores no repository, commit or pull request in the clear (04-crypto.md
+section 7), as the hub keeps pull-request links only as opaque tags (ADR-608). The route's audit is the generic row
 (`agent_hub.audit.generic_routes`): the delivery table is its record.
 
 ### A1.2 Hooks and their secrets
@@ -309,14 +311,34 @@ The same endpoint and secret serve an organization webhook today and the webhook
 `GET /v1/device/github-events?after=<seq>` gives a platform device the deliveries after `seq` (at most 500 per page,
 oldest first) and the owners of the active hooks with their last delivery. `seq` is one above the highest, taken under
 a transaction lock, so a reader that went past a `seq` never misses an earlier one committed later. Only platform
-devices read it: the feed carries repositories and pull request numbers of every hooked owner, and the central
-executors run the GitHub steps of every organization (ADR-538); an organization's device gets `403` and keeps polling
-as before (until D-538-1).
+devices read it: the central executors run the GitHub steps of every organization (ADR-538); an organization's device
+gets `403` and keeps polling as before (until D-538-1).
+
+### A1.3a The routed fields stay sealed
+
+The hub reads a delivery in memory while it verifies it - it terminates GitHub's request - but stores only the
+ciphertext of the routed fields: `canonical({head_sha, number, repo, state})` sealed by HPKE to the newest certified
+epoch of the platform key (ADR-470; label `platform-github-delivery`, bound to the epoch and the delivery's `seq`,
+04-crypto.md section 4.15). The feed serves `epoch` and `sealed`; a platform device opens them with the platform key
+it holds. Before the first epoch is certified the hub keeps nothing routed, and a device that does not hold the epoch
+of a delivery (or whose ciphertext does not open) applies nothing for it: the fallback poll of ADR-798's windows
+covers both, as for a delivery that never came - the owner is not live then (below). So an organization's
+repositories, commits and pull requests are known to the platform devices that already serve them, never to the hub's
+database or a copy of it. The deliveries `0100_github_webhooks` stored in the clear lose those fields in
+`0101_github_delivery_sealed`, which drops the columns and rewrites the table, so its files keep no dropped value; the
+write-ahead log and the physical backups of before age out on their own. Removing those received values is a one-time
+data change of a migration against E-66 (the hub does not delete): the owner decided it on 2026-12-09 with option A
+("the hub stores no repository, SHA, number or state in plaintext"), and
+[KONZEPT's list of such changes](../KONZEPT.md#d-offen) names it.
 
 The executor (`agent_runner.github.events`) reads the feed on every hint and at least every minute (a hint may be lost:
 the hub never queues one). Its first read starts at the current end: what happened before is in no kept answer of the
 new daemon. Each answer marks the webhooks live for three minutes of the named owners whose hook GitHub delivered to
-at least once (a hook not yet set up at GitHub, or set up with a wrong secret, never makes its owner live).
+at least once (`delivered_at`; a hook not yet set up at GitHub, or set up with a wrong secret, never makes its owner
+live) - but only
+while the device can route what comes: the answer names the epoch the hub seals for (`epoch`, absent while none is
+certified), the device holds that epoch's key, and every event of the answer opened. Otherwise deliveries arrive that
+route nothing here, and the fresh windows stay ADR-798's (60 s for the checks of a commit), not the slow fallback.
 
 ### A1.4 Routing events: what an event ends, who it wakes
 
@@ -410,13 +432,23 @@ runs (the test asserts at most 60 and at least four times fewer than polling).
   secret to that owner's repositories.
 - **Pushing the payload to the devices**: the feed carries only routed fields; a device never sees comments, diffs or
   names beyond what routes an event.
+- **Routed fields in the clear in the hub's database** (the first draft of this addendum): the hub would keep the
+  repositories, commits and pull request numbers of every hooked owner, which 04-crypto.md section 7 does not allow
+  it; they are sealed for the platform key instead (A1.3a, owner decision of 2026-12-09).
+- **Opaque tags instead of a ciphertext** (as `hub.pr_link`, ADR-608): a tag needs a key per workgroup that the hub
+  cannot know, but the hub must route a delivery before it knows any workgroup; the platform key is the one key every
+  reader of the feed holds.
 - **A notice of its own for "checks finished"**: `operation.finished` exists, carries no content and reaches the agent
   whatever it does meanwhile; a wait that is an operation needs nothing new in the guest.
 
 ### A1.10 Consequences and follow-ups
 
 - Waiting for CI costs no request while nothing changes. A missed or late delivery leaves a session at most 10 minutes
-  behind; a feed that stops answering ends the long windows within three minutes.
+  behind; a feed that stops answering ends the long windows within three minutes, and so does a feed whose deliveries
+  a device cannot open (no certified epoch, an epoch it does not hold yet): the windows are then ADR-798's.
+- Rollout: the hub first, as always (ADR-758 section 6). A runner of before reads the sealed deliveries as events that
+  name nothing; the feed names a hook's last delivery `delivered_at`, not the `last_delivery_at` such a runner goes
+  live on, so it keeps ADR-798's windows until it is updated instead of waiting on events it cannot route.
 - The hub keeps one more append-only table, about one row per CI job; its size shows in `agent_hub_table_bytes`.
 - Follow-ups: measure fallback reads and delivery lag per hour after the release and shorten `FRESH_LIVE_S` if
   deliveries prove late; wake the conflict watch (ADR-608) per pull request from `pull_request` events instead of its
