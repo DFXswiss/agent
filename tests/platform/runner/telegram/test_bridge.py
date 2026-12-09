@@ -167,6 +167,26 @@ def test_get_me_must_name_the_records_bot(store_dsn: str, monkeypatch: pytest.Mo
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_token_of_an_account_that_is_no_bot_is_a_mismatch(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`getMe` names the record's ID but `is_bot` false (the token of a user account): `mismatch`, nothing polled and
+    the version not confirmed, so no `ok` is ever reported for it."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        rig.bot.me_is_bot = False
+        checked: dict[str, int] = {}
+        assert await poll(rig, checked=checked) == bridge.IDLE_S
+        found = await row(rig)
+        assert (found.state, found.confirmed_version) == ("mismatch", None)
+        assert checked == {}
+        assert "bot_mismatch owner=" in rig.env.log()
+        assert rig.bot.calls == ["getMe"]
+
+    run(store_dsn, monkeypatch, body)
+
+
 @pytest.mark.parametrize("method", ["getMe", "getUpdates"])
 def test_every_answer_of_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
     """`401` -> `token_revoked`; `409` -> `conflict` with the backoff; `429` -> `retry_after`, during which the bot
@@ -811,8 +831,9 @@ def test_a_lower_version_under_another_id_replaces_the_cached_record(
 ) -> None:
     """A disconnect and a new connection whose `404` the device missed: the hub holds a lower version under another ID,
     which the cache's rollback guard (versions only) refuses. The bridge takes it as another record: after the refused
-    status it purges the cached record and fetches the hub's one, so the next pass checks the new record with `getMe`
-    and its status names it, instead of serving the former record for good."""
+    status it reads the hub's record once, verifies it and puts it in the cached record's place (`cache.replace`), so
+    the next pass checks the new record with `getMe` and its status names it, instead of serving the former record for
+    good."""
 
     async def body(rig: Rig) -> None:
         await rig.record(version=3)
@@ -825,7 +846,7 @@ def test_a_lower_version_under_another_id_replaces_the_cached_record(
         connected = make_record(bot_body(), owner=ALICE, kind=bot.KIND, version=1)
         assert connected["header"]["id"] != former[1]
         rig.hub.records[(ALICE, bot.KIND)] = connected
-        assert await poll(rig) == bridge.IDLE_S  # its status names the former record: refused, the new one fetched
+        assert await poll(rig) == bridge.IDLE_S  # its status names the former record: refused, the new one taken
         assert rig.env.log().count("record_refused owner=") == 1
         assert "record_replaced owner=" in rig.env.log()
         assert "record_fetch_failed owner=" not in rig.env.log()
@@ -844,7 +865,7 @@ def _answers_of_credential_gets(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, answers: dict[int, tuple[int, dict[str, Any]]]
 ) -> None:
     """The hub double answers the n-th `GET` of the owner's `telegram_bot` record from now on (1: the fetch after the
-    refused status, 2: `_replaced`'s read, 3: its fetch after the purge) with `answers[n]` when given."""
+    refused status, 2: `_replaced`'s read) with `answers[n]` when given."""
     real = rig.hub.route
     count = 0
 

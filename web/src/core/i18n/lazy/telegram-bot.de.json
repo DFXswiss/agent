@@ -45,7 +45,6 @@
   "link.no-username": "Öffne in Telegram den Chat mit deinem Bot und sende die Zeile oben.",
   "link.waiting": "Warten, bis der Bot den Code empfängt …",
   "link.done": "Das Telegram-Konto ist verknüpft.",
-  "link.expired": "Der Code ist abgelaufen, bevor der Bot ihn empfangen hat. Starte eine neue Verknüpfung.",
   "link.failed": "Das Konto konnte nicht verknüpft werden: {reason}",
   "disconnect": "Bot trennen",
   "disconnect.confirm": "Den Bot trennen? Sein Token und alle verknüpften Konten werden gelöscht; Telegram erreicht deinen Orchestrator nicht mehr.",

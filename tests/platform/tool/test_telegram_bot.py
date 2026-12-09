@@ -296,6 +296,27 @@ def test_a_bot_of_another_account_is_in_use(tool: Tool, hub: HubFake, account: U
     no_token_anywhere(hub, refused)
 
 
+def test_connect_clears_the_body_with_the_token_after_the_write(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As `credentials set-kas` clears its body: the dict that carried the token to the write is empty afterwards, also
+    after a refusal."""
+    real = credentials.put_record
+    bodies: list[dict[str, Any]] = []
+
+    def kept(account_: Account, kind: str, body: dict[str, Any], *rest: Any) -> Any:
+        bodies.append(body)
+        assert body["token"] == TOKEN
+        return real(account_, kind, body, *rest)
+
+    monkeypatch.setattr(telegrambot, "put_record", kept)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hub.override("r_credential_put", lambda request, body, kind: (403, {"error": "forbidden"}))
+    assert connect(tool, "--confirm-notice")[0] == 1
+    assert len(bodies) == 2
+    assert bodies == [{}, {}]
+
+
 def test_another_refusal_of_the_write_stays_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
     hub.override("r_credential_put", lambda request, body, kind: (403, {"error": "forbidden"}))
     code, refused = connect(tool, "--confirm-notice")

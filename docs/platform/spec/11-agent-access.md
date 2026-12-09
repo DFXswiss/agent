@@ -472,7 +472,7 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `rotation_pending`, `community_key_missing`, `not_own_account` (KOR-62), `mac_unsupported`, `release_unavailable`,
 `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` (KOR-59), `github_login_missing` (KOR-65),
 `pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57), `not_orchestrator`, `orchestrator_starting`, `prompt_taken` (ADR-706,
-`telegram-prompt --session`), `bot_in_use` (ADR-706, `telegram connect`), `claude_account_unreadable`,
+`telegram-prompt --session`), `bot_in_use` (ADR-706, `telegram connect` and `telegram unlink`), `claude_account_unreadable`,
 `subscription_duplicate_account` (HOT-39), `ssh_missing`, `terminal_refused` (ADR-544),
 `kas_refused`, `kas_incomplete` (`subscriptions mailbox --from-kas`), `github_app_refused` (ADR-681, `github connect
 --app-id`).

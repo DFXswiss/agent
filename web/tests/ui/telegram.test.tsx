@@ -398,10 +398,8 @@ describe('TelegramView', () => {
       expect(expires).toHaveAttribute('data-expired', 'true');
       await d.expire(0);
     };
-    expect(await run(0, expireLate)).toEqual([
-      'timeout',
-      'The code expired before the bot received it. Start a new link.',
-    ]);
+    // the countdown's own text at its end (`countdown.code.expired`), no text of its own
+    expect(await run(0, expireLate)).toEqual(['timeout', 'The code has expired.']);
     // one "expired" only: the failed step's
     expect(expired).toEqual([1]);
     // wrong codes never end the request (the device counts them per sender); a failure the device answers is the

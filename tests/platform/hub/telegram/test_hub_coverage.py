@@ -1,9 +1,10 @@
 """ADR-706 sections 2 and 6: the paths of the hub's Telegram code the other files of the suite leave out, on real
 PostgreSQL.
 
-- A stored `telegram_bot` record without its mirror row (a record of the new kind may exist before the mirror, see
-  `0099_telegram_bot`): a repeat of its bytes is `400 request_invalid` (`stored_bot` finds no `bot_id`), and the next
-  version writes the mirror row again.
+- A stored `telegram_bot` record without its mirror row (no route leaves this state behind - `0099_telegram_bot`
+  creates the mirror with the kind, and every write of the kind writes its row in the same transaction -; the test
+  removes the row directly, as a defensive path): a repeat of its bytes is `400 request_invalid` (`stored_bot` finds
+  no `bot_id`), and the next version writes the mirror row again.
 - No token in exception texts (ADR-706 section 2: never in an error text or a log line): every refusal the Telegram
   code raises on the real path - `bot_in_use` of a write naming a claimed bot, `bot_in_use` of a second claim with the
   database's unique violation as its context, a repeat under another bot, a missing `bot_id`, a device write naming

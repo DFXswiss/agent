@@ -58,9 +58,10 @@ function Outcome({
         {t('telegram-bot.link.done')}
       </p>
     );
+  // the expired code says what the countdown said at its end (`CodeExpiry`'s text of the area `countdown`)
   const text =
     progress.code === 'timeout'
-      ? t('telegram-bot.link.expired')
+      ? t('countdown.code.expired')
       : t('telegram-bot.link.failed', { reason: reason(progress.code) });
   return (
     <p role="alert" data-testid={`${ID}.failed`} data-code={progress.code}>

@@ -2283,8 +2283,8 @@ and loaded lazily inside the page's `ChunkBoundary`:
   orchestrator and links to the page "Orchestrator". It shows the code, the deep link `https://t.me/<bot>?start=<code>`
   (without a username: to send the code by hand) and the expiry the hub keeps for the request (`expires_at` of the
   request, once read). The request ends only when the code matches or it expires (the device counts wrong codes per
-  Telegram sender); its answer says whether the account was linked, the code expired, or another failure with its
-  reason.
+  Telegram sender); its answer says whether the account was linked, the code expired (the countdown's own text
+  `countdown.code.expired`, §12.3), or another failure with its reason.
 - **Linked accounts.** Each with its Telegram user ID and when it was linked (from the opened record); "Remove" writes
   the record's next version without it (nothing when the stored record no longer names it; not while the section
   reads the record again). At most 10 accounts; then "Link a Telegram account" is not offered.

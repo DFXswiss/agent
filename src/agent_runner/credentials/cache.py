@@ -26,8 +26,14 @@ duration of one use (`opened`) and is never written, logged or put into an answe
   or write that failed with `hub_unreachable` is sent again after each delay: the write with the **same** record bytes,
   which the hub answers with the stored version when the lost attempt had arrived, so a lost answer never stores a
   second version. Answers that do not verify and refusals are not repeated.
+- `replace(context, owner, kind, record, cached_id)`: a record the caller verified (`verify_record`) under another ID
+  than the cached one takes its place in one transaction, only while the cached row, read `FOR UPDATE`, still holds the
+  record `cached_id` (compare-and-swap on the cached ID); False and nothing changed otherwise (the Telegram bridge's
+  `_replaced`, ADR-706: a disconnect and a new connection whose `404` this device missed).
 
-The cache never goes back to an older version (the upsert keeps a newer row).
+The cache never goes back to an older version of a record (the upsert keeps a newer row); the one exception is
+`replace`, where another record - another ID, also at a lower version - takes the place of the cached one, and only
+under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind)`), so the model
 gateways (RUN-12) can withdraw a deleted credential from running sessions (05 section 2.6). Before the cached record

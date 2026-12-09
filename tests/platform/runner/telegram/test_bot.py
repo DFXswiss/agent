@@ -5,14 +5,18 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_hub.agents.store import PAIRING_SECONDS
 from agent_hub.http.readlog import READ_WINDOW_SECONDS
+from agent_hub.requests import store as hub_requests
 from agent_hub.telegram import store as hub_store
 from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.requests import service
 from agent_runner.telegram import bot, forms
 
 from ..credentials.kit import ALICE
@@ -125,6 +129,14 @@ def test_the_counter_window_is_the_hub_audit_window_of_repeats() -> None:
     `forms.COUNTER_WINDOW_S`. Two jobs, one length: a stranger who writes to the bot changes the hub's audit at most
     once per window that long (the `telegram.status` rows themselves are never folded: each carries other counters)."""
     assert forms.COUNTER_WINDOW_S == READ_WINDOW_SECONDS
+
+
+def test_the_link_window_is_the_hub_pairing_window() -> None:
+    """ADR-706 section 3: a `telegram.link` request lives the hub's existing window of a one-time code a person carries
+    elsewhere, `agent_hub.agents.store.PAIRING_SECONDS`, in the hub (`TTL_BY_KIND`) and in the runner, which imports no
+    hub code (`agent_runner.requests.service.EXPIRY_BY_KIND`)."""
+    assert hub_requests.TTL_BY_KIND[forms.LINK_KIND] == timedelta(seconds=PAIRING_SECONDS)
+    assert service.EXPIRY_BY_KIND[forms.LINK_KIND] == PAIRING_SECONDS
 
 
 DEVIATION = (

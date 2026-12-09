@@ -59,6 +59,7 @@ from agent_platform.credentials import (
     valid_telegram_bot,
 )
 from agent_platform.errors import PlatformError
+from agent_platform.subscriptions import _count
 from agent_runner.crypto.agent import crockford32
 from agent_runner.crypto.encoding import format_time
 from agent_runner.telegram.forms import BOT_KIND, LINK_KIND, STATES, code_hash
@@ -146,10 +147,6 @@ def shown(
     }
 
 
-def _count(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-
-
 def hub_state(account: Account) -> dict[str, Any] | None:
     """`GET /v1/me/telegram` as the hub keeps it; `hub_refused` (`response_invalid`) for another shape."""
     answer = account.call("GET", "/v1/me/telegram")
@@ -207,7 +204,10 @@ def _connect_once(account: Account, fields: dict[str, Any], bot_id: int) -> dict
         return CHANGED if current != base else None
 
     body = {**fields, "accounts": kept_accounts(base, bot_id)}
-    return put_record(account, KIND, body, same_base, lambda: {"bot_id": bot_id})
+    try:
+        return put_record(account, KIND, body, same_base, lambda: {"bot_id": bot_id})
+    finally:
+        body.clear()  # the token leaves the body with the write, as `credentials set-kas` clears its body
 
 
 def connect(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -228,6 +228,8 @@ def connect(account: Account, args: Any, context: Context) -> dict[str, Any]:
                 return {**stored, "bot_id": bot_id, "bot_username": username, "notice": NOTICE}
     except PlatformError as error:
         raise _refused_bot(error) from None
+    finally:
+        fields.clear()  # the token leaves the command's fields with the write, whatever its outcome
     raise PlatformError("hub_refused", hub_error="version_conflict")
 
 

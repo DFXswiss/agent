@@ -224,14 +224,15 @@ async def _with_record(context: Any, owner: str, poll: store.Poll, found: Bot, c
 async def _checked_bot(
     context: Any, owner: str, found: Bot, client: TelegramClient, *, backoff: Backoff, checked: dict[str, int]
 ) -> float | None:
-    """`getMe` once per record version (module docstring): the wait when it failed or named another bot, else None."""
+    """`getMe` once per record version (module docstring): the wait when it failed or named another bot - also a
+    user account, whose token is no bot's (`is_bot` false) -, else None."""
     if checked.get(owner) == found.version:
         return None
     try:
         me = await client.get_me()
     except TelegramError as error:
         return await _failed(context, owner, error, backoff)
-    if me.id != found.bot_id:
+    if me.id != found.bot_id or not me.is_bot:
         inbound.log_line(context, f"bot_mismatch owner={owner}")
         await _set_state(context, owner, "mismatch")
         return IDLE_S
@@ -578,9 +579,9 @@ async def _replaced(context: Any, owner: str) -> str:
 
     `REPLACED` once the hub's record is cached; `KEPT` when it cannot replace the cached one - the same record, or a
     record that does not verify; `LATER` (logged) when the step cannot be taken now - no sync runtime, nothing cached,
-    a refusal of the hub or the network, or a cached record another path moved on after it was read here (`replace`
-    changes only the record compared, so a newer version stored meanwhile is never rolled back) -, the cached record
-    untouched, so the next refused status tries again."""
+    a refusal of the hub or the network, or a cached row that no longer holds the record ID compared here (`replace`
+    compares only that ID: another path stored another record meanwhile, for example a newer version of the hub's
+    one) -, the cached record untouched, so the next refused status tries again."""
     sync = runtime(context)
     async with session(context.pool) as conn:
         found = await cache.cached(conn, owner, bot.KIND)

@@ -108,8 +108,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes - not the 15 minutes of `TTL`
   (`device_request_seconds`), which every kind without an entry of its own in `TTL_BY_KIND` uses and which is how long
   a device may take to answer: this request's
-  lifetime is also the validity of a bearer code that travels in clear in a deep link and through Telegram, so it is
-  kept as short as a person needs to open the link (`TTL_BY_KIND`, the runner's `EXPIRY_BY_KIND`) -, one open request per user; the
+  lifetime is also the validity of a bearer code that travels in clear in a deep link and through Telegram, so it
+  reuses the hub's existing window of a one-time code a person carries to another place, the pairing window
+  `agent_hub.agents.store.PAIRING_SECONDS` (`TTL_BY_KIND`; the runner's `EXPIRY_BY_KIND`, which a test keeps equal)
+  -, one open request per user; the
   hosted orchestrator's agent never reaches the route (§7): `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
   the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10), sealed to that device (`04-crypto.md` §4.5) with
   `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser or the agent tool
@@ -292,7 +294,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   (§5); a `sendMessage` answered with the wrong form (`invalid`) or `409` waits with the same backoff and fails the
   message for that chat at its eighth attempt (`MAX_ATTEMPTS`), without a gap text – that chat never gets it, the web
   conversation is the record; a `getMe`
-  answer whose ID is not `bot_id` – state `mismatch`. A state the runner learned with a former record's token (a `401`
+  answer whose ID is not `bot_id`, or that names no bot (`is_bot` false: the token of a user account) – state
+  `mismatch`. A state the runner learned with a former record's token (a `401`
   the mirror got with it) is never written to the row of a newer record.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
   /v1/device/telegram/{owner}` `{session_id, state, refused, blocked, record_id, record_version}` (with every state the
@@ -302,7 +305,11 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   token - a device learns versions only from the hub, so a higher one is a former record whose ID was written again;
   on that refusal the device fetches the record, so a link write it never learned of - every answer lost, a
   cancellation or a crash after the hub stored it; the hub sends the writing device no change notice - is caught up
-  and checked with `getMe` at the next pass; with `ok` also the `bot_id` its `getMe` confirmed; the device sends higher counters alone at most once per
+  and checked with `getMe` at the next pass; a hub record of another ID at a lower version (a disconnect and a new
+  connection whose `404` the device missed), which the cache's version guard refuses, replaces the cached record
+  only while the cached row still holds the record the device compared (compare-and-swap on the cached ID, so a
+  newer version stored meanwhile is never rolled back; outcomes `REPLACED`, `KEPT`, `LATER`, of which only a refusal
+  that persists - `KEPT` - is remembered for the row and not tried again, `LATER` at the next refused status); with `ok` also the `bot_id` its `getMe` confirmed; the device sends higher counters alone at most once per
   `COUNTER_WINDOW_S` and holds them in between - every status, also the one before each poll, carries the counters last
   reported, and a new state, lower counters, a row not served and the first report after a start send them at once) –
   only for the newest main session of the

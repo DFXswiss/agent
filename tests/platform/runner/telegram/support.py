@@ -99,6 +99,8 @@ class FakeBot:
     """Per method, answers in order instead of the normal one; `"unreachable"` breaks the connection, `"timeout"` lets
     the request time out, `NORMAL` is the normal answer."""
     me_id: int | None = None
+    me_is_bot: bool = True
+    """`is_bot` of `getMe`: false for the token of a user account rather than a bot's."""
     renumbered: bool = False
     """Telegram numbered the pending updates afresh (no update for a week: the next ID is chosen at random, also below
     the IDs before): an offset beyond the new numbering (above every pending update and the one after the highest)
@@ -137,7 +139,7 @@ class Telegram:
             return answer
         if method == "getMe":
             me = found.bot_id if found.me_id is None else found.me_id
-            return ok({"id": me, "is_bot": True, "username": "fake_test_bot"})
+            return ok({"id": me, "is_bot": found.me_is_bot, "username": "fake_test_bot"})
         if method == "getUpdates":
             offset = params.get("offset")
             found.offsets.append(offset)

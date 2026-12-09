@@ -3849,10 +3849,19 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    checked) ends `served` without retiring the owner and fetches the record at once (`cache.fetch`, a failure logged):
    the hub sends the writing device no change notice of its own write, so a link write the device never learned of
    (every answer lost, a cancellation or a crash after the hub stored it) is caught up this way; the next pass checks
-   the newer version with `getMe` before it reports `ok` again. When the bridge stops serving an owner (`Bridge.stop`) it
-   forgets the version `getMe` confirmed in memory, the mark of the report after a start and the time the hub last took
-   higher counters (`_counted`), so a later start checks the token with `getMe` again, reports once at its first pass
-   and holds no higher counters for a window of the former service. A mirror pass that runs through resets the
+   the newer version with `getMe` before it reports `ok` again (`getMe` must name the record's `bot_id` and a bot,
+   `is_bot`; otherwise `mismatch`). A hub record of another ID at a lower version - a disconnect and a new connection
+   whose `404` this device missed -, which the cache's version guard refuses, replaces the cached record
+   (`_replaced`): read once, verified like every record and put in place with `cache.replace` only while the cached
+   row still holds the record compared (compare-and-swap on the cached ID); its outcome is `REPLACED`, `KEPT` (the same
+   record, or one that does not verify) or `LATER` (no sync runtime, nothing cached, a refusal of the hub or the
+   network, or a cached record another path moved on meanwhile, which is never rolled back). A fetch the cache refuses
+   and a `KEPT` are remembered for the row's record and version (`_refused_fetches`) and not tried again while the row
+   names them, so a refusal that persists is audited once; `LATER` is tried again at the next refused status. When the
+   bridge stops serving an owner (`Bridge.stop`) it forgets the version `getMe` confirmed in memory, the mark of the
+   report after a start, the time the hub last took higher counters (`_counted`) and the remembered refused fetch
+   (`_refused_fetches`), so a later start checks the token with `getMe` again, reports once at its first pass, holds
+   no higher counters for a window of the former service and fetches once more. A mirror pass that runs through resets the
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
