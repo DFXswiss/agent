@@ -1785,7 +1785,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Requests dieses Repositories; seit 2026-12-08
   [ADR-823](adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) (Anordnung des Owners): die aufwendigen
   Prüfungen starten mit dem Label `CI` (gesetzt, sobald das mängelfreie Review 1 vorliegt) oder mit „Ready for review“,
-  ein angehaltener Lauf überspringt sie statt sie fehlschlagen zu lassen, Lint und Typprüfung laufen bei jedem Push.
+  ein angehaltener Lauf überspringt sie statt sie fehlschlagen zu lassen, Lint und Typprüfung laufen bei jedem Push;
+  seit 2026-12-09 [ADR-854](adr/854-only-lean-checks-run-automatically.md) (Anordnung des Owners, sinngemäss: nur
+  schlanke Tests automatisch, jeder automatische Lauf unter zehn Minuten, aufwendige Tests nur auf ausdrückliche
+  Anforderung): automatisch laufen nur `platform-static` und `platform-web`; `test`, `platform-runner` und
+  `platform-web-e2e` laufen nur mit dem Label `CI` oder von Hand, nie bei einem Push auf einen Branch, nie nach
+  Zeitplan, und die Release-Pull-Requests dieses Repositories auf GitHub erst mit dem Label `CI` („Ready for review“
+  ist bei ihnen keine Anforderung, sie müssen zum Mergen ohnehin bereit sein).
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer

@@ -14,8 +14,9 @@ reviewed with the unification; they may change but not disappear. The CI files t
 of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the legacy files the owner ordered changed
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
 ADR-657), the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
-(`ORDERED_IMPORT_FILES`), and `REVIEW.md`, where the owner's general rules become review defects (`ORDERED_RULE_FILES`,
-for example E-62, E-66 and E-70).
+(`ORDERED_IMPORT_FILES`), the legacy files whose statements about when CI runs the order of 9 December changed
+(`ORDERED_LEAN_CI_FILES`, ADR-854), and `REVIEW.md`, where the owner's general rules become review defects
+(`ORDERED_RULE_FILES`, for example E-62, E-66 and E-70).
 """
 
 from __future__ import annotations
@@ -188,6 +189,9 @@ GUARDED_WORKFLOWS = {
 }
 ORDERED_RELEASE_WORKFLOWS = frozenset({RELEASE_PR_WORKFLOW})
 ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
+# The legacy files whose statements about when CI runs the owner's order of 9 December changed (ADR-854: only lean
+# checks run automatically, the heavy suites only on request, no suite on a push to a branch). These may change as well.
+ORDERED_LEAN_CI_FILES = frozenset({"PASSKEY-PROTOCOL.md"})
 # The review rules of the repository: every general rule of the owner that makes its break a review defect is written
 # there (KONZEPT E-62, E-66, E-70: "`CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund").
 ORDERED_RULE_FILES = frozenset({"REVIEW.md"})
@@ -405,7 +409,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
         if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
-            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES
+            ORDERED_IMPORT_FILES | ORDERED_LEAN_CI_FILES | ORDERED_RULE_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

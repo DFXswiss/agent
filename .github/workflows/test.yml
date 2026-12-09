@@ -7,16 +7,19 @@
 # the label); otherwise the shards, `timing` and the required job `pytest` are skipped - not started, so never failed or
 # cancelled by the hold - and platform-review-hold re-runs the held run once the trigger is met. A skipped `pytest` is
 # never green (.github/pr-guard.json requires it).
+# ADR-854: this is a heavy suite and runs only on request. A pull request, also a release pull request, starts it with
+# the label `CI` (or ready for review, or its Review 1 comment, which sets the label); a branch starts it by hand
+# (`gh workflow run test.yml --ref <branch>`, or Actions -> test -> Run workflow). A push to develop, staging or main
+# starts nothing: the suite of a merge ran on its pull request.
 # A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head or
-# a release pull request, which run here as before) is held until that status is `success`, whatever its label; then
+# a release pull request, which run here) is held until that status is `success`, whatever its label; then
 # the job `review 1` answers `delegated`, the shards and `timing` are skipped and `pytest` passes without them, since
 # the platform ran the same suite.
 name: test
 
 on:
   pull_request:
-  push:
-    branches: [develop, staging, main]
+  workflow_dispatch:
 
 # actions, pull-requests, issues and statuses: the job `review 1` reads whether the release workflow is active, the pull
 # request, its comments and the head's commit statuses (ADR-817)
@@ -27,8 +30,7 @@ permissions:
   issues: read
   statuses: read
 
-# one group per pull request (a push: per branch): a newer head cancels the run of the older one, also on develop,
-# staging and main, where only the newest state counts
+# one group per pull request (a manual run: per branch): a newer head cancels the run of the older one
 concurrency:
   group: test-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -38,7 +40,7 @@ jobs:
   # only when the pull request touches a file outside the platform areas of ADR-001 (the prefixes of
   # tests/platform/test_legacy_untouched.py), since only those can change its result, scripts/pytest_shard.py, which
   # its shards load, the files of the platform areas it loads (tests/platform/conftest.py and its imports
-  # tests/platform/threadcheck.py and agent_runner.bulkio), or a workflow file. A push always runs it.
+  # tests/platform/threadcheck.py and agent_runner.bulkio), or a workflow file. A manual run always runs it.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -85,7 +87,7 @@ jobs:
   review-1:
     # ADR-823: the decision runs from the sources of the default branch, never from the pull request, and answers the
     # output `released`; the step `review 1` runs only in a released run, so platform-review-hold finds a held run by
-    # its skipped step. A push to develop, staging or main is released without a decision.
+    # its skipped step. A manual run (workflow_dispatch, ADR-854) is released without a decision.
     name: review 1
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -251,7 +253,7 @@ jobs:
     # the check the pull-request lifecycle requires (.github/pr-guard.json): every shard and the coverage floor
     # a pull request that changes no file of the legacy side passes without the suite (scope above); a held run skips
     # it (ADR-823), and a skipped required check is never green; when the job `review 1` could not decide, it runs and
-    # fails; a run a newer head or push cancelled starts no job here, so it takes no runner and leaves no failed check
+    # fails; a run a newer head or manual run cancelled starts no job here, so it takes no runner and leaves no failed check
     needs: [review-1, scope, shard, timing]
     if: ${{ !cancelled() && needs.review-1.outputs.released != 'false' }}
     runs-on: ubuntu-latest

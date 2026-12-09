@@ -1667,7 +1667,9 @@ A change of the steps changes the file in the same pull request.
   `pytest.importorskip("playwright.sync_api")`, so that collection in a run without the `e2e`
   extra skips the module instead of failing. With `AGENT_CORE_E2E_REQUIRED=1` a missing Chromium
   also fails the run instead of skipping it.
-- The job runs on every pull request and every push to `develop` and `main`, like `pytest`.
+- The job runs like `pytest`: on a pull request once its heavy CI starts (the label `CI`, ready for review or the
+  defect-free Review 1 comment, ADR-823), and on a manual run (`workflow_dispatch`, ADR-854); no push to a branch
+  starts it.
 
 ## 15. Dependencies and configuration
 
