@@ -541,23 +541,24 @@ def test_without_a_bound_configuration_nothing_is_decided_again(keys: Keys, capl
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session, _order = _placed(keys)
     settings.unbind()
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        assert access.redecide(connection, [record], _now(keys), trigger=access.READING, effects=None) == []
-        assert access.redecide(connection, [], _now(keys), trigger=access.READING, effects=None) == []
+
+    def again(*keys_: str, waiting: bool = False) -> list[UUID]:
+        """Decide again for the sessions on some accesses, as the handlers of the facts do after their push."""
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            sessions = limits.sessions_on(connection, keys_, waiting=waiting)
+            return access.decide_again(connection, sessions, _now(keys), trigger=access.READING, effects=None)
+
+    assert again(record) == []
+    assert again() == []
     assert f"access.undecided session={session} trigger=reading reason=unbound" in caplog.text
     settings.bind(keys.hub.config)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        assert access.redecide(connection, [record], _now(keys), trigger=access.READING, effects=None) == [
-            UUID(session)
-        ]
-        assert (
-            access.redecide(connection, [record], _now(keys), trigger=access.READING, effects=None, waiting=True) == []
-        )
+    assert again(record) == [UUID(session)]
+    assert again(record, waiting=True) == []
+    with keys.hub.pool.connection() as connection:
         assert limits.active(connection, [], _now(keys)) == {}
     # a session that ended is no longer asked
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        assert access.redecide(connection, [record], _now(keys), trigger=access.READING, effects=None) == []
+    assert again(record) == []
 
 
 def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

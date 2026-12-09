@@ -8,22 +8,26 @@ with every candidate to the log (`hub.access_decision`, never deleted, E-66) and
 placement of a main session (`agent_hub.sessions.lifecycle.place`) and the creation of a child session
 (`agent_hub.operations.children.create_child`) -, with what `agent_hub.scheduler.settings` bound.
 
-**Built so far (ADR-818 section 14, steps 1 to 4).** The runner of a device that announced the feature
-`model.access_order` carries the order out (`orders`: `sessions[].access` of `GET /v1/device/state` and `child_access`
-of the registration answer of `subagent.request`, ADR-818 section 5) and chooses nothing itself; an order made for
-such a device is recorded as applied (`applied` true) and is a placement that counts for the later choices. An order
-for a runner without the feature is recorded as not applied: that runner still chooses itself, among rows the one
-rule bounds, and its order counts for no later choice (ADR-818 section 7). When a device announces the feature for
-the first time the hub decides again for its live sessions (`adopt`). The hub keeps the limits of the accesses itself
-(`agent_hub.models.limits`, `hub.access_limit`) from what the runners observe, and every reader - this decision, "My
-subscriptions" and the model picker - reads them through the same functions (`quotas.further_usage`,
-`quotas.own_release`, `quotas.operator_files`); a token file also keeps the state its device reports until the
-runner's own marks are removed (step 5). `redecide` decides again for the sessions on an access when an observation
-limits it or a reading shows it used up, `refused` for the session whose runner refused its order
-(`agent_hub.models.outbox`): such a session keeps its subscription while that stays eligible and gets a new order
-only when its access must change; a new order is announced to its device with the hint `reconcile {}`. The model of a
-child session is the model its `subagent.request` asked for (`hub.session.requested_model`, a required model), else
-the task's or the owner's. The budget of the organization's DFX access is still refused by the runner.
+**The runner carries the order out** (ADR-818 sections 5 and 7; all six steps of section 14 are built). The runner
+of a device that announced the feature `model.access_order` gets the order (`orders`: `sessions[].access` of
+`GET /v1/device/state` and `child_access` of the registration answer of `subagent.request`) and chooses nothing
+itself - it holds no walk, no ranking and no marks any more; an order made for such a device is recorded as applied
+(`applied` true) and is a placement that counts for the later choices. An order for a runner from before this
+decision, which does not announce the feature, is recorded as not applied: that runner still chooses itself, among
+rows the one rule bounds, and its order counts for no later choice. When a device announces the feature for the
+first time the hub decides again for its live sessions (`adopt`), and each keeps the access it actually runs on
+(`_running`). The hub keeps the limits of the accesses itself (`agent_hub.models.limits`, `hub.access_limit`) from
+what the runners observe, and every reader - this decision, "My subscriptions" and the model picker - reads them
+through the same functions (`quotas.further_usage`, `quotas.own_release`, `quotas.operator_files`); a token file
+also keeps the limit state a runner from before this decision still reports in its snapshot (a current runner
+reports `usable` or `ignored` only). `decide_again` decides again for the sessions on an access when an observation
+limits it or a reading shows it used up, and for the session whose runner refused its order - after the commit of
+the outbox push that reported the fact, in a transaction of its own (`agent_hub.models.outbox`,
+`agent_hub.models.occasions.reported`): such a session keeps its subscription while that stays eligible and gets a
+new order only when its access must change; a new order is announced to its device with the hint `reconcile {}`.
+The model of a child session is the model its `subagent.request` asked for (`hub.session.requested_model`, a
+required model), else the task's or the owner's. The budget of the organization's DFX access is still refused by the
+runner.
 
 **Moves, waits and pauses are decided here** (ADR-818 section 6, step 4). The further occasions of a decision made
 again are the hub's own writes and its periodic job (`agent_hub.models.occasions`). A running session keeps the
@@ -1039,6 +1043,38 @@ def changes(connection: Connection, session_id: UUID | str, now: datetime, verif
 
 
 RUNS = "SELECT model_access, COALESCE(first_working_at, created_at) FROM hub.session WHERE id = %s"
+USED = (
+    "SELECT input_tokens + output_tokens + cache_read_tokens + cache_write_tokens, updated_at"
+    " FROM hub.usage_counter WHERE session_id = %s"
+)
+"""The tokens of a session as `agent_hub.subscriptions.sessions` counts them, and when the hub received its latest
+`usage` item."""
+
+
+def _latest(connection: Connection, session: UUID) -> dict[str, Any] | None:
+    """The subscription record that served the latest request of a session on a subscription (`current` of
+    `agent_hub.subscriptions.sessions`), None when no record did - or when the hub cannot tell that it was the
+    latest one. Only a request on a record writes a row of `hub.subscription_usage`; a request on a token file
+    writes none. So the newest record that served the session is what it runs on only
+
+    - while every token of the session is on a record (`unattributed_tokens` 0: it never ran on anything else), or
+    - while the session's latest usage is not later than that record's last use (`last_at`, the end of its
+      five-minute slot): no later request went by without a record.
+
+    Otherwise the session ran on a record first and on a token file since - a runner that chose itself moved it -,
+    and the record is not what it runs on. The second rule is exact to the five-minute slot, and it compares the
+    time the hub received the latest `usage` item, which may be later than its request: a session that had tokens
+    without a record before and whose latest report crossed the end of the slot is not trusted either. Then nothing
+    is kept, as for every session the hub cannot tell of (ADR-818 section 7)."""
+    used = connection.execute(USED, (session,)).fetchone()
+    tokens, latest = (0, None) if used is None else used
+    found = served_one(connection, session, ("subscription", int(tokens), False))
+    current: dict[str, Any] | None = found["current"]
+    if current is None or found["unattributed_tokens"] == 0:
+        return current
+    assert latest is not None  # tokens without a record: the session has its row of usage
+    # the newest record is the first of `served`, and `current` is that one
+    return current if latest <= parse_time(found["served"][0]["last_at"]) else None
 
 
 def _running(
@@ -1047,10 +1083,10 @@ def _running(
     """What a session of a runner that chose its access itself actually runs on, in the form of a current order
     `(kind, source, key, wait, applied)` that a runner carried out, and since when; `(None, None)` when the hub cannot
     tell. The kind is the session's reported `model_access`; on a subscription the record that served its latest
-    request says which one (`agent_hub.subscriptions.sessions`: the owner's own, or a further subscription). A
-    session on a subscription that no record served runs on a token file of its device, which its runner names
-    nowhere: then the hub's own earlier order is the best it knows when that names a file, and otherwise nothing is
-    kept. Never the hub's order alone: the old runner did not carry it out (ADR-818 section 7)."""
+    request says which one (`_latest`: the owner's own, or a further subscription). A session on a subscription whose
+    latest request no record served runs on a token file of its device, which its runner names nowhere: then the
+    hub's own earlier order is the best it knows when that names a file, and otherwise nothing is kept. Never the
+    hub's order alone: the old runner did not carry it out (ADR-818 section 7)."""
     row = connection.execute(RUNS, (facts.session,)).fetchone()
     assert row is not None  # `facts_of` found the session
     kind, since = row
@@ -1058,7 +1094,7 @@ def _running(
         return None, None
     if kind != "subscription":
         return (kind, OWN if kind == "api_key" else None, None, None, True), since
-    served = served_one(connection, facts.session, (kind, 0, False))["current"]
+    served = _latest(connection, facts.session)
     if served is not None:
         own = bool(served["primary"])
         return (kind, OWN if own else SHARED, None if own else served["subscription_id"], None, True), since
@@ -1199,40 +1235,6 @@ def decide_again(
             verified=verified,
         )
     return asked
-
-
-def redecide(
-    connection: Connection,
-    keys: Iterable[str],
-    now: datetime,
-    *,
-    trigger: str,
-    effects: Effects | None,
-    waiting: bool = False,
-    notices: list[Notification] | None = None,
-) -> list[UUID]:
-    """Decide again for the live sessions whose order a runner carried out names one of the accesses `keys` (with
-    `waiting` only for those that wait on it), because a fact about that access changed (ADR-818 section 6: an
-    observation, a reading); the sessions asked (`decide_again`)."""
-    sessions = limits.sessions_on(connection, keys, waiting=waiting)
-    return decide_again(connection, sessions, now, trigger=trigger, effects=effects, notices=notices)
-
-
-def refused(
-    connection: Connection,
-    refusal: limits.Refused,
-    now: datetime,
-    *,
-    effects: Effects,
-    notices: list[Notification] | None = None,
-) -> bool:
-    """The runner's own check refused an access order (`access_refused`, ADR-818 section 5): the hub keeps the
-    refusal (`limits.refuse`) and decides again for that session at once, without the refused access. False for an
-    order the hub never made."""
-    if not limits.refuse(connection, refusal, now):
-        return False
-    decide_again(connection, [refusal.session], now, trigger=REFUSAL, effects=effects, notices=notices)
-    return True
 
 
 UNADOPTED = (

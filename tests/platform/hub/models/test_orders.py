@@ -370,6 +370,63 @@ def test_an_adopted_session_keeps_what_its_runner_put_it_on_not_the_guess_of_the
     assert _decide(keys, later, _now(keys), applied=True) == Order("subscription", SHARED, second)
 
 
+def _used(keys: Keys, session: str, tokens: int, received: datetime) -> None:
+    """The session's usage as its `usage` items left it (`hub.usage_counter`): its tokens, and when the hub received
+    the latest item."""
+    keys.execute(
+        "INSERT INTO hub.usage_counter (session_id, input_tokens, cost_basis, updated_at)"
+        " VALUES (%s, %s, 'provider', %s)",
+        session,
+        tokens,
+        received,
+    )
+
+
+def test_a_session_its_runner_moved_from_a_record_to_a_token_file_is_not_adopted_onto_the_record(keys: Keys) -> None:
+    """ADR-818 section 7: only a request on a record leaves a row that names its subscription - a request on a token
+    file leaves none. A session a runner that chose itself moved from a record to a token file still has the record
+    as the newest one that served it; the hub adopts it onto that record only while no later request went by without
+    a record."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+    record = _measured(keys, writer, 20)  # 80 free
+    _files(keys, device, _file("max-01", 10), _file("max-02", 30))  # 90 and 70 free: a new choice takes `max-01`
+    later = _now(keys) + timedelta(minutes=10)  # after the five-minute slot of the record's use
+
+    def session(tokens: int, received: datetime, guess: str | None = None) -> str:
+        """A session the record served once (15 tokens), with all its tokens and the time of its latest usage; the
+        hub's own order for it, which no runner carried out, names the token file `guess`."""
+        found = _session(keys, device)
+        _served(keys, found, record, writer)
+        _used(keys, found, tokens, received)
+        if guess is not None:
+            keys.execute(
+                "INSERT INTO hub.session_access (session_id, seq, kind, source, key, cause, applied, decided_at)"
+                " VALUES (%s, 1, 'subscription', 'file', %s, '{}', false, %s)",
+                found,
+                guess,
+                _now(keys),
+            )
+        return found
+
+    # moved to a token file: tokens without a record, the latest usage after the record's last use
+    moved = session(40, later, guess="operator:max-02")
+    lost = session(40, later)
+    # tokens without a record, but none after the record's last use: the session moved from a file to the record
+    back = session(40, _now(keys))
+    # every token on the record: it never ran on anything else, whenever its latest usage was received
+    only = session(15, later)
+    assert _connect(keys, device, MODEL_ACCESS_ORDER) is not None
+    # not the record: the file the hub guessed is the best it knows, and without such a guess nothing is kept - the
+    # session gets a new choice
+    assert _current(keys, moved)[1:4] == ("subscription", "file", "operator:max-02")
+    assert _current(keys, lost)[1:4] == ("subscription", "file", "operator:max-01")
+    # the record is what these two run on: they keep it, also while a token file has more free quota
+    assert _current(keys, back)[1:4] == ("subscription", SHARED, record)
+    assert _current(keys, only)[1:4] == ("subscription", SHARED, record)
+
+
 def test_what_an_adopted_session_runs_on_is_read_from_what_its_runner_reported(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
@@ -563,18 +620,19 @@ def test_only_the_content_of_a_refusal_refuses_it(keys: Keys, monkeypatch: pytes
     assert _refusals(keys, record) == []
     assert [row["item_kind"] for row in keys.bill.meter.outbox.rejected_audit()] == ["access_refused"] * 9
 
-    # before the configuration is bound the refusal is kept and nothing is decided: the next occasion decides
+    # in a hub process that bound no configuration yet (it placed no session) the refusal is kept and decided as
+    # well: the decision after the push binds what it needs
     settings.unbind()
     assert _refuse(keys, session, "missing") == ("ok", None)
     assert [row[0] for row in _refusals(keys, record)] == ["missing"]
-    assert _current(keys, session)[0] == 1
-    settings.bind(keys.hub.config)
+    assert _current(keys, session)[:2] == (2, None)  # the only subscription is refused on the device: no access
+    assert _log(keys, session)[-1][1] == "refusal"
 
     # an error of the hub itself fails the push: the item is not acknowledged, the runner sends it again
     def broken(*_args: object, **_options: object) -> bool:
         raise RuntimeError("the hub's own state")
 
-    monkeypatch.setattr(access, "refused", broken)
+    monkeypatch.setattr(limits, "refuse", broken)
     failed = keys.bill.meter.push("access_refused", {**body, "reason": "missing"}, keys.device)
     assert failed.status_code == 503
     monkeypatch.undo()

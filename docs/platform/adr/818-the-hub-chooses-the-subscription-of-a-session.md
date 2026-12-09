@@ -355,7 +355,8 @@ Each is applied in its simplest reading until the owner decides otherwise.
    reader: the decision, "My subscriptions" (list, summary, the samples of the course) and the model picker read the
    central limits through the same functions (`quotas.further_usage`, `own_release`, `operator_files`). A token file
    also keeps the state its device reports until the runner's own marks are removed (step 5). The hub decides again
-   (`access.redecide`) for the live sessions whose order a runner carried out when an observation limits their access
+   (`access.decide_again`; after the commit of the outbox push, in a transaction of its own that locks the task
+   rows before the lock of the audit chain, `occasions.reported`) for the live sessions whose order a runner carried out when an observation limits their access
    and when a reading shows it used up or ends a limit, and for the sessions that wait on an access at every reading
    of it; the new order is recorded and stays not applied until step 3. The other occasions of section 6 (a release
    that changes, a setting, a consent, a credential, the periodic job) and `reconcile` come with steps 3 and 4. The
@@ -372,7 +373,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    `hub.session.requested_model`, a required model); the outbox item `access_refused {session_id, seq, reason}`
    makes a limit `runner_refused` for the access on that device for 300 s - for a record only while its version is
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
-   `platform:<device>` - and an immediate re-decision for that session (`access.refused`, trigger `refusal`); every
+   `platform:<device>` - and an immediate re-decision for that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`. Hub migration
    `0101_access_orders`, runner migration `0078_access_refused_item`. A further subscription the hub limits before
    any reading of it shows that state on "My subscriptions" as well (`quotas.further_state`): page and decision read

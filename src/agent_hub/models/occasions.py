@@ -1,7 +1,10 @@
 """The occasions on which the hub decides the model access of live sessions again, besides what their runners report
 (KONZEPT E-69, ADR-818 section 6, step 4).
 
-An observation, a reading and a refusal reach the hub as outbox items (`agent_hub.models.outbox`). Everything else
+An observation, a reading and a refusal reach the hub as outbox items (`agent_hub.models.outbox`); their handlers
+keep the fact in the push and leave the decision to `reported(...)`, which runs after the commit of the push in a
+transaction of its own (the push holds the lock of the audit chain, as the write of a credential record below).
+Everything else
 that can change which access a session may use is a write of the hub itself, and the writer calls this module - in
 its own transaction, or, for a write that appends audit rows first (a credential record), in a transaction of its own
 after that write committed (`credential_stored`: a decision made again locks task rows, which no transaction may do
@@ -39,6 +42,7 @@ announced to its device with the hint `reconcile {}` on `effects`, and the notif
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -208,6 +212,23 @@ def credential_stored(
     except Exception as error:
         LOG.warning("access.occasion_failed owner=%s kind=%s error=%s", owner, kind, type(error).__name__)
         return []
+    effects.flush()
+    publish_rows(notices, context.pool)
+    return asked
+
+
+def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: str) -> list[UUID]:
+    """Decide again for `sessions` because their runner reported a fact about their access - an observation, a
+    reading, a refusal of its order (`agent_hub.models.outbox`); the sessions asked. Called **after** the outbox
+    push that stored the fact committed, in a transaction of its own, for the reason of `credential_stored`: the
+    push stores its events first and so holds the lock of the audit chain to its end, and a decision made again
+    locks task rows, which every other writer of a session takes before that lock. Here the task rows are locked
+    first, in a transaction that holds nothing yet. The hints and the notification rows are published after its
+    commit. `now` is the time the push was received: the limits the push kept were made with it."""
+    bound.bind(context.config)
+    effects, notices = Effects(), list[Notification]()
+    with context.pool.connection() as connection, connection.transaction():
+        asked = access.decide_again(connection, sessions, now, trigger=trigger, effects=effects, notices=notices)
     effects.flush()
     publish_rows(notices, context.pool)
     return asked

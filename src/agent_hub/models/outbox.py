@@ -7,7 +7,7 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   course of "net free" (`agent_hub.subscriptions.history.record_operator`, ADR-091 section 3c; an older snapshot
   changes no sample either). Each file the snapshot shows read is a new reading of its label (`_read`, ADR-818
   section 6): it ends the limits a newer fact ends, and the hub decides again for the sessions on a label it shows
-  used up (`agent_hub.models.access.redecide`).
+  used up ("Deciding again" below).
 - `access_observation` (ADR-818 section 6; `device:session`, else `404 not_found` / `403 forbidden`; `404 not_found`
   also for an order `seq` the hub never made for the session): what the gateway of a session observed of the access
   of that order. The hub keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
@@ -17,8 +17,8 @@ handlers claimed with `BASE_KINDS`, ADR-037).
 - `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
   own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
   runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) and decides again
-  for that session at once (`agent_hub.models.access.refused`); a new order is announced with the hint
-  `reconcile {}`, as for every order the hub changes from an outbox item of this area.
+  for that session at once ("Deciding again" below); a new order is announced with the hint `reconcile {}`, as for
+  every order the hub changes from an outbox item of this area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
   owner's own - is a new reading of its access, as a token file's (`_read`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
@@ -39,11 +39,23 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   (`agent_hub.models.dfx.record_cost`; only while the device holds a live key of the session's org). Platform devices
   are charged per request by the billing area instead. An item with output tokens is an answered request: it ends
   the open streak of `429` answers of the access the session runs on (`agent_hub.models.limits.success`).
+
+**Deciding again** (`access_observation`, `access_refused`, `quota`, `operator_quota`). The handler keeps the fact and
+its limit in the push and finds the sessions concerned (`limits.sessions_on`), but it does not decide in the push: a
+decision made again locks the task rows of those sessions, and the push may hold the lock of the audit chain already
+- from its events, which are stored first (`agent_hub.outbox.process` rule 2, `agent_hub.events.store`), or from the
+decision of an earlier item -, while every other writer of a session takes the task row first
+(`agent_hub.sessions.transitions.apply`): the two could wait for each other. The handler leaves the decision in
+`item.later`, and the route runs it after the commit of the push in a transaction of its own
+(`agent_hub.models.occasions.reported`, as `credential_stored` does for a stored record), which locks the task rows
+first, sends the hint `reconcile {}` and publishes the notification rows after its own commit. A decision that
+fails there is logged and leaves the stored fact: the next fact about the access and the periodic job
+(`occasions.review`) decide again.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -51,7 +63,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.errors import HubError
-from agent_hub.models import access, dfx, limits, quotas
+from agent_hub.models import access, dfx, limits, occasions, quotas
 from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import (
@@ -80,6 +92,18 @@ Reading = tuple[str, list[dict[str, Any]], datetime]
 """A readable reading of one access: its access key, its windows and the time it was taken."""
 
 
+def _again(item: ItemContext, trigger: str, sessions: Sequence[UUID]) -> None:
+    """Leave the decision made again for `sessions` for after the commit of the push (module docstring: "Deciding
+    again"), with the time the push was received."""
+    now = item.now
+
+    def decide(context: Any) -> None:
+        occasions.reported(context, sessions, now, trigger=trigger)
+
+    if sessions:
+        item.later.append(decide)
+
+
 def _read(item: ItemContext, readings: list[Reading]) -> None:
     """New readings of some accesses (ADR-818 section 6): each ends the limits a newer fact ends (`limits.read`: the
     block of a token file, and a streak mark once the reading shows the whole subscription used up), and the hub
@@ -92,16 +116,11 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
         ended = limits.read(item.connection, key, fetched, full=full)
         used = any(window["used_percent"] >= quotas.FULL for window in windows)
         (changed if used or ended else other).append(key)
-    for keys, waiting in ((changed, False), (other, True)):
-        access.redecide(
-            item.connection,
-            keys,
-            item.now,
-            trigger=access.READING,
-            effects=item.effects,
-            waiting=waiting,
-            notices=item.notices,
-        )
+    found = {
+        *limits.sessions_on(item.connection, changed),
+        *limits.sessions_on(item.connection, other, waiting=True),
+    }
+    _again(item, access.READING, sorted(found))
 
 
 def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
@@ -148,14 +167,7 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay
     if key is not None and set(made) - {limits.DEFERRED}:
-        access.redecide(
-            item.connection,
-            [key],
-            item.now,
-            trigger=access.OBSERVATION,
-            effects=item.effects,
-            notices=item.notices,
-        )
+        _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
 
 
 def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
@@ -163,8 +175,9 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
     docstring)."""
     org, _wg, _task, session = session_on_device(item, body.session_id)
     refusal = limits.Refused(session, body.seq, org, item.device, body.reason)
-    if not access.refused(item.connection, refusal, item.now, effects=item.effects, notices=item.notices):
+    if not limits.refuse(item.connection, refusal, item.now):
         raise HubError("not_found")
+    _again(item, access.REFUSAL, [session])
 
 
 def usage_item(item: ItemContext, body: UsageBody) -> None:
