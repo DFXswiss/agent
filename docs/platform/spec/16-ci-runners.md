@@ -45,7 +45,7 @@ not repeated here).
 | Class | Examples (by kind) | Runs in | Reason |
 |---|---|---|---|
 | Linux, portable | lint, unit and integration tests, PR hygiene checks, guards, Dockerfile lint | Linux CI VM (§7) | Needs nothing of the host |
-| Linux, build | container image builds and publishing | Linux CI VM, trust class T (§5) | Needs Docker/Buildx and short-lived registry credentials only |
+| Linux, build | container image builds and publishing | Linux CI VM, trust class T (§5) | Needs Docker/Buildx and short-lived registry credentials only. As built (ADR-865, §18.8): the VM gets no credential and only writes an OCI archive; the CI controller checks it and pushes it with the registry token it keeps; the VM is of kind `ci` in the shared pool, no layer cache |
 | macOS | iOS/macOS app builds, iOS simulator, golden (pixel) tests, script tests that need real macOS tools | macOS CI VM (§8), at most 2 per device | Needs Xcode or macOS/BSD tools |
 | Privileged | infrastructure plans and applies, tunnel token handling | Linux CI VM, class P, last (§12) | Not host-bound in principle: state and provider credentials need a place and a credential concept first (§12 stage 7; current state: [OPS]) |
 | Host-bound | deploy jobs in which a device sets itself up, drift checks of a device, reconcile/ensure jobs against one device, key generation and connector installation on a device | **No VM, no runner** – signed pull deployment: the target device fetches and verifies its update itself (D-1 (c), decided 2026-11-27; deviation open until built, [KONZEPT part D](../KONZEPT.md#d-offen)) | See 1.3 |
@@ -231,7 +231,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
 |---|---|---|---|---|---|---|
 | **U** untrusted | every job that executes code not yet on a protected branch, public or private: fork PRs, same-repository PR tests, pushes to unprotected branches | own group, only the repositories that need it | none – a requirement on the repository, not something runner group, scale set or VM pool can enforce; without the preconditions of §9.6, U jobs from the same repository are **not** secret-free | strictest (decision D-8) | read-only (image pre-warm, read-only proxy); never writes a shared cache | own; recommended only on a pool device that has passed gate U (§9.3; open, D-7, D-20); never a slot account of another class or workload kind; whether U may run at the same time as T/P on one device: D-24 |
 | **B** bot-trusted | the A38 guard, PR base hygiene checks | own group, base-branch workflows only | only the token the guard needs | runner minimum set, PyPI and setup-python downloads (or both pre-warmed in the image) | none | own |
-| **T** trusted build | image builds on protected branches; tests on pushes to and scheduled runs of a protected branch | own group, protected triggers only | builds: short-lived registry credentials, environment protection where the plan offers it; tests: none | registries, package mirrors | writable layer cache per class and repository | own |
+| **T** trusted build | image builds on protected branches; tests on pushes to and scheduled runs of a protected branch | own group, protected triggers only | builds: short-lived registry credentials, environment protection where the plan offers it; tests: none. As built for the images of DEV and STG (ADR-865, §18.8): none in the VM - the controller pushes the archive with the token it keeps | registries, package mirrors | writable layer cache per class and repository; as built (ADR-865): no cache, every build starts empty | own; as built (ADR-865): a fresh VM of kind `ci` in the shared pool (§6.6), no own group, scale set or pool |
 | **P** privileged | infrastructure plans and applies from protected branches, tunnel tokens | own group, protected workflow refs only; migrated last (§12 stage 7) | provider credentials after a credential concept (§12 stage 7) | runner minimum set plus provider APIs only | none | own |
 | **H** host | deploy, drift, reconcile on a device | required: own group, only the one repository and its protected workflow refs, no PR trigger | only what the device's own jobs need | only what the device's own jobs need | – | **no VM** (§1.3) |
 
@@ -2021,7 +2021,8 @@ their own, outside this repository.
    under the repository's fixed task. Log lines and metrics name the rule's index and closed codes, never the image,
    the tag or the token. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
    `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.
-7. **The registry token** (an open deviation of E-62 until P4, KONZEPT part D): `agent-ci --config <file> registry set
+7. **The registry token** (the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 6,
+   until P4): `agent-ci --config <file> registry set
    --host registry-1.docker.io --username <name>` as root reads the token from standard input, checks it once at the
    token service for every image of the build rules at that registry, and writes `<base>/registry/<host>.json`
    (controller, 0600, directory 0700). Only the controller reads it, only to answer a challenge; no VM, no runner, no

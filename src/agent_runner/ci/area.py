@@ -23,8 +23,10 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   `check_id`, joined by `key`) with one difference: the command is never the repository's but the platform's fixed
   command (`build.command`), its time limit the rule's `timeout_seconds`. Once the command passed, the area copies the
   OCI archive (`build.IMAGE_PATH`) out of the VM into a new file of `images` (`area.json`; owner the runner's account,
-  group the controller's, the file 0640) with at most `max_bytes` bytes - a larger one ends the build `error`
-  (`image_too_large`), a copy that fails `error` (`image_missing`), and the partial file is removed - and the final
+  group the controller's, the file 0640; created with `O_EXCL | O_NOFOLLOW` and written and hashed through that open
+  file only, since the controller's group may write the directory) with at most `max_bytes` bytes - a larger one ends
+  the build `error` (`image_too_large`), a copy that fails `error` (`image_missing`), and the partial file is removed -
+  and the final
   `result` names it: `image` = `{"name", "bytes", "sha256"}` (the file's name in `images`, its size and SHA-256). The
   build gets no credential and is never handed to another device; the controller reads and deletes the archive.
 
@@ -139,7 +141,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 
 from psycopg.rows import dict_row
 
@@ -313,22 +315,23 @@ def spec_of(value: object) -> Spec:
     return Spec(name, command, cwd, str(size), timeout)
 
 
-def _create_image(path: Path) -> None:
-    """The new, empty file of a build's archive (0640; in `images` it gets the group of the controller's account)."""
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
-    try:
-        os.fchmod(descriptor, 0o640)
-    finally:
-        os.close(descriptor)
+def _create_image(path: Path) -> BinaryIO:
+    """The new, empty file of a build's archive, open for writing and reading (0640; in `images` it gets the group of
+    the controller's account). `images` is writable by the controller's group, so the file is never opened by its name
+    again: `O_EXCL | O_NOFOLLOW` here, then the copy writes and the digest reads through this file (module docstring,
+    **build**)."""
+    handle = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640), "w+b")
+    os.fchmod(handle.fileno(), 0o640)
+    return handle
 
 
-def _digest_image(path: Path) -> tuple[int, str]:
-    """The size and SHA-256 of a build's archive, read in pieces."""
+def _digest_image(handle: BinaryIO) -> tuple[int, str]:
+    """The size and SHA-256 of a build's archive, read in pieces from its open file."""
     digest, size = hashlib.sha256(), 0
-    with path.open("rb") as handle:
-        while piece := handle.read(1024 * 1024):
-            digest.update(piece)
-            size += len(piece)
+    handle.seek(0)
+    while piece := handle.read(1024 * 1024):
+        digest.update(piece)
+        size += len(piece)
     return size, digest.hexdigest()
 
 
@@ -1030,24 +1033,29 @@ class Area:
         assert found.image_target is not None
         assert found.image_max is not None
         shell = self.workvms.deps.shell_for(vm)
+        handle: BinaryIO | None = None
         try:
-            await bulkio.run(_create_image, found.image_target)
-            copied = await shell(
-                ["sudo", "-n", "/bin/sh", "-c", COPY_SCRIPT, "sh", IMAGE_PATH],
-                stdin=None,
-                timeout=IMAGE_COPY_TIMEOUT,
-                limit=found.image_max,
-                out=found.image_target,
-            )
-        except (WorkVmError, OSError):
-            copied = None
-        if copied is None or copied.truncated or copied.returncode != 0:
-            reason = IMAGE_TOO_LARGE if copied is not None and copied.truncated else IMAGE_MISSING
-            found.end("error", reason=reason)
-            self.log(f"runner.ci image_refused check_id={found.check_id} reason={reason}")
-            return
-        size, digest = await bulkio.run(_digest_image, found.image_target)
-        found.image = {"name": found.image_target.name, "bytes": size, "sha256": digest}
+            try:
+                handle = await bulkio.run(_create_image, found.image_target)
+                copied = await shell(
+                    ["sudo", "-n", "/bin/sh", "-c", COPY_SCRIPT, "sh", IMAGE_PATH],
+                    stdin=None,
+                    timeout=IMAGE_COPY_TIMEOUT,
+                    limit=found.image_max,
+                    out=handle,  # through the open file, never by its name (`_create_image`)
+                )
+            except (WorkVmError, OSError):
+                copied = None
+            if handle is None or copied is None or copied.truncated or copied.returncode != 0:
+                reason = IMAGE_TOO_LARGE if copied is not None and copied.truncated else IMAGE_MISSING
+                found.end("error", reason=reason)
+                self.log(f"runner.ci image_refused check_id={found.check_id} reason={reason}")
+                return
+            size, digest = await bulkio.run(_digest_image, handle)
+            found.image = {"name": found.image_target.name, "bytes": size, "sha256": digest}
+        finally:
+            if handle is not None:
+                handle.close()
 
     async def _finish(self, vm: WorkVm, found: Check) -> None:
         """Keep the log, delete the VM (runs on every path, module docstring step 4); a build without its archive

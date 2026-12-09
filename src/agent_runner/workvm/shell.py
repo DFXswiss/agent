@@ -31,6 +31,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from agent_runner import bulkio, spawner
 from agent_runner.vm.lima import (
@@ -154,7 +155,7 @@ class VmShell:
         stdin: bytes | Path | None,
         timeout: float,
         limit: int,
-        out: Path | None = None,
+        out: Path | BinaryIO | None = None,
     ) -> ShellResult:
         process = await spawner.start(
             self.argv(argv),
@@ -171,7 +172,7 @@ class VmShell:
             return ShellResult(EXIT_TIMEOUT, b"", False)
 
     async def _talk(
-        self, process: asyncio.subprocess.Process, stdin: bytes | Path | None, limit: int, out: Path | None
+        self, process: asyncio.subprocess.Process, stdin: bytes | Path | None, limit: int, out: Path | BinaryIO | None
     ) -> ShellResult:
         feeder = asyncio.ensure_future(_feed(process, stdin))
         assert process.stdout is not None

@@ -250,9 +250,12 @@ def test_an_archive_that_is_no_tar_or_is_gone_is_unreadable(tmp_path: Path) -> N
 # -- the registry ------------------------------------------------------------------------------------------------
 
 
-def test_a_checked_image_is_pushed_under_the_commit_and_then_the_channel_tag(tmp_path: Path) -> None:
+@pytest.mark.parametrize("relative", [False, True])
+def test_a_checked_image_is_pushed_under_the_commit_and_then_the_channel_tag(tmp_path: Path, relative: bool) -> None:
+    """The upload's `Location` absolute on the registry's host (Docker Hub) or only its path: both are taken."""
     path, image = _archive(tmp_path)
     double = registry()
+    double.relative_location = relative
     double.blobs[(IMAGE, image.blobs[1].digest)] = b"layer one"  # the registry has one layer already
     publisher(double).publish(IMAGE, path, image, SHA, TAG)
     assert double.tags[(IMAGE, SHA)] == double.tags[(IMAGE, TAG)] == image.digest
@@ -506,7 +509,8 @@ def test_the_registry_double_answers_what_the_publisher_never_sends() -> None:
     assert client.get(f"https://{HOST}/v2/{IMAGE}/blobs/uploads/", headers=bearer).status_code == 404
     assert client.put(f"https://{HOST}/v2/{IMAGE}/blobs/uploads/abc", headers=bearer).status_code == 404
     location = client.post(f"https://{HOST}/v2/{IMAGE}/blobs/uploads/", headers=bearer).headers["location"]
-    wrong = client.put(f"https://{HOST}{location}&digest={digest(b'other')}", headers=bearer, content=b"blob")
+    assert location.startswith(f"https://{HOST}/v2/{IMAGE}/blobs/uploads/")  # absolute, as Docker Hub answers
+    wrong = client.put(f"{location}&digest={digest(b'other')}", headers=bearer, content=b"blob")
     assert wrong.status_code == 400  # DIGEST_INVALID
     answer = client.put(f"https://{HOST}/v2/{IMAGE}/manifests/x", headers={**bearer, "content-type": "text/plain"})
     assert answer.status_code == 415

@@ -67,6 +67,21 @@ def test_an_empty_stream_and_a_failed_stream(tmp_path: Path) -> None:
     bulkio.shutdown()
 
 
+def test_a_file_sink_writes_through_a_file_its_caller_opened(tmp_path: Path) -> None:
+    """A file opened by the caller (ADR-865: `O_EXCL | O_NOFOLLOW`, never by its name again) is written, left open."""
+    with (tmp_path / "own.bin").open("w+b") as handle:
+
+        async def body() -> None:
+            async with bulkio.FileSink(handle) as sink:
+                await sink.write(b"through the descriptor")
+
+        asyncio.run(body())
+        assert not handle.closed
+        handle.seek(0)
+        assert handle.read() == b"through the descriptor"
+    bulkio.shutdown()
+
+
 def test_read_chunks_scratch_dir_and_run(tmp_path: Path) -> None:
     source = tmp_path / "in.bin"
     source.write_bytes(b"0123456789")

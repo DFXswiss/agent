@@ -27,7 +27,7 @@ import shlex
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, BinaryIO, Protocol
 
 from agent_runner import spawner
 from agent_runner.errors import RunnerError
@@ -124,7 +124,7 @@ class BoxShell:
         stdin: bytes | Path | None,
         timeout: float,
         limit: int,
-        out: Path | None = None,
+        out: Path | BinaryIO | None = None,
     ) -> ShellResult:
         process = await self.spawn(self.argv(argv))
         try:
@@ -136,11 +136,13 @@ class BoxShell:
             return ShellResult(EXIT_TIMEOUT, b"", False)
 
 
-async def _talk(process: Any, stdin: bytes | Path | None, limit: int, out: Path | None) -> ShellResult:
+async def _talk(process: Any, stdin: bytes | Path | None, limit: int, out: Path | BinaryIO | None) -> ShellResult:
     feeder = asyncio.ensure_future(_feed(process, stdin))
     kept = bytearray()
     size, truncated = 0, False
-    sink = open(out, "wb") if out is not None else None  # noqa: SIM115 - closed below
+    # a file the caller opened (`jobs.Shell`) is written through and stays open; a path is opened and closed here
+    owned = isinstance(out, Path)
+    sink = open(out, "wb") if isinstance(out, Path) else out  # noqa: SIM115 - closed below
     try:
         while chunk := await process.stdout.read(CHUNK):
             size += len(chunk)
@@ -154,7 +156,7 @@ async def _talk(process: Any, stdin: bytes | Path | None, limit: int, out: Path 
             else:
                 kept += chunk
     finally:
-        if sink is not None:
+        if sink is not None and owned:
             sink.close()
     returncode = await process.wait()
     await feeder

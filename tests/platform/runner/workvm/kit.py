@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from agent_runner.ci.build import COPY_SCRIPT
 from agent_runner.sessions.records import LocalSession
@@ -271,7 +271,7 @@ class FakeHelper:
         stdin: bytes | Path | None,
         timeout: float,
         limit: int,
-        out: Path | None = None,
+        out: Path | BinaryIO | None = None,
     ) -> ShellResult:
         if list(argv[:5]) == ["sudo", "-n", "/bin/sh", "-c", COPY_SCRIPT]:
             return await self._copy(vm, argv, limit, out)
@@ -332,7 +332,7 @@ class FakeHelper:
             self.applied.append((args[0], stdin.read_bytes()))
             return ShellResult(0, b'{"files": 1, "bytes": 1, "deleted": 0}', False)
         assert command in ("pack", "packfile")
-        assert out is not None
+        assert isinstance(out, Path)
         if command == "packfile":
             self.world.packed.append(args[0])
             answer = self.world.packfile
@@ -341,9 +341,11 @@ class FakeHelper:
             out.write_bytes(self.pack)
         return ShellResult(0, b"", False)
 
-    async def _copy(self, vm: WorkVm, argv: Sequence[str], limit: int, out: Path | None) -> ShellResult:
-        """`cat` of a build's image archive (`World.built`) into `out`, at most `limit` bytes."""
+    async def _copy(self, vm: WorkVm, argv: Sequence[str], limit: int, out: Path | BinaryIO | None) -> ShellResult:
+        """`cat` of a build's image archive (`World.built`) into the open file `out` (as `bulkio.FileSink` writes
+        through it), at most `limit` bytes."""
         assert out is not None
+        assert not isinstance(out, Path)  # the area never lets the shell open the archive by its name
         self.world.shell_calls.append((vm.id, "copy " + argv[-1]))
         if self.world.on_copy is not None:
             await self.world.on_copy()
@@ -352,7 +354,7 @@ class FakeHelper:
             return found
         if found is None:
             return ShellResult(1, b"", False)
-        out.write_bytes(found[:limit])
+        out.write(found[:limit])
         return ShellResult(0, b"", len(found) > limit)
 
 

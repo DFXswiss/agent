@@ -16,7 +16,8 @@ lacks the action):
 
 - `GET /v2/`: `401` with the realm and service (no scope) without a valid token, else `200 {}`;
 - `HEAD /v2/<image>/blobs/<digest>`: `200` with its length when the blob exists, else `404`;
-- `POST /v2/<image>/blobs/uploads/`: `202` with a relative `Location` (`/v2/<image>/blobs/uploads/<id>?_state=<id>`);
+- `POST /v2/<image>/blobs/uploads/`: `202` with `Location` `https://<host>/v2/<image>/blobs/uploads/<id>?_state=<id>`
+  as Docker Hub answers (only the path with `relative_location`);
 - `PUT <location>&digest=<digest>`: the body must have that SHA-256 (`400 DIGEST_INVALID`), `201` with the blob's
   `Location` and `Docker-Content-Digest`; an unknown upload is `404`;
 - `PUT /v2/<image>/manifests/<reference>`: a manifest media type (`415` otherwise), every blob it names must exist
@@ -89,6 +90,9 @@ class Registry:
     journal: list[tuple[str, str, str]] = field(default_factory=list)
     token_requests: list[dict[str, list[str]]] = field(default_factory=list)
     """The parameters of every token request."""
+    relative_location: bool = False
+    """The `Location` of a started upload: absolute on `host` as Docker Hub answers it (default), or only its path, as
+    the distribution specification also allows."""
 
     @property
     def realm(self) -> str:
@@ -223,6 +227,8 @@ class Registry:
                 ident = secrets.token_hex(8)
                 self.uploads[ident] = image
                 location = f"/v2/{image}/blobs/uploads/{ident}?_state={ident}"
+                if not self.relative_location:  # Docker Hub names the whole URL on its own host
+                    location = f"https://{self.host}{location}"
                 return 202, {"location": location, "docker-upload-uuid": ident, "content-length": "0"}, b""
             if pattern is UPLOAD and method == "PUT":
                 return self._finish_upload(image, match.group(2), query, body)

@@ -120,7 +120,12 @@ def _set(host: FakeHost, double: Registry, token: str = TOKEN + "\n", **changes:
     values: dict[str, Any] = {"system": host, "transport": transport(double), "record_dir": RECORD_DIR}
     values.update(changes)
     code = registry_set(
-        CONFIG, values.pop("registry_host", REGISTRY), values.pop("username", USERNAME), lines.append, lambda: token, **values
+        CONFIG,
+        values.pop("registry_host", REGISTRY),
+        values.pop("username", USERNAME),
+        lines.append,
+        lambda: token,
+        **values,
     )
     return code, lines
 
@@ -140,7 +145,9 @@ def test_registry_set_checks_the_token_and_writes_it_for_the_controller_only() -
 def test_registry_set_refuses_before_anything_is_sent_or_written() -> None:
     double = _double()
     host = _installed()
-    assert _set(host, double, username="bad name")[1] == ["agent-ci registry set failed: username_invalid letters, digits, ., _, @ and -"]
+    assert _set(host, double, username="bad name")[1] == [
+        "agent-ci registry set failed: username_invalid letters, digits, ., _, @ and -"
+    ]
     assert _set(host, double, token="")[1][0].startswith("agent-ci registry set failed: token_missing")
     assert _set(host, double, token="two words")[1][0].startswith("agent-ci registry set failed: token_missing")
     assert _set(host, double, registry_host="ghcr.io")[1] == ["agent-ci registry set failed: registry_unknown ghcr.io"]
@@ -160,7 +167,9 @@ def test_registry_set_refuses_before_anything_is_sent_or_written() -> None:
     data = unused.json(CONFIG)
     data["repositories"][0].pop("builds")
     unused.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
-    assert _set(unused, double)[1] == [f"agent-ci registry set failed: registry_unused no build rule names an image at {REGISTRY}"]
+    assert _set(unused, double)[1] == [
+        f"agent-ci registry set failed: registry_unused no build rule names an image at {REGISTRY}"
+    ]
     outside = _installed()
     data = outside.json(CONFIG)
     data["registries"][REGISTRY]["credential_file"] = str(BASE / "token.json")

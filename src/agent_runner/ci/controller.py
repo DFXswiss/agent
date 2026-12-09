@@ -1364,6 +1364,8 @@ class Controller:
             await self._follow_build(rule, run)
             return False
         if run.phase == "queued":
+            if self._same_head_busy(rule, run):
+                return False  # another rule of the image works on this head: judged once that one ended (a retag)
             if run.retry_at is None or self.clock() >= run.retry_at:
                 publisher = self._publisher(rule.build)
                 run.phase = "judging"
@@ -1374,6 +1376,20 @@ class Controller:
         if waiting:
             return False
         return await self._start_build(rule, run, fits)
+
+    def _same_head_busy(self, rule: BuildRule, run: BuildRun) -> bool:
+        """Another rule of the same image works on the same head (judging, retagging, waiting for room, building or
+        publishing): two rules whose branches stand on one commit (`develop` and `staging` after a release) would both
+        build it and both write `<image>:<sha>` with different manifests. The second waits and is judged once the first
+        ended - then the commit tag exists, and it only moves its own channel tag."""
+        return any(
+            other is not rule
+            and other.build.image == rule.build.image
+            and other.active is not None
+            and other.active.sha == run.sha
+            and other.active.phase != "queued"
+            for other in self.build_rules
+        )
 
     async def _settle(self, rule: BuildRule, run: BuildRun) -> None:
         """Take the result of the run's registry work (`BuildRun.task`)."""

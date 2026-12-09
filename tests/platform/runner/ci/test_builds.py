@@ -237,6 +237,33 @@ def test_after_a_restart_the_registry_decides_first(tmp_path: Path) -> None:
     assert setup.link.audits == []  # no build: no audit row
 
 
+def test_two_rules_of_one_image_on_the_same_head_build_it_once(tmp_path: Path) -> None:
+    """`develop` and `staging` on one commit (after a release): the second rule waits until the first ended, then only
+    moves its own channel tag - the commit tag is written once."""
+    rules = [
+        {"branch": "develop", "image": IMAGE, "tag": "beta"},
+        {"branch": "staging", "image": IMAGE, "tag": "stg"},
+    ]
+    setup = Setup(tmp_path, rules=rules)
+    setup.github.heads["staging"] = SHA
+    control, link = setup.control, setup.link
+    asyncio.run(tick(control, poll=True))
+    second = control.build_rules[1]
+    assert second.active is not None
+    assert (second.active.phase, second.active.task) == ("queued", None)  # waits for the first
+    asyncio.run(tick(control))
+    assert len(link.ops("build")) == 1
+    link.finish("ck-000000000001", image=setup.archive())
+    for _ in range(4):
+        asyncio.run(tick(control))
+    assert len(link.ops("build")) == 1
+    assert control.metrics.builds == {"published": 1, "retagged": 1}
+    tags = setup.registry.tags
+    assert tags[(IMAGE, SHA)] == tags[(IMAGE, "beta")] == tags[(IMAGE, "stg")]
+    puts = [path for method, _host, path in setup.registry.journal if method == "PUT" and "/manifests/" in path]
+    assert puts.count(f"/v2/{IMAGE}/manifests/{SHA}") == 1
+
+
 def test_a_registry_that_does_not_answer_is_asked_again_from_the_next_poll(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     setup.registry.faults["token"] = [(503, {})]

@@ -1362,6 +1362,32 @@ def test_a_build_whose_images_directory_is_gone_or_whose_command_fails(
     assert sum(call.startswith("copy") for _vm, call in world.shell_calls) == 0  # nothing to copy of a failed build
 
 
+def test_a_link_swapped_into_the_images_during_the_copy_is_never_written_through(
+    world: World, spool: Path, images: Path, tmp_path: Path
+) -> None:
+    """`images` is writable by the controller's group: a link put in place of the archive while it is copied does not
+    make the runner write or read another file - the copy and the digest go through the file it created."""
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"not the runner's to write")
+
+    async def swap() -> None:
+        (made,) = list(images.iterdir())
+        made.unlink()
+        made.symlink_to(victim)
+
+    world.on_copy = swap
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        return await _ended(area, (await area.handle("build", build_request()))["check_id"])
+
+    answer = _run(world, body, spool=spool, images=images)
+    assert victim.read_bytes() == b"not the runner's to write"
+    assert answer["image"]["sha256"] == hashlib.sha256(BUILT).hexdigest()  # what was copied, not what the name shows
+    assert answer["image"]["bytes"] == len(BUILT)
+
+
 def test_a_build_cancelled_while_its_archive_is_copied_leaves_no_file(world: World, spool: Path, images: Path) -> None:
     world.scripts[build_command(SHA)] = (b"", "exited", 0)
     world.built = BUILT
