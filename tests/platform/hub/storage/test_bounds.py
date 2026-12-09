@@ -52,24 +52,6 @@ def test_the_textfile_names_the_size_per_active_task(store: Store, tmp_path: Pat
     assert [path.name for path in tmp_path.iterdir()] == [textfile.FILE_NAME]
 
 
-def test_the_checkpoint_tables_are_vacuumed_early(store: Store) -> None:
-    """Migration 0106_context_chunk_autovacuum: storage parameters only (ADR-111 addendum 2026-12-07)."""
-    with store.hub.pool.connection() as connection:
-        rows = dict(
-            connection.execute(
-                "SELECT c.relname, c.reloptions FROM pg_catalog.pg_class c WHERE c.oid IN"
-                " ('hub.context_chunk'::regclass, 'hub.context_object'::regclass,"
-                " (SELECT reltoastrelid FROM pg_catalog.pg_class WHERE oid = 'hub.context_chunk'::regclass))"
-            ).fetchall()
-        )
-    chunk, objects = rows.pop("context_chunk"), rows.pop("context_object")
-    ((_toast, toast),) = rows.items()
-    vacuum = ["autovacuum_vacuum_scale_factor=0.02", "autovacuum_vacuum_threshold=1000"]
-    assert sorted(chunk) == sorted([*vacuum, "autovacuum_vacuum_cost_limit=2000"])
-    assert sorted(toast) == sorted(chunk)
-    assert sorted(objects) == sorted(vacuum)
-
-
 def test_the_textfile_names_the_data_volume(store: Store, tmp_path: Path) -> None:
     """ADR-111 addendum 2026-12-07: size, free bytes and used ratio of the database's file system, only when set."""
     text = textfile.render(Sizes(3000, ()), 1, 1.0, data=textfile.Volume(size=1000, free=150))

@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
+import pytest
 from psycopg_pool import PoolTimeout
 
 from agent_runner import registry
@@ -232,6 +233,7 @@ async def prepared(env: Env, dsn: str, guest: LoadGuest | None = None) -> tuple[
     return Load(env, pool, pk, env.context.context_env, pipeline, controller, sids), hub
 
 
+@pytest.mark.timing  # it bounds the wait of a read (READ_MAX_S), which the coverage tracing of CI slows (docstring)
 def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> None:
     async def body(env: Env) -> None:
         load, hub = await prepared(env, rig.dsn)

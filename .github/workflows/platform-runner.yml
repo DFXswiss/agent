@@ -32,7 +32,7 @@
 # through other modules, the top-level tests always, in as few shards as they need; it gates the coverage of the modules
 # it changed, each of which must be in the run's coverage data, and runs the Linux guest tests only when the guest, the
 # images or what uses them changed (else they are skipped, held or not). A change it cannot classify, and every manual run,
-# runs all nineteen shards, the guest tests and the whole gate. Like `scope`, `plan` reads only the change and tests
+# runs all twenty-eight shards, the guest tests and the whole gate. Like `scope`, `plan` reads only the change and tests
 # nothing; it waits for `review 1`, so a held run does not start it.
 #
 # A fork's pull request runs here on GitHub-hosted runners, with the read-only token of `permissions` below and no
@@ -208,8 +208,9 @@ jobs:
     # all, plus about 2.5 minutes of setup): with twelve shards several jobs passed 7 minutes on 4 December. The limit is
     # 9 minutes, under ten; the measured seconds per test file go to the job summary (scripts/pytest_shard.py) so the
     # shard count can be lowered to what the measurements allow. A held run skips the shards (ADR-823). A pull
-    # request runs the targets of `plan` in its shard count, a manual run all of tests/platform in nineteen. The image is
-    # pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
+    # request runs the targets of `plan` in its shard count, a manual run all of tests/platform in twenty-eight
+    # (scripts/affected_tests.py SHARDS: on 9 December runners differed 1.6 times in speed, and nineteen ran out).
+    # The image is pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages. A head the platform CI
     # passed skips the shards (ADR-817).
     needs: [review-1, scope, plan]
