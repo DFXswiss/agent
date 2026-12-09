@@ -4,7 +4,7 @@ Every hunk of the diff ceded4c..20cb08e of the device packages (`src/agent_runne
 
 ## Modules
 
-`src/agent_runner/subagents/remote.py` | DX-01, DV-05
+`src/agent_runner/subagents/remote.py` | AR-04, DV-05, DX-01, MI-19, SE-15, SE-54, SE-56
 `src/agent_runner/subagents/consumers.py` | none - registers the inbox consumer of the subagent area
 `src/agent_runner/subagents/texts.py` | none - message texts shared by the subagent modules
 
@@ -13,8 +13,8 @@ Every hunk of the diff ceded4c..20cb08e of the device packages (`src/agent_runne
 ### DX-01  The device of a child placed for a parent on another device fails the child by its own time limits when the request does not arrive
 - where: `src/agent_runner/subagents/remote.py` `PARAMS_WAIT_S` (154), `PARAMS_CEILING_S` (161), `MISSING_CODE` (150), `Remote._late` (999), `Remote._deliver` (1027-1039)
 - names: `agent_runner.subagents.remote:PARAMS_WAIT_S`, `agent_runner.subagents.remote:PARAMS_CEILING_S`, `agent_runner.subagents.remote:MISSING_CODE`, `agent_runner.subagents.remote:Remote._late`
-- kind: threshold, admit, local-state
-- decides: that a child the hub placed on this device is failed `agent_start_failed` (which releases the hub's booking and fails the parent's `subagent.request`) when the parent's sealed request has not arrived 600 s after a pull drained the workgroup's scope, or 3600 s after the device first saw the child; and that a further instruction whose params did not arrive within the same bounds is refused with `timeout`.
+- kind: threshold, admit, retry-policy, local-state
+- decides: that a child the hub placed on this device is failed `agent_start_failed` (which releases the hub's booking and fails the parent's `subagent.request`) when the parent's sealed request has not arrived 600 s after a pull drained the workgroup's scope, or 3600 s after the device first saw the child; that a further instruction whose params did not arrive within the same bounds is refused with `timeout`; and that a hand-over to the child that failed with a retryable error is tried again at the next reconcile (`Remote._deliver`, 1062-1063).
 - inputs: the hub's listing of the child and its instructions, the inbox's pull progress, the daemon's clock and memory.
 - hub knows today: the placement, the child's failure and the refusal; its own watchdog bound for a session that does not move (`agent_hub.failover.watchdog`, 600 s), not the device's clocks.
 - two devices differ: the clocks live in one daemon's memory and start at its first sight, so after a restart the wait begins again; a device whose inbox drains late fails the same child later than another.
@@ -28,4 +28,8 @@ Every hunk of the diff ceded4c..20cb08e of the device packages (`src/agent_runne
 - MI-19 (stays): `agent_runner.subagents.remote:KEEP_PARAMS` (137) keeps the `operation.params` events of other devices for the window of the received prompt events (`prompts.retention.RETAIN_S`), never one the hub still lists; the device's own store pruning.
 - DV-05 (moves, WP-07): a child placed here for a parent on another device starts bound to the binding the hub lists for it (`Remote.place`, `prompts.resume`), not to a local row of its parent.
 - CT-08 (moves, WP-11): a checkpoint leaves out the git bundles of `github.bundle` under `bundles/` (`gitpart.bundle_dir`, `BUNDLE_FILE`), and the restore names them to fetch again (`restore`).
+- AR-04 (moves, WP-07): a remote child is watched like a local one: its kept events are dropped an hour after its end (`MAX_ENDED_AGE` (142), `Remote.reconcile` 686-694; then `get_subagent_result` answers its final state with an empty `final_text`), and a daemon that starts pings again within `store.RECENT_S` (`Remote._restore`, 758-770).
+- SE-56 (moves, WP-07): the turn ends and the end of a remote child settle with the controller's `SETTLE_S` and `SETTLE_MAX_S` (`Remote._settled` 810-829, `Remote._end_settled` 795-808).
+- SE-15 (moves, WP-07): `Remote.reconcile` (676) leaves a remote child the hub no longer lists alone for `FRESH_S`, and `Remote.report_jobs` (960) sends its jobs report again after it.
+- SE-54 (removed, WP-07): `store.counts` now counts the `runner.remote_child` rows in the device's own pre-check of the subagent limits.
 - MQ-37 (moves, WP-22): when `model.retry` gives up a turn of a child, it ends the turn first (`instructions.turn_ended`).
