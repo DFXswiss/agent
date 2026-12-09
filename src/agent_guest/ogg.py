@@ -11,6 +11,11 @@ is searched from the end (`last_granule`) within the largest size a page can hav
 segment table ends exactly at the end of the data, and its CRC (`crc`, the Ogg CRC-32: polynomial 0x04C11DB7, initial
 value 0, unreflected, over the page with its CRC field zero) is the stored one. So an `OggS` the audio itself contains
 is passed over. The length is still the sender's word: the unit checks the decoded length again (`transcribe.sh`).
+
+The CRC is computed for at most `MAX_CRC_CANDIDATES` candidates: data can be crafted so that many `OggS` in its last
+64 KiB pass the header and length checks, and each CRC runs over up to `MAX_PAGE_BYTES` in pure Python, so without a
+bound one file could hold the unit's CPU for many seconds. A real voice message ends with its own last page, the first
+candidate from the end; data whose last page is not found within the bound has no valid last page.
 """
 
 from __future__ import annotations
@@ -23,6 +28,8 @@ HEADER_BYTES = 27
 """The fixed part of a page header; the segment table follows it."""
 MAX_PAGE_BYTES = HEADER_BYTES + 255 + 255 * 255
 """The largest page: the header, 255 segment entries and 255 segments of 255 bytes."""
+MAX_CRC_CANDIDATES = 16
+"""The most candidates from the end whose CRC is computed (module docstring)."""
 GRANULE_RATE = 48000
 NO_PAGE = 2
 """The exit code for data without a valid last page."""
@@ -49,12 +56,18 @@ def crc(data: bytes) -> int:
     return value
 
 
+def page_shape(data: bytes, start: int) -> bool:
+    """Whether the header at `start` is that of a page (version 0, no unknown flag) and its length from the segment
+    table ends exactly at the end of the data - the checks before the CRC."""
+    if len(data) - start < HEADER_BYTES or data[start + 4] != 0 or data[start + 5] & ~0x07:
+        return False
+    body = start + HEADER_BYTES + data[start + 26]
+    return body <= len(data) and body + sum(data[start + HEADER_BYTES : body]) == len(data)
+
+
 def page_granule(data: bytes, start: int) -> int | None:
     """The granule position of the page at `start` when `data[start:]` is exactly one valid page, else None."""
-    if len(data) - start < HEADER_BYTES or data[start + 4] != 0 or data[start + 5] & ~0x07:
-        return None
-    body = start + HEADER_BYTES + data[start + 26]
-    if body > len(data) or body + sum(data[start + HEADER_BYTES : body]) != len(data):
+    if not page_shape(data, start):
         return None
     page = bytearray(data[start:])
     page[22:26] = bytes(4)
@@ -64,12 +77,17 @@ def page_granule(data: bytes, start: int) -> int | None:
 
 
 def last_granule(data: bytes) -> int | None:
-    """The granule position of the valid page that ends the data (module docstring), or None."""
-    floor, end = max(0, len(data) - MAX_PAGE_BYTES), len(data)
+    """The granule position of the valid page that ends the data (module docstring), or None; at most
+    `MAX_CRC_CANDIDATES` candidates of the right shape get their CRC computed."""
+    floor, end, checked = max(0, len(data) - MAX_PAGE_BYTES), len(data), 0
     while (start := data.rfind(CAPTURE, floor, end)) >= 0:
-        granule = page_granule(data, start)
-        if granule is not None:
-            return granule
+        if page_shape(data, start):
+            if checked == MAX_CRC_CANDIDATES:
+                return None
+            checked += 1
+            granule = page_granule(data, start)
+            if granule is not None:
+                return granule
         end = start + len(CAPTURE) - 1  # the next candidate starts before this one
     return None
 

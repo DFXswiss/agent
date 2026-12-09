@@ -67,6 +67,52 @@ def test_an_oggs_inside_the_audio_is_passed_over() -> None:
 )
 def test_data_without_a_valid_last_page_has_no_length(data: bytes) -> None:
     assert ogg.seconds(data) is None
+    assert ogg.page_granule(data, 0) is None  # also asked directly, without the search's shape check before it
+
+
+def segments(length: int) -> bytes:
+    """The segment count and table of a body of `length` bytes (255-byte segments, then the rest)."""
+    table = bytes([255] * (length // 255) + [length % 255])
+    return bytes([len(table)]) + table
+
+
+def whole_page(granule: int, payload: bytes) -> bytes:
+    """One Ogg page with a correct CRC and a payload of any length up to a page's."""
+    data = bytearray(b"OggS\0\0" + struct.pack("<qII", granule, 0x7CC28038, 3) + b"\0\0\0\0" + segments(len(payload)))
+    data += payload
+    struct.pack_into("<I", data, 22, ogg.crc(bytes(data)))
+    return bytes(data)
+
+
+def decoys(count: int) -> bytes:
+    """`count` nested `OggS` headers of the right shape (version 0, no flag, each one's length ends the data) whose
+    stored CRC is 0, so each costs a CRC and none is a page."""
+    tail = b""
+    for _ in range(count):
+        tail = b"OggS\0\0" + struct.pack("<qII", 48000 * 3600, 1, 1) + b"\0\0\0\0" + segments(len(tail)) + tail
+    return tail
+
+
+def test_the_crc_is_computed_for_a_bounded_number_of_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Crafted data whose last page carries more decoys of the right shape than `MAX_CRC_CANDIDATES`: the search
+    stops after that many CRCs and finds no page; with one decoy fewer the real page is the last checked one."""
+    computed: list[int] = []
+    real_crc = ogg.crc
+
+    def counting(data: bytes) -> int:
+        computed.append(len(data))
+        return real_crc(data)
+
+    over = whole_page(48000 * 7, decoys(ogg.MAX_CRC_CANDIDATES))
+    within = whole_page(48000 * 7, decoys(ogg.MAX_CRC_CANDIDATES - 1))
+    assert all(ogg.page_shape(over, start) for start in range(1, len(over)) if over.startswith(b"OggS", start))
+    monkeypatch.setattr(ogg, "crc", counting)
+    assert ogg.seconds(over) is None
+    assert len(computed) == ogg.MAX_CRC_CANDIDATES
+    computed.clear()
+    assert ogg.seconds(within) == 7
+    assert len(computed) == ogg.MAX_CRC_CANDIDATES
+    assert ogg.MAX_CRC_CANDIDATES == 16
 
 
 def test_only_the_largest_page_size_at_the_end_is_searched() -> None:

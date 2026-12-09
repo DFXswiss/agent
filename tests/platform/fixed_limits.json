@@ -143,6 +143,7 @@
    "_DIGITS_MAX": "integer"
   },
   "src/agent_guest/ogg.py": {
+   "MAX_CRC_CANDIDATES": "rate",
    "MAX_PAGE_BYTES": "external"
   },
   "src/agent_guest/orchestrator.py": {
