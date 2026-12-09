@@ -16,7 +16,7 @@ parameters (local only). States are those of the hub (`contracts/common.json#/$d
 `answer` is the outcome given (or to be given) to the session's pending MCP call; `answered_at` is set once the guest
 took it.
 
-**Sealed with the task's key** (ADR-776 section 2a, migration `0082_sealed_results`): a result and an answer never reach
+**Sealed with the task's key** (ADR-776 section 2a, migration `0083_sealed_results`): a result and an answer never reach
 the store in plaintext. `update` seals the whole value with the key of the operation's task (`agent_runner.taskkeys`,
 context `storage.operation_context`) into `result_ct` / `answer_ct`, and keeps in the plain columns only what other
 rows are found by: `result` holds the reference keys of its type (`REFERENCES`: commit and pull request numbers, SHAs,

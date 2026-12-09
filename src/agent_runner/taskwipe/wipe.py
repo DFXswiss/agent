@@ -4,7 +4,7 @@ When the hub's desired state names a task closed (`task_closed: true`, the flag 
 delete the task's work VMs), the device removes everything the task left here, once nothing of it still runs and
 nothing of it is still owed to the hub. The encrypted history on the hub (events, checkpoints, logs) is not touched.
 
-**Record.** `note` keeps one row per closed task in `runner.task_wipe` (store migration `0080_task_wipe`) and drops the
+**Record.** `note` keeps one row per closed task in `runner.task_wipe` (store migration `0081_task_wipe`) and drops the
 row of a task the desired state lists again as open (reopened: its next session runs as usual). The desired state
 lists only sessions that have not ended, in workgroups the device serves; so `sweep` also learns the closed tasks
 without a listed session: at most every `SWEEP_S` it asks the hub (`GET /v1/device/tasks/{task}`, `taskwipe.hubstate`)
