@@ -55,7 +55,11 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
 ### 2. Exhaustion: detected, confirmed by the provider where possible, kept across restarts
 (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-08: the runner reports each
 refusal as a fact; the hub keeps the limits in `hub.access_limit` and applies the rules of this section with the same
-values.)
+values. The read of the usage endpoint at once after a `429` stays on the runner as measurement, with the limits of
+this section - at most once per access per `CHECK_S`, the wait the endpoint demands after its own `429`, repeated
+until answered or 900 s passed: the device that measures the access brings its next poll forward and sends the
+reading with the items of the polls (`quota`, `operator_quota`); it marks nothing and decides nothing - the hub acts
+on the reading it is sent.)
 
 - Only subscription accesses are exhausted in this sense (an API key or OpenRouter answers `429` for a short rate
   limit; the platform budget and the credit have their own rules, ADR-026/ADR-062). An **access key** names one

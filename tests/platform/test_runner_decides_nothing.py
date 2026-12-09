@@ -9,15 +9,23 @@ one - and the runner carries the order out. This suite turns red as soon as a ch
   it lived in (`REMOVED`), or a module of the runner names one of them (`operator.pick(...)`, `from
   agent_runner.model.access import walk`, `pool.choose(...)`);
 - **a removed module**: `model/exhaustion.py` exists again;
-- **a ranking**: a function of the areas that touch the model access (`RANKED_AREAS`) orders or picks among
-  subscriptions, pool entries, quota readings or access kinds - it calls `min`, `max`, `sorted`, `.sort()` or a
-  `heapq` selection and speaks of them (`VOCABULARY`) -, or carries a name of choosing (`CHOOSING`);
+- **a ranking**: a function anywhere in `src/agent_runner` orders or picks among subscriptions, pool entries, quota
+  readings or access kinds - it calls `min`, `max`, `sorted`, `.sort()` or a `heapq` selection and speaks of them
+  (`VOCABULARY`) -, or carries a name of choosing (`CHOOSING`). The whole runner is scanned, not only the model
+  area: a choice of the access could come back in any module (the start of a session, a reconcile step);
 - **the former marks**: a module reads or writes the table `runner.access_limit` (`MARKS_SQL`), where the runner kept
   the accesses it had found used up, blocked or deferred - the hub keeps the limits (`hub.access_limit`).
 
-What only measures or reports may sort: each such function is listed in `ALLOWED` with the reason, and every entry
-must still be needed (a stale entry fails as well). `test_the_scan_catches_a_planted_choice` proves the scan itself
-on a planted source.
+What only measures or reports may sort, and other areas of the runner order and choose things that are no model
+access (files of a checkout, migrations, virtual machines, mailboxes): each such function is listed in `ALLOWED` with
+the reason, and every entry must still be needed (a stale entry fails as well).
+`test_the_scan_catches_a_planted_choice` proves the scan itself on a planted source.
+
+**The measurement after a `429` is allowed, and only as measurement** (`MEASURES_AFTER_LIMIT`): the runner still
+reads the quota of an access at once after the provider limited it, because the measuring stays on the device until
+ADR-538 P2 (ADR-818 sections 10 and 13 h). The module that does it may reach nothing that marks, moves or orders: it
+imports the access keys only (`MEASURING_IMPORTS`), holds no SQL and writes no outbox item itself - the quota polls
+it brings forward send theirs.
 """
 
 from __future__ import annotations
@@ -110,8 +118,6 @@ REMOVED_MODULES = ("model/exhaustion.py",)
 
 POOL_NAMES = frozenset({"pool"})
 """The name a `model.operator.Pool` is held under where its removed methods were called."""
-RANKED_AREAS = ("model/", "quota/", "credentials/subscriptions.py", "subagents/controller.py", "prompts/resume.py")
-"""The areas of the runner that touch the model access of a session: no function there ranks or chooses."""
 RANKING_CALLS = frozenset({"min", "max", "sorted", "sort", "nsmallest", "nlargest"})
 VOCABULARY = re.compile(
     r"(subscription|entr(y|ies)|shared|files?\b|candidate|binding|quota|window|reading|used_percent|usable|"
@@ -132,7 +138,110 @@ ALLOWED: dict[str, str] = {
     "model/selection.py::choose_model": "the model of the ordered access kind by the catalog, never an access",
     "model/reconcile.py::fallback_step": "runs the reconcile step `model_fallback`, which carries out the orders",
     "model/tasks.py::run_fallback": "runs the daemon task `model_fallback`, which carries out the orders",
+    "dfxkeys/issuer.py::fallback_api": "reads whether the hub takes the items of ADR-081; no access is chosen",
+    # outside the model area: what is ordered or chosen there is no model access
+    "admission.py::Admission.estimate_s": "the waiting time of a VM request in the admission queue",
+    "assignments/teardown.py::revoke": "the workgroups of the live VMs in a stable order for the teardown",
+    "cfpages/files.py::_assets": "the files of a Cloudflare Pages upload in path order",
+    "cfpages/files.py::_functions": "the unknown function files of a Pages upload, listed in an error",
+    "cfpages/files.py::digest_of": "the digest of a Pages upload over its files in path order",
+    "config.py::environment": "the configured organizations of the operator's directory as one sorted text",
+    "contexts/gitpart.py::_committed": "the files of a context checkpoint in path order",
+    "contexts/gitpart.py::_decide": "the files and deletions of a context checkpoint in path order",
+    "contexts/gittree.py::encode": "the file list of a context checkpoint, encoded in path order",
+    "contexts/restore.py::Restorer.fallback": "the emergency path of a context restore: a fresh session",
+    "contexts/restore.py::choose": "the newest context checkpoint among the candidates of a restore",
+    "contexts/store.py::fallback_times": "the checkpoint time a session would continue from after a move",
+    "crypto/log/catchup.py::missing_wraps": "the key slots a device still has to wrap, in slot order",
+    "crypto/log/platform.py::PlatformState.projection": "the platform log's state as a document with sorted keys",
+    "crypto/log/vectors.py::build_log": "test vectors of the organization log with sorted members",
+    "crypto/log/wraps.py::unconfirmed": "the key wraps the hub has not confirmed, in a stable order",
+    "dfxkeys/issuer.py::Issuer.sweep": "the DFX keys the issuer no longer lists, kept in key order for removal",
+    "github/commit.py::finish": "the changed paths of a commit in path order",
+    "github/gitobj.py::tree_sha": "the entries of a Git tree in Git's order",
+    "github/keeper_migrations.py::_id_renames": "the new migration files of a branch in their order",
+    "github/keeper_migrations.py::_numbered_renames": "the new migration files of a branch in their order",
+    "github/merge_base.py::_exported": "the skipped files of a workspace export, listed by path",
+    "github/merge_base.py::write_changes": "the written and deleted files of a prepared merge by path",
+    "github/merge_base.py::write_import": "the directories and files of a prepared merge in path order",
+    "github/merge_prep.py::digest": "the digest of a prepared merge over its files in path order",
+    "github/migration_numbers.py::_clean": "the migration numbers of a series in ascending order",
+    "github/migration_numbers.py::_repairs": "the first duplicate migration number of a series",
+    "github/migration_numbers.py::_with_ids": "the highest migration ID of a series and its new files by name",
+    "github/migration_numbers.py::assess": "the findings about a branch's migrations in a stable order",
+    "inbox/pull.py::Inbox.pending": "the kinds of inbox items of a pull request to the hub, as one sorted text",
+    "install/release.py::Manifest.document": "the files of a release manifest in path order",
+    "mail/mailboxes.py::choose": "the released mailbox a mail operation names",
+    "metrics/textfile.py::_workvm_slots": "the work VM kinds of a metrics file in name order",
+    "operations/cli.py::cmd_drain": "the operation types still running, listed in a CLI message",
+    "profiles/session_request.py::harness_line": "the operation types of a rights profile in the harness text",
+    "queries/analysis_api.py::audit_row": "the token figures of an audit row's detail in key order",
+    "queries/projection.py::_replay": "the whiteboard entries of a projection, newest first",
+    "queries/tools/list_members.py::list_members": "the members of a workgroup: people first, then by name",
+    "queries/tools/list_members.py::list_members.read": "the members of a workgroup: people first, then by name",
+    "registry.py::reconcile_steps": "the reconcile steps of the daemon by their order number",
+    "skills/manifest.py::plan": "the files of a skill in path order",
+    "store/migration_files.py::check_series": "the migration files of the runner's store by version",
+    "store/migration_files.py::load": "the migration files of a directory by name",
+    "vm/golden.py::cache_tag": "the tag of a golden image cache over its entries in path order",
+    "vm/golden_switch.py::GoldenSwitch.run_pass": "the session VMs a golden switch replaces, in its own order",
+    "vm/guest_stand.py::golden_uses": "the golden images in use, the current one first",
+    "vm/lifecycle.py::VmManager._choose": "the session VM of a placement (room on this device), never an access",
+    "vm/lifecycle.py::VmManager._choose_once": "the session VM of a placement, never an access",
+    "vm/lifecycle.py::VmManager._closed_fallback": "the last-resort session VM of a placement (ADR-075)",
+    "vm/lifecycle.py::VmManager._size_fallback": "the session VM a subagent passed over for its size",
+    "workvm/firewall.py::check": "the missing firewall entries of the work VMs, listed in an error",
+    "workvm/resources.py::choose": "the size of a work VM for a resource declaration",
+    "workvm/sync.py::merge_from_vm": "the directories and files a work VM sync writes, parents first",
 }
+
+MEASURES_AFTER_LIMIT: dict[str, str] = {
+    "quota/after_limit.py": (
+        "after a `429` of the provider the quota of that access is read at once and reported: measuring stays on the "
+        "runner until ADR-538 P2 (ADR-818 sections 10 and 13 h); the hub acts on the reading, the runner marks nothing"
+    ),
+}
+"""The modules that react to a limit of the provider, each with the reason it may (module docstring)."""
+MEASURING_IMPORTS = frozenset({"agent_runner.model.limits"})
+"""What such a module may import of the runner: the names of the access keys. Nothing that marks, moves or orders."""
+REACTION = re.compile(r"(^|_)(LIMITED|RATE_LIMITED|TOO_MANY_REQUESTS)$")
+"""A module constant for the provider's `429`: the module reacts to a limit."""
+
+
+def reacts(tree: ast.Module) -> bool:
+    """The module names the provider's `429` as a constant of its own (`LIMITED = 429`), as `model/exhaustion.py`
+    did: it reacts to a limit."""
+    limits = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value == 429
+    ]
+    return any(
+        isinstance(target, ast.Name) and REACTION.search(target.id) for node in limits for target in node.targets
+    )
+
+
+def reaches(tree: ast.Module) -> set[str]:
+    """What a measuring module reaches beyond measurement: a module of the runner outside `MEASURING_IMPORTS`, a
+    statement of SQL, or an outbox item it writes itself (`enqueue`)."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module is not None and node.module.startswith("agent_runner"):
+            found.update(
+                name
+                for name in (f"{node.module}.{alias.name}" for alias in node.names)
+                if name not in MEASURING_IMPORTS and node.module not in MEASURING_IMPORTS
+            )
+        elif isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names if alias.name.startswith("agent_runner"))
+        elif isinstance(node, ast.Attribute) and node.attr == "enqueue":
+            found.add("enqueue")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and SQL.search(node.value):
+            found.add("sql")
+    return found
+
+
+SQL = re.compile(r"\b(INSERT\s+INTO|UPDATE\s+\w+(\.\w+)?\s+SET|DELETE\s+FROM|SELECT\s+.+\s+FROM)\b", re.IGNORECASE)
 
 
 def _sources() -> dict[str, str]:
@@ -249,9 +358,7 @@ def _ranks(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
 
 
 def rankings(name: str, tree: ast.Module) -> set[str]:
-    """`<file>::<function>` of every function of a ranked area that ranks or says it chooses."""
-    if not name.startswith(RANKED_AREAS):
-        return set()
+    """`<file>::<function>` of every function of the module that ranks or says it chooses."""
     return {
         f"{name}::{qualified}"
         for qualified, function in _functions(tree)
@@ -277,15 +384,21 @@ def marks(tree: ast.Module) -> bool:
 
 def scan(sources: dict[str, str]) -> dict[str, set[str]]:
     """Every finding of the runner's sources: `defined` (a removed name is defined again), `used` (a removed name is
-    referred to), `module` (a removed module exists), `ranking` (a function ranks or chooses) and `marks` (a module
-    reads or writes the table of the former marks)."""
-    found: dict[str, set[str]] = {"defined": set(), "used": set(), "module": set(), "ranking": set(), "marks": set()}
+    referred to), `module` (a removed module exists), `ranking` (a function ranks or chooses), `marks` (a module
+    reads or writes the table of the former marks), `reacts` (a module reacts to a limit of the provider) and
+    `reaches` (a module allowed to measure after a limit reaches beyond measurement)."""
+    kinds = ("defined", "used", "module", "ranking", "marks", "reacts", "reaches")
+    found: dict[str, set[str]] = {kind: set() for kind in kinds}
     for name, text in sources.items():
         tree = ast.parse(text, filename=name)
         if name in REMOVED_MODULES:
             found["module"].add(name)
         if marks(tree):
             found["marks"].add(name)
+        if reacts(tree):
+            found["reacts"].add(name)
+        if name in MEASURES_AFTER_LIMIT:
+            found["reaches"].update(f"{name} -> {hit}" for hit in reaches(tree))
         found["defined"].update(f"{name}::{item}" for item in defined(tree) & set(REMOVED.get(name, ())))
         found["used"].update(f"{name} -> {hit}" for hit in uses(name, tree))
         found["ranking"].update(rankings(name, tree))
@@ -301,6 +414,10 @@ def test_no_removed_name_and_no_ranking_is_in_the_runner() -> None:
     assert found["defined"] == set()
     assert found["used"] == set()
     assert found["marks"] == set()
+    # the read of the quota after a `429` is measurement, allowed by name with its reason - and nothing else reacts
+    assert found["reacts"] == set(MEASURES_AFTER_LIMIT)
+    assert found["reaches"] == set()
+    assert all(reason for reason in MEASURES_AFTER_LIMIT.values())
     assert found["ranking"] - set(ALLOWED) == set()
     assert set(ALLOWED) - found["ranking"] == set(), "an ALLOWED entry no longer needed: remove it"
     assert all(reason for reason in ALLOWED.values())
@@ -341,6 +458,19 @@ def freest_subscription(readings):
 def best(kinds):
     return kinds[0]
 """
+PLANTED_MEASURE = """
+from agent_runner.model import limits, pauses
+from agent_runner.model.limits import own_key
+from agent_runner.sync.runtime import runtime
+import agent_runner.model.orders
+
+LIMITED = 429
+MARK = "INSERT INTO runner.model_pause (session_id, kind) VALUES (%s, 'wait')"
+
+
+async def confirm(env, conn, key):
+    await runtime(env.context).enqueue(conn, "quota", {"limited": {"at": limits.own_key(key)}})
+"""
 PLANTED_MARKS = '''
 """A docstring may name the table `runner.access_limit`: it is no statement."""
 
@@ -365,9 +495,21 @@ def test_the_scan_catches_a_planted_choice() -> None:
             "quota/further.py": PLANTED_CALLER,
             "model/limits.py": PLANTED_MARKS,
             "model/pauses.py": '"""The table `runner.access_limit` is neither read nor written."""\n',
+            "quota/after_limit.py": PLANTED_MEASURE,
+            "quota/reader.py": "RATE_LIMIT_MIN_S = 300.0\nSTATUS = 429\n",
         }
     )
     assert found["module"] == {"model/exhaustion.py"}
+    # a module that reacts to the provider's `429` is found wherever it lives; the one allowed to measure is held
+    # to measurement: no module that pauses or orders, no outbox item of its own, no SQL
+    assert found["reacts"] == {"model/exhaustion.py", "quota/after_limit.py"}
+    assert found["reaches"] == {
+        "quota/after_limit.py -> agent_runner.model.pauses",
+        "quota/after_limit.py -> agent_runner.sync.runtime.runtime",
+        "quota/after_limit.py -> agent_runner.model.orders",
+        "quota/after_limit.py -> enqueue",
+        "quota/after_limit.py -> sql",
+    }
     # a statement on the table of the former marks is found; a text that only names the table is none
     assert found["marks"] == {"model/limits.py"}
     assert found["defined"] == {
@@ -385,10 +527,13 @@ def test_the_scan_catches_a_planted_choice() -> None:
     }
     callers = {f"{name} -> {hit}" for name in ("sessions/start.py", "quota/further.py") for hit in caller}
     assert found["used"] == callers | {"model/operator.py -> model/operator.py::Pool.load"}
-    # a ranking is judged in the areas of the model access only; a name of choosing counts without a ranking call
+    # a ranking is found in every module of the runner - the start of a session as well as the quota area; a name
+    # of choosing counts without a ranking call
     assert found["ranking"] == {
         "model/operator.py::Pool.choose",
         "model/operator.py::pick",
+        "sessions/start.py::freest_subscription",
+        "sessions/start.py::best",
         "quota/further.py::freest_subscription",
         "quota/further.py::best",
     }

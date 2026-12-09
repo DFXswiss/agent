@@ -281,7 +281,12 @@ As ADR-788 §5: a hub and a runner of different versions never use more than is 
 - `subagents/controller.py`: the stand-ins of `child_desired`, and `model_refusal`.
 
 The quota polls of the runner keep measuring and reporting until package P2 of ADR-538 moves them; their side
-effects that decide (`limits.apply`, the marks) move to the hub with step 2.
+effects that decide (`limits.apply`, the marks) move to the hub with step 2. The read of an access at once after
+a `429` is such a measurement and stays as well (`quota/after_limit.py`): it brings the next poll of that access
+forward, with the limits the read had before (one per access per 60 s, the wait the usage endpoint demands after
+its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` or `operator_quota` item.
+The architecture test allows this module by name and holds it to measurement: it imports the access keys only,
+writes no outbox item itself and holds no SQL.
 
 An architecture test, `tests/platform/test_runner_decides_nothing.py`, in the style of
 `tests/platform/test_text_only.py` and the import-boundary tests, fails when one of these names or a ranking over
@@ -325,7 +330,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
 | e | Devices of an organization (D-538-1)? | Included: the decision moves no credential. |
 | f | A new runner towards an old hub? | Starts no session on a model access and says so. |
 | g | Should the room of the subscriptions influence the choice of the device (token files exist per device)? | No. The device is chosen as before. |
-| h | Should the hub order a quota read on demand? | Not yet. The runner's own read after a `429` ended with step 5 (it fed the runner's marks); the hub decides on the newest stored reading and the observations. |
+| h | Should the hub order a quota read on demand? | Not yet: the hub orders no read. The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed) and sends the reading with the items of the polls (`quota`, `operator_quota`). It marks nothing; the hub decides on the reading it is sent and on the observations. |
 
 ### 14. Implementation steps
 
@@ -410,7 +415,8 @@ Each is applied in its simplest reading until the owner decides otherwise.
    provisions the current order.
 5. The runner's logic removed, the architecture test, the rule for an old hub. Built. **Removed from
    `src/agent_runner`:** everything section 10 lists, and what only served it - the module `model/exhaustion.py`
-   (the read after a `429`, the streaks, the marks), the pool's marks and their constants (`DEFER_S`, `GRACE_S`,
+   (the streaks and the marks; its read of the quota at once after a `429` stays as measurement in
+   `quota/after_limit.py`, which brings the poll of that access forward and marks nothing), the pool's marks and their constants (`DEFER_S`, `GRACE_S`,
    `LIMIT_S`, `observed`, `attach`, `keep_blocks`), the limits of `model/limits.py` (`Limit`, `load`, `mark`,
    `release`, `prune`, `apply`, the methods of `Limits` that kept a mark), `access.decide`, `resolve` and the steps
    of the walk, `selection.AUTO_ORDER`, `gateways.required_week`, `policy.Settings`, `pauses.report` and the
@@ -436,8 +442,10 @@ Each is applied in its simplest reading until the owner decides otherwise.
    no form is removed from a contract here, so no fixture of a refused old form is added. The textfile metric
    `agent_runner_operator_subscription_files` has the states `usable` and `ignored` only. **The architecture test**
    `tests/platform/test_runner_decides_nothing.py` fails on each removed name, on the removed module and on a
-   function of the areas of the model access that ranks subscriptions, entries, readings or access kinds or names
-   itself a choice; what only orders a report is listed with its reason, and a planted choice proves the scan.
+   function anywhere in `src/agent_runner` that ranks subscriptions, entries, readings or access kinds or names
+   itself a choice; what only orders a report, and what other areas order that is no model access, is listed with
+   its reason, and a planted choice - also one in `sessions/start.py` - proves the scan. The module that measures
+   after a `429` is allowed by name with its reason and held to measurement (section 10).
    **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
    explanation on the session and the remaining documents are step 6.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents. Built.

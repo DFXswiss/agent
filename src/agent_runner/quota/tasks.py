@@ -4,6 +4,8 @@
 (`openrouter.SpendPoller`) and, on a platform device with the operator's pool, the quotas of the operator's
 subscriptions and their snapshot `operator_quota` (`operator.OperatorPoller`, `operator.report`; KOR-50, ADR-081
 section 6). Each poller keeps its own 900 s schedule per owner, key or file; a tick only checks what is due.
+After a `429` of the provider on a subscription access the read of that access is brought forward and one round runs
+at once (`after_limit`, `Round`): measurement only - the hub keeps the limits (ADR-818 sections 6 and 10).
 A failing round is logged and the loop goes on. The task ends at once on a device that is not enrolled.
 
 Tests set `quota_options` (`QuotaOptions`) on the context to inject the HTTP client factory.
@@ -11,10 +13,12 @@ Tests set `quota_options` (`QuotaOptions`) on the context to inject the HTTP cli
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.model.gateways import running_service
-from agent_runner.quota import operator
+from agent_runner.quota import after_limit, operator
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.openrouter import spend_poller
 from agent_runner.quota.reader import QuotaOptions, client_of
@@ -33,9 +37,33 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
+@dataclass
+class Round:
+    """The rounds of one daemon: the regular one every `TICK_S` and the one a `429` of a subscription access asks
+    for at once (`after_limit.measure`). One at a time: the pollers keep their schedules in memory."""
+
+    context: Any
+    subscriptions: SubscriptionPoller
+    wall: Any
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def further(self) -> FurtherPoller | None:
+        found = getattr(self.context, FURTHER, None)
+        return found if isinstance(found, FurtherPoller) else None
+
+    def operator(self) -> operator.OperatorPoller | None:
+        found = getattr(self.context, OPERATOR, None)
+        return found if isinstance(found, operator.OperatorPoller) else None
+
+    async def run(self) -> None:
+        async with self.lock:
+            await tick(self.context, self.subscriptions, self.wall)
+
+
 async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> None:
     service = running_service(context)
     desired = None if service is None else service.env.desired
+    after_limit.recheck(context, wall())  # the reads after a `429` the usage endpoint did not answer yet
     await subscriptions.tick(desired, wall())
     further = getattr(context, FURTHER, None)
     if not isinstance(further, FurtherPoller):
@@ -62,9 +90,11 @@ async def run(context: Any) -> None:
     subscriptions = SubscriptionPoller(
         context=context, url=context.config.anthropic_usage_url, client=client_of(context)
     )
+    rounds = Round(context=context, subscriptions=subscriptions, wall=sync.wall)
+    setattr(context, after_limit.ROUND, rounds)
     while not context.stopping.is_set():
         try:
-            await tick(context, subscriptions, sync.wall)
+            await rounds.run()
         except Exception as exc:
             _line(context, f"tick_failed error={type(exc).__name__}")
         await context.host.sleep(TICK_S)

@@ -2379,8 +2379,15 @@ what the runner does: it carries the order out and reports facts.
   send their readings. The streak of 3 `429` within 300 s, the mark of 900 s, the block after `401`/`403`, the
   deferral of 300 s, the 60 s grace after a provisioning, the week of a required model's family (ADR-641 §6), the
   6 h of a refused model and the 120 s of a `402` of a per-device DFX key are applied by the hub (`hub.access_limit`,
-  ADR-818 §6). The runner makes no read of the usage endpoint to confirm a `429` any more and marks nothing; the
-  table `runner.access_limit` is neither read nor written (02-data-model.md).
+  ADR-818 §6). The runner marks nothing; the table `runner.access_limit` is neither read nor written
+  (02-data-model.md). What stays is measurement (`quota.after_limit`, ADR-818 §10): after a `429` of a session on a
+  subscription access the device that measures that access - the owner's own subscription and a shared further one
+  on the device `quota_poll_owners` names, a token file on its device - brings the next poll of the access forward
+  and runs one round of the task `quota` at once, so the reading leaves with the items of the polls (`quota`,
+  `operator_quota`). At most one such read per access per 60 s, none before the wait the usage endpoint demanded
+  after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
+  the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
+  900 s passed since the `429` (log `runner.quota read_after_limit key=…`).
 - **Wait.** An order with `wait {until, dfx_choice}`: a new main session starts on the access the order names and is
   suspended before its first prompt (`runner.model_pause`, kind `wait`, with the hub's `until` and `dfx_choice`); a
   new subagent session fails with `model_quota_exhausted`; an order without an access fails the session with the
@@ -2490,7 +2497,8 @@ what the runner does: it carries the order out and reports facts.
 ### 10.8 Quotas of the operator's subscriptions (ADR-081 section 6)
 
 - A platform device with `OPERATOR_SUBSCRIPTION_DIR` polls the usage endpoint with every usable file's token every
-  900 s (a renewed file at once), parsed like §10.6. It sends the outbox item `operator_quota {at, subscriptions:
+  900 s (a renewed file at once; a file a session just got a `429` on at once as well, §10.7 "Exhaustion and
+  limits"; after a `429` of the usage endpoint itself not before `max(Retry-After, 300 s)`), parsed like §10.6. It sends the outbox item `operator_quota {at, subscriptions:
   [{name, state, readable, windows, limited_at, until, fetched_at}]}` – the
   complete snapshot of the device, at most every 60 s and only when something changed; file names only, never a
   token. The runner measures and reports; it keeps no limit (ADR-818 §10): it sends `state` `usable` (it reads a

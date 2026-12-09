@@ -84,6 +84,19 @@ class OwnerState:
     next_at: float = 0.0
     unavailable_version: int | None = None
     unavailable_until: float = 0.0
+    limited_until: float = 0.0
+    """The end of the wait the usage endpoint demanded after its last `429`."""
+    settled_at: float = float("-inf")
+    """The time of the last read the usage endpoint answered (a document or a refused token)."""
+
+    def hasten(self, now: float) -> bool:
+        """Make the next read due now (`quota.after_limit`: the read after a `429` of the access); False while the
+        wait after a `429` of the usage endpoint holds or the endpoint refused the token (not read again for 24 h
+        unless the record changes)."""
+        if self.unavailable_version is not None or now < self.limited_until:
+            return False
+        self.next_at = now
+        return True
 
 
 @dataclass
@@ -103,6 +116,17 @@ class SubscriptionPoller:
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
         self.context.log.flush()
+
+    def hasten(self, owner: str, now: float) -> bool:
+        """The owner's subscription is read in the next round (`quota.after_limit`); False when this device does
+        not poll the owner or a wait holds (`OwnerState.hasten`)."""
+        state = self.owners.get(owner)
+        return state is not None and state.hasten(now)
+
+    def settled(self, owner: str) -> float:
+        """The time of the owner's last read the usage endpoint answered, `-inf` without one."""
+        state = self.owners.get(owner)
+        return float("-inf") if state is None else state.settled_at
 
     async def eligible(self, desired: Mapping[str, Any] | None, now: float) -> list[tuple[str, int]]:
         """`(owner, cached record version)` of the owners this device polls now (module docstring)."""
@@ -218,12 +242,13 @@ class SubscriptionPoller:
         if status in (401, 403):
             state.unavailable_version = version
             state.unavailable_until = now + UNAVAILABLE_S
+            state.settled_at = now
             self.line(f"quota_unavailable owner={owner} status={status}")
             item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
             await self.enqueue(await self.with_need(owner, version, item, now, refused=True))
             return
         if status == 429:
-            state.next_at = now + backoff(response, now)
+            state.next_at = state.limited_until = now + backoff(response, now)
             self.line(f"rate_limited owner={owner}")
             return
         if status != 200:
@@ -235,6 +260,7 @@ class SubscriptionPoller:
             detail = exc.field if isinstance(exc, UsageInvalid) else "json"
             self.line(f"usage_invalid owner={owner} field={detail}")
             return
+        state.settled_at = now
         if not windows:
             self.line(f"no_windows owner={owner}")
             return

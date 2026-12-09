@@ -2,8 +2,8 @@
 ADR-081 sections 2 and 6).
 
 `read(context, token, now)` is the read the operator quota poller (`quota.operator`) shares with the owner quota
-polling (`quota.subscription`) - measurement only: the read after a `429` that fed the runner's own marks ended with
-ADR-818 section 10 -: `GET <ANTHROPIC_USAGE_URL>` with
+polling (`quota.subscription`) - measurement only: a reading marks nothing on this device (ADR-818 section 10), also
+the one brought forward after a `429` of the provider (`quota.after_limit`) -: `GET <ANTHROPIC_USAGE_URL>` with
 `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept: application/json`, 8 s timeout, no
 redirects. The answer is a `Reading`:
 

@@ -5,7 +5,9 @@ On a platform device with the operator's token files (`model.operator`), the tas
 quota like an owner's subscription:
 
 - `OperatorPoller.tick(now)`: every `POLL_S` per file (a renewed file at once) the usage endpoint is read with the
-  file's token (`quota.reader`) and the reading is kept for the report (`model.limits.note`). A reading marks nothing
+  file's token (`quota.reader`) and the reading is kept for the report (`model.limits.note`); after a `429` of the
+  provider on a file its read is brought forward (`hasten`, `quota.after_limit`), never before the wait the usage
+  endpoint demanded after its own `429` (`reader.ask`). A reading marks nothing
   and feeds no choice on this device: the hub derives the state of a file from the snapshot and decides with it. A
   further subscription of the pool (`sub-<record ID>`) is not read here - its measuring device reports its quota
   (`quota.further`).
@@ -40,6 +42,23 @@ ATTRIBUTE = "quota_operator_report"
 class OperatorPoller:
     context: Any
     next_at: dict[str, tuple[float, operator.Identity]] = field(default_factory=dict)
+    waits: dict[str, float] = field(default_factory=dict)
+    """File -> the end of the wait the usage endpoint demanded after its last `429`."""
+    answered: dict[str, float] = field(default_factory=dict)
+    """File -> the time of its last read the usage endpoint answered."""
+
+    def hasten(self, name: str, now: float) -> bool:
+        """The file is read in the next round (`quota.after_limit`: the read after a `429` of the access); False
+        for a file this device has not read yet (the next round reads it anyway) and while the wait after a `429`
+        of the usage endpoint holds."""
+        if name not in self.next_at or now < self.waits.get(name, float("-inf")):
+            return False
+        del self.next_at[name]
+        return True
+
+    def settled(self, name: str) -> float:
+        """The time of the file's last read the usage endpoint answered, `-inf` without one."""
+        return self.answered.get(name, float("-inf"))
 
     async def tick(self, now: float) -> None:
         pool = operator.pool_for(self.context)
@@ -47,8 +66,9 @@ class OperatorPoller:
             return
         pool.scan()
         entries = pool.files
-        for name in [name for name in self.next_at if name not in entries]:
-            del self.next_at[name]
+        for kept in (self.next_at, self.waits, self.answered):
+            for name in [name for name in kept if name not in entries]:
+                del kept[name]
         for name, entry in entries.items():
             if entry.token is None or entry.identity is None:
                 continue
@@ -56,8 +76,11 @@ class OperatorPoller:
             if due is not None and due[1] == entry.identity and now < due[0]:
                 continue
             self.next_at[name] = (now + POLL_S, entry.identity)
-            reading = await reader.read(self.context, entry.token, now)
+            reading, wait = await reader.ask(self.context, entry.token, now)
+            if wait is not None:
+                self.waits[name] = now + wait
             if reading is not None:
+                self.answered[name] = now
                 limits.note(self.context, limits.operator_key(name), reading)
 
 
