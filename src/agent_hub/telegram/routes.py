@@ -20,8 +20,9 @@ version as `expected`; nothing written: the device checks the newer version firs
 overwrites the `unchecked` of a new token; a device learns a version only from the hub, so a higher one is a former
 record under an ID written again). With `ok` the device also names the `bot_id` its `getMe` confirmed (`400
 request_invalid` `/bot_id` when it is missing, and when it is sent with any other state). A `bot_id` that is not the
-row's is stored as the state `mismatch` (the record's claim on its bot released, `state_at` moved, the counters kept)
-and answered `400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report
+row's is stored as the state `mismatch` (the record's claim on its bot released, `state_at` moved, the counters and
+the device that counted them kept) and answered `400 request_invalid` `/bot_id` (the owner's write named another bot
+than its sealed token's). The report
 also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the
 bot); a claim is taken or renewed only while that newest main session has not ended (`stopped`, `failed`): the device
 of an ended one still reports, and answers the chat "not running", but claims no bot. Every change of the state, the

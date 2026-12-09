@@ -356,7 +356,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   audited, so a reconnect never shows the old `token_revoked`; a `CK` rotation (`records.rotate`) keeps the token and
   the state, unless it deletes the record because a removed device wrote its version, §2); `ok` claims the bot when its `bot_id` is the stored one (another
   one is stored as the state `mismatch`, releases the claim and is refused: the owner's write named another bot than
-  its token's; the same mismatch again changes and audits nothing), `token_revoked` and
+  its token's; the same mismatch again changes and audits nothing; a stored mismatch keeps the row's counters together
+with the device that counted them, so the next report's `previous_*` audit fields name that device, never the
+device of the mismatch, E-66), `token_revoked` and
   `mismatch` release the claim (§2). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,
   refused, blocked}}` (read audit `read.me.telegram`).
 

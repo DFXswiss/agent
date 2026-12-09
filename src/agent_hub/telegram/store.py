@@ -198,10 +198,10 @@ def report(
     record under an ID written again, the device learns versions only from the hub) is `409 version_conflict` with
     reason `record_outdated` and the stored version as `expected`, and writes nothing. A report whose confirmed
     `bot_id` is not the row's - the device confirmed another bot than the one the owner's write named, so the plaintext
-    `bot_id` is not the sealed token's - is stored as the state `mismatch` (the claim released, the counters kept, the
-    reported ones in `Outcome.reported`) and answered `mismatch`. `state_at` moves only with a new (or the first)
-    state; the claim follows the state (`CLAIMING`, `RELEASING`, else unchanged); a report that changes nothing writes
-    nothing, every other is audited.
+    `bot_id` is not the sealed token's - is stored as the state `mismatch` (the claim released, the counters and the
+    device that counted them kept, the reported ones in `Outcome.reported`) and answered `mismatch`. `state_at` moves
+    only with a new (or the first) state; the claim follows the state (`CLAIMING`, `RELEASING`, else unchanged); a
+    report that changes nothing writes nothing, every other is audited.
 
     The report takes the owner's credential lock first (`records.lock_owner`, the lock every credential write of the
     owner takes before it touches a record or this row), so the version it compares is the committed one: a write of a
@@ -235,15 +235,18 @@ def report(
     moved = state_at is None or state != new_state
     claim = (new_state in CLAIMING and may_claim) or (bool(claimed) and new_state not in RELEASING)
     counted = (new_refused, new_blocked) != (refused, blocked)
+    # a mismatch keeps the row's counters and with them the device they came from: the next report's `previous_*`
+    # then names the device that counted them (E-66), never the device of the mismatch
+    new_device = reporter if mismatch else device
     # unchanged only with the same claim too: a correct `ok` after a released claim (a mismatch) claims again
-    if not moved and not counted and (reporter, claim) == (device, bool(claimed)):
+    if not moved and not counted and (reporter, claim) == (new_device, bool(claimed)):
         return Outcome(changed=False, mismatch=mismatch)
     try:
         with connection.transaction():
             connection.execute(
                 "UPDATE hub.telegram_bot_use SET state = %s, refused = %s, blocked = %s, state_at = %s, device_id = %s,"
                 " claimed = %s WHERE owner_id = %s AND removed_at IS NULL",
-                (new_state, new_refused, new_blocked, now if moved else state_at, device, claim, owner),
+                (new_state, new_refused, new_blocked, now if moved else state_at, new_device, claim, owner),
             )
     except psycopg.errors.UniqueViolation as error:  # the update changes no key: `BOT_CONSTRAINT` is the bot's claim
         if error.diag.constraint_name != BOT_CONSTRAINT:
@@ -251,8 +254,9 @@ def report(
         raise _in_use() from None
     # a mismatch keeps the row's counters: its audit row keeps the ones the device reported (E-66)
     reported = {"reported_refused": found.refused, "reported_blocked": found.blocked} if mismatch else None
-    # before the row's first report there is no device and no count; the same device's same counters replace nothing
-    if reporter is None or (reporter == device and not counted):
+    # before the row's first report there is no device and no count; the same device's same counters replace nothing,
+    # and neither does a mismatch (it keeps the row's device and counters; its own counters are in `reported`)
+    if reporter is None or (reporter == new_device and not counted):
         return Outcome(changed=True, mismatch=mismatch, reported=reported)
     previous = {"previous_device_id": str(reporter), "previous_refused": refused, "previous_blocked": blocked}
     return Outcome(changed=True, mismatch=mismatch, previous=previous, reported=reported)
