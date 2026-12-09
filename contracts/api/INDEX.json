@@ -3602,6 +3602,93 @@
       "owner": "DEVICE-PAUSE"
     },
     {
+      "method": "POST",
+      "path": "/v1/github/webhooks",
+      "name": "github-webhooks",
+      "section": "4.17",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/github-webhooks.request.json",
+      "response": "api/github-webhooks.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-events",
+      "name": "device-github-events",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-github-events.request.json",
+      "response": "api/device-github-events.response.json",
+      "read_resource": "device.github_events",
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/github-hooks",
+      "name": "platform-github-hooks-create",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-github-hooks-create.request.json",
+      "response": "api/platform-github-hooks-create.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-hooks",
+      "name": "platform-github-hooks",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-hooks.request.json",
+      "response": "api/platform-github-hooks.response.json",
+      "read_resource": "platform.github_hooks",
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/github-hooks/{id}/retire",
+      "name": "platform-github-hooks-retire",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/platform-github-hooks-retire.request.json",
+      "response": "api/platform-github-hooks-retire.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-798"
+    },
+    {
       "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",

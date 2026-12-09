@@ -209,6 +209,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "membership_entry": ("record", "the membership logs (append-only)"),
         "platform_entry": ("record", "the platform log (append-only)"),
         "task_transition": ("record", "the state changes of a task"),
+        "github_delivery": (
+            "record",
+            "GitHub's webhook deliveries, routed fields only, about one row per CI job (ADR-798 addendum 1, E-66)",
+        ),
+        "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
+        "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "session_transition": ("record", "the state changes of a session"),
         "operation_transition": ("record", "the state changes of an operation"),
         "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
