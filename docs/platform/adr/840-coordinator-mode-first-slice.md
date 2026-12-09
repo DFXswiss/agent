@@ -48,31 +48,34 @@ row `coordinator`, section 4) and §9 (the first slice of step 4 needs step 1 on
 - The driver reads nothing on GitHub itself and holds no credential (ADR-538 §4): every read and write is an operation
   of the task's main session with the chooser as acting user, through the ordinary pipeline (spec/18 §6).
 - **Change to the driver frame**: a driver declares `watches`, the operation types whose records of its task the
-  frame reads from the device store before each step (newest first, bounded), and the step sees them together with
-  `turn_ended`: whether the task's main session is `idle` or `suspended`. The wake stays as it is: the last operation
-  the step requested.
+  frame reads from the device store before each step (newest first, a bounded number per type), and `pulls`, whether
+  it needs the task's pull requests; the step then sees the records, the pull requests and `turn_ended` - whether the
+  task's main session is `idle` or `suspended`. The pull requests are the existing `results.task_pulls` (the one
+  `github.rerun` uses, ADR-552): those of this device's records, and, when there are none, those the hub registered
+  for the task on another device; the frame reads them before the step's transaction. A driver that rests without a
+  change keeps the time of its next step. The wake stays as it is: the last operation the step requested.
 - The driver keeps no SHA and no repository in its state (the hub sees metadata only, counters are numbers): the pull
-  request is the task's newest succeeded `github.create_pull_request` (repository from its parameters, number from
-  its result); the head, its state, `mergeable` and the checks come from the newest `github.get_pull_request` `brief`
-  of that pull request; a review run is the driver's own `subagent.request` whose purpose names the run, the pull
-  request and the first 12 digits of the head, with the child in its result; verdicts come from the newest
-  `github.list_reviews`. Times are counters in seconds since the epoch.
+  request is the task's pull request with the highest number (a task of this slice has one); the head, its state,
+  `mergeable` and the checks come from the newest `github.get_pull_request` `brief` of that pull request; a review run
+  is the driver's own `subagent.request` whose purpose names the run, the pull request and the first 12 digits of the
+  head, with the child in its result, and it counts only when it was requested after the driver started (the counter
+  `epoch`); verdicts come from the newest `github.list_reviews`. Times are counters in seconds since the epoch.
 - **A read after the last push**: the driver decides only on a `github.get_pull_request` answer requested after the
   newest `github.push` or `github.rebase` of the task finished, and it acts on the session's work only while the
   session's turn has ended - so a session that pushes in steps is never reviewed in the middle of its work, and a
   read from before the last push is never taken for the head.
-- **A device that takes the task over** (ADR-087) holds none of the old device's records: the driver returns to
-  `start` (its counters, the rounds among them, are kept from the reported state) and continues once the successor
-  session's records name the pull request again - the brief tells the session to request `github.create_pull_request`
-  with the same head and base, which answers with the existing pull request, as the harness says for a pull request a
-  session does not know. A review run of the old device is started again.
+- **A device that takes the task over** (ADR-087) holds none of the old device's records but the hub's registration
+  of the task's pull requests: the driver keeps its counters from the reported state, finds the pull request through
+  the hub, reads the head again and starts the review runs of that head again (their records stayed on the old
+  device).
 
 ### 3. The step machine
 
-Constants of version 1 (settings of a later version, section 8): `POLL` 180 s, `REVIEW_WAIT` 4 h, `FIX_WAIT` 2 h,
-`CHECKS_WAIT` 6 h, `CLOSED_POLL` 1 h, `ROUNDS` 10. Every step but `start` ends with a fresh `github.get_pull_request`
-`brief` (and in a review step a `github.list_reviews`) for the next step; a step that wakes the session requests the
-fresh read last, so the wake carries it.
+Constants of version 1 (settings of a later version, section "Deviations"): `POLL` 180 s, `REVIEW_WAIT` 4 h,
+`FIX_WAIT` 2 h, `CHECKS_WAIT` 6 h, `CLOSED_POLL` 1 h, `ROUNDS` 10. A step that waits requests a fresh
+`github.get_pull_request` `brief` (in a review step also a `github.list_reviews`) for the next step. A step that wakes
+the session requests the operation it hands over last, so the wake carries it: a fresh read, a fresh
+`github.list_reviews`, or - for a conflict - `github.merge_base` alone.
 
 | Step | What the driver does, without a model | Next |
 |---|---|---|
@@ -80,13 +83,14 @@ fresh read last, so the wake carries it.
 | `observe`, `done` | Once the turn has ended, on a read after the last push: `mergeable` false → `github.merge_base` and a wake → `conflict`; a head without review run 1 → run 1 starts → `review_1`; a head whose run 2 passed → `checks` (`done` stays). | `review_1`, `checks`, `conflict`, `closed` |
 | `review_1`, `review_2` | Run *n* is a child started with the fixed review prompt (below) for exactly this head. The verdict of that child on that head: `passed` → `subagent.stop`, after run 1 run 2 starts, after run 2 → `checks`; `rejected` → `subagent.stop`, one round counted, a wake → `fixing`. A new head → `subagent.stop` → `observe`. No verdict within `REVIEW_WAIT` → the run starts once more; the second time → `subagent.stop` and `asked`. | `review_2`, `checks`, `fixing`, `observe`, `asked`, `closed` |
 | `checks` | Checks of the head: `success` → a wake → `done`; `failure` → one round counted, a wake → `fixing`; `pending`, `none` or unknown longer than `CHECKS_WAIT` → `asked`. | `done`, `fixing`, `asked`, `observe`, `closed` |
-| `fixing`, `conflict` | Waits for a head other than the one of the wake → `observe`. No new head `FIX_WAIT` after the wake while the turn has ended → `asked`. | `observe`, `asked`, `closed` |
-| `asked` | One `human.question` with a fixed text naming the pull request and the reason (round limit, no verdict, checks, no push after a wake); the person answers the session as always. A new head resets the rounds → `observe`. | `observe`, `closed` |
+| `fixing`, `conflict` | Waits for a head other than the one of the wake → `observe`. Once the turn has ended on the same head: a conflict that GitHub no longer reports → `observe`; checks of a head whose run 2 passed are judged again as in `checks` (a local CI report the session posted turns a guard's check green without a new head); otherwise no new head `FIX_WAIT` after the wake → `asked`. | `observe`, `checks`, `done`, `asked`, `closed` |
+| `asked` | One `human.question` with a fixed text naming the pull request and the reason (round limit, no verdict, a run that could not start, checks, no push after a wake); the person answers the session as always. A new head resets the rounds → `observe`. To have the same head reviewed again, a person switches the mode off and on: the driver starts over (`epoch`). | `observe`, `closed` |
 | `closed` | The pull request is merged or closed: one read every `CLOSED_POLL`; reopened → `observe`. | `observe` |
 
-- A round that would exceed `ROUNDS` goes to `asked` instead of waking the session.
-- Every step leaves for `closed` when the read says the pull request is closed, and for `start` when the task's
-  records name no pull request.
+- A round that would exceed `ROUNDS` goes to `asked` instead of waking the session. A review run whose
+  `subagent.request` failed goes to `asked` too.
+- Every step leaves for `closed` when the read says the pull request is closed, and for `start` when the task has no
+  pull request.
 - **Order of the reviews and the suite**: the run-1 child posts the Review 1 comment of its head, after which the
   repository's own rules start the full suite (ADR-655, ADR-823); the driver starts nothing else and reads the checks
   that follow. In a repository whose guard waits for a local CI report, the guard's check is red until the report is
@@ -108,7 +112,7 @@ the section of the mode in your rules says."). The brief maps the operation of a
 | Wake with | The session does |
 |---|---|
 | `github.list_reviews` (a `rejected` verdict of the run) | reads the run's review comment on the pull request, fixes every finding, commits, pushes to the same branch, ends its turn |
-| `github.get_pull_request`, checks `failure` | reads the failed jobs (`github.get_job_logs`) - or posts the local CI report a guard waits for -, fixes, commits, pushes, ends its turn |
+| `github.get_pull_request`, checks `failure` | reads the failed jobs (`github.get_job_logs`) and fixes them, commits, pushes and ends its turn - or, when the red check is a guard that waits for the local CI report, posts that report and ends its turn |
 | `github.get_pull_request`, checks `success` | writes the closing comment the repository asks for and ends its turn; it leaves draft only where the repository has no guard that owns it |
 | `github.merge_base` | resolves the conflicts on the same branch (below) |
 
@@ -129,11 +133,13 @@ when `github.merge_base` supports fork heads (open work outside this ADR), the m
 ### 5. The pull request is never replaced
 
 While the mode `coordinator` is on for a task, `github.create_pull_request` of that task is refused when the task
-already has a succeeded `github.create_pull_request` in the same repository (case folded) and none of them has the
-same `head` and `base` (the same head and base go through: GitHub answers with the existing pull request). The
-refusal is a pre-check before the type's existing checks, registered `rejected` and never executed, with the existing
-error code `rights_denied` and a sentence naming the existing pull request and saying that a person may switch the
-mode off for a new one. A second pull request of the task to another base needs the mode off as well.
+already has a pull request in the same repository (case folded; `results.task_pulls`, this device's records and,
+when they name none there, the hub's registration of another device) and none of them has the same head branch and
+base on GitHub (the same head and base go through: GitHub answers with the existing pull request, also when a session
+on a new device announces it again). The refusal is part of the type's pre-check, after its text and repository
+checks, registered `rejected` and never executed, with the existing error code `rights_denied` and a sentence naming
+the existing pull request and saying that a person may switch the mode off for a new one. A second pull request of
+the task to another base needs the mode off as well.
 
 This amends ADR-098 §1 ("modes … never narrow what the task's own sessions may do") for this one refusal: the
 measured replacements happened under rules that already said "update the existing pull request", and only a refusal
