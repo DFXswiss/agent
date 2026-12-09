@@ -76,10 +76,15 @@ async function releaseOnce(context: RequestsContext, wgs: readonly string[]): Pr
   }
 }
 
-/** Releases the own GitHub connection to exactly the workgroups `wgs` (none: to no workgroup); module comment. */
-export async function releaseGithub(context: RequestsContext, wgs: readonly string[]): Promise<void> {
+/** Writes the release (a version written meanwhile is changed once more), without reading the settings state again. */
+async function writeRelease(context: RequestsContext, wgs: readonly string[]): Promise<void> {
   const release = releaseOf(wgs);
   if (!(await releaseOnce(context, release)) && !(await releaseOnce(context, release))) refuse('version_conflict');
+}
+
+/** Releases the own GitHub connection to exactly the workgroups `wgs` (none: to no workgroup); module comment. */
+export async function releaseGithub(context: RequestsContext, wgs: readonly string[]): Promise<void> {
+  await writeRelease(context, wgs);
   await loadGithub(context);
 }
 
@@ -125,6 +130,8 @@ async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; 
  * primary again, it would release every own account once more. A refused `promote` gives the release back to the record
  * that stays primary; a release that cannot be given afterwards is `ReleaseNotMoved` with its workgroups (less released,
  * never more). A primary record this device cannot open has no release to move: it keeps its `use` (ADR-636, Rollout).
+ * The three writes read nothing back (`writeRelease`), so only a failed write counts as one; the caller reads the
+ * settings state again afterwards.
  */
 export async function moveGithubRelease(
   context: RequestsContext,
@@ -136,15 +143,15 @@ export async function moveGithubRelease(
     await promote();
     return;
   }
-  await releaseGithub(context, []);
+  await writeRelease(context, []);
   try {
     await promote();
   } catch (error) {
-    await releaseGithub(context, wgs);
+    await writeRelease(context, wgs);
     throw error;
   }
   try {
-    await releaseGithub(context, wgs);
+    await writeRelease(context, wgs);
   } catch {
     throw new ReleaseNotMoved(wgs);
   }

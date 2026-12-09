@@ -3,7 +3,7 @@
   "load-failed": "Die GitHub-Konten konnten nicht geladen werden: {reason}",
   "unverified": "Die Organisation wird geprüft …",
   "failed": "Die Änderung ist fehlgeschlagen: {reason}",
-  "release-not-moved": "Das Konto ist jetzt das Hauptkonto, aber seine Freigabe für {count} Arbeitsgruppe(n) konnte nicht geschrieben werden: Die Verbindung handelt in keiner Arbeitsgruppe. Wähle sie bei der Freigabe deiner GitHub-Verbindung erneut aus und speichere.",
+  "release-not-moved": "Das Konto ist jetzt das Hauptkonto, aber seine Freigabe konnte nicht geschrieben werden: Die Verbindung handelt in keiner Arbeitsgruppe. Wähle diese Arbeitsgruppen bei der Freigabe deiner GitHub-Verbindung erneut aus und speichere:",
   "outdated": "Einige Geräte dieser Organisation müssen zuerst aktualisiert werden.",
   "outdated.devices": "Einige Geräte dieser Organisation müssen zuerst aktualisiert werden: {devices}.",
   "named": "{login} ({name})",

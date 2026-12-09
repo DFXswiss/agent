@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { newHeader, sealCredential } from '../../src/core/crypto/credential';
 import { sealResponse } from '../../src/core/crypto/request';
+import { loadGithub } from '../../src/core/github/connection';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
@@ -180,6 +181,24 @@ describe('GitHub section', () => {
     expect(puts[1]).toMatchObject({ expected_version: 1 });
     await waitFor(() => expect(t.store.getState().github).toMatchObject({ version: 2, wgs: [t.wg] }));
     expect(screen.getByTestId(`github.release.wg.${t.wg}`)).toBeChecked();
+    expect(screen.queryByTestId(`github.release.wg.${gone}`)).toBeNull();
+  });
+
+  it('follows a release changed elsewhere once it is read again (ADR-636)', async () => {
+    const t = await world();
+    const gone = '0190f000-0000-7000-8000-0000000000e9';
+    let stored: unknown = await record(t, { use: { wgs: [gone] } });
+    t.client.on('GET /v1/me/credentials', () => ({ credentials: [{ kind: 'github' }] }));
+    t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+    page(t);
+    expect(await screen.findByTestId(`github.release.wg.${gone}`)).toBeChecked();
+    expect(screen.getByTestId(`github.release.wg.${t.wg}`)).not.toBeChecked();
+    // another device (or "make primary") released it to this workgroup instead
+    stored = await record(t, { use: { wgs: [t.wg] } });
+    await act(async () => {
+      await loadGithub(t.context);
+    });
+    await waitFor(() => expect(screen.getByTestId(`github.release.wg.${t.wg}`)).toBeChecked());
     expect(screen.queryByTestId(`github.release.wg.${gone}`)).toBeNull();
   });
 

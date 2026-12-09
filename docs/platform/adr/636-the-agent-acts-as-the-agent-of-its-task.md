@@ -104,9 +104,9 @@ Decision for [E-70](../KONZEPT.md#e-70). (Numbered after its pull request, `adr/
    operations carry the mark from their receipt (`runner.operation.actor_typed`, below), and `modes.quote.instructed`
    refuses a `task.mode` whose own stamp is typed `mode_not_instructed` - the stamp, never the session's current flag,
    which a later turn may have changed before the pre-check runs.
-6. **The sender line** (`agent_runner.prompts.speaker.PERSON`) no longer says "GitHub and other personal actions of
-   this turn act as this person" but "You act as the agent of this task: its operations use the task's access,
-   whoever instructs it". `RULES.md` says the same ("Who instructs you") and describes the read scope of point 3.
+6. **The sender line** (`agent_runner.prompts.speaker.PERSON`) no longer says "Personal actions of this turn act as
+   this person; GitHub steps act only with a GitHub identity of the task or of its owner" but "You act as the agent of
+   this task: its operations use the task's access, whoever instructs it" (also quoted so in ADR-083). `RULES.md` says the same ("Who instructs you") and describes the read scope of point 3.
 
 ## Security reasoning
 - **No personal secret beyond what a task prompt gets.** A typed turn uses exactly what a prompt of the task uses: the

@@ -156,6 +156,18 @@ describe('moveGithubRelease', () => {
     expect(await opened(t, hub)).toEqual({ ...BODY, login: 'octo-two', use: { wgs: [t.wg] } });
   });
 
+  it('reads nothing back while it moves the release, so a failed read is no failed write', async () => {
+    const { t, hub, device } = await world();
+    await releaseGithub(t.context, [t.wg]);
+    t.client.on('GET /v1/me/credentials', () => {
+      throw new HubError('unavailable', 503);
+    });
+    await moveGithubRelease(t.context, OTHER, async () => {
+      hub.stored = await seal(t, device, { ...BODY, login: 'octo-two' }, 7);
+    });
+    expect(await opened(t, hub)).toEqual({ ...BODY, login: 'octo-two', use: { wgs: [t.wg] } });
+  });
+
   it('names the workgroups when the release cannot be given to the new primary record', async () => {
     const { t, hub, device } = await world();
     await releaseGithub(t.context, [t.wg]);

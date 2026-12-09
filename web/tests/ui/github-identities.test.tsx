@@ -179,7 +179,11 @@ describe('own accounts in the settings', () => {
     settings(t);
     const items = await screen.findAllByTestId('github.accounts.item');
     fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
-    expect(await screen.findByTestId('github.accounts.release-not-moved')).toHaveTextContent('1 workgroup');
+    expect(await screen.findByTestId('github.accounts.release-not-moved')).toHaveTextContent(
+      'the connection acts in no',
+    );
+    // each workgroup to release it to again, by its name
+    expect(screen.getByTestId(`github.accounts.release-not-moved.${t.wg}`).textContent).not.toBe('');
     expect(t.client.of(`PUT /v1/github-identities/${SECOND}/primary`)).toHaveLength(1);
     expect(screen.queryByTestId('github.accounts.failed')).toBeNull();
   });
